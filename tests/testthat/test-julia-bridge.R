@@ -2970,8 +2970,13 @@ test_that("fixed-effect X is admitted for nb1 and ordinal; probit/cloglog binomi
   expect_false(caps$ci_x_wald[caps$family == "nb1"])
   expect_true(all(caps$fixed_effect_X[caps$family %in% c("ordinal", "ordinal_probit")]))
   expect_false(any(caps$ci_x_wald[caps$family %in% c("ordinal", "ordinal_probit")]))
+  ## #488 step 4: the live Julia engine (GLLVModels.jl _BRIDGE_X_FAMILIES) has no
+  ## covariate fitter for binomial probit/cloglog ("has no covariate fitter"),
+  ## so no R-vs-Julia twin exists (p=5, n=200, d=1, seed 11). Keep them gated
+  ## until the engine admits them; the capability-drift test then flags it.
   expect_false(caps$fixed_effect_X[caps$family == "binomial_probit"])
   expect_false(caps$fixed_effect_X[caps$family == "binomial_cloglog"])
+  expect_false(any(c("binomial_probit", "binomial_cloglog") %in% .GLLVM_JULIA_X_FAMILIES))
 })
 
 test_that("engine = 'julia' ordinal_probit with fixed-effect X matches native TMB (#488 step 3)", {

@@ -291,11 +291,25 @@ AIC.gllvmTMB_multi <- function(object, ..., k = 2) {
 #' @rdname gllvmTMB_multi-methods
 #' @export
 BIC.gllvmTMB_multi <- function(object, ...) {
-  .gllvmTMB_check_weighted_objective(c(list(object), list(...)), "BIC")
-  .aghq_check_engine_consistency(c(list(object), list(...)))
-  .aghq_check_penalised(c(list(object), list(...)), "BIC")
-  .gllvmTMB_check_reml_comparability(c(list(object), list(...)), "BIC")
-  NextMethod()
+  objs <- c(list(object), list(...))
+  .gllvmTMB_check_weighted_objective(objs, "BIC")
+  .aghq_check_engine_consistency(objs)
+  .aghq_check_penalised(objs, "BIC")
+  .gllvmTMB_check_reml_comparability(objs, "BIC")
+  bic_one <- function(obj) {
+    ll <- stats::logLik(obj)
+    -2 * as.numeric(ll) + log(.gllvmTMB_bic_n(obj)) * attr(ll, "df")
+  }
+  if (length(objs) == 1L) {
+    return(bic_one(object))
+  }
+  vapply(objs, function(obj) {
+    if (inherits(obj, "gllvmTMB_multi")) {
+      bic_one(obj)
+    } else {
+      stats::BIC(obj)
+    }
+  }, numeric(1L))
 }
 
 ## ---------------------------------------------------------------------

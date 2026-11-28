@@ -1,6 +1,6 @@
-## refs #1905 — nobs() / likelihood_rows must exclude zero-weight rows.
+## refs #1905 — Rule A: nobs() counts every row; BIC uses effective n.
 
-test_that("nobs() excludes rows with observation weight zero", {
+test_that("nobs() includes zero-weight rows; likelihood_rows and BIC use effective n", {
   skip_on_cran()
   set.seed(47L)
   sim <- simulate_site_trait(
@@ -16,8 +16,11 @@ test_that("nobs() excludes rows with observation weight zero", {
     weights = w
   ))
   expect_true(isTRUE(fit$likelihood_weights$active))
-  n_contrib <- sum(w > 0)
-  expect_equal(nobs(fit), n_contrib)
-  expect_equal(fit$missing_data$counts$likelihood_rows, n_contrib)
-  expect_equal(n_contrib, nrow(sim$data) - 5L)
+  n_all <- nrow(sim$data)
+  n_eff <- sum(w > 0)
+  expect_equal(nobs(fit), n_all)
+  expect_equal(fit$missing_data$counts$likelihood_rows, n_eff)
+  expect_equal(n_eff, n_all - 5L)
+  expect_equal(as.integer(attr(stats::logLik(fit), "nobs")), n_all)
+  expect_equal(.gllvmTMB_bic_n(fit), n_eff)
 })

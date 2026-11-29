@@ -87,11 +87,14 @@ test_that("response='include' equals complete-case fit on the observed rows", {
     unname(fit_cc$opt$par),
     tolerance = 1e-5
   )
-  # nobs (via the logLik attribute, the existing surface) counts
-  # likelihood-contributing rows only -- the observed responses.
+  # nobs counts every row in the include model frame; effective n matches cc.
   expect_identical(
     as.integer(attr(stats::logLik(fit_inc), "nobs")),
-    nrow(dat_cc)
+    nrow(dat)
+  )
+  expect_identical(
+  as.integer(fit_inc$missing_data$counts$likelihood_rows),
+  nrow(dat_cc)
   )
   # fit$missing_data records the original-row accounting.
   cnt <- fit_inc$missing_data$counts

@@ -1813,6 +1813,10 @@ tidy.gllvmTMB_multi <- function(
 #'   the stored latent modes at the fitted parameters. Forced to
 #'   `TRUE` when `newdata` is supplied (RE modes for unseen levels
 #'   cannot be redrawn).
+#' @param n Optional alias for `nsim` (stats-style `simulate()` spelling).
+#'   Supply only one of `nsim` and `n`; using both is an error. The alias
+#'   exists because a bare `n =` argument otherwise partially matches both
+#'   `nsim` and `newdata` and fails before this method runs.
 #' @param ... Currently unused.
 #'
 #' @return A matrix of dimension `n_obs x nsim` (or `nrow(newdata) x nsim`
@@ -1837,8 +1841,22 @@ simulate.gllvmTMB_multi <- function(
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
+  n = NULL,
   ...
 ) {
+  mc <- match.call(expand.dots = FALSE)
+  nsim_given <- "nsim" %in% names(mc)
+  n_given <- "n" %in% names(mc)
+  if (n_given && nsim_given) {
+    cli::cli_abort(c(
+      "Supply only one of {.arg nsim} and {.arg n}.",
+      "i" = "Both were set in this {.fn simulate} call.",
+      ">" = "Use {.code nsim = ...} or the stats-style alias {.code n = ...}, not both."
+    ), class = "gllvmTMB_simulate_n_nsim_conflict")
+  }
+  if (n_given) {
+    nsim <- n
+  }
   nsim_value <- suppressWarnings(as.numeric(nsim))
   if (
     length(nsim) != 1L ||

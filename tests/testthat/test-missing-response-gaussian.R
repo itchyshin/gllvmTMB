@@ -221,7 +221,7 @@ test_that("summary()$missing is NULL for a complete-data drop fit", {
 
 # ---- nobs() S3 method + drmTMB-aligned counts -----------------------------
 
-test_that("nobs() returns the likelihood-contributing count (complete + masked)", {
+test_that("nobs() counts model rows; likelihood_rows is effective n (complete + masked)", {
   skip_if_not_heavy()
   dat <- .make_uni_gaussian()
 
@@ -233,20 +233,23 @@ test_that("nobs() returns the likelihood-contributing count (complete + masked)"
     as.integer(attr(stats::logLik(fit_full), "nobs"))
   )
 
-  # Masked fit: nobs == observed rows only.
+  # Masked fit: nobs() counts every model row; likelihood_rows is effective n.
   miss_idx <- c(3L, 11L, 26L, 38L)
   dat_na <- dat
   dat_na$value[miss_idx] <- NA_real_
   fit_inc <- .fit_uni(dat_na, missing = miss_control(response = "include"))
-  expect_identical(stats::nobs(fit_inc), nrow(dat) - length(miss_idx))
+  expect_identical(stats::nobs(fit_inc), nrow(dat))
   expect_identical(
     stats::nobs(fit_inc),
     as.integer(attr(stats::logLik(fit_inc), "nobs"))
   )
-  # nobs() reads the drmTMB-aligned likelihood_rows count.
   expect_identical(
     stats::nobs(fit_inc),
-    as.integer(fit_inc$missing_data$counts$likelihood_rows)
+    as.integer(fit_inc$missing_data$counts$n_model_rows)
+  )
+  expect_identical(
+    as.integer(fit_inc$missing_data$counts$likelihood_rows),
+    nrow(dat) - length(miss_idx)
   )
 })
 

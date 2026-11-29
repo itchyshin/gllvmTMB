@@ -371,6 +371,8 @@ gllvm_julia_setup <- function(
 #' before R-side payload labels, public-scale maps, confidence-interval status,
 #' and native `gllvmTMB` parity evidence are complete.
 #'
+#' @param julia_bridge If `TRUE`, include NB1 and per-trait ordinal fixed-effect
+#'   `X` rows in the `fixed_effect_X` column. Default `FALSE`.
 #' @return A data frame with one row per admitted bridge family plus the narrow
 #'   mixed-family vector route. Boolean columns mark the current R-side fit,
 #'   transport, predictor-informed latent-score `X_lv`, no-X CI, masked no-X

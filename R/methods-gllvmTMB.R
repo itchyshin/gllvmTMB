@@ -3639,12 +3639,13 @@ predict.gllvmTMB_multi <- function(
     ))
     fixed_vars <- all.vars(stats::delete.response(stats::terms(object$formula)))
     observation_only_vars <- setdiff(observation_vars, fixed_vars)
+    allow_unseen_cols <- stats::na.omit(c(
+      object$unit_col, object$species_col, observation_only_vars
+    ))
     nd <- .gllvmTMB_restore_newdata_factor_levels(
       newdata,
       object$data,
-      allow_unseen = stats::na.omit(c(
-        object$unit_col, object$species_col, observation_only_vars
-      )),
+      allow_unseen = allow_unseen_cols,
       typed_observation = observation_vars
     )
 
@@ -3723,10 +3724,18 @@ predict.gllvmTMB_multi <- function(
       ## Build per-row indices on the training factor scales
       tr_id <- as.integer(nd[[object$trait_col]]) - 1L
       st_id <- as.integer(nd[[object$unit_col]]) - 1L
+      st_ok <- !is.na(st_id) & st_id >= 0L & st_id < object$n_sites & !is.na(tr_id)
       sp_id <- if (object$species_col %in% names(nd)) {
         as.integer(nd[[object$species_col]]) - 1L
       } else {
         NA_integer_
+      }
+      if (length(unit_tiers) && nzchar(unit_lbl %||% "") &&
+            unit_lbl %in% names(observation_data) && any(!st_ok)) {
+        cli::cli_warn(c(
+          "Unseen unit level(s) in {.arg newdata}: fixed-effects-only prediction.",
+          "i" = "Unit random effects ({.val {unit_tiers}}) apply only where {.field {unit_lbl}} matches the training factor."
+        ), class = "gllvmTMB_predict_newdata_unseen_unit")
       }
       ## Add rr_B + diag_B if active
       if (object$use$rr_B) {
@@ -3758,7 +3767,9 @@ predict.gllvmTMB_multi <- function(
             eta[i] <- eta[i] + sum(L_B[t + 1L, ] * z_B[, s + 1L])
           }
         }
-        added <- c(added, "rr_B")
+        if (any(st_ok)) {
+          added <- c(added, "rr_B")
+        }
       }
       if (object$use$diag_B) {
         s_B <- if (isTRUE(object$integrated_gaussian_diag_B)) {
@@ -3777,7 +3788,9 @@ predict.gllvmTMB_multi <- function(
             eta[i] <- eta[i] + s_B[t + 1L, s + 1L]
           }
         }
-        added <- c(added, "diag_B")
+        if (any(st_ok)) {
+          added <- c(added, "diag_B")
+        }
       }
       ## propto: per-species random effect, additive.
       ## The guard was `!is.na(sp_id[1])` -- row ONE only -- so a newdata
@@ -4028,13 +4041,23 @@ predict.gllvmTMB_multi <- function(
         added <- c(added, "spde_latent_slope")
       }
       handled <- c(added, if (isTRUE(object$use$lv_B)) "lv_B")
+      unseen_unit_only <- length(unit_tiers) && !any(st_ok)
+      if (unseen_unit_only) {
+        unit_active <- intersect(
+          c("rr_B", "diag_B"),
+          .gllvmTMB_predict_unhandled_re_tiers(object, character(0))
+        )
+        if (length(unit_active)) {
+          handled <- unique(c(handled, unit_active))
+        }
+      }
       unhandled <- .gllvmTMB_predict_unhandled_re_tiers(object, handled)
       if (length(added)) {
         cli::cli_inform(c(
           "i" = "Random effects re-added on {.arg newdata} for: {.val {added}} (where site / species levels matched the training factors)."
         ))
       }
-      if (length(unhandled)) {
+      if (length(unhandled) && !isTRUE(unseen_unit_only)) {
         cli::cli_warn(c(
           "{.fn predict} cannot re-add every active random-effect tier on {.arg newdata}.",
           "x" = "Omitted from the returned prediction: {.val {unhandled}}.",
@@ -4043,7 +4066,11 @@ predict.gllvmTMB_multi <- function(
         ), class = "gllvmTMB_predict_newdata_re_dropped")
       }
     }
+    unseen_echo <- intersect(allow_unseen_cols, names(observation_data))
     out <- data.frame(nd, est = eta, stringsAsFactors = FALSE)
+    for (nm in unseen_echo) {
+      out[[nm]] <- observation_data[[nm]]
+    }
   }
   if (type == "response") {
     ## Per-row inverse link (BUG-1 / issue #399). On a mixed-family fit each

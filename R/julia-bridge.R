@@ -111,6 +111,20 @@
   .GLLVM_JULIA_X_FAMILIES,
   c("nb1", .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES)
 )
+## NB1-X and ordinal-X point fits (#488 steps 2–3) stay off the default Julia
+## bridge until twin CI has Julia; opt in with control$julia_bridge = TRUE.
+.GLLVM_JULIA_X_FAMILIES_BRIDGE_OPTIN <- c(
+  "nb1",
+  .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
+)
+
+.gllvm_julia_x_families_admitted <- function(julia_bridge = FALSE) {
+  if (isTRUE(julia_bridge)) {
+    .GLLVM_JULIA_X_FAMILIES
+  } else {
+    setdiff(.GLLVM_JULIA_X_FAMILIES, .GLLVM_JULIA_X_FAMILIES_BRIDGE_OPTIN)
+  }
+}
 .GLLVM_JULIA_CAPABILITY_LOGICAL_COLUMNS <- c(
   "fit_no_x",
   "fixed_effect_X",
@@ -357,6 +371,8 @@ gllvm_julia_setup <- function(
 #' before R-side payload labels, public-scale maps, confidence-interval status,
 #' and native `gllvmTMB` parity evidence are complete.
 #'
+#' @param julia_bridge If `TRUE`, include NB1 and per-trait ordinal fixed-effect
+#'   `X` rows in the `fixed_effect_X` column. Default `FALSE`.
 #' @return A data frame with one row per admitted bridge family plus the narrow
 #'   mixed-family vector route. Boolean columns mark the current R-side fit,
 #'   transport, predictor-informed latent-score `X_lv`, no-X CI, masked no-X
@@ -370,13 +386,14 @@ gllvm_julia_setup <- function(
 #' head(gllvm_julia_capabilities())
 #' @keywords internal
 #' @noRd
-gllvm_julia_capabilities <- function() {
+gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
+  x_admitted <- .gllvm_julia_x_families_admitted(julia_bridge)
   families <- .GLLVM_JULIA_BRIDGE_FAMILIES
   notes <- vapply(families, .gllvm_julia_capability_note, character(1))
   out <- data.frame(
     family = families,
     fit_no_x = TRUE,
-    fixed_effect_X = families %in% .GLLVM_JULIA_X_FAMILIES,
+    fixed_effect_X = families %in% x_admitted,
     missing_response = families %in% .GLLVM_JULIA_MASK_FAMILIES,
     cbind_binomial = families %in% .GLLVM_JULIA_BINOMIAL_FAMILIES,
     predictor_informed_lv = families %in% .GLLVM_JULIA_XLV_FAMILIES,
@@ -2422,6 +2439,30 @@ gllvm_julia_capabilities <- function() {
   mask
 }
 
+.gllvm_julia_check_N_dimensions <- function(N, p, n) {
+  if (is.null(N)) {
+    return(invisible(NULL))
+  }
+  if (length(N) == 1L) {
+    return(invisible(NULL))
+  }
+  out <- as.matrix(N)
+  if (identical(dim(out), c(n, p))) {
+    out <- t(out)
+  }
+  if (!identical(dim(out), c(p, n))) {
+    stop(
+      "engine = 'julia': `N` must be ",
+      p,
+      " x ",
+      n,
+      " (traits x units) after applying `units_are_rows`.",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
 .gllvm_julia_trials_matrix <- function(object, p, n) {
   trials <- object$bridge_input$N %||% NULL
   if (is.null(trials)) {
@@ -2435,13 +2476,7 @@ gllvm_julia_capabilities <- function() {
       out <- t(out)
     }
   }
-  if (!identical(dim(out), c(p, n))) {
-    stop(
-      "engine = 'julia': binomial trial-count payload dimensions do not ",
-      "match the fit.",
-      call. = FALSE
-    )
-  }
+  .gllvm_julia_check_N_dimensions(out, p, n)
   storage.mode(out) <- "numeric"
   if (any(!is.finite(out) | out <= 0)) {
     stop(
@@ -2862,6 +2897,9 @@ gllvm_julia_fit <- function(
     if (!is.null(N) && !is.null(dim(N))) {
       N <- t(N)
     }
+  }
+  if (!is.null(N)) {
+    .gllvm_julia_check_N_dimensions(N, nrow(y), ncol(y))
   }
   has_x <- .gllvm_julia_has_covariates(X)
   .gllvm_julia_check_gamma_shape(fam, nrow(y), has_x = has_x)
@@ -4073,6 +4111,7 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
   ci_level = 0.95,
   ci_nboot = 200L,
   ci_seed = 0L,
+  julia_bridge = FALSE,
   call = NULL
 ) {
   cs <- parsed$covstructs
@@ -4343,12 +4382,13 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
   Xarg <- NULL
   x_cols <- character(0)
   if (!has_only_trait_intercept) {
-    if (length(fam_str) != 1L || !(fam_str %in% .GLLVM_JULIA_X_FAMILIES)) {
+    x_admitted <- .gllvm_julia_x_families_admitted(julia_bridge)
+    if (length(fam_str) != 1L || !(fam_str %in% x_admitted)) {
       stop(
         .gllvm_julia_gate_message(
           "GJL-GATE-X-FAMILY",
           "engine = 'julia' maps fixed-effect covariates for ",
-          paste(.GLLVM_JULIA_X_FAMILIES, collapse = ", "),
+          paste(x_admitted, collapse = ", "),
           " complete one-part rows only; found fixed term(s): ",
           paste(
             c(

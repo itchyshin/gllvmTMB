@@ -37,6 +37,12 @@ skip_if_no_julia <- function() {
   )
 }
 
+skip_if_julia_bridge_off <- function(control = gllvmTMBcontrol()) {
+  if (!isTRUE(control$julia_bridge)) {
+    testthat::skip("control$julia_bridge is FALSE (default)")
+  }
+}
+
 test_that("Julia bridge path resolution prefers GLLVModels names and retains legacy aliases", {
   old_modern_option <- getOption("gllvmTMB.GLLVModels.jl.path")
   old_legacy_option <- getOption("gllvmTMB.GLLVM.jl.path")
@@ -2944,6 +2950,28 @@ test_that("engine = 'julia' keeps unsupported fixed-effect X rows explicit", {
       data = df,
       trait = "trait",
       unit = "unit",
+      family = nbinom1(),
+      engine = "julia"
+    ),
+    "GJL-GATE-X-FAMILY"
+  )
+  expect_error(
+    gllvmTMB(
+      value ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+      data = df,
+      trait = "trait",
+      unit = "unit",
+      family = ordinal_probit(),
+      engine = "julia"
+    ),
+    "GJL-GATE-X-FAMILY"
+  )
+  expect_error(
+    gllvmTMB(
+      value ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+      data = df,
+      trait = "trait",
+      unit = "unit",
       family = binomial(link = "probit"),
       engine = "julia"
     ),
@@ -2962,25 +2990,35 @@ test_that("engine = 'julia' keeps unsupported fixed-effect X rows explicit", {
   )
 })
 
-test_that("fixed-effect X is admitted for nb1 and ordinal; probit/cloglog binomial stay gated (#488 steps 2-3)", {
+test_that("fixed-effect X for nb1 and ordinal is opt-in via control$julia_bridge (#488 steps 2-3)", {
   expect_true("nb1" %in% .GLLVM_JULIA_X_FAMILIES)
   expect_true(all(c("ordinal", "ordinal_probit") %in% .GLLVM_JULIA_X_FAMILIES))
-  caps <- gllvm_julia_capabilities()
-  expect_true(caps$fixed_effect_X[caps$family == "nb1"])
-  expect_false(caps$ci_x_wald[caps$family == "nb1"])
-  expect_true(all(caps$fixed_effect_X[caps$family %in% c("ordinal", "ordinal_probit")]))
-  expect_false(any(caps$ci_x_wald[caps$family %in% c("ordinal", "ordinal_probit")]))
+  caps_off <- gllvm_julia_capabilities()
+  expect_false(caps_off$fixed_effect_X[caps_off$family == "nb1"])
+  expect_false(any(
+    caps_off$fixed_effect_X[caps_off$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  caps_on <- gllvm_julia_capabilities(julia_bridge = TRUE)
+  expect_true(caps_on$fixed_effect_X[caps_on$family == "nb1"])
+  expect_false(caps_on$ci_x_wald[caps_on$family == "nb1"])
+  expect_true(all(
+    caps_on$fixed_effect_X[caps_on$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  expect_false(any(
+    caps_on$ci_x_wald[caps_on$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_probit"])
+  expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_cloglog"])
   ## #488 step 4: the live Julia engine (GLLVModels.jl _BRIDGE_X_FAMILIES) has no
   ## covariate fitter for binomial probit/cloglog ("has no covariate fitter"),
   ## so no R-vs-Julia twin exists (p=5, n=200, d=1, seed 11). Keep them gated
   ## until the engine admits them; the capability-drift test then flags it.
-  expect_false(caps$fixed_effect_X[caps$family == "binomial_probit"])
-  expect_false(caps$fixed_effect_X[caps$family == "binomial_cloglog"])
   expect_false(any(c("binomial_probit", "binomial_cloglog") %in% .GLLVM_JULIA_X_FAMILIES))
 })
 
 test_that("engine = 'julia' ordinal_probit with fixed-effect X matches native TMB (#488 step 3)", {
   skip_if_no_julia()
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
   p <- 5L
   n <- 200L
   set.seed(11)
@@ -2999,7 +3037,10 @@ test_that("engine = 'julia' ordinal_probit with fixed-effect X matches native TM
     value = as.vector(y)
   )
   f <- value ~ 0 + trait + x + latent(0 + trait | unit, d = 1, unique = FALSE)
-  args <- list(data = df, trait = "trait", unit = "unit", family = ordinal_probit())
+  args <- list(
+    data = df, trait = "trait", unit = "unit",
+    family = ordinal_probit(), control = ctrl
+  )
   fit_jl <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "julia")))
   fit_tmb <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "tmb")))
   ## Twin evidence (seed 11): logLik -1045.794 vs -1045.794, slope 0.13740 vs

@@ -714,7 +714,12 @@ test_that("Julia bridge capability ledger marks admitted CI rows explicitly", {
   )
   expect_false("lognormal" %in% caps$family)
   expect_equal(caps$family[caps$fit_no_x], caps$family)
-  expect_equal(caps$family[caps$fixed_effect_X], .GLLVM_JULIA_X_FAMILIES)
+  expect_equal(caps$family[caps$fixed_effect_X], .gllvm_julia_x_families_admitted(FALSE))
+  caps_optin <- gllvm_julia_capabilities(julia_bridge = TRUE)
+  expect_equal(
+    caps_optin$family[caps_optin$fixed_effect_X],
+    .GLLVM_JULIA_X_FAMILIES
+  )
   expect_equal(
     caps$family[caps$predictor_informed_lv],
     .GLLVM_JULIA_XLV_FAMILIES

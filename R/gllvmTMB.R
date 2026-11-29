@@ -1780,6 +1780,7 @@ gllvmTMB <- function(
       ci_level       = ci_level,
       ci_nboot       = ci_nboot,
       ci_seed        = ci_seed,
+      julia_bridge   = isTRUE(control$julia_bridge),
       call           = match.call()
     ))
   }
@@ -2948,6 +2949,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param allow_nongaussian_reml Permit `REML = TRUE` for non-Gaussian families.
 #'   Default `FALSE`; the restricted likelihood is defined by a Gaussian
 #'   marginalisation, so this is an escape hatch, not an endorsement.
+#' @param julia_bridge If `TRUE`, `engine = "julia"` may route NB1 and per-trait
+#'   ordinal fixed-effect `X` point fits (#488 steps 2–3). Default `FALSE` until
+#'   twin CI has Julia. Ignored on `engine = "tmb"`.
 #' @param ... Reserved for future use. Currently ignored with a warning.
 #'
 #' @return A `gllvmTMBcontrol` list.
@@ -3203,6 +3207,7 @@ gllvmTMBcontrol <- function(
   laplace_warn_thresh = 2,
   laplace_auto_refit = TRUE,
   allow_nongaussian_reml = FALSE,
+  julia_bridge = FALSE,
   loading_ridge = NULL,
   fixed_effect_priors = NULL,
   kernel_psi_sd_prior = NULL,
@@ -3290,6 +3295,7 @@ gllvmTMBcontrol <- function(
   allow_nongaussian_reml <- .gllvmTMB_as_flag(
     allow_nongaussian_reml, "allow_nongaussian_reml"
   )
+  julia_bridge <- .gllvmTMB_as_flag(julia_bridge, "julia_bridge")
   aghq_iter_cap <- .gllvmTMB_as_count(aghq_iter_cap, "aghq_iter_cap")
   aghq_n_adapt <- .gllvmTMB_as_count(aghq_n_adapt, "aghq_n_adapt")
   aghq_escalate_patience <- .gllvmTMB_as_count(
@@ -3440,7 +3446,8 @@ gllvmTMBcontrol <- function(
     warn_runaway = warn_runaway,
     laplace_warn_thresh = laplace_warn_thresh,
     laplace_auto_refit = laplace_auto_refit,
-    allow_nongaussian_reml = allow_nongaussian_reml
+    allow_nongaussian_reml = allow_nongaussian_reml,
+    julia_bridge = julia_bridge
   )
 }
 

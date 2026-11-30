@@ -37,12 +37,6 @@ skip_if_no_julia <- function() {
   )
 }
 
-skip_if_julia_bridge_off <- function(control = gllvmTMBcontrol()) {
-  if (!isTRUE(control$julia_bridge)) {
-    testthat::skip("control$julia_bridge is FALSE (default)")
-  }
-}
-
 test_that("Julia bridge path resolution prefers GLLVModels names and retains legacy aliases", {
   old_modern_option <- getOption("gllvmTMB.GLLVModels.jl.path")
   old_legacy_option <- getOption("gllvmTMB.GLLVM.jl.path")
@@ -3044,17 +3038,59 @@ test_that("engine = 'julia' ordinal_probit with fixed-effect X matches native TM
   fit_jl <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "julia")))
   fit_tmb <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "tmb")))
   ## Twin evidence (seed 11): logLik -1045.794 vs -1045.794, slope 0.13740 vs
-  ## 0.13740, Sigma max abs diff 1.7e-5.
-  expect_equal(as.numeric(logLik(fit_jl)), as.numeric(logLik(fit_tmb)), tolerance = 0.5, scale = 1)
+  ## 0.13740, Sigma max abs diff 1.7e-5. Both fits must pass the converged
+  ## rule before they are compared.
+  expect_true(isTRUE(fit_jl$converged))
+  expect_identical(as.integer(fit_tmb$opt$convergence), 0L)
+  expect_true(isTRUE(fit_tmb$fit_health$pd_hessian))
+  expect_equal(as.numeric(logLik(fit_jl)), as.numeric(logLik(fit_tmb)), tolerance = 1e-3, scale = 1)
   expect_equal(
     unname(stats::coef(fit_jl)$gamma),
     unname(stats::coef(fit_tmb)["x"]),
-    tolerance = 0.01,
+    tolerance = 1e-3,
     scale = 1
   )
   S_jl <- suppressMessages(extract_Sigma(fit_jl, level = "unit", part = "shared"))$Sigma
   S_tmb <- suppressMessages(extract_Sigma(fit_tmb, level = "unit", part = "shared"))$Sigma
-  expect_equal(unname(S_jl), unname(S_tmb), tolerance = 0.02, scale = 1)
+  expect_equal(unname(S_jl), unname(S_tmb), tolerance = 1e-3, scale = 1)
+})
+
+test_that("engine = 'julia' nb1 with fixed-effect X matches native TMB (#488 step 2, opt-in)", {
+  skip_if_no_julia()
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
+  p <- 5L
+  n <- 200L
+  set.seed(21)
+  z <- stats::rnorm(n)
+  x <- stats::rnorm(n)
+  lam <- c(0.6, -0.5, 0.4, 0.7, -0.3)
+  b <- c(0.3, -0.2, 0.2, 0.4, 0)
+  mu <- exp(1 + outer(x, b) + outer(z, lam) * 0.6)
+  phi <- 1.5
+  y <- matrix(stats::rnbinom(n * p, mu = mu, size = mu / phi), n, p)
+  df <- data.frame(
+    unit = factor(rep(seq_len(n), p)),
+    trait = factor(rep(paste0("t", seq_len(p)), each = n)),
+    x = rep(x, p),
+    value = as.vector(y)
+  )
+  f <- value ~ 0 + trait + x + latent(0 + trait | unit, d = 1, unique = FALSE)
+  args <- list(
+    data = df, trait = "trait", unit = "unit",
+    family = nbinom1(), control = ctrl
+  )
+  fit_jl <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "julia")))
+  fit_tmb <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "tmb")))
+  expect_true(isTRUE(fit_jl$converged))
+  expect_identical(as.integer(fit_tmb$opt$convergence), 0L)
+  expect_true(isTRUE(fit_tmb$fit_health$pd_hessian))
+  expect_equal(as.numeric(logLik(fit_jl)), as.numeric(logLik(fit_tmb)), tolerance = 1e-3, scale = 1)
+  expect_equal(
+    unname(stats::coef(fit_jl)$gamma),
+    unname(stats::coef(fit_tmb)["x"]),
+    tolerance = 1e-2,
+    scale = 1
+  )
 })
 
 test_that("engine argument is validated by match.arg", {

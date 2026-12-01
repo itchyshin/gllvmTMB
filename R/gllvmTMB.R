@@ -318,21 +318,28 @@
 #'   matrices are available from a prior stage of estimation. Not supported by
 #'   `engine = "julia"`, which aborts (class `gllvmTMB_julia_unsupported_arg`).
 #' @param known_sigma_eps Optional known observation-error standard deviation.
-#'   Supply one finite positive number when the same error standard deviation
+#'   Supply one finite nonnegative number when the same error standard deviation
 #'   applies to every observation and all response traits are Gaussian. The
 #'   supplied value is fixed during fitting; its square is the observation-error
-#'   variance. This argument is supported only by the TMB engine. With `NULL`
-#'   (the default), the usual observation-error rules apply.
+#'   variance. Zero is admitted only for the exact marginal route with exactly
+#'   two named Gaussian `kernel_latent(..., unique = TRUE)` terms under
+#'   unpenalized ML, Laplace, unit weights, and trait-specific intercepts only.
+#'   Offsets and other covariance terms are excluded, apart from a separately
+#'   declared `meta_V()` sampling covariance. That route uses raw kernels and
+#'   requires at most one observed row per unit-trait cell. Other fits require
+#'   a positive value. This argument is supported only by the TMB engine. With
+#'   `NULL` (the default), the usual observation-error rules apply.
 #'
-#'   For two named `kernel_latent()` terms with `unique = TRUE`, supply
-#'   `known_sigma_eps` and use positive observation weights. The two kernels
+#'   For the exact route, supply `known_sigma_eps = 0` and use unit
+#'   observation weights (all equal to one). The two kernels
 #'   must have distinct covariance patterns among the observed species for
 #'   each trait, and every declared trait needs at least two observed rows.
 #'   A failure of this check stops the fit rather than dropping a
 #'   requested component. Passing the check does not guarantee that the two
-#'   components can be estimated precisely; recovery and uncertainty for this
-#'   model remain under investigation. Mixed-family models are not supported
-#'   with this argument.
+#'   components can be estimated precisely; initial known-truth fits show
+#'   substantial component error. Recovery remains incomplete and intervals
+#'   have not been calibrated. Mixed-family models are not supported with this
+#'   argument.
 #' @param lambda_constraint Optional list with elements `unit` and / or
 #'   `unit_obs` (plus `phy`, `spde` for structural levels), each an
 #'   `n_traits × d` matrix of confirmatory loading constraints
@@ -726,6 +733,49 @@
 #'   c(long = logLik(fit_long), wide = logLik(fit_wide))
 #' }
 #'
+#' # Exact zero observation error with two named dense kernels.
+#' # Here the simulated covariance is entirely represented by the two kernel
+#' # tiers, each with a shared loading and trait-specific Psi variances.
+#' set.seed(19)
+#' n_kernel <- 12L
+#' unit_id <- paste0("u", seq_len(n_kernel))
+#' K_phy <- 0.65 ^ abs(outer(seq_len(n_kernel), seq_len(n_kernel), "-"))
+#' K_tip <- diag(n_kernel)
+#' dimnames(K_phy) <- dimnames(K_tip) <- list(unit_id, unit_id)
+#' Sigma_phy <- tcrossprod(c(0.65, 0.35)) + diag(c(0.3, 0.25))
+#' Sigma_tip <- tcrossprod(c(0.4, -0.5)) + diag(c(0.2, 0.35))
+#' V <- kronecker(K_phy, Sigma_phy) + kronecker(K_tip, Sigma_tip)
+#' y_kernel <- matrix(drop(t(chol(V)) %*% rnorm(n_kernel * 2L)),
+#'                    nrow = n_kernel, ncol = 2L)
+#' colnames(y_kernel) <- c("trait_a", "trait_b")
+#' long_kernel <- data.frame(
+#'   unit = factor(rep(unit_id, each = 2L), levels = unit_id),
+#'   trait = rep(colnames(y_kernel), times = n_kernel),
+#'   value = as.vector(t(y_kernel))
+#' )
+#' wide_kernel <- data.frame(
+#'   unit = factor(unit_id, levels = unit_id), y_kernel, check.names = FALSE
+#' )
+#'
+#' fit_kernel_long <- gllvmTMB(
+#'   value ~ 0 + trait +
+#'     kernel_latent(unit, K = K_phy, d = 1, name = "phy", unique = TRUE) +
+#'     kernel_latent(unit, K = K_tip, d = 1, name = "tip", unique = TRUE),
+#'   data = long_kernel, trait = "trait", unit = "unit", cluster = "unit",
+#'   known_sigma_eps = 0,
+#'   control = gllvmTMBcontrol(n_init = 1, se = FALSE)
+#' )
+#' fit_kernel_wide <- gllvmTMB(
+#'   traits(trait_a, trait_b) ~ 1 +
+#'     kernel_latent(unit, K = K_phy, d = 1, name = "phy", unique = TRUE) +
+#'     kernel_latent(unit, K = K_tip, d = 1, name = "tip", unique = TRUE),
+#'   data = wide_kernel, unit = "unit", cluster = "unit",
+#'   known_sigma_eps = 0,
+#'   control = gllvmTMBcontrol(n_init = 1, se = FALSE)
+#' )
+#' c(long = logLik(fit_kernel_long), wide = logLik(fit_kernel_wide))
+#' # An exact-zero fit includes no additional observation-error covariance.
+#'
 #' # Trait means, between-individual correlations (trait_4 is negatively
 #' # correlated with the rest), and the share of each trait's
 #' # between-individual variance carried by the latent axis.
@@ -811,10 +861,10 @@ gllvmTMB <- function(
   engine <- match.arg(engine)
   if (!is.null(known_sigma_eps) &&
       (!is.numeric(known_sigma_eps) || length(known_sigma_eps) != 1L ||
-       !is.finite(known_sigma_eps) || known_sigma_eps <= 0)) {
+       !is.finite(known_sigma_eps) || known_sigma_eps < 0)) {
     cli::cli_abort(c(
-      "{.arg known_sigma_eps} must be one finite positive standard deviation.",
-      ">" = "Supply a single known SD greater than zero, or use {.code NULL} for the usual observation-error rules."
+      "{.arg known_sigma_eps} must be one finite nonnegative standard deviation.",
+      ">" = "Supply a known SD greater than zero, use zero only for the exact two-kernel Gaussian route, or use {.code NULL} for the usual observation-error rules."
     ))
   }
   if (!is.null(known_sigma_eps) && !identical(engine, "tmb")) {
@@ -823,9 +873,28 @@ gllvmTMB <- function(
       ">" = "Set {.code engine = \"tmb\"}, or omit {.arg known_sigma_eps}."
     ))
   }
+  ## Keep the caller's pre-adapter controls so update() can replay the exact
+  ## original prior rows without feeding derived fixed-effect controls back
+  ## through the prior-table adapter.
+  prior_table_replay_control <- if (!is.null(control$prior_table)) {
+    control
+  } else {
+    NULL
+  }
+  control <- .gllvmTMB_adapt_prior_table(control)
+  .gllvmTMB_guard_exact_zero_priors(control, known_sigma_eps)
+  if (!is.null(control$prior_table) && !identical(engine, "tmb")) {
+    cli::cli_abort(c(
+      "The generalized prior table currently requires the native TMB engine.",
+      ">" = "Use {.code engine = \"tmb\"}, or omit {.arg priors}."
+    ), class = "gllvmTMB_prior_table_unsupported_engine")
+  }
   .gllvmTMB_fixed_prior_route(control$fixed_effect_priors, engine, estimator, REML, control)
   .gllvmTMB_kernel_psi_sd_prior_route(
     control$kernel_psi_sd_prior, engine, estimator, REML, control
+  )
+  .gllvmTMB_residual_sd_prior_route(
+    control$residual_sd_prior, engine, estimator, REML, control
   )
   if (identical(engine, "julia") &&
       (control$optimizer_passes %||% 1L) > 1L) {
@@ -969,6 +1038,13 @@ gllvmTMB <- function(
       "i" = "The fit reports a MAP estimate and local approximate posterior curvature only.",
       ">" = "Use {.code ci_method = 'none'} and inspect prior sensitivity."
     ), class = "gllvmTMB_kernel_psi_prior_inference_unsupported")
+  }
+  if (!is.null(control$residual_sd_prior) && !identical(ci_method, "none")) {
+    cli::cli_abort(c(
+      "{.arg ci_method} is not validated for prior-table residual-SD fits.",
+      "i" = "The fit reports a MAP estimate and local approximate posterior curvature only.",
+      ">" = "Use {.code ci_method = 'none'} and inspect prior sensitivity."
+    ), class = "gllvmTMB_prior_table_residual_sd_inference_unsupported")
   }
   ci_defaults <- identical(ci_method, "none") &&
     is.numeric(ci_level) &&
@@ -1204,7 +1280,6 @@ gllvmTMB <- function(
   ## grouping. Otherwise the default `"species"` column is a placeholder
   ## and `K` is checked as if it were a phylogenetic VCV. An explicit
   ## `cluster` (the replicated `?kernel_latent` example) is left alone.
-  ## Phylogenetic keywords do not enter this block.
   if (!cluster_supplied && !species_alias_supplied && is.data.frame(data)) {
     kernel_groups <- .gllvmTMB_kernel_bare_groups(formula)
     if (nrow(kernel_groups) > 0L) {
@@ -1222,6 +1297,57 @@ gllvmTMB <- function(
           "{.fn {kernel_groups$fn[[1L]]}} groups by {.field {group}}, which is not a column in {.arg data}.",
           ">" = "Name the column whose levels match {.code rownames(K)}, or pass that column as {.arg cluster}."
         ), class = "gllvmTMB_kernel_grouping")
+      }
+      cluster <- group
+      species <- group
+    }
+  }
+
+  ## #1765: omitted `cluster` on animal_* adopts the grouping named in the
+  ## keyword (sibling of #1752 for kernel_*). Phylo and kernel blocks above
+  ## are unchanged; phylogenetic keywords stay on their own path.
+  if (!cluster_supplied && !species_alias_supplied && is.data.frame(data)) {
+    animal_groups <- .gllvmTMB_animal_bare_groups(formula)
+    if (nrow(animal_groups) > 0L) {
+      groups <- unique(animal_groups$group)
+      if (length(groups) > 1L) {
+        cli::cli_abort(c(
+          "The {.fn animal_*} terms name more than one grouping column ({.val {groups}}), and {.arg cluster} was not given.",
+          "i" = "Relatedness inputs are aligned to one grouping column.",
+          ">" = "Pass {.arg cluster} equal to the column whose levels match {.code rownames(A)} / the pedigree {.code id} column."
+        ), class = "gllvmTMB_animal_grouping")
+      }
+      group <- groups[[1L]]
+      if (!group %in% names(data)) {
+        cli::cli_abort(c(
+          "{.fn {animal_groups$fn[[1L]]}} groups by {.field {group}}, which is not a column in {.arg data}.",
+          ">" = "Rename the column or pass it as {.arg cluster}."
+        ), class = "gllvmTMB_animal_grouping")
+      }
+      cluster <- group
+      species <- group
+    }
+  }
+
+  ## #1766: omitted `cluster` on phylo_* adopts the species column named in the
+  ## keyword (sibling of #1752 / #1765). Kernel and animal resolution run first.
+  if (!cluster_supplied && !species_alias_supplied && is.data.frame(data)) {
+    phylo_groups <- .gllvmTMB_phylo_bare_groups(formula)
+    if (nrow(phylo_groups) > 0L) {
+      groups <- unique(phylo_groups$group)
+      if (length(groups) > 1L) {
+        cli::cli_abort(c(
+          "The {.fn phylo_*} terms name more than one grouping column ({.val {groups}}), and {.arg cluster} was not given.",
+          "i" = "Tree / VCV rownames must align to one grouping column.",
+          ">" = "Pass {.arg cluster} equal to the column whose levels match the phylogeny tips."
+        ), class = "gllvmTMB_phylo_grouping")
+      }
+      group <- groups[[1L]]
+      if (!group %in% names(data)) {
+        cli::cli_abort(c(
+          "{.fn {phylo_groups$fn[[1L]]}} groups by {.field {group}}, which is not a column in {.arg data}.",
+          ">" = "Rename the column or pass it as {.arg cluster}."
+        ), class = "gllvmTMB_phylo_grouping")
       }
       cluster <- group
       species <- group
@@ -1782,6 +1908,12 @@ gllvmTMB <- function(
     .fit$temporal <- temporal_spec
     .fit$call <- match.call()
   }
+  if (!is.null(control$prior_table)) {
+    .fit$prior_table <- control$prior_table
+    .fit$prior_table_resolved <- control$prior_table_resolved
+    .fit$prior_table_replay_control <- prior_table_replay_control
+    if (is.null(.fit$call)) .fit$call <- match.call()
+  }
   ## Arc 1A: record resolved integration / criterion / kernel / penalty-eval.
   ## `estimator = "ml"` + `integration = "va"` stays accepted; this only labels
   ## the public ML tag as coarse. Do not reject.
@@ -1790,15 +1922,42 @@ gllvmTMB <- function(
     estimator = estimator,
     reml = REML
   )
+  loading_ridge_active <- (isTRUE(control$loading_ridge_explicit) ||
+    isTRUE(control$aghq_ridge_explicit)) &&
+    is.numeric(control$aghq_ridge) && length(control$aghq_ridge) == 1L &&
+    is.finite(control$aghq_ridge)
+  has_residual_sd_prior <- !is.null(.fit$residual_sd_prior)
   if (!is.null(.fit$fixed_effect_priors) ||
-      !is.null(.fit$kernel_psi_sd_prior)) {
+      !is.null(.fit$kernel_psi_sd_prior) || has_residual_sd_prior) {
     .fit$estimator <- "MAP"
-    .fit$estimator_provenance$criterion_id <- if (!is.null(.fit$kernel_psi_sd_prior)) {
-      "laplace_plus_kernel_psi_sd_prior"
-    } else if (isTRUE(.fit$aghq$used)) {
-      "aghq_plus_normal_priors"
+    if (!is.null(.fit$kernel_psi_sd_prior)) {
+      .fit$estimator_provenance$criterion_id <- "laplace_plus_kernel_psi_sd_prior"
     } else {
-      "laplace_plus_normal_priors"
+      prior_spec <- .fit$fixed_effect_priors$specification %||% NULL
+      prior_types <- if (!is.null(prior_spec) && "distribution" %in% names(prior_spec)) {
+        unique(prior_spec$distribution)
+      } else if (!is.null(prior_spec)) "normal" else character()
+      prior_label <- if (!length(prior_types) && has_residual_sd_prior) {
+        "gamma_residual_sd_prior"
+      } else if (identical(prior_types, "normal")) {
+        "normal_priors"
+      } else if (identical(prior_types, "student_t")) {
+        "student_t_priors"
+      } else if (identical(prior_types, "ridge")) {
+        "fixed_effect_ridge_penalty"
+      } else if (all(prior_types %in% c("normal", "student_t"))) {
+        "mixed_coefficient_priors"
+      } else {
+        "mixed_coefficient_penalties"
+      }
+      if (has_residual_sd_prior && length(prior_types)) {
+        prior_label <- paste0(prior_label, "_and_gamma_residual_sd_prior")
+      }
+      if (loading_ridge_active) {
+        prior_label <- paste0(prior_label, "_and_loading_ridge")
+      }
+      prefix <- if (isTRUE(.fit$aghq$used)) "aghq_plus_" else "laplace_plus_"
+      .fit$estimator_provenance$criterion_id <- paste0(prefix, prior_label)
     }
     ## The fixed-effect prior is applied in R; penalty_eval_id describes the
     ## TMB tape and must not be confused with the MSPL penalty-on tape. Keep the
@@ -1807,12 +1966,31 @@ gllvmTMB <- function(
       !is.null(.fit$fixed_effect_priors)
     .fit$estimator_provenance$kernel_psi_sd_prior_applied <-
       !is.null(.fit$kernel_psi_sd_prior)
+    if (has_residual_sd_prior) {
+      .fit$estimator_provenance$residual_sd_prior_applied <- TRUE
+    }
     .fit$estimator_provenance$public_estimator <- "MAP"
     .fit$estimator_provenance$notes <- sub(
       "public label ML is coarse: this fit uses AGHQ, not Laplace",
       "MAP fit uses AGHQ; integration is recorded separately",
       .fit$estimator_provenance$notes, fixed = TRUE
     )
+  }
+  if (loading_ridge_active) {
+    .fit$estimator <- "MAP"
+    .fit$estimator_provenance$loading_ridge_applied <- TRUE
+    .fit$estimator_provenance$public_estimator <- "MAP"
+    if (is.null(.fit$fixed_effect_priors)) {
+      prefix <- if (isTRUE(.fit$aghq$used)) "aghq_plus_" else "laplace_plus_"
+      .fit$estimator_provenance$criterion_id <- paste0(
+        prefix,
+        if (has_residual_sd_prior) {
+          "gamma_residual_sd_prior_and_loading_ridge"
+        } else {
+          "loading_ridge"
+        }
+      )
+    }
   }
   ## WARN ON AN IMPLAUSIBLE LOADING SCALE -- because the failure is COMMON and SILENT.
   ##
@@ -2746,14 +2924,43 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   rank-one probit example. `dep()`, Julia, MSPL, REML and VA are rejected. Estimates are MAP points; inverse penalized curvature is local
 #'   approximate posterior covariance, not calibrated sampling uncertainty.
 #'   Profile intervals, bootstrap intervals and prediction SEs are withheld.
+#' @param priors Optional unified prior table with `prior`, `class`, and `coef`
+#'   character columns. `class = "fixef"` targets one exact response fixed-effect
+#'   coefficient (`dpar = "mu"`, `scale = "link"`) and supports
+#'   `normal(mean, sd)`, `student_t(location, scale, df)`, or the compatibility
+#'   penalty `ridge(lambda)`. A single `class = "loading"` row supports only the
+#'   existing blanket loading ridge, expressed as `ridge(lambda)`, `coef =
+#'   "all"`, and `scale = "loading_coef"`; it does not select named loading
+#'   coefficients. `class = "residual_sd"` admits one row
+#'   `gamma(mean, shape)` targeting `dpar = "sigma"`,
+#'   `coef = "(Intercept)"`, and `scale = "natural_sd"`. It is currently
+#'   limited to complete, unit-weight Gaussian fits with one estimated
+#'   intercept-only residual SD under native TMB ML Laplace. The normalized
+#'   Gamma density is on natural sigma and adds no log-sigma Jacobian; shape
+#'   must exceed one. `class = "unique_variance"` also admits
+#'   `gamma(mean, shape)` on a named kernel's trait-specific Psi SD, selected by
+#'   `trait`, `kernel`, and `scale = "natural_sd"`; it requires a fitted
+#'   `kernel_latent(..., unique = TRUE)` component. Its normalized density is
+#'   on `sqrt(Psi[t,t])`, with no log-SD Jacobian. Fixed-effect, residual-SD,
+#'   and unique-variance rows can be combined when their model-specific route
+#'   constraints are met. Other group, block, response, latent-score,
+#'   random-effect SD, correlation, and non-mean distributional targets are
+#'   unsupported. The table cannot be combined with `fixed_effect_priors` for
+#'   the same fixed targets or with a legacy loading-ridge control for the
+#'   loading target. The original and resolved rows are retained in
+#'   `fit$prior_table` and `fit$prior_table_resolved`. `update()` is supported
+#'   for prior-table fits and replays the stored rows exactly. Other ordinary
+#'   fits must be refit from their formula and data. Normal, Student-t and Gamma
+#'   densities retain their normalizing constants; ridge rows reproduce the
+#'   existing unnormalized quadratic penalty.
 #' @param kernel_psi_sd_prior Optional data frame with `kernel`, `trait`,
 #'   and `scale` columns. Each row applies an independent half-normal prior
 #'   with density on the natural standard deviation `sqrt(Psi[t,t])` for the
 #'   named kernel and trait. The positive `scale` is expressed in response
 #'   units. The density is evaluated with respect to the natural SD, so the
 #'   objective uses `sigma = exp(log_sigma)` without an additional log-SD
-#'   Jacobian. This prior is opt-in and cannot be combined with
-#'   `fixed_effect_priors` or a loading penalty (`loading_ridge` or a finite
+#'   Jacobian. This prior is opt-in and may be combined with fixed-effect
+#'   priors, but not a loading penalty (`loading_ridge` or a finite
 #'   `aghq_ridge`). It changes neither the default fit nor the loading penalty.
 #'   Omitted kernel and trait pairs remain unpenalized. The half-normal density
 #'   has its mode at zero and does not prevent near-zero estimates; treat it as
@@ -3109,6 +3316,7 @@ gllvmTMBcontrol <- function(
   optimizer_passes = 1L,
   svd_start = TRUE,
   va_polish = TRUE,
+  priors = NULL,
   ...
 ) {
   ## Did the CALLER name `aghq_ridge`, or is this the package default? The
@@ -3297,7 +3505,7 @@ gllvmTMBcontrol <- function(
       "Extra arguments to {.fun gllvmTMBcontrol} are ignored in this version."
     )
   }
-  list(
+  control <- list(
     d_B = d_B,
     d_W = d_W,
     spde_mode = spde_mode,
@@ -3342,6 +3550,11 @@ gllvmTMBcontrol <- function(
     laplace_auto_refit = laplace_auto_refit,
     allow_nongaussian_reml = allow_nongaussian_reml
   )
+  if (!is.null(priors)) {
+    control$prior_table <- priors
+    control$prior_table_resolved <- NULL
+  }
+  control
 }
 
 ## #1196 staged-rollout resolver for `unit` (2026-09-02 full-suite

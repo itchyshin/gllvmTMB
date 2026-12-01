@@ -206,6 +206,33 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 ## When a column doesn't match any trait level (e.g. an
 ## intercept-bearing column from `~1 + …`), we return NA — the print /
 ## tidy callers fall back to omitting the link annotation for that row.
+## Align each fixed-effect column with a trait level (or NA when not
+## trait-specific).
+.per_fixef_trait <- function(fit) {
+  trait_col <- fit$trait_col %||% "trait"
+  trait_lvls <- levels(fit$data[[trait_col]])
+  cols <- fit$X_fix_names %||% character(0)
+  out <- rep(NA_character_, length(cols))
+  if (length(cols) == 0L || length(trait_lvls) == 0L) {
+    return(out)
+  }
+  for (i in seq_along(cols)) {
+    nm <- cols[i]
+    for (lv in trait_lvls) {
+      pref <- paste0(trait_col, lv)
+      if (
+        identical(nm, pref) ||
+          startsWith(nm, paste0(pref, ":")) ||
+          endsWith(nm, paste0(":", pref))
+      ) {
+        out[i] <- lv
+        break
+      }
+    }
+  }
+  out
+}
+
 .per_fixef_link <- function(fit) {
   per_trait <- .per_trait_link(fit)
   trait_col <- fit$trait_col %||% "trait"

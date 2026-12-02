@@ -1568,6 +1568,42 @@ nobs.gllvmTMB_multi <- function(object, ...) {
   }
 }
 
+#' @rdname gllvmTMB_multi-methods
+#' @details
+#' `model.frame()` rebuilds the fixed-effect model frame stored at fit time from
+#' `fit$formula` and `fit$data` (the same columns `predict()` uses for the
+#' training design). Random-effect terms are not part of `fit$formula`.
+#' @exportS3Method stats::model.frame
+model.frame.gllvmTMB_multi <- function(formula, ...) {
+  fit <- formula
+  if (is.null(fit$formula) || is.null(fit$data)) {
+    cli::cli_abort(c(
+      "{.fn model.frame} is not available for this fit.",
+      "x" = "The fitted object stores no {.arg formula} or {.arg data}."
+    ), class = "gllvmTMB_model_frame_unavailable")
+  }
+  stats::model.frame(
+    fit$formula,
+    data = as.data.frame(fit$data),
+    na.action = stats::na.pass,
+    ...
+  )
+}
+
+#' @rdname gllvmTMB_multi-methods
+#' @details
+#' `df.residual()` returns `nobs(fit) - attr(logLik(fit), \"df\")`, matching the
+#' usual fitted-model contract where `logLik()` carries the parameter count.
+#' @exportS3Method stats::df.residual
+df.residual.gllvmTMB_multi <- function(object, ...) {
+  n <- nobs(object)
+  lldf <- attr(stats::logLik(object), "df")
+  if (is.null(lldf)) {
+    lldf <- length(object$opt$par)
+  }
+  as.integer(max(0L, as.integer(n) - as.integer(lldf)))
+}
+
 #' Tidy a fitted gllvmTMB model
 #'
 #' Returns a tibble (or data.frame) of either the fixed-effect coefficient

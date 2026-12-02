@@ -48,3 +48,7 @@ Inspected #1766. This PR uses `refs #1766` and does not close it.
 ## Limitations
 
 Two phylo terms that name different columns, with `cluster` omitted, stop and ask for `cluster`. `phylo_slope()` is unchanged.
+
+## Trim (2026-12-02, owner decision)
+
+The bar-RHS fallback in `.gllvmTMB_keyword_bare_groups()` (`R/kernel-keywords.R`) is now opt-in through `bar_fallback = TRUE`, and only `.gllvmTMB_phylo_bare_groups()` opts in. With `cluster` omitted, `phylo_latent(0 + trait | taxon, ...)`, `phylo_latent(1 + x | taxon, ...)`, `phylo_unique(0 + trait | taxon, ...)`, `phylo_unique(1 + x | taxon, ...)`, and `phylo_scalar(0 + trait | taxon, ...)` still take `taxon` from the bar and match `cluster = "taxon"` with both `vcv =` and `tree =`. A `kernel_*()` bar such as `kernel_indep(1 + x | g, K = K)` is a slope that keeps its own grouping and is not adopted, as on `main`; `animal_*()` bars also return to `main` behaviour. The committed NEWS conflict markers and the old multi-family bullet were removed, so `NEWS.md` again matches the merge base `1e3662653`. The requested development-version NEWS line is deferred: `main` now rewrites NEWS line 1 (the 0.9.0 heading), so any heading added above it on this branch conflicts with `main` and this lane may not merge `main`. Tests: `tests/testthat/test-fix-1766-phylo-bar-cluster-omit.R` (five phylo bar cases × `vcv`/`tree`, plus a kernel-bar check that also passes on `main`). Check log: `docs/dev-log/check-log.d/2026-12-02-fix-1766-trim-phylo-bar.md`.

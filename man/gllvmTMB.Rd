@@ -139,7 +139,11 @@ The same omitted-\code{cluster} rule adopts one bare grouping from
 \code{phylo_latent()}, \code{phylo_unique()}, \code{phylo_scalar()}, \code{phylo_indep()},
 \code{phylo_dep()}, \code{animal_latent()}, \code{animal_unique()}, \code{animal_scalar()},
 \code{animal_indep()}, or \code{animal_dep()} when that column is in \code{data} and is
-not the default name \code{species}. A missing \code{species} column keeps the
+not the default name \code{species}. For \verb{phylo_*()} terms the column on the
+right of a bar counts too, as in \code{phylo_latent(0 + trait | taxon, ...)}
+or \code{phylo_unique(1 + x | taxon, ...)}. A \verb{kernel_*()} bar such as
+\code{kernel_latent(1 + x | g, K = K)} is a slope and keeps its own grouping;
+it is not adopted as \code{cluster}. A missing \code{species} column keeps the
 existing placeholder message. Kernel, phylo, and animal keywords must
 name the same column when \code{cluster} is omitted.
 If supplied but no covariance keyword uses

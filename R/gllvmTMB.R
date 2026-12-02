@@ -167,7 +167,11 @@
 #'   `phylo_latent()`, `phylo_unique()`, `phylo_scalar()`, `phylo_indep()`,
 #'   `phylo_dep()`, `animal_latent()`, `animal_unique()`, `animal_scalar()`,
 #'   `animal_indep()`, or `animal_dep()` when that column is in `data` and is
-#'   not the default name `species`. A missing `species` column keeps the
+#'   not the default name `species`. For `phylo_*()` terms the column on the
+#'   right of a bar counts too, as in `phylo_latent(0 + trait | taxon, ...)`
+#'   or `phylo_unique(1 + x | taxon, ...)`. A `kernel_*()` bar such as
+#'   `kernel_latent(1 + x | g, K = K)` is a slope and keeps its own grouping;
+#'   it is not adopted as `cluster`. A missing `species` column keeps the
 #'   existing placeholder message. Kernel, phylo, and animal keywords must
 #'   name the same column when `cluster` is omitted.
 #'   If supplied but no covariance keyword uses

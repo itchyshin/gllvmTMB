@@ -350,7 +350,7 @@ If you use gllvmTMB, please cite the package and its TMB engine.
 Run `citation("gllvmTMB")` for formatted entries:
 
 - **gllvmTMB**: Nakagawa S (2026). *gllvmTMB: Generalised Linear
-  Latent Variable Models with TMB.* R package version 0.8.0.
+  Latent Variable Models with TMB.* R package version 0.9.0.
   <https://itchyshin.github.io/gllvmTMB/>
 - **TMB engine**: Kristensen K, Nielsen A, Berg CW, Skaug H,
   Bell BM (2016). *TMB: Automatic Differentiation and Laplace

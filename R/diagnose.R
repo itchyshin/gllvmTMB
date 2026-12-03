@@ -439,7 +439,7 @@
   sd_thresh = 1e-4,
   sd_rel_thresh = 1e-3,
   phi_gamma_ceiling_thresh = 1e8,
-  ordinal_log_increment_floor = -15
+  ordinal_log_increment_floor = log(sd_thresh)
 ) {
   flags <- character(0)
   rep <- object$report
@@ -505,12 +505,30 @@
   if (.gllvmTMB_gamma_shape_at_ceiling(object, phi_gamma_ceiling_thresh)) {
     flags <- c(flags, "boundary_phi_gamma")
   }
-  ## Collapsed ordinal cutpoint increment (#1397): a log-increment this far
-  ## below zero means two adjacent cutpoints coincide (an unobserved
-  ## intermediate category), which the Hessian still reports as PD with a
-  ## huge SE. It is a boundary fit, not a clean one.
+  ## Collapsed ordinal cutpoint increment (#1397): two adjacent cutpoints
+  ## coincide (an unobserved intermediate category). The Hessian still
+  ## reports PD with a huge SE, so this is a point-estimate rule only (no SE
+  ## criterion, by decision).
+  ##
+  ## Threshold: an increment is delta = exp(eta), the gap between adjacent
+  ## cutpoints on the latent scale, whose residual scale is fixed (1 for
+  ## probit, pi/sqrt(3) for logit). A gap is therefore a latent-scale
+  ## standard-deviation-like quantity, and the collapse cut-off is the same
+  ## `sd_thresh` used for the variance components above: delta < sd_thresh,
+  ## i.e. eta < log(sd_thresh) (about -9.2 at the default 1e-4). The earlier
+  ## fixed -15 (delta ~ 3e-7) had no such derivation and was stricter than
+  ## sd_thresh by two orders of magnitude.
+  ##
+  ## Two parameter blocks hold log-increments: `ordinal_log_increments` (main
+  ## ordinal_probit/ordinal_logit path; every entry is a log-increment) and
+  ## `theta_ord` (mi() cumulative-logit path; entry 1 is the free base
+  ## cutpoint c_1, NOT an increment, so only entries 2.. are screened).
   par_nm <- names(object$opt$par)
   ord_inc <- as.numeric(object$opt$par[par_nm == "ordinal_log_increments"])
+  theta_ord <- as.numeric(object$opt$par[par_nm == "theta_ord"])
+  if (length(theta_ord) > 1L) {
+    ord_inc <- c(ord_inc, theta_ord[-1L])
+  }
   if (length(ord_inc) > 0L &&
       any(is.finite(ord_inc) & ord_inc < ordinal_log_increment_floor)) {
     flags <- c(flags, "boundary_ordinal_cutpoint")

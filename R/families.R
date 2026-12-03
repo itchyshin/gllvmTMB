@@ -1078,6 +1078,13 @@ ordinal_probit <- function(link = "probit") {
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
 #'
+#' Known limitation: an unobserved *top* category is not detected by the
+#' cutpoint-collapse flag (`boundary_ordinal_cutpoint` in
+#' [check_gllvmTMB()]). That flag is a point-estimate rule on the cutpoint
+#' log-increments, so it covers an unobserved intermediate category only.
+#' When the top category has no observations, its cutpoint is not
+#' identified, and the fit-time empty-category warning is the only signal.
+#'
 #' @param link Always `"logit"`; provided for API symmetry with the
 #'   other family constructors.
 #'

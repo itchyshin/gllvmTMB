@@ -7697,7 +7697,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (!is.null(m_nbinom2)) tmb_map$log_phi_nbinom2 <- m_nbinom2
   m_nbinom1 <- dispersion_trait_map(mask_nbinom1)
   if (!is.null(m_nbinom1)) tmb_map$log_phi_nbinom1 <- m_nbinom1
-  m_gamma <- dispersion_trait_map(mask_gamma)
+  ## Both families use fid 4; only exponential traits fix the shape.
+  pin_exponential <- rep(FALSE, n_traits)
+  for (t in which(mask_gamma)) {
+    rows_t <- which(trait_id == (t - 1L) & family_id_vec == 4L)
+    exponential_rows <- vapply(family_per_row[rows_t], function(f) {
+      is.list(f) && isTRUE(f[["gllvmTMB_exponential"]])
+    }, logical(1))
+    if (any(exponential_rows) && !all(exponential_rows)) {
+      cli::cli_abort("A trait cannot mix {.fn exponential} and ordinary Gamma responses.")
+    }
+    pin_exponential[t] <- all(exponential_rows)
+  }
+  tmb_params$log_phi_gamma[pin_exponential] <- 0
+  m_gamma <- dispersion_trait_map(mask_gamma, user_pin_mask = pin_exponential)
   if (!is.null(m_gamma)) tmb_map$log_phi_gamma <- m_gamma
   if (!any(mask_tweedie)) {
     tmb_map$log_phi_tweedie <- factor(rep(NA_integer_, n_traits))

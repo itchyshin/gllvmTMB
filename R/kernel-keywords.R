@@ -180,7 +180,11 @@ kernel_scalar <- function(unit, K, name = "kernel") {
   NA_character_
 }
 
-.gllvmTMB_keyword_bare_groups <- function(formula, keywords, bar_keywords) {
+## `bar_fallback = TRUE` also reads the group from a bar first argument of
+## a non-bar phylo keyword, as in `phylo_latent(0 + trait | taxon, ...)`
+## (#1766). Only `phylo_*` opts in; `kernel_*` and `animal_*` bars are slopes.
+.gllvmTMB_keyword_bare_groups <- function(formula, keywords, bar_keywords,
+                                          bar_fallback = FALSE) {
   found <- list()
   walk <- function(e) {
     if (!is.call(e)) return(invisible(NULL))
@@ -217,6 +221,9 @@ kernel_scalar <- function(unit, K, name = "kernel") {
           arg
         } else {
           NA_character_
+        }
+        if (bar_fallback && is.na(group) && length(e) >= 2L && is.call(e[[2L]])) {
+          group <- .gllvmTMB_lme4_bar_rhs(e[[2L]])
         }
       }
       if (!is.na(group) && nzchar(group)) {
@@ -263,7 +270,8 @@ kernel_scalar <- function(unit, K, name = "kernel") {
     "phylo_dep", "phylo_scalar"
   )
   .gllvmTMB_keyword_bare_groups(
-    formula, keywords, c("phylo_indep", "phylo_dep")
+    formula, keywords, c("phylo_indep", "phylo_dep"),
+    bar_fallback = TRUE
   )
 }
 

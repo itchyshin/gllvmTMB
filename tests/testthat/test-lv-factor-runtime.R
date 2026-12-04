@@ -63,12 +63,13 @@ fit_lv_factor_runtime <- function(data = make_lv_factor_runtime_data()) {
     unit = "unit",
     trait = "trait",
     # The runtime recovery gate checks the gradient as well as the objective.
-    # Use explicit BFGS with tighter objective stopping for this recovery test.
+    # On Fedora R-devel, BFGS can stop at reltol = 1e-12 before
+    # the balanced fixture meets the gradient bound. Use 1e-13 here.
     # Tighter nlminb stopping reported false convergence on the rare-level fit.
     # The 3e-3 gradient bound and all recovery thresholds remain unchanged.
     control = gllvmTMBcontrol(
       se = FALSE, optimizer = "optim",
-      optArgs = list(method = "BFGS", control = list(reltol = 1e-12, maxit = 2000L))
+      optArgs = list(method = "BFGS", control = list(reltol = 1e-13, maxit = 2000L))
     )
   ))
 }

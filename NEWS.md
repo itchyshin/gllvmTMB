@@ -86,6 +86,9 @@
   documented (#1584).
 * `predict()` and `fitted()` no longer return the internal `species = "placeholder"` column on fits without a species/cluster grouping, nor the auto-generated `.family_wide_` column on wide mixed-family fits (#1406).
 
+* A regression test checks fixed and random site intercepts against GLLVModels.jl
+  for complete Poisson data with one latent variable and Laplace integration.
+
 # gllvmTMB 0.8.0
 
 * `y ~ 0 + trait` now stops with a message naming the factor when that factor has only one level, instead of `contrasts can be applied only to factors with 2 or more levels`. The same data with `y ~ 1` still fits. A trait with two or more levels is unchanged (#1783). `screen_gllvmTMB()` records the same classed warning and flags the fixed-effect design without aborting the screen.

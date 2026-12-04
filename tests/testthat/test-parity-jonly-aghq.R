@@ -8,7 +8,7 @@
 ## Data: fixtures/gllvmjl-parity/data-poisson.csv (p = 5, n = 100).
 ## Reference: fixtures/gllvmjl-parity/gen-aghq-poisson.jl, GLLVModels.jl main
 ## dc132ec95, Totoro, 2026-12-04. Both sides converged with integration = aghq.
-## Observed agreement on the Studio: |logLik diff| <= 4e-10 for k = 5 and 9.
+## Observed agreement on the Studio: |logLik diff| 3.8e-7 (k = 5) and 1e-10 (k = 9).
 ## Bands follow test-gllvmjl-parity-fixtures.R: 1e-4 on logLik, 1e-3 relative
 ## max-abs on Lambda Lambda^T.
 

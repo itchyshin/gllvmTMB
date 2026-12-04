@@ -3,7 +3,7 @@
 * A new regression test pins `gllvmTMBcontrol(aghq = k, aghq_ridge = Inf)`
   Poisson fits (k = 5, 9; one latent variable) to GLLVModels.jl
   `fit_poisson_gllvm(Y; K = 1, aghq = k)`. With the loading ridge off, the two
-  engines agree to about 1e-10 in log-likelihood. No user-visible change.
+  engines agree within 4e-7 in log-likelihood on the fixture. No user-visible change.
 
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,

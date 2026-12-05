@@ -20,8 +20,9 @@ end
 pr(name, v) = println(name, "\t", join(repr.(vec(v)), ","))
 Y, Xall, traits, h = readlong("data-xcov-poisson.csv")
 # gllvmTMB lv = ~ x takes one numeric predictor, so use x1 only (q = 1).
-X = Xall[:, 1:1]
-println("== data-xcov-poisson.csv p=", size(Y, 1), " n=", size(Y, 2), " covariate=", h[4])
+x1 = only(findall(==("x1"), h[4:end]))
+X = Xall[:, x1:x1]
+println("== data-xcov-poisson.csv p=", size(Y, 1), " n=", size(Y, 2), " covariate=x1")
 c = fit_constrained_gllvm(Y; family = Poisson(), X = X, K = 1)
 println("constrained K=1 loglik\t", repr(c.loglik), "\tconverged\t", c.converged)
 pr("  beta", c.β); pr("  Lambda", c.Λ); pr("  B", c.B); pr("  LambdaBt (p x q, column-major)", c.Λ * c.B')

@@ -4381,6 +4381,7 @@ Type objective_function<Type>::operator()()
           woodbury_rank < 1 || woodbury_rank > n_exact)
         error("gllvmTMB_multi: exact paired-kernel Woodbury factor dimensions are invalid");
 
+      int factor_rows = exact_woodbury_rotated_factor.dim[2];
       matrix<Type> core(woodbury_rank, woodbury_rank);
       core.setIdentity();
       vector<Type> core_score(woodbury_rank);
@@ -4392,7 +4393,8 @@ Type objective_function<Type>::operator()()
         if (n_t < 1 || n_t > exact_woodbury_trait_rows.cols() ||
             n_t > exact_woodbury_eigenvalues.cols() ||
             n_t > exact_woodbury_eigenvectors.dim[1] ||
-            n_t > exact_woodbury_eigenvectors.dim[2])
+            n_t > exact_woodbury_eigenvectors.dim[2] ||
+            n_t > factor_rows)
           error("gllvmTMB_multi: invalid exact paired-kernel trait block size");
         matrix<Type> G(n_t, woodbury_rank);
         vector<Type> z(n_t);
@@ -4414,7 +4416,11 @@ Type objective_function<Type>::operator()()
           for (int r = 0; r < n_kernel_tiers; r++) {
             int rank = kernel_rank(r);
             for (int a = 0; a < n_kernel_levels; a++) {
-              Type rotated_factor = exact_woodbury_rotated_factor(r, t, j, a);
+              // Match R's column-major array layout without creating the
+              // temporary Eigen index vector used by TMB's 4D accessor.
+              int factor_offset = r + n_kernel_tiers *
+                (t + n_traits * (j + factor_rows * a));
+              Type rotated_factor = exact_woodbury_rotated_factor(factor_offset);
               for (int k = 0; k < rank; k++) {
                 G(j, col_offset_trait + a * rank + k) =
                   rotated_factor * Lambda_kernel(t, k, r) * inv_sqrt_delta;

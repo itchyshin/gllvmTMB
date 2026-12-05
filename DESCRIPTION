@@ -1,6 +1,6 @@
 Type: Package
 Package: gllvmTMB
-Title: Generalised Linear Latent Variable Models with TMB
+Title: Generalised Linear Latent Variable Models
 Version: 0.9.1
 Authors@R:
     person("Shinichi", "Nakagawa", , "itchyshin@gmail.com",
@@ -15,8 +15,7 @@ Description: Fits multivariate models for data where each site,
     species distribution models.
     Optional animal, phylogenetic, spatial, and known-sampling-variance
     components use the same formula grammar. Model fitting uses
-    Template Model Builder (Kristensen et al. 2016
-    <doi:10.18637/jss.v070.i05>). This experimental package should be used
+    'Template Model Builder' (<doi:10.18637/jss.v070.i05>). This experimental package should be used
     through its documented tutorials and model-specific boundaries; convergence
     alone does not establish that an estimate or interval is reliable.
     Broad package-wide interval coverage is not yet confirmed. A handful of

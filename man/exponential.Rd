@@ -15,7 +15,9 @@ A \code{family} object for \code{\link{gllvmTMB}}.
 \description{
 For strictly positive continuous responses with conditional mean
 \eqn{\mu = \exp(\eta)} and variance \eqn{\mu^2}. The family is fitted
-as a Gamma with shape fixed at one.
+as a Gamma with shape fixed at one. The family object keeps the
+\code{"Gamma"} family label, its dispersion is 1, and its \code{aic}
+function uses the exponential log-density.
 }
 \examples{
 exponential(link = "log")

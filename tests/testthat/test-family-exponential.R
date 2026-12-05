@@ -77,10 +77,22 @@ test_that("exponential() matches GLLVModels.jl fit_exponential_gllvm", {
   LL_r <- unname(suppressMessages(
     extract_Sigma(fit, level = "unit", part = "shared")
   )$Sigma)
+  expect_identical(dim(LL_r), dim(LL_jl))
   expect_lt(max(abs(LL_r - LL_jl)) / max(abs(LL_jl)), 1e-3)
   expect_identical(as.integer(attr(stats::logLik(fit), "df")), 10L)
 })
 
 test_that("exponential() rejects non-log links", {
   expect_error(exponential(link = "identity"), "only the log link")
+})
+
+test_that("exponential() family metadata uses dispersion 1 and the exponential AIC", {
+  fam <- exponential()
+  expect_identical(fam$dispersion, 1)
+  y <- c(0.4, 1.3, 2.2)
+  mu <- c(0.8, 1.1, 2.5)
+  expect_equal(
+    fam$aic(y, 1, mu, rep(1, 3), 0),
+    -2 * sum(stats::dexp(y, rate = 1 / mu, log = TRUE))
+  )
 })

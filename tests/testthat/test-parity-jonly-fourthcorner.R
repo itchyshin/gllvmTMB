@@ -33,8 +33,11 @@ test_that("gllvmTMB Poisson fourth-corner fit matches GLLVModels.jl", {
   expect_equal(fit$opt$convergence, 0)
   expect_lt(abs(as.numeric(logLik(fit)) - ref$loglik), 1e-4)
 
-  ## model.matrix() names the second interaction "tr1:x2".
-  C_r <- coef(fit)[c("x1:tr1", "tr1:x2")]
+  ## model.matrix() may spell an interaction either way (it gives "tr1:x2").
+  cf <- coef(fit)
+  names(cf) <- sub("^tr1:(x[12])$", "\\1:tr1", names(cf))
+  expect_identical(anyDuplicated(names(cf)), 0L)
+  C_r <- cf[names(ref$C)]
   expect_false(anyNA(C_r))
   expect_lt(max(abs(unname(C_r) - unname(ref$C))), 1e-4)
 
@@ -42,5 +45,6 @@ test_that("gllvmTMB Poisson fourth-corner fit matches GLLVModels.jl", {
     extract_Sigma(fit, level = "unit", part = "shared")
   )$Sigma)
   LL_jl <- tcrossprod(ref$lambda)
+  expect_identical(dim(LL_r), dim(LL_jl))
   expect_lt(max(abs(LL_r - LL_jl)) / max(abs(LL_jl)), 1e-3)
 })

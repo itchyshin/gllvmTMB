@@ -1,5 +1,11 @@
 # gllvmTMB 0.9.0
 
+* `exponential()` is a new family for strictly positive continuous responses
+  (log link). It reuses the Gamma kernel with the per-trait shape pinned at
+  exactly 1, so the shape is not a free parameter, and it works per trait in
+  mixed-family fits. This is the R twin of GLLVModels.jl's
+  `fit_exponential_gllvm()` (parity row `jonly_exponential`; #2061).
+
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

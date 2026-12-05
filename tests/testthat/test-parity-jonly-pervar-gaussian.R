@@ -66,6 +66,7 @@ for (K in 1:2) {
         extract_Sigma(fit, level = "unit", part = "total")
       )$Sigma)
       Sigma_jl <- matrix(ref$LL, 5L, 5L) + diag(ref$psi2)
+      expect_identical(dim(Sigma_r), dim(Sigma_jl))
       expect_lt(max(abs(Sigma_r - Sigma_jl)) / max(abs(Sigma_jl)), 1e-3)
     })
   })

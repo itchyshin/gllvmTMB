@@ -1,11 +1,5 @@
 # gllvmTMB 0.9.0
 
-* A new regression test compares the log-likelihood and total unit-level
-  covariance of Gaussian `latent(0 + trait | site, d = K, unique = TRUE)` fits
-  (K = 1, 2) with GLLVModels.jl `fit_gaussian_pervar_gllvm(Y; K)`, which has
-  per-trait residual variances. On the fixture the engines agreed to about 1e-7
-  in log-likelihood. No user-visible change.
-
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

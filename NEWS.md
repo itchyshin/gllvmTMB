@@ -1,8 +1,10 @@
 # gllvmTMB 0.9.0
 
-* New regression tests compare Poisson constrained ordination and the
-  full-rank case of reduced-rank regression with GLLVModels.jl, checking
-  log-likelihoods, coefficients, and the constrained fit's shared covariance.
+* New regression tests compare Poisson constrained ordination
+  (`latent(..., lv = ~ x1)`) with GLLVModels.jl `fit_constrained_gllvm()`, and
+  a trait-specific Poisson GLM (`y ~ 0 + trait + trait:x1`) with the full-rank
+  case of GLLVModels.jl `fit_rrr_gllvm()`, checking log-likelihoods,
+  coefficients, and the constrained fit's shared covariance.
   No user-visible change.
 
 * An opt-in prior table now supports Normal and Student-t priors for supported

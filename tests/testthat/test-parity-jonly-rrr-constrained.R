@@ -54,13 +54,16 @@ test_that("gllvmTMB Poisson constrained fit matches GLLVModels.jl", {
   effects <- effects[order(as.character(effects$trait)), , drop = FALSE]
   expect_identical(as.character(effects$trait), traits)
   expect_identical(as.character(effects$predictor), rep("x1", length(traits)))
-  expect_false(anyNA(effects$estimate))
-  expect_lt(max(abs(effects$estimate - ref$trait_effect)), 1e-4)
+  estimate <- effects[["estimate"]]
+  expect_true(is.numeric(estimate) && length(estimate) == length(traits) &&
+                all(is.finite(estimate)))
+  expect_lt(max(abs(estimate - ref$trait_effect)), 1e-4)
 
   LL_r <- unname(suppressMessages(
     extract_Sigma(fit, level = "unit", part = "shared")
   )$Sigma)
   LL_jl <- tcrossprod(ref$lambda)
+  expect_identical(dim(LL_r), dim(LL_jl))
   expect_lt(max(abs(LL_r - LL_jl)) / max(abs(LL_jl)), 1e-3)
 })
 

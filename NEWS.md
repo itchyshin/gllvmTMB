@@ -1,5 +1,10 @@
 # gllvmTMB 0.9.0
 
+* New regression tests compare Poisson constrained ordination and the
+  full-rank case of reduced-rank regression with GLLVModels.jl, checking
+  log-likelihoods, coefficients, and the constrained fit's shared covariance.
+  No user-visible change.
+
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

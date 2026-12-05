@@ -2,7 +2,7 @@
 
 * A new regression test pins `gllvmTMBcontrol(integration = "va")` Poisson
   fits (one latent variable) to GLLVModels.jl `fit_poisson_gllvm_va(Y; K = 1)`.
-  The two engines agree within 6e-9 on the ELBO on the fixture.
+  On the reference run, the ELBOs differed by less than 6e-9.
   No user-visible change.
 
 * An opt-in prior table now supports Normal and Student-t priors for supported

@@ -31,8 +31,11 @@ test_that("gllvmTMB Poisson VA matches GLLVModels.jl", {
   ))
   expect_equal(fit$diagnostics$convergence, 0)
   expect_identical(fit$status, "healthy")
-  expect_lt(abs(-fit$score$negative_elbo_gh - ref$elbo), 1e-4)
+  elbo <- fit[["score"]][["negative_elbo_gh"]]
+  expect_true(is.numeric(elbo) && length(elbo) == 1L && is.finite(elbo))
+  expect_lt(abs(-elbo - ref$elbo), 1e-4)
   LL_r <- tcrossprod(as.matrix(getLoadings(fit)))
   LL_jl <- tcrossprod(ref$lambda)
+  expect_identical(dim(LL_r), dim(LL_jl))
   expect_lt(max(abs(LL_r - LL_jl)) / max(abs(LL_jl)), 1e-3)
 })

@@ -1,5 +1,10 @@
 # gllvmTMB 0.9.0
 
+* A new regression test pins `gllvmTMBcontrol(integration = "va")` Poisson
+  fits (one latent variable) to GLLVModels.jl `fit_poisson_gllvm_va(Y; K = 1)`.
+  The two engines agree within 6e-9 on the ELBO on the fixture.
+  No user-visible change.
+
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

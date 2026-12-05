@@ -127,5 +127,7 @@ test_that("fixed and random site intercepts match Poisson row effects in Julia",
   fixed_coef <- tidy(fixed)
   site_index <- match(paste0("site", site_levels[-1L]), fixed_coef$term)
   check_fit(fixed, c(0, fixed_coef$estimate[site_index]), fixed_ref)
-  check_fit(random, random$tmb_obj$env$parList()$u_re_int, random_ref)
+  env <- random$tmb_obj$env
+  modes <- env$parList(par = env$last.par.best)$u_re_int
+  check_fit(random, modes, random_ref)
 })

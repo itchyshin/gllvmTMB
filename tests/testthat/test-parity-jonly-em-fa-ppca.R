@@ -4,6 +4,10 @@
 ## matches unique = FALSE (one common Gaussian residual variance).
 ## Julia centers each trait for the zero-mean fits; the R ML intercepts
 ## equal the trait means, so the log likelihoods are comparable.
+## For EM FA, R keeps a small fixed Gaussian residual floor that Julia's
+## centred FA model does not have, so that comparison is fixture-level
+## agreement, not identical parameter spaces. These tests compare fitted
+## results, not the R optimizer's starting values.
 ##
 ## Data: fixtures/gllvmjl-parity/data-gaussian.csv (100 sites, five traits).
 ## Reference: fixtures/gllvmjl-parity/gen-em-fa-ppca.jl, GLLVModels.jl main
@@ -12,8 +16,10 @@
 ## converged in Julia, and PPCA is closed form.
 ## Observed agreement: logLik differences <= 7e-9 and covariance diagonals
 ## within ~1e-5.
-## Bands: 1e-4 absolute on logLik, 1e-3 relative max-abs on Lambda Lambda^T
-## and on the trait-specific unique variances.
+## Bands: 1e-4 absolute on logLik, 1e-3 relative max-abs on Lambda Lambda^T,
+## on the trait-specific unique variances (EM FA) and on the common residual
+## SD (PPCA; Julia sigma_eps 0.681162285139754 for K = 1 and
+## 0.4868460988060099 for K = 2, R report$sigma_eps agrees to ~1e-6 relative).
 
 ## Shared covariances are stored column-major, as printed by the generator.
 jonly_em_fa_ppca_ref <- list(
@@ -49,7 +55,8 @@ jonly_em_fa_ppca_ref <- list(
       0.004270529103768104, -0.04105497365424956,
       -0.4817719611617846, 0.4558714237055461, -0.4948720553783864,
       -0.04105497365424956, 0.39468431681308846
-    ), nrow = 5, ncol = 5)
+    ), nrow = 5, ncol = 5),
+    sigma_eps = 0.681162285139754
   ),
   "EM FA (K = 2)" = list(
     formula = y ~ 0 + trait + latent(0 + trait | site, d = 2, unique = TRUE),
@@ -83,7 +90,8 @@ jonly_em_fa_ppca_ref <- list(
       0.5164096123604173, 0.2622477383852531,
       -0.34604642218338366, 0.5684613658790361, -0.5484423855008018,
       0.2622477383852531, 0.621656999471116
-    ), nrow = 5, ncol = 5)
+    ), nrow = 5, ncol = 5),
+    sigma_eps = 0.4868460988060099
   )
 )
 
@@ -122,6 +130,14 @@ for (case in names(jonly_em_fa_ppca_ref)) {
       psi_r <- diag(total) - diag(LL_r)
       expect_true(all(is.finite(psi_r)))
       expect_lt(max(abs(psi_r - ref$psi)) / max(abs(ref$psi)), 1e-3)
+    }
+
+    ## PPCA: the common Gaussian residual SD (Julia ppca_init sigma).
+    if (!is.null(ref$sigma_eps)) {
+      sigma_r <- as.numeric(fit$report$sigma_eps)
+      expect_gte(length(sigma_r), 1L)
+      expect_true(all(is.finite(sigma_r)))
+      expect_lt(max(abs(sigma_r - ref$sigma_eps)) / ref$sigma_eps, 1e-3)
     }
   })
 }

@@ -57,9 +57,9 @@ for (K in 1:2) {
       form <- as.formula(sprintf(
         "y ~ 0 + trait + latent(0 + trait | site, d = %d, unique = TRUE)", K
       ))
-      fit <- suppressMessages(suppressWarnings(gllvmTMB(
+      fit <- suppressMessages(gllvmTMB(
         form, data = d, trait = "trait", unit = "site", family = gaussian()
-      )))
+      ))
       expect_identical(fit$opt$convergence, 0L)
       expect_lt(abs(as.numeric(logLik(fit)) - ref$loglik), 1e-4)
       Sigma_r <- unname(suppressMessages(

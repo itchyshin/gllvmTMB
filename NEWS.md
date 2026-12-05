@@ -1,10 +1,5 @@
 # gllvmTMB 0.9.0
 
-* A new regression test pins a Poisson fourth-corner fit (one latent variable)
-  to GLLVModels.jl `fit_fourthcorner_gllvm()`, comparing the log-likelihood,
-  the environmental covariate-by-trait coefficients, and the shared covariance.
-  No user-visible change.
-
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

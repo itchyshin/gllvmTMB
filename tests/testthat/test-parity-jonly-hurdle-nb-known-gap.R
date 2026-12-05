@@ -12,7 +12,7 @@
 ##      the expected weight, while the native R template uses its own.
 ## A match would need an opt-in shared size on truncated_nbinom2() and a decision on
 ## the curvature; neither is part of this change. No tolerance or default is changed.
-## The hurdle-Poisson mapping is a separate item (see the separate draft PR).
+## This known gap does not cover hurdle Poisson (tracked separately in #2068).
 
 test_that("hurdle NB matches GLLVModels.jl fit_hurdle_nb_gllvm (KNOWN_GAP, #2063)", {
   skip(paste(

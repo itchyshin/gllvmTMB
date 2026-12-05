@@ -1,8 +1,5 @@
 # gllvmTMB 0.9.0
 
-* Added Gaussian factor-analysis and probabilistic PCA parity tests against
-  GLLVModels.jl at latent ranks 1 and 2. No user-visible change.
-
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

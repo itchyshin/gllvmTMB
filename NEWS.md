@@ -1,3 +1,8 @@
+# gllvmTMB 0.9.1
+
+* Fix the GCC 16 installation warning when TMB constructs three-dimensional
+  arrays on x86-64 Linux.
+
 # gllvmTMB 0.9.0
 
 * An opt-in prior table now supports Normal and Student-t priors for supported

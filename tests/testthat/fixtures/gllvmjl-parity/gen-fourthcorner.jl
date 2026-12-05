@@ -23,9 +23,12 @@ function readlong(f)
   Y, X, traits, h
 end
 pr(name, v) = println(name, "\t", join(repr.(vec(v)), ","))
-Y, Xenv, traits, h = readlong("data-xcov-poisson.csv")
+Y, Xall, traits, h = readlong("data-xcov-poisson.csv")
+# Select covariates by name so the R reference order (x1, x2) cannot silently swap.
+covariates = ["x1", "x2"]
+Xenv = Xall[:, [only(findall(==(name), h[4:end])) for name in covariates]]
 TR = reshape([-1.0, -0.5, 0.0, 0.5, 1.0], 5, 1)
-println("== jonly_fourthcorner data-xcov-poisson.csv covariates=", h[4:end], " traits=", traits, " TR=", vec(TR))
+println("== jonly_fourthcorner data-xcov-poisson.csv covariates=", covariates, " traits=", traits, " TR=", vec(TR))
 g = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = Xenv, TR = TR, K = 1)
 println("fc K=1 loglik\t", repr(g.loglik), "\tconverged\t", g.converged, "\titer\t", g.iterations)
 pr("  beta", g.β); pr("  C", g.C); pr("  Lambda", g.Λ)

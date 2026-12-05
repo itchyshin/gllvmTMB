@@ -7698,16 +7698,22 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   m_nbinom1 <- dispersion_trait_map(mask_nbinom1)
   if (!is.null(m_nbinom1)) tmb_map$log_phi_nbinom1 <- m_nbinom1
   ## Both families use fid 4; only exponential traits fix the shape.
+  ## Classify the Gamma-kernel rows once, then count per trait.
   pin_exponential <- rep(FALSE, n_traits)
-  for (t in which(mask_gamma)) {
-    rows_t <- which(trait_id == (t - 1L) & family_id_vec == 4L)
-    exponential_rows <- vapply(family_per_row[rows_t], function(f) {
+  if (any(mask_gamma)) {
+    gamma_rows <- which(family_id_vec == 4L)
+    exponential_rows <- vapply(family_per_row[gamma_rows], function(f) {
       is.list(f) && isTRUE(f[["gllvmTMB_exponential"]])
     }, logical(1))
-    if (any(exponential_rows) && !all(exponential_rows)) {
-      cli::cli_abort("A trait cannot mix {.fn exponential} and ordinary Gamma responses.")
+    if (any(exponential_rows)) {
+      gamma_traits <- trait_id[gamma_rows] + 1L
+      n_gamma <- tabulate(gamma_traits, nbins = n_traits)
+      n_exp <- tabulate(gamma_traits[exponential_rows], nbins = n_traits)
+      if (any(mask_gamma & n_exp > 0L & n_exp < n_gamma)) {
+        cli::cli_abort("A trait cannot mix {.fn exponential} and ordinary Gamma responses.")
+      }
+      pin_exponential <- mask_gamma & n_exp > 0L
     }
-    pin_exponential[t] <- all(exponential_rows)
   }
   tmb_params$log_phi_gamma[pin_exponential] <- 0
   m_gamma <- dispersion_trait_map(mask_gamma, user_pin_mask = pin_exponential)

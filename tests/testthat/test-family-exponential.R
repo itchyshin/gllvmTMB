@@ -55,6 +55,24 @@ test_that("exponential() pins only its own trait's shape in mixed fits", {
   expect_identical(as.integer(attr(stats::logLik(fit), "df")), 3L)
 })
 
+test_that("a single trait cannot mix exponential() and Gamma rows", {
+  set.seed(1651)
+  n <- 60L
+  dat <- data.frame(
+    individual = factor(seq_len(n)),
+    trait = factor(rep("wait", n)),
+    value = stats::rexp(n, rate = 0.5)
+  )
+  dat$family <- factor(rep(c("e", "g"), length.out = n))
+  expect_error(
+    suppressMessages(gllvmTMB(
+      value ~ 1, data = dat, unit = "individual", trait = "trait",
+      family = list(e = exponential(), g = stats::Gamma(link = "log"))
+    )),
+    "cannot mix"
+  )
+})
+
 test_that("exponential() matches GLLVModels.jl fit_exponential_gllvm", {
   skip_on_cran()
   ## fixtures/gllvmjl-parity/data-exponential.csv and the reference numbers

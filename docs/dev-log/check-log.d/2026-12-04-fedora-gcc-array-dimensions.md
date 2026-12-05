@@ -23,3 +23,8 @@ The balanced fixture's BFGS objective stopping rule changed from `reltol = 1e-12
 Fedora 44 with GCC 16.2.1 and R-devel r91025 built the revised 0.9.0 tarball and ran `R CMD check --as-cran --run-donttest gllvmTMB_0.9.0.tar.gz`. The command exited 0 with zero errors, zero warnings, and two notes. The notes report the existing `TMB:::EvalADFunObject` call and slow examples. Installation, vignette rebuilds, and both manuals passed. The test suite reported 24,440 passes, zero failures, 2,167 skips and 134 testthat warnings. The installation log showed zero `-Warray-bounds` warnings.
 
 The tested tarball has SHA-256 `5f163cc43960b53d3bf9f2d70795588c6683770d5a5ff4b3b4ac5b149896aca3`, 5,441,292 bytes and 1,331 entries. The pre-push scan found no open PR changing the four task files. The C++ patch passed a read-only application check against the paired-Gaussian worktree. This check supports PR review. CRAN submission and platform-wide validation are separate steps.
+
+
+## Coverage build follow-up
+
+On the first PR head, all four standard GitHub check shards passed. Ubuntu's instrumented coverage shard 3 reported `0.0043` against the fixture's existing `0.003` gradient limit. On Fedora's instrumented build, decreasing the BFGS objective tolerance beyond `1e-13` made no further difference. Restarting BFGS once from the first solution reduced the balanced gradient from `0.0004054722` to `0.000003790448`. The rare-level fit's gradient was `0.00005818992`. Both fits converged. The Fedora instrumented and R-devel runs each passed the same 45 assertions with the second pass, including the original gradient and recovery bounds.

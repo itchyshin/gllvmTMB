@@ -41,23 +41,35 @@
   }
   if (!is.matrix(mask) || !is.logical(mask) || anyNA(mask) ||
         !identical(dim(mask), dim(y))) {
-    cli::cli_abort("{.arg mask} must be a logical matrix matching {.arg y}, with no missing entries.")
+    cli::cli_abort(c(
+      "{.arg mask} must be a logical matrix matching {.arg y}, with no missing entries.",
+      ">" = "Pass a complete logical matrix of the same dimensions, or omit {.arg mask} to use the observed cells."
+    ))
   }
   counts <- y[mask]
   if (any(!is.finite(counts) | counts < 0 | counts != floor(counts))) {
-    cli::cli_abort("Observed cells of {.arg y} must be finite non-negative integer counts.")
+    cli::cli_abort(c(
+      "Observed cells of {.arg y} must be finite non-negative integer counts.",
+      ">" = "Check the count units and use {.arg mask} to exclude unobserved cells."
+    ))
   }
   y[!mask] <- 0
   n_obs <- rowSums(mask)
   sum_y <- rowSums(y)
   if (any(sum_y == 0)) {
-    cli::cli_abort("Each trait needs a positive observed count for a finite log-rate estimate.")
+    cli::cli_abort(c(
+      "Each trait needs a positive observed count for a finite log-rate estimate.",
+      ">" = "Use a model that allows a zero count rate for traits with only observed zeros."
+    ))
   }
   has_variation <- vapply(seq_len(nrow(y)), function(t) {
     length(unique(y[t, mask[t, ]])) > 1L
   }, logical(1))
   if (!any(has_variation)) {
-    cli::cli_abort("At least one trait needs distinct observed counts to identify the dispersion exponent.")
+    cli::cli_abort(c(
+      "At least one trait needs distinct observed counts to identify the dispersion exponent.",
+      ">" = "Use a fixed-dispersion model when every trait has constant observed counts."
+    ))
   }
   log_factorials <- sum(lgamma(y + 1))
   p <- nrow(y)
@@ -81,7 +93,10 @@
   upper <- 30
   start <- rowSums(log(y + 0.5) * mask) / n_obs
   if (any(abs(start) >= upper)) {
-    cli::cli_abort("The initial log-rate lies outside the supported range (-30, 30).")
+    cli::cli_abort(c(
+      "The initial log-rate lies outside the supported range (-30, 30).",
+      ">" = "Check the units and magnitude of the counts before fitting this profile."
+    ))
   }
   opt <- stats::optim(
     c(start, 0), fn = function(par) evaluate(par)$loss,

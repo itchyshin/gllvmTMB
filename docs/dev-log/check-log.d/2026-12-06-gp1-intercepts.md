@@ -9,3 +9,5 @@ Rscript --vanilla -e 'source("R/gp1-intercepts.R"); testthat::test_file("tests/t
 All 27 focused assertions passed, including the large-count log mass and the raw negative-dispersion mass sum.
 
 All 27 assertions also passed with `devtools::test()`. Roxygen generated no tracked changes and pkgdown found no problems. Scoped `R CMD check` (`--no-manual --no-examples --no-tests --ignore-vignettes`) returned 0 errors and 0 warnings, with the existing `TMB:::EvalADFunObject` note. Suggested package `psych` was unavailable locally.
+
+Draft CI found three abort messages missing a corrective action. Adding that guidance restores the package-wide count from 773 to 770 with the existing ratchet. The 27 GP-1 assertions passed again.

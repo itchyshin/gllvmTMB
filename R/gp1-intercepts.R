@@ -20,17 +20,26 @@
   }
   if (!is.matrix(mask) || !is.logical(mask) || anyNA(mask) ||
         !identical(dim(mask), dim(y))) {
-    cli::cli_abort("{.arg mask} must be a logical matrix matching {.arg y}, with no missing entries.")
+    cli::cli_abort(c(
+      "{.arg mask} must be a logical matrix matching {.arg y}, with no missing entries.",
+      ">" = "Pass a complete logical matrix of the same dimensions, or omit {.arg mask} to use the observed cells."
+    ))
   }
   counts <- y[mask]
   if (any(!is.finite(counts) | counts < 0 | counts != floor(counts))) {
-    cli::cli_abort("Observed cells of {.arg y} must be finite non-negative integer counts.")
+    cli::cli_abort(c(
+      "Observed cells of {.arg y} must be finite non-negative integer counts.",
+      ">" = "Check the count units and use {.arg mask} to exclude unobserved cells."
+    ))
   }
   trait <- row(y)[mask]
   observed <- split(counts, factor(trait, levels = seq_len(nrow(y))))
   mean_y <- vapply(observed, mean, numeric(1), USE.NAMES = FALSE)
   if (any(!is.finite(mean_y) | mean_y <= 0)) {
-    cli::cli_abort("Each trait needs a positive observed count for a finite log-mean estimate.")
+    cli::cli_abort(c(
+      "Each trait needs a positive observed count for a finite log-mean estimate.",
+      ">" = "Use a model that allows a zero mean for traits with only observed zeros."
+    ))
   }
   mu <- mean_y[trait]
   beta <- log(mean_y)

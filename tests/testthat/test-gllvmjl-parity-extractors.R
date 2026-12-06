@@ -103,6 +103,7 @@ test_that("two-level Gaussian extractors agree with GLLVModels.jl", {
   }
 
   icc <- suppressMessages(extract_ICC_site(fit))
+  expect_named(icc, paste0("t", seq_len(4L)))
   compare_ref(icc, "icc_site")
   compare_ref(icc, "repeatability")
 
@@ -149,15 +150,16 @@ test_that("two-level Gaussian extractors agree with GLLVModels.jl", {
     expect_identical(as.character(correlations$tier), rep(tier, 16L))
     expect_identical(as.character(correlations$trait_i), rep(traits, times = 4L))
     expect_identical(as.character(correlations$trait_j), rep(traits, each = 4L))
-    compare_ref(matrix(correlations$correlation, 4L, 4L),
-                paste0("correlation_", suffix))
+    corr_matrix <- matrix(correlations$correlation, 4L, 4L)
+    expect_equal(unname(diag(corr_matrix)), rep(1, 4L), tolerance = 1e-8)
+    compare_ref(corr_matrix, paste0("correlation_", suffix))
   }
 
   communality_alias <- suppressWarnings(suppressMessages(
     extract_communality(fit, level = "B")
   ))
-  expect_lt(max(abs(communality_alias - communalities$B)), 1e-4,
-            label = "maximum absolute error for the B communality alias")
+  expect_named(communality_alias, traits)
+  expect_equal(communality_alias, communalities$B, tolerance = 1e-12)
 
   wald <- suppressMessages(
     extract_repeatability(fit, level = 0.95, method = "wald")

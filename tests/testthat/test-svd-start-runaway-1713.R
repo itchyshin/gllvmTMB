@@ -3,8 +3,7 @@
 ## (mixed Gaussian / probit / ordinal probit, d = 2) it reached an ordinal
 ## loading of 25.4 and a logLik 325 units above the quadrature value
 ## (678 above the exact integral), where the default start's fit had
-## optimism -0.06. The data are stored in fixtures/sat-act-1713.rds
-## (psych::sat.act, GPL-2+, columns used by the issue's repro).
+## optimism -0.06. Load the original data from the optional psych package.
 
 test_that("#1713 relative loading is read from the packed theta", {
   ## 4 traits, rank 2: diagonal (2), then col 1 below diag (3), col 2 (2).
@@ -73,7 +72,10 @@ test_that("#1713 a theta_rr_B of the wrong length leaves the svd guard a silent 
 
 test_that("#1713 the svd start does not displace a fit with a runaway loading", {
   skip_on_cran()
-  sa <- readRDS(testthat::test_path("fixtures", "sat-act-1713.rds"))
+  skip_if_not_installed("psych")
+  sat_data <- new.env(parent = emptyenv())
+  utils::data("sat.act", package = "psych", envir = sat_data)
+  sa <- sat_data$sat.act
   n <- nrow(sa)
   W <- data.frame(
     ACT = as.numeric(scale(sa$ACT)), SATV = as.numeric(scale(sa$SATV)),

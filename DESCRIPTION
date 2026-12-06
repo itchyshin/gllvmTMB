@@ -74,6 +74,7 @@ Suggests:
     mirt,
     mvtnorm,
     nadiv,
+    psych,
     rmarkdown,
     sf,
     testthat (>= 3.0.0),

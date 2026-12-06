@@ -69,8 +69,13 @@ jobs:
         # check log for run 33701375238 puts `checking tests` at 31m37s
         # (01:04:39 -> 01:36:16) against 186s to install and 49s of examples.
         # The heavy-test gate is working; the fast suite simply grew.
-        # Draft PRs: one ubuntu shard (smoke). Ready PRs / main / tags: full partition.
-        shard: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.full_matrix) && '[0]' || (github.event_name == 'pull_request' && github.event.pull_request.draft) && '[1]' || '[1,2,3,4]') }}
+        # Draft PRs (2026-11-29, CI speed-up, Shinichi approved recs 1-4, 4:14 PM
+        # MT 29 Nov): all four shard jobs still start so the required contexts
+        # 'ubuntu-latest (release) shard 1/4..4/4' report, but the scope step
+        # below routes a draft to the cheap fast-path validation instead of the
+        # full R CMD check. Marking the PR ready (ready_for_review) runs the full
+        # partition. Ready PRs / main / tags: full partition, as before.
+        shard: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.full_matrix) && '[0]' || '[1,2,3,4]') }}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -104,6 +109,8 @@ jobs:
       - name: Classify R CMD check scope
         id: scope
         shell: bash
+        env:
+          IS_DRAFT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
           set -euo pipefail
 
@@ -193,6 +200,15 @@ jobs:
 
           if [[ "$full_required" == "true" ]]; then
             light_r_required=false
+          fi
+
+          # Draft PRs skip the full check by design (2026-11-29). Only a draft
+          # pull_request event takes this branch; ready PRs, pushes, tags and
+          # dispatches keep the classification above.
+          if [[ "${IS_DRAFT_PR}" == "true" ]]; then
+            full_required=false
+            light_r_required=false
+            reason="Draft PR - full R CMD check skipped by design; it runs when the PR is marked ready for review."
           fi
 
           {

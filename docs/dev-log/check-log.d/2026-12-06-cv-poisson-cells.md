@@ -9,3 +9,5 @@ Rscript --vanilla -e 'devtools::document(quiet = TRUE); pkgdown::check_pkgdown()
 With `GLLVMTMB_HEAVY_TESTS=1` and `NOT_CRAN=true`, the four focused CV files passed 220 assertions without failures, warnings or skips. The package reference check found no problems and roxygen regenerated no tracked files.
 
 The scoped package check ran with `--no-manual --no-examples --no-tests --ignore-vignettes`. It reported 0 errors, 0 warnings and the existing note for `TMB:::EvalADFunObject`. The CV suite ran separately as above.
+
+Three validation messages now give a corrective action. The package-wide bare-abort count returns to 770 without a change to the ratchet, and all 16 assertions in the Poisson cell-fold file passed again.

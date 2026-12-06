@@ -3,14 +3,23 @@
 # directly comparable to GLLVModels.jl's fold MSE.
 .gllvm_cv_poisson_cells <- function(fit, n_folds = 5L, seed = NULL) {
   if (!inherits(fit, "gllvmTMB_multi")) {
-    cli::cli_abort("{.arg fit} must be a {.cls gllvmTMB_multi} fit.")
+    cli::cli_abort(c(
+      "{.arg fit} must be a {.cls gllvmTMB_multi} fit.",
+      ">" = "Pass a fitted multi-trait Poisson model."
+    ))
   }
   if (!identical(unique(fit$tmb_data$family_id_vec), 2L)) {
-    cli::cli_abort("Cell-fold score summaries currently require a Poisson fit.")
+    cli::cli_abort(c(
+      "Cell-fold score summaries currently require a Poisson fit.",
+      ">" = "Use these summaries with a model whose traits all have Poisson responses."
+    ))
   }
   if (!is.numeric(n_folds) || length(n_folds) != 1L || !is.finite(n_folds) ||
         n_folds < 2L || n_folds != floor(n_folds)) {
-    cli::cli_abort("{.arg n_folds} must be an integer of at least 2.")
+    cli::cli_abort(c(
+      "{.arg n_folds} must be an integer of at least 2.",
+      ">" = "Set {.arg n_folds} to a whole number of at least 2."
+    ))
   }
   cv <- .cv_run(fit, fit$data, response_col = NULL, n_folds = n_folds,
                 seed = seed, baselines = FALSE)

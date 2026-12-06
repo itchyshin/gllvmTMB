@@ -708,7 +708,12 @@ test_that("Julia bridge capability ledger marks admitted CI rows explicitly", {
   )
   expect_false("lognormal" %in% caps$family)
   expect_equal(caps$family[caps$fit_no_x], caps$family)
-  expect_equal(caps$family[caps$fixed_effect_X], .GLLVM_JULIA_X_FAMILIES)
+  expect_equal(caps$family[caps$fixed_effect_X], .gllvm_julia_x_families_admitted(FALSE))
+  caps_optin <- gllvm_julia_capabilities(julia_bridge = TRUE)
+  expect_equal(
+    caps_optin$family[caps_optin$fixed_effect_X],
+    .GLLVM_JULIA_X_FAMILIES
+  )
   expect_equal(
     caps$family[caps$predictor_informed_lv],
     .GLLVM_JULIA_XLV_FAMILIES
@@ -828,10 +833,10 @@ test_that("Julia bridge capability drift is explicit and gate-labelled", {
   expect_false("cbind_binomial" %in% drift$capability)
 
   future_julia <- julia_caps
-  future_julia$fixed_effect_X[future_julia$family == "nb1"] <- TRUE
+  future_julia$fixed_effect_X[future_julia$family == "binomial_probit"] <- TRUE
   future_drift <- .gllvm_julia_capability_drift(julia_caps = future_julia)
   expect_true(any(
-    future_drift$family == "nb1" &
+    future_drift$family == "binomial_probit" &
       future_drift$capability == "fixed_effect_X" &
       future_drift$status == "unregistered"
   ))
@@ -2962,6 +2967,17 @@ test_that("engine = 'julia' keeps unsupported fixed-effect X rows explicit", {
   )
   expect_error(
     gllvmTMB(
+      value ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+      data = df,
+      trait = "trait",
+      unit = "unit",
+      family = binomial(link = "probit"),
+      engine = "julia"
+    ),
+    "GJL-GATE-X-FAMILY"
+  )
+  expect_error(
+    gllvmTMB(
       value ~ trait + x + latent(0 + trait | unit, d = 1),
       data = df,
       trait = "trait",
@@ -2970,6 +2986,110 @@ test_that("engine = 'julia' keeps unsupported fixed-effect X rows explicit", {
       engine = "julia"
     ),
     "GJL-GATE-X-DESIGN"
+  )
+})
+
+test_that("fixed-effect X for nb1 and ordinal is opt-in via control$julia_bridge (#488 steps 2-3)", {
+  expect_true("nb1" %in% .GLLVM_JULIA_X_FAMILIES)
+  expect_true(all(c("ordinal", "ordinal_probit") %in% .GLLVM_JULIA_X_FAMILIES))
+  caps_off <- gllvm_julia_capabilities()
+  expect_false(caps_off$fixed_effect_X[caps_off$family == "nb1"])
+  expect_false(any(
+    caps_off$fixed_effect_X[caps_off$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  caps_on <- gllvm_julia_capabilities(julia_bridge = TRUE)
+  expect_true(caps_on$fixed_effect_X[caps_on$family == "nb1"])
+  expect_false(caps_on$ci_x_wald[caps_on$family == "nb1"])
+  expect_true(all(
+    caps_on$fixed_effect_X[caps_on$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  expect_false(any(
+    caps_on$ci_x_wald[caps_on$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_probit"])
+  expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_cloglog"])
+})
+
+test_that("engine = 'julia' ordinal_probit with fixed-effect X matches native TMB (#488 step 3)", {
+  skip_if_no_julia()
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
+  p <- 5L
+  n <- 200L
+  set.seed(11)
+  z <- stats::rnorm(n)
+  x <- stats::rnorm(n)
+  lam <- c(0.8, -0.6, 0.5, 0.9, -0.4)
+  b <- c(0.4, -0.3, 0.2, 0.5, 0)
+  eta <- outer(x, b) + outer(z, lam) * 0.7 +
+    matrix(c(0, 0.3, -0.2, 0.1, 0), n, p, byrow = TRUE)
+  lat <- eta + matrix(stats::rnorm(n * p), n, p)
+  y <- 1L + (lat > -0.5) + (lat > 0.5)
+  df <- data.frame(
+    unit = factor(rep(seq_len(n), p)),
+    trait = factor(rep(paste0("t", seq_len(p)), each = n)),
+    x = rep(x, p),
+    value = as.vector(y)
+  )
+  f <- value ~ 0 + trait + x + latent(0 + trait | unit, d = 1, unique = FALSE)
+  args <- list(
+    data = df, trait = "trait", unit = "unit",
+    family = ordinal_probit(), control = ctrl
+  )
+  fit_jl <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "julia")))
+  fit_tmb <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "tmb")))
+  ## Twin evidence (seed 11): logLik -1045.794 vs -1045.794, slope 0.13740 vs
+  ## 0.13740, Sigma max abs diff 1.7e-5. Both fits must pass the converged
+  ## rule before they are compared.
+  expect_true(isTRUE(fit_jl$converged))
+  expect_identical(as.integer(fit_tmb$opt$convergence), 0L)
+  expect_true(isTRUE(fit_tmb$fit_health$pd_hessian))
+  expect_equal(as.numeric(logLik(fit_jl)), as.numeric(logLik(fit_tmb)), tolerance = 1e-3, scale = 1)
+  expect_equal(
+    unname(stats::coef(fit_jl)$gamma),
+    unname(stats::coef(fit_tmb)["x"]),
+    tolerance = 1e-3,
+    scale = 1
+  )
+  S_jl <- suppressMessages(extract_Sigma(fit_jl, level = "unit", part = "shared"))$Sigma
+  S_tmb <- suppressMessages(extract_Sigma(fit_tmb, level = "unit", part = "shared"))$Sigma
+  expect_equal(unname(S_jl), unname(S_tmb), tolerance = 1e-3, scale = 1)
+})
+
+test_that("engine = 'julia' nb1 with fixed-effect X matches native TMB (#488 step 2, opt-in)", {
+  skip_if_no_julia()
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
+  p <- 5L
+  n <- 200L
+  set.seed(21)
+  z <- stats::rnorm(n)
+  x <- stats::rnorm(n)
+  lam <- c(0.6, -0.5, 0.4, 0.7, -0.3)
+  b <- c(0.3, -0.2, 0.2, 0.4, 0)
+  mu <- exp(1 + outer(x, b) + outer(z, lam) * 0.6)
+  phi <- 1.5
+  y <- matrix(stats::rnbinom(n * p, mu = mu, size = mu / phi), n, p)
+  df <- data.frame(
+    unit = factor(rep(seq_len(n), p)),
+    trait = factor(rep(paste0("t", seq_len(p)), each = n)),
+    x = rep(x, p),
+    value = as.vector(y)
+  )
+  f <- value ~ 0 + trait + x + latent(0 + trait | unit, d = 1, unique = FALSE)
+  args <- list(
+    data = df, trait = "trait", unit = "unit",
+    family = nbinom1(), control = ctrl
+  )
+  fit_jl <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "julia")))
+  fit_tmb <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "tmb")))
+  expect_true(isTRUE(fit_jl$converged))
+  expect_identical(as.integer(fit_tmb$opt$convergence), 0L)
+  expect_true(isTRUE(fit_tmb$fit_health$pd_hessian))
+  expect_equal(as.numeric(logLik(fit_jl)), as.numeric(logLik(fit_tmb)), tolerance = 1e-3, scale = 1)
+  expect_equal(
+    unname(stats::coef(fit_jl)$gamma),
+    unname(stats::coef(fit_tmb)["x"]),
+    tolerance = 1e-2,
+    scale = 1
   )
 })
 

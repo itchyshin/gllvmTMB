@@ -1526,39 +1526,22 @@ logLik.gllvmTMB_multi <- function(object, ...) {
       ">" = "For ordinary likelihood-based comparison, refit without loading ridge or priors."
     ))
   }
-  ## nobs = likelihood-contributing rows. Under the default response="drop"
-  ## every fitted row is observed, so this equals length(y) (unchanged). Under
-  ## response="include" the masked rows carry a sentinel y gated out of the
-  ## likelihood and must not be counted (design 59 sec.4b: nobs stays
-  ## likelihood-contributing; original-row counts live in fit$missing_data).
-  iyo <- object$tmb_data$is_y_observed
-  attr(ll, "nobs") <- if (is.null(iyo)) {
-    length(object$tmb_data$y)
-  } else {
-    sum(iyo == 1L)
-  }
+  attr(ll, "nobs") <- .gllvmTMB_nobs_count(object)
   class(ll) <- "logLik"
   ll
 }
 
-#' @rdname gllvmTMB_multi-methods
-#' @details
-#' `nobs()` returns the number of **likelihood-contributing** observations --
-#' the observed-response cells. This equals
-#' `fit$missing_data$counts$likelihood_rows` and the `nobs` attribute of
-#' [logLik()]. Under the default `miss_control(response = "drop")` every fitted
-#' row is observed, so it equals `length(fit$tmb_data$y)`; under
-#' `response = "include"` the masked rows are excluded. Original-row counts
-#' live in `fit$missing_data`, never in `nobs()`.
-#' @exportS3Method stats::nobs
-nobs.gllvmTMB_multi <- function(object, ...) {
-  ## Prefer the shared-contract count (drmTMB-aligned likelihood_rows) when the
-  ## missing-data slot is present; fall back to the is_y_observed mask, then to
-  ## length(y). All three agree by construction -- this just keeps nobs() and
-  ## logLik()'s nobs attribute consistent.
-  lr <- object$missing_data$counts$likelihood_rows
-  if (!is.null(lr)) {
-    return(as.integer(lr))
+## Row count for nobs() / logLik()'s nobs attribute (Rule A): every fitted
+## response cell in the model frame, including zero-weight and masked-response
+## rows. Effective likelihood-contributing n for BIC() lives in
+## fit$missing_data$counts$likelihood_rows (.gllvmTMB_bic_n()).
+.gllvmTMB_nobs_count <- function(object) {
+  counts <- object$missing_data$counts
+  if (!is.null(counts$n_model_rows)) {
+    return(as.integer(counts$n_model_rows))
+  }
+  if (!is.null(counts$retained_rows)) {
+    return(as.integer(counts$retained_rows))
   }
   iyo <- object$tmb_data$is_y_observed
   if (is.null(iyo)) {
@@ -1566,6 +1549,41 @@ nobs.gllvmTMB_multi <- function(object, ...) {
   } else {
     sum(iyo == 1L)
   }
+}
+
+## Effective n for BIC (Rule A): likelihood-contributing rows with positive
+## observation weight.
+.gllvmTMB_bic_n <- function(object) {
+  lr <- object$missing_data$counts$likelihood_rows
+  if (!is.null(lr)) {
+    return(as.integer(lr))
+  }
+  iyo <- object$tmb_data$is_y_observed
+  active <- if (is.null(iyo)) {
+    rep(TRUE, length(object$tmb_data$y))
+  } else {
+    iyo == 1L
+  }
+  wi <- object$tmb_data$weights_i
+  if (!is.null(wi) && length(wi) == length(active)) {
+    active <- active & (as.numeric(wi) > 0)
+  }
+  sum(active)
+}
+
+#' @rdname gllvmTMB_multi-methods
+#' @details
+#' `nobs()` counts every fitted response cell in the model frame, including
+#' rows with observation weight zero. Under `miss_control(response = "drop")`
+#' that equals `length(fit$tmb_data$y)`; under `response = "include"` masked
+#' response rows remain in the model frame and are counted. This matches the
+#' `nobs` attribute on [logLik()]. The
+#' effective likelihood-contributing count (`fit$missing_data$counts$likelihood_rows`)
+#' is used by [BIC()] instead. Original-row accounting lives in
+#' `fit$missing_data`, not in `nobs()`.
+#' @exportS3Method stats::nobs
+nobs.gllvmTMB_multi <- function(object, ...) {
+  .gllvmTMB_nobs_count(object)
 }
 
 #' Tidy a fitted gllvmTMB model

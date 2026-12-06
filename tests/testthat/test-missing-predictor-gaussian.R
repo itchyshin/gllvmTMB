@@ -275,7 +275,7 @@ test_that("Gaussian mi() predictor model combines with a response mask", {
     missing = miss_control(response = "include", predictor = "model")
   )
 
-  expect_identical(stats::nobs(fit), sum(observed_y))
+  expect_identical(stats::nobs(fit), nrow(dat))
   expect_identical(as.logical(fit$missing_data$observed_y), observed_y)
   expect_identical(fit$missing_data$predictors$x$model_row, d$missing_site)
   ## The x conditional mode is still defined for every missing UNIT value.
@@ -510,7 +510,7 @@ test_that("a row missing both y and x converges with NA residual", {
   )
 
   expect_lt(max(abs(fit$tmb_obj$gr(fit$opt$par))), 1e-1)
-  expect_identical(stats::nobs(fit), sum(observed_y))
+  expect_identical(stats::nobs(fit), nrow(dat))
   expect_true(all(is.finite(fit$tmb_obj$env$parList(fit$opt$par)$b_fix)))
   ## The x EBLUP is defined for every missing unit (including unit 6 which is
   ## also missing its t1 response).
@@ -820,7 +820,7 @@ test_that("Gaussian grouped mi() predictor model can combine with response masks
   )
 
   expect_identical(fit$missing_data$predictors$x$version, "phase2b")
-  expect_identical(stats::nobs(fit), sum(observed_y))
+  expect_identical(stats::nobs(fit), nrow(dat))
   expect_identical(as.logical(fit$missing_data$observed_y), observed_y)
   expect_identical(fit$missing_data$predictors$x$model_row, d$missing_site)
   expect_true(isTRUE(fit$missing_data$predictors$x$random$enabled))

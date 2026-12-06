@@ -44,3 +44,8 @@
 ^\.ignore$
 ^graft$
 ^\.claude$
+^inst/sim/cran07-aa03$
+^inst/sim/cran07-adjudication-psi-v1$
+^inst/sim/cran07-core$
+^inst/sim/cran07-v3$
+^inst/sim/cran07-v4$

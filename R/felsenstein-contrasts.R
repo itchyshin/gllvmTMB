@@ -4,11 +4,17 @@
 .gllvm_felsenstein_contrasts <- function(tree) {
   info <- .gllvm_validate_phylo_tree(tree, require_ultrametric = FALSE)
   if (any(tree$edge.length <= 0)) {
-    cli::cli_abort("Felsenstein contrasts require positive branch lengths.")
+    cli::cli_abort(c(
+      "Felsenstein contrasts require positive branch lengths.",
+      ">" = "Pass a tree with estimated positive lengths for every branch."
+    ))
   }
   children <- split(tree$edge[, 2L], tree$edge[, 1L])
   if (any(lengths(children) != 2L)) {
-    cli::cli_abort("Felsenstein contrasts require a strictly bifurcating tree.")
+    cli::cli_abort(c(
+      "Felsenstein contrasts require a strictly bifurcating tree.",
+      ">" = "Use a resolved rooted tree with exactly two children at each internal node."
+    ))
   }
   children <- lapply(children, sort.int)
   n_tip <- info$n_tip
@@ -48,7 +54,10 @@
     t_right <- extended_length[[right]]
     total <- t_left + t_right
     if (!is.finite(total)) {
-      cli::cli_abort("The sum of extended branch lengths must be finite.")
+      cli::cli_abort(c(
+        "The sum of extended branch lengths must be finite.",
+        ">" = "Rescale the branch-length units before computing contrasts."
+      ))
     }
     weights[[i]] <- total
     row_tips[[i]] <- c(tips[[left]], tips[[right]])

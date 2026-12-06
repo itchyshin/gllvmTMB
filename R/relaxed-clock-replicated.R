@@ -3,7 +3,10 @@
                                          sigma2_eps) {
   weights <- 1 / edge_var
   if (any(!is.finite(weights) | weights <= 0)) {
-    cli::cli_abort("Branch variances must give finite, positive precision weights.")
+    cli::cli_abort(c(
+      "Branch variances must give finite, positive precision weights.",
+      ">" = "Check the branch-length units and avoid scales that overflow or underflow the branch precision."
+    ))
   }
   precision <- tcrossprod(sweep(incidence, 2L, sqrt(weights), "*"))
   diag(precision)[leaf_rows] <- diag(precision)[leaf_rows] + 1 / sigma2_eps
@@ -34,7 +37,10 @@
       if (abs(step) < 1e-12) break
     }
     if (!is.finite(step) || abs(step) >= 1e-12) {
-      cli::cli_abort("Could not solve the conditional log-rate mode for edge {e}.")
+      cli::cli_abort(c(
+        "Could not solve the conditional log-rate mode for edge {e}.",
+        ">" = "Check the trait scale and branch length for this edge before re-fitting."
+      ))
     }
   }
   list(logrates = rho, curvature = a * exp(-rho) + 1 / tau2)
@@ -54,16 +60,25 @@
     cli::cli_abort("Supply a finite matrix with one row per tip and at least one replicate in {.arg y}.")
   }
   if (!is.null(rownames(y)) && !identical(rownames(y), info$tip_label)) {
-    cli::cli_abort("Rows of {.arg y} must follow the order of {.field tree$tip.label}.")
+    cli::cli_abort(c(
+      "Rows of {.arg y} must follow the order of {.field tree$tip.label}.",
+      ">" = "Reorder the response matrix by the tree's tip labels."
+    ))
   }
   positive <- list(tol, tau2_floor, max_iter, fixed_tau2, fixed_sigma2_eps)
   if (!all(vapply(Filter(Negate(is.null), positive), function(x) {
     is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0
   }, logical(1))) || is.null(tol) || is.null(tau2_floor) || is.null(max_iter)) {
-    cli::cli_abort("Iteration limits, tolerance, variance floors and pinned variances must be positive finite scalars.")
+    cli::cli_abort(c(
+      "Iteration limits, tolerance, variance floors and pinned variances must be positive finite scalars.",
+      ">" = "Pass positive finite values for the iteration controls and any pinned variances."
+    ))
   }
   if (max_iter != floor(max_iter)) {
-    cli::cli_abort("{.arg max_iter} must be an integer.")
+    cli::cli_abort(c(
+      "{.arg max_iter} must be an integer.",
+      ">" = "Set {.arg max_iter} to a positive whole number."
+    ))
   }
 
   lengths <- tree$edge.length
@@ -78,7 +93,10 @@
   n_rep <- ncol(y)
   scale <- mean(y^2)
   if (!is.finite(scale)) {
-    cli::cli_abort("The mean squared response must be finite.")
+    cli::cli_abort(c(
+      "The mean squared response must be finite.",
+      ">" = "Rescale the response so squaring it stays within the finite numeric range."
+    ))
   }
   leaf_var <- mean((y - rowMeans(y))^2)
   sigma2_eps <- if (is.null(fixed_sigma2_eps)) max(0.1 * leaf_var, 1e-3) else fixed_sigma2_eps
@@ -114,7 +132,10 @@
       sum(log(2 * pi * tau2) + (rho - mu)^2 / tau2) / 2 -
       (length(y) * log(sigma2_eps) + moments$residual_ss / sigma2_eps) / 2
     if (!is.finite(objective)) {
-      cli::cli_abort("The relaxed-clock objective became non-finite at iteration {iteration}.")
+      cli::cli_abort(c(
+        "The relaxed-clock objective became non-finite at iteration {iteration}.",
+        ">" = "Check the response and branch-length scales before re-fitting."
+      ))
     }
     objective_trace[[iteration]] <- objective
     if (iteration > 1L) {

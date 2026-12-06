@@ -1,0 +1,122 @@
+## Compare gllvmTMB's site ICC (also Julia's repeatability), residual variance
+## split, and residual correlations (both levels and both spellings) against
+## the pinned GLLVModels.jl fixtures. Julia is not needed to run these tests.
+## Require absolute log-likelihood error and maximum absolute extractor error
+## < 1e-4; check correlation diagonals against 1 with tolerance 1e-8.
+
+gllvmjl_extractor_ref_rows <- function(ref, quantity) {
+  rows <- ref[ref$quantity == quantity, , drop = FALSE]
+  rows[order(rows$j, rows$i), , drop = FALSE]
+}
+
+gllvmjl_extractor_ref_value <- function(ref, quantity) {
+  rows <- gllvmjl_extractor_ref_rows(ref, quantity)
+  if (all(rows$j == 0L)) {
+    return(rows$value)
+  }
+  matrix(rows$value, nrow = length(unique(rows$i)),
+         ncol = length(unique(rows$j)))
+}
+
+test_that("extractor parity fixtures are pinned and complete", {
+  dir <- test_path("fixtures", "gllvmjl-parity")
+  pin <- "dc132ec95c90a1172dda90e2f7ba25c885698898"
+  generator <- readLines(file.path(dir, "gen-reference-extractors.jl"))
+  expect_true(any(grepl(pin, generator, fixed = TRUE)))
+
+  ref <- read.csv(file.path(dir, "reference-extractors.csv"))
+  meta <- read.csv(file.path(dir, "reference-extractors-meta.csv"))
+  vectors <- c("icc_site", "repeatability", "sigma2_d", "sigma2_e", "sigma2_total")
+  matrices <- c(
+    "residual_cor_unit", "residual_cor_unit_obs",
+    "get_residual_cor_unit", "get_residual_cor_unit_obs"
+  )
+
+  expect_identical(unique(ref$case), "twolevel")
+  expect_setequal(unique(ref$quantity), c("loglik", vectors, matrices))
+  expect_true(all(is.finite(ref$value)))
+
+  loglik <- gllvmjl_extractor_ref_rows(ref, "loglik")
+  expect_length(loglik$value, 1L)
+  expect_equal(loglik$i, 0L, tolerance = 0)
+  expect_equal(loglik$j, 0L, tolerance = 0)
+  expect_identical(meta$case, "twolevel")
+  expect_identical(as.logical(meta$converged), TRUE)
+  expect_equal(meta$loglik, loglik$value, tolerance = 0)
+
+  idx <- seq_len(4L)
+  for (quantity in vectors) {
+    rows <- gllvmjl_extractor_ref_rows(ref, quantity)
+    expect_length(rows$value, 4L)
+    expect_equal(rows$i, idx, tolerance = 0)
+    expect_equal(rows$j, rep(0L, 4L), tolerance = 0)
+  }
+  for (quantity in matrices) {
+    rows <- gllvmjl_extractor_ref_rows(ref, quantity)
+    expect_equal(rows$i, rep(idx, times = 4L), tolerance = 0)
+    expect_equal(rows$j, rep(idx, each = 4L), tolerance = 0)
+    mat <- gllvmjl_extractor_ref_value(ref, quantity)
+    expect_identical(dim(mat), c(4L, 4L))
+    expect_equal(unname(diag(mat)), rep(1, 4L), tolerance = 1e-8)
+  }
+})
+
+test_that("two-level Gaussian extractors agree with GLLVModels.jl", {
+  skip_on_cran()
+  dir <- test_path("fixtures", "gllvmjl-parity")
+  ref <- read.csv(file.path(dir, "reference-extractors.csv"))
+  d <- read.csv(file.path(dir, "data-twolevel-gaussian.csv"))
+  d$unit <- factor(d$unit)
+  d$obs <- factor(d$obs)
+  d$trait <- factor(d$trait)
+
+  fit <- suppressMessages(suppressWarnings(
+    gllvmTMB(
+      y ~ 0 + trait +
+        latent(0 + trait | unit, d = 1, unique = TRUE) +
+        latent(0 + trait | obs, d = 1, unique = TRUE),
+      data = d, unit = "unit", unit_obs = "obs", trait = "trait"
+    )
+  ))
+  expect_identical(fit$opt$convergence, 0L)
+  expect_lt(
+    abs(as.numeric(logLik(fit)) - gllvmjl_extractor_ref_value(ref, "loglik")),
+    1e-4
+  )
+
+  compare_ref <- function(actual, quantity) {
+    actual <- unname(actual)
+    expected <- unname(gllvmjl_extractor_ref_value(ref, quantity))
+    expect_identical(dim(actual), dim(expected))
+    expect_length(actual, length(expected))
+    expect_lt(max(abs(actual - expected)), 1e-4,
+              label = paste("maximum absolute R-Julia error for", quantity))
+  }
+
+  icc <- suppressMessages(extract_ICC_site(fit))
+  compare_ref(icc, "icc_site")
+  compare_ref(icc, "repeatability")
+
+  traits <- paste0("t", seq_len(4L))
+  variances <- c("sigma2_d", "sigma2_e", "sigma2_total")
+  residual_split <- suppressMessages(extract_residual_split(fit))
+  expect_s3_class(residual_split, "data.frame")
+  expect_named(residual_split, c("trait", variances))
+  expect_identical(as.character(residual_split$trait), traits)
+  for (quantity in variances) {
+    compare_ref(residual_split[[quantity]], quantity)
+  }
+
+  for (level in c("unit", "unit_obs")) {
+    direct <- suppressMessages(extract_residual_cor(fit, level = level))
+    alias <- suppressMessages(getResidualCor(fit, level = level))
+    expect_identical(unname(dimnames(direct)), list(traits, traits))
+    expect_identical(unname(dimnames(alias)), list(traits, traits))
+    expect_equal(unname(diag(direct)), rep(1, 4L), tolerance = 1e-8)
+    expect_equal(unname(diag(alias)), rep(1, 4L), tolerance = 1e-8)
+    expect_identical(unname(alias), unname(direct))
+
+    compare_ref(direct, paste0("residual_cor_", level))
+    compare_ref(alias, paste0("get_residual_cor_", level))
+  }
+})

@@ -68,3 +68,32 @@ covariates act on the zero part too).
 
 To regenerate: `Rscript gen-data-extra.R`, then `julia --project=<env>
 gen-reference-extra.jl <GLLVModels.jl checkout>`. Generated 2026-11-01.
+
+## Third set: extractor twins on a two-level Gaussian fit
+
+Reference values for `tests/testthat/test-gllvmjl-parity-extractors.R`. Same
+approach (the test refits the stored table with gllvmTMB; Julia is not needed to
+run it), but a newer pin: GLLVModels.jl `dc132ec95c90a1172dda90e2f7ba25c885698898`
+(Julia 1.12.6), because `extract_ICC_site`, `extract_residual_split`,
+`extract_residual_cor` and `getResidualCor` were not exported at `aed938e`.
+
+- `data-twolevel-gaussian.csv`: 50 units x 4 replicate observations, 4 traits
+  (`unit`, `obs`, `trait`, `y`), written by `gen-data-extractors.R` (rank 1 plus a
+  trait-specific diagonal at both tiers).
+- `reference-extractors.csv` / `reference-extractors-meta.csv`: written by
+  `gen-reference-extractors.jl` from `fit_twolevel_gaussian(Y, unit; K_B = 1,
+  K_W = 1)`: `extract_ICC_site`, `extract_repeatability`, `extract_residual_split`
+  (`sigma2_d`, `sigma2_e`, `sigma2_total`), and `extract_residual_cor` /
+  `getResidualCor` at `level = :unit` and `:unit_obs`.
+
+gllvmTMB side: `latent(0 + trait | unit, d = 1, unique = TRUE) + latent(0 + trait |
+obs, d = 1, unique = TRUE)` with `unit = "unit"`, `unit_obs = "obs"`. Bands: 1e-4 on
+logLik and on every extractor value (observed R-Julia differences are a few 1e-6).
+A single-level `fit_gllvm(K = 1)` fit has a rank-1 residual correlation of +-1
+everywhere, which pins nothing, so the extractors are checked on the two-level
+fit. Not covered: non-Gaussian `sigma2_d` (the Julia two-level fit is Gaussian
+only) and `extract_ICC_site` for a single-level `GllvmFit` with `K_W > 0` (the
+tier split is not identified there, see the Julia docstring).
+
+To regenerate: `Rscript gen-data-extractors.R`, then `julia --project=<env>
+gen-reference-extractors.jl <GLLVModels.jl checkout>`. Generated 2026-12-06.

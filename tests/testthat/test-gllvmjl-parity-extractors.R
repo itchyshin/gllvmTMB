@@ -1,6 +1,7 @@
 ## Compare gllvmTMB's site ICC (also Julia's repeatability), residual variance
-## split, and residual correlations (both levels and both spellings) against
-## the pinned GLLVModels.jl fixtures. Julia is not needed to run these tests.
+## split, residual correlations (both levels and both spellings), communalities,
+## tier correlations, and Wald repeatability intervals against the pinned
+## GLLVModels.jl fixtures. Julia is not needed to run these tests.
 ## Require absolute log-likelihood error and maximum absolute extractor error
 ## < 1e-4; check correlation diagonals against 1 with tolerance 1e-8.
 
@@ -26,10 +27,15 @@ test_that("extractor parity fixtures are pinned and complete", {
 
   ref <- read.csv(file.path(dir, "reference-extractors.csv"))
   meta <- read.csv(file.path(dir, "reference-extractors-meta.csv"))
-  vectors <- c("icc_site", "repeatability", "sigma2_d", "sigma2_e", "sigma2_total")
+  vectors <- c(
+    "icc_site", "repeatability", "sigma2_d", "sigma2_e", "sigma2_total",
+    "communality_B", "communality_W",
+    "rep_wald_estimate", "rep_wald_lower", "rep_wald_upper", "rep_wald_se_logit"
+  )
   matrices <- c(
     "residual_cor_unit", "residual_cor_unit_obs",
-    "get_residual_cor_unit", "get_residual_cor_unit_obs"
+    "get_residual_cor_unit", "get_residual_cor_unit_obs",
+    "correlation_B", "correlation_W"
   )
 
   expect_identical(unique(ref$case), "twolevel")
@@ -59,6 +65,9 @@ test_that("extractor parity fixtures are pinned and complete", {
     expect_identical(dim(mat), c(4L, 4L))
     expect_equal(unname(diag(mat)), rep(1, 4L), tolerance = 1e-8)
   }
+
+  se_logit <- gllvmjl_extractor_ref_value(ref, "rep_wald_se_logit")
+  expect_true(all(is.finite(se_logit) & se_logit > 0))
 })
 
 test_that("two-level Gaussian extractors agree with GLLVModels.jl", {
@@ -119,4 +128,53 @@ test_that("two-level Gaussian extractors agree with GLLVModels.jl", {
     compare_ref(direct, paste0("residual_cor_", level))
     compare_ref(alias, paste0("get_residual_cor_", level))
   }
+
+  tiers <- c(B = "unit", W = "unit_obs")
+  communalities <- lapply(tiers, function(tier) {
+    suppressMessages(extract_communality(fit, level = tier))
+  })
+  for (suffix in names(tiers)) {
+    tier <- tiers[[suffix]]
+    communality <- communalities[[suffix]]
+    expect_true(is.numeric(communality))
+    expect_named(communality, traits)
+    compare_ref(communality, paste0("communality_", suffix))
+
+    correlations <- suppressMessages(
+      extract_correlations(fit, tier = tier, entries = "all")
+    )
+    expect_s3_class(correlations, "data.frame")
+    expect_true(all(c("tier", "trait_i", "trait_j", "correlation") %in% names(correlations)))
+    expect_identical(nrow(correlations), 16L)
+    expect_identical(as.character(correlations$tier), rep(tier, 16L))
+    expect_identical(as.character(correlations$trait_i), rep(traits, times = 4L))
+    expect_identical(as.character(correlations$trait_j), rep(traits, each = 4L))
+    compare_ref(matrix(correlations$correlation, 4L, 4L),
+                paste0("correlation_", suffix))
+  }
+
+  communality_alias <- suppressWarnings(suppressMessages(
+    extract_communality(fit, level = "B")
+  ))
+  expect_lt(max(abs(communality_alias - communalities$B)), 1e-4,
+            label = "maximum absolute error for the B communality alias")
+
+  wald <- suppressMessages(
+    extract_repeatability(fit, level = 0.95, method = "wald")
+  )
+  expect_s3_class(wald, "data.frame")
+  expect_named(wald, c("trait", "R", "lower", "upper", "method"))
+  expect_identical(as.character(wald$trait), traits)
+  expect_identical(as.character(wald$method), rep("wald", 4L))
+  compare_ref(wald$R, "rep_wald_estimate")
+  compare_ref(wald$R, "repeatability")
+  compare_ref(wald$lower, "rep_wald_lower")
+  compare_ref(wald$upper, "rep_wald_upper")
+  expect_true(all(0 < wald$lower & wald$lower < wald$R &
+                    wald$R < wald$upper & wald$upper < 1))
+
+  wald_estimate <- gllvmjl_extractor_ref_value(ref, "rep_wald_estimate")
+  repeatability <- gllvmjl_extractor_ref_value(ref, "repeatability")
+  expect_lt(max(abs(wald_estimate - repeatability)), 1e-4,
+            label = "maximum absolute difference between Julia repeatability estimates")
 })

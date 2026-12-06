@@ -9,7 +9,8 @@
 # One case, `twolevel`: `fit_twolevel_gaussian(Y, unit; K_B = 1, K_W = 1)`, then
 # extract_ICC_site, extract_repeatability, extract_residual_split (sigma2_d,
 # sigma2_e, sigma2_total), and extract_residual_cor / getResidualCor at
-# level = :unit and :unit_obs. (A single-level K = 1 `fit_gllvm` fit gives a
+# level = :unit and :unit_obs, plus communality_B / communality_W,
+# correlation_B / correlation_W and repeatability_wald_ci (95 percent logit-Wald). (A single-level K = 1 `fit_gllvm` fit gives a
 # rank-1 residual correlation of +-1 everywhere, which pins nothing, so the
 # extractors are checked on the two-level fit.)
 using GLLVModels, CSV, DataFrames, LinearAlgebra
@@ -55,6 +56,18 @@ for lev in (:unit, :unit_obs)
     push_mat!("twolevel", "get_residual_cor_$lev", Matrix(getResidualCor(f2; level = lev)))
 end
 println("twolevel converged=", f2.converged, " loglik=", f2.loglik)
+
+# --- communality, correlations, repeatability Wald CI (same fit) -------------------
+push_vec!("twolevel", "communality_B", Vector{Float64}(communality_B(f2)))
+push_vec!("twolevel", "communality_W", Vector{Float64}(communality_W(f2)))
+push_mat!("twolevel", "correlation_B", Matrix(correlation_B(f2)))
+push_mat!("twolevel", "correlation_W", Matrix(correlation_W(f2)))
+ci = repeatability_wald_ci(f2, Y2, Int.(unit_of_obs); level = 0.95)
+push_vec!("twolevel", "rep_wald_estimate", Float64[c.estimate for c in ci])
+push_vec!("twolevel", "rep_wald_lower", Float64[c.lower for c in ci])
+push_vec!("twolevel", "rep_wald_upper", Float64[c.upper for c in ci])
+push_vec!("twolevel", "rep_wald_se_logit", Float64[c.se_transformed for c in ci])
+println("wald pd_hessian = ", [c.pd_hessian for c in ci])
 
 CSV.write("reference-extractors.csv", rows)
 CSV.write("reference-extractors-meta.csv",

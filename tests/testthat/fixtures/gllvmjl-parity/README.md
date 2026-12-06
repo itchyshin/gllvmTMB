@@ -84,7 +84,12 @@ run it), but a newer pin: GLLVModels.jl `dc132ec95c90a1172dda90e2f7ba25c88569889
   `gen-reference-extractors.jl` from `fit_twolevel_gaussian(Y, unit; K_B = 1,
   K_W = 1)`: `extract_ICC_site`, `extract_repeatability`, `extract_residual_split`
   (`sigma2_d`, `sigma2_e`, `sigma2_total`), and `extract_residual_cor` /
-  `getResidualCor` at `level = :unit` and `:unit_obs`.
+  `getResidualCor` at `level = :unit` and `:unit_obs`; `communality_B` /
+  `communality_W`; `correlation_B` / `correlation_W`; and `repeatability_wald_ci`
+  (95 percent logit-Wald; estimate, lower, upper, SE on the logit scale), which the
+  R side reads from `extract_repeatability(method = "wald")` (R does not report the
+  logit SE, so that column is only checked to be finite and positive in the
+  fixture test).
 
 gllvmTMB side: `latent(0 + trait | unit, d = 1, unique = TRUE) + latent(0 + trait |
 obs, d = 1, unique = TRUE)` with `unit = "unit"`, `unit_obs = "obs"`. Bands: 1e-4 on

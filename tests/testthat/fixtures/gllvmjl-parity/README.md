@@ -89,7 +89,8 @@ run it), but a newer pin: GLLVModels.jl `dc132ec95c90a1172dda90e2f7ba25c88569889
   (95 percent logit-Wald; estimate, lower, upper, SE on the logit scale), which the
   R side reads from `extract_repeatability(method = "wald")` (R does not report the
   logit SE, so that column is only checked to be finite and positive in the
-  fixture test).
+  fixture test); and `extract_Sigma(part = :total / :shared / :unique)` at both
+  levels (R: `extract_Sigma(fit, level, part)`).
 
 gllvmTMB side: `latent(0 + trait | unit, d = 1, unique = TRUE) + latent(0 + trait |
 obs, d = 1, unique = TRUE)` with `unit = "unit"`, `unit_obs = "obs"`. Bands: 1e-4 on

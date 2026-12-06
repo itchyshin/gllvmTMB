@@ -10,7 +10,8 @@
 # extract_ICC_site, extract_repeatability, extract_residual_split (sigma2_d,
 # sigma2_e, sigma2_total), and extract_residual_cor / getResidualCor at
 # level = :unit and :unit_obs, plus communality_B / communality_W,
-# correlation_B / correlation_W and repeatability_wald_ci (95 percent logit-Wald). (A single-level K = 1 `fit_gllvm` fit gives a
+# correlation_B / correlation_W and repeatability_wald_ci (95 percent logit-Wald),
+# and extract_Sigma(part = :total / :shared / :unique) at both levels. (A single-level K = 1 `fit_gllvm` fit gives a
 # rank-1 residual correlation of +-1 everywhere, which pins nothing, so the
 # extractors are checked on the two-level fit.)
 using GLLVModels, CSV, DataFrames, LinearAlgebra
@@ -67,6 +68,11 @@ push_vec!("twolevel", "rep_wald_estimate", Float64[c.estimate for c in ci])
 push_vec!("twolevel", "rep_wald_lower", Float64[c.lower for c in ci])
 push_vec!("twolevel", "rep_wald_upper", Float64[c.upper for c in ci])
 push_vec!("twolevel", "rep_wald_se_logit", Float64[c.se_transformed for c in ci])
+for lev in (:unit, :unit_obs)
+    push_mat!("twolevel", "sigma_total_$lev", Matrix(extract_Sigma(f2; level = lev, part = :total).Sigma))
+    push_mat!("twolevel", "sigma_shared_$lev", Matrix(extract_Sigma(f2; level = lev, part = :shared).Sigma))
+    push_vec!("twolevel", "sigma_unique_$lev", Vector{Float64}(extract_Sigma(f2; level = lev, part = :unique).s))
+end
 println("wald pd_hessian = ", [c.pd_hessian for c in ci])
 
 CSV.write("reference-extractors.csv", rows)

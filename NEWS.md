@@ -5,6 +5,8 @@
 
 # gllvmTMB 0.9.0
 
+* A namespace-qualified covariance keyword on the formula RHS (for example `gllvmTMB::phylo_latent(...)`) now stops with a message to write the unqualified keyword instead of failing with an opaque `the condition has length > 1` parser error (refs #2056).
+
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

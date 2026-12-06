@@ -974,6 +974,14 @@ delta_beta <- function(link1 = "logit", link2 = "logit") {
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
 #'
+#' **Known limitation — unobserved top category.** For each ordinal trait the
+#' engine sets K from the largest observed integer response (masked rows do
+#' not count). If the highest category in your coding never appears, the fit
+#' uses a smaller K without a fit-time warning. Empty *intermediate* categories
+#' are warned at fit time instead. Before fitting, merge an unused top level
+#' into a neighbour or recode to consecutive integers `1..K` so every level
+#' you intend to model has at least one observation.
+#'
 #' @param link Always `"probit"`; provided for API symmetry with the
 #'   other family constructors.
 #'
@@ -1070,6 +1078,14 @@ ordinal_probit <- function(link = "probit") {
 #' @details
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
+#'
+#' **Known limitation — unobserved top category.** For each ordinal trait the
+#' engine sets K from the largest observed integer response (masked rows do
+#' not count). If the highest category in your coding never appears, the fit
+#' uses a smaller K without a fit-time warning. Empty *intermediate* categories
+#' are warned at fit time instead. Before fitting, merge an unused top level
+#' into a neighbour or recode to consecutive integers `1..K` so every level
+#' you intend to model has at least one observation.
 #'
 #' @param link Always `"logit"`; provided for API symmetry with the
 #'   other family constructors.

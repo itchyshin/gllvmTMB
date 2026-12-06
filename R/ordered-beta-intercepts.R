@@ -53,24 +53,39 @@
   }
   if (!is.matrix(mask) || !is.logical(mask) || anyNA(mask) ||
         !identical(dim(mask), dim(y))) {
-    cli::cli_abort("{.arg mask} must be a logical matrix matching {.arg y}, with no missing entries.")
+    cli::cli_abort(c(
+      "{.arg mask} must be a logical matrix matching {.arg y}, with no missing entries.",
+      ">" = "Pass a complete logical matrix of the same dimensions, or omit {.arg mask} to use the observed cells."
+    ))
   }
   response <- y[mask]
   if (any(!is.finite(response) | response < 0 | response > 1)) {
-    cli::cli_abort("Observed responses must be finite and in [0, 1].")
+    cli::cli_abort(c(
+      "Observed responses must be finite and in [0, 1].",
+      ">" = "Check that the observed values are proportions and mask any unobserved cells."
+    ))
   }
   if (!all(c(0, 1) %in% response) || !any(response > 0 & response < 1)) {
-    cli::cli_abort("Estimating both cutpoints requires observed zeros, ones, and interior values.")
+    cli::cli_abort(c(
+      "Estimating both cutpoints requires observed zeros, ones, and interior values.",
+      ">" = "Use a model for the support present in the observed data when any of the three response classes is absent."
+    ))
   }
   p <- nrow(y)
   trait <- row(y)[mask]
   observed <- split(response, factor(trait, levels = seq_len(p)))
   interior <- lapply(observed, function(x) x[x > 0 & x < 1])
   if (any(lengths(interior) == 0L & lengths(lapply(observed, unique)) != 2L)) {
-    cli::cli_abort("Each trait needs an interior response or both endpoints for a finite intercept.")
+    cli::cli_abort(c(
+      "Each trait needs an interior response or both endpoints for a finite intercept.",
+      ">" = "For traits observed at one endpoint only, use a model that can represent a boundary intercept."
+    ))
   }
   if (!any(lengths(lapply(interior, unique)) > 1L)) {
-    cli::cli_abort("At least one trait needs distinct interior responses to estimate the precision.")
+    cli::cli_abort(c(
+      "At least one trait needs distinct interior responses to estimate the precision.",
+      ">" = "Use a model with fixed precision when the observed interiors have no within-trait variation."
+    ))
   }
 
   start <- vapply(observed, function(x) mean(stats::qlogis(pmin(pmax(x, 1e-3), 1 - 1e-3))),

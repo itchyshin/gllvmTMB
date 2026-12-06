@@ -11,3 +11,5 @@ All 17 focused assertions passed. They cover fixed-parameter masses and density,
 The boundary test found that Julia reports convergence when every interior mean is clipped. The corrected R fit returns a finite log likelihood and `converged = FALSE` on this fixture.
 
 The same 17 assertions passed with `devtools::test()`. Roxygen generated no tracked changes and the pkgdown check found no problems. Scoped `R CMD check` (`--no-manual --no-examples --no-tests --ignore-vignettes`) returned 0 errors and 0 warnings, with the existing `TMB:::EvalADFunObject` note. Suggested package `psych` was unavailable locally.
+
+Draft CI found five abort messages missing a corrective action. Adding that guidance restores the package-wide count from 775 to 770 with the existing ratchet. The 17 ordered-beta assertions passed again.

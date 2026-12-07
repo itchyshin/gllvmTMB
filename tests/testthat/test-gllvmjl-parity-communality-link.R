@@ -1,19 +1,27 @@
-## Cross-engine parity: per-trait communality with the link-implicit residual.
+## Cross-engine parity: per-trait communality, link residuals, and unit-level
+## total covariance and correlation.
 ##
 ## The fixtures (tests/testthat/fixtures/gllvmjl-parity/, see README.md there)
-## store GLLVModels.jl communality(fit, Y) and Laplace log-likelihoods from a
-## pinned commit, generated with Julia 1.12.6. Julia is not needed to run
-## these tests. The ext_extract_communality row in GLLVModels.jl PR #1649
-## covers Gaussian fits only.
+## store GLLVModels.jl communality(fit, Y), link_residual(fit, Y),
+## sigma_y_site(fit, Y), correlation(fit, Y), and Laplace log-likelihoods
+## from a pinned commit, generated with Julia 1.12.6. Julia is not needed
+## to run these tests. The ext_extract_communality row in GLLVModels.jl
+## PR #1649 covers Gaussian fits only.
 ##
 ## Model: y ~ 0 + trait + latent(0 + trait | site, d = K, unique = FALSE).
 ## With no trait-specific Psi, the default link_residual = "auto" gives
 ## c2_t = (Lambda Lambda^T)_tt / ((Lambda Lambda^T)_tt + v_t), where v_t is
 ## pi^2/3 for logit binomial and log(1 + 1/mu_t) for Poisson, with mu_t the
 ## trait's mean fitted rate. Without the link residual, c2_t must be 1.
+## Compare v_t from the internal helper and from the difference in the
+## public total covariance diagonals with and without the link residual.
+## Compare the full total covariance Lambda Lambda^T + diag(v) and its
+## correlation matrix from extract_Sigma, plus the unordered trait pairs
+## from extract_correlations.
 ##
 ## Use the scorecard's elementwise band: 1e-6 + rtol * max(|R|, |Julia|),
-## with rtol = 1e-4 for communality and 1e-6 for log-likelihood.
+## with rtol = 1e-4 for communality, link residuals, covariance, and
+## correlation, and 1e-6 for log-likelihood.
 ##
 ## Left out on purpose: binomial K = 2 (Julia stops unconverged at a
 ## Heywood solution; same skip as in test-gllvmjl-parity-fixtures.R,
@@ -57,6 +65,18 @@ gllvmjl_communality_link_expect_close <- function(a, b, rtol, quantity) {
   )
 }
 
+gllvmjl_communality_link_reference_matrix <- function(ref, quantity, traits) {
+  rows <- ref[ref$quantity == quantity, ]
+  rows <- rows[order(rows$j, rows$i), ]
+  idx <- seq_along(traits)
+  n <- length(traits)
+
+  expect_length(rows$value, n * n)
+  expect_identical(rows$i, rep(idx, times = n))
+  expect_identical(rows$j, rep(idx, each = n))
+  matrix(rows$value, nrow = n, ncol = n, dimnames = list(traits, traits))
+}
+
 test_that("GLLVModels.jl link-communality fixtures record the commit pin", {
   for (file in c("README.md", "gen-reference-communality-link.jl")) {
     lines <- readLines(file.path(gllvmjl_communality_link_dir, file))
@@ -85,12 +105,14 @@ for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
       ref <- read.csv(file.path(
         gllvmjl_communality_link_dir, "reference-communality-link.csv"
       ))
-      ref <- ref[ref$case == case & ref$j == 0L, ]
+      ref <- ref[ref$case == case, ]
 
       fit <- gllvmjl_communality_link_fit(spec$family, spec$K)
       expect_identical(fit$opt$convergence, 0L)
 
-      ll_jl <- ref$value[ref$quantity == "loglik" & ref$i == 0L]
+      ll_jl <- ref$value[
+        ref$quantity == "loglik" & ref$i == 0L & ref$j == 0L
+      ]
       expect_length(ll_jl, 1L)
       gllvmjl_communality_link_expect_close(
         as.numeric(logLik(fit)), ll_jl, rtol = 1e-6, quantity = "logLik"
@@ -105,13 +127,84 @@ for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
       c2 <- suppressMessages(extract_communality(fit, level = "unit"))
       expect_identical(sort(names(c2), na.last = TRUE), traits)
 
-      c2_jl <- ref[ref$quantity == "communality", ]
+      c2_jl <- ref[ref$quantity == "communality" & ref$j == 0L, ]
       c2_jl <- c2_jl[order(c2_jl$i), ]
       expect_identical(c2_jl$i, seq_along(traits))
       for (i in seq_along(traits)) {
         gllvmjl_communality_link_expect_close(
           c2[[traits[i]]], c2_jl$value[i], rtol = 1e-4,
           quantity = sprintf("communality for %s", traits[i])
+        )
+      }
+
+      sigma_jl <- gllvmjl_communality_link_reference_matrix(
+        ref, "Sigma_total", traits
+      )
+      correlation_jl <- gllvmjl_communality_link_reference_matrix(
+        ref, "correlation", traits
+      )
+      unit_total <- suppressMessages(extract_Sigma(
+        fit, level = "unit", part = "total"
+      ))
+      unit_total_none <- suppressMessages(extract_Sigma(
+        fit, level = "unit", part = "total", link_residual = "none"
+      ))
+      expect_identical(dimnames(unit_total$Sigma), dimnames(sigma_jl))
+      expect_identical(dim(unit_total_none$Sigma), dim(sigma_jl))
+      expect_identical(dim(unit_total$R), dim(correlation_jl))
+
+      residual <- gllvmTMB:::link_residual_per_trait(fit)
+      expect_identical(sort(names(residual), na.last = TRUE), traits)
+      residual_public <- diag(unit_total$Sigma) - diag(unit_total_none$Sigma)
+
+      residual_jl <- ref[ref$quantity == "link_residual" & ref$j == 0L, ]
+      residual_jl <- residual_jl[order(residual_jl$i), ]
+      expect_identical(residual_jl$i, seq_along(traits))
+      for (i in seq_along(traits)) {
+        gllvmjl_communality_link_expect_close(
+          residual[[traits[i]]], residual_jl$value[i], rtol = 1e-4,
+          quantity = sprintf("internal link residual for %s", traits[i])
+        )
+        gllvmjl_communality_link_expect_close(
+          residual_public[i], residual_jl$value[i], rtol = 1e-4,
+          quantity = sprintf("public link residual for %s", traits[i])
+        )
+
+        for (j in seq_along(traits)) {
+          gllvmjl_communality_link_expect_close(
+            unit_total$Sigma[i, j], sigma_jl[i, j], rtol = 1e-4,
+            quantity = sprintf("Sigma_total[%s, %s]", traits[i], traits[j])
+          )
+          gllvmjl_communality_link_expect_close(
+            unit_total$R[i, j], correlation_jl[i, j], rtol = 1e-4,
+            quantity = sprintf("correlation[%s, %s]", traits[i], traits[j])
+          )
+        }
+      }
+
+      correlations <- suppressMessages(extract_correlations(
+        fit, tier = "unit", link_residual = "auto"
+      ))
+      expect_s3_class(correlations, "data.frame")
+      expect_true(all(
+        c("tier", "trait_i", "trait_j", "correlation") %in% names(correlations)
+      ))
+
+      pair_i <- match(correlations$trait_i, traits)
+      pair_j <- match(correlations$trait_j, traits)
+      expected_pairs <- which(upper.tri(correlation_jl), arr.ind = TRUE)
+      expect_identical(
+        sort(paste(pmin(pair_i, pair_j), pmax(pair_i, pair_j), sep = ":")),
+        sort(paste(expected_pairs[, 1L], expected_pairs[, 2L], sep = ":"))
+      )
+      for (k in seq_len(nrow(correlations))) {
+        gllvmjl_communality_link_expect_close(
+          correlations$correlation[k], correlation_jl[pair_i[k], pair_j[k]],
+          rtol = 1e-4,
+          quantity = sprintf(
+            "extract_correlations for %s and %s",
+            correlations$trait_i[k], correlations$trait_j[k]
+          )
         )
       }
     })

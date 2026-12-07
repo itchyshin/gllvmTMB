@@ -80,8 +80,12 @@ after `fit_gllvm(Y; family = Poisson() / Binomial(), K = K)`. Both define
 c2_t = (Lambda Lambda^T)_tt / ((Lambda Lambda^T)_tt + v_t), with v_t = pi^2/3
 for the logit binomial and log(1 + 1/mu_t) for the Poisson.
 
-- `reference-communality-link.csv`: `case`, `quantity` (`loglik`,
-  `communality`), `i` (trait), `j`, `value`.
+- `reference-communality-link.csv`: `case`, `quantity`, `i`, `j`, `value`.
+  Quantities: `loglik`; per trait (`j` = 0) `communality` and `link_residual`
+  (Julia `link_residual(fit, Y)`); and 5 x 5 `Sigma_total` (Julia
+  `sigma_y_site(fit, Y)` = Lambda Lambda^T + diag(link residual), R
+  `extract_Sigma(part = "total")$Sigma`) and `correlation` (Julia
+  `correlation(fit, Y)`, R `extract_Sigma()$R` and `extract_correlations()`).
 - `reference-communality-link-meta.csv`: per case, the GLLVModels.jl fit type,
   its `converged` flag and log-likelihood.
 - `gen-reference-communality-link.jl`: writes both files; refuses to run unless

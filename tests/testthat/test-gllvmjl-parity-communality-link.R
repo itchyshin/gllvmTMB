@@ -134,6 +134,20 @@ test_that("GLLVModels.jl link-communality reference fits all converged", {
   cases <- names(gllvmjl_communality_link_cases)
   expect_identical(sort(meta$case), sort(cases))
   expect_identical(as.logical(meta$converged), rep(TRUE, length(cases)))
+
+  ref <- read.csv(file.path(
+    gllvmjl_communality_link_dir, "reference-communality-link.csv"
+  ))
+  for (case in cases) {
+    spec <- gllvmjl_communality_link_cases[[case]]
+    row <- meta[meta$case == case, ]
+    expect_identical(nrow(row), 1L)
+    expect_identical(row$family, spec$family)
+    expect_identical(as.integer(row$K), spec$K)
+    ll <- ref$value[ref$case == case & ref$quantity == "loglik"]
+    expect_length(ll, 1L)
+    expect_identical(row$loglik, ll)
+  }
 })
 
 for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
@@ -212,7 +226,14 @@ for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
         fit, level = "unit", part = "total", link_residual = "none"
       ))
       expect_identical(dimnames(unit_total$Sigma), dimnames(sigma_jl))
-      expect_identical(dim(unit_total_none$Sigma), dim(sigma_jl))
+      expect_identical(dimnames(unit_total_none$Sigma), dimnames(sigma_jl))
+      shared_auto <- unit_total$Sigma
+      shared_none <- unit_total_none$Sigma
+      diag(shared_auto) <- 0
+      diag(shared_none) <- 0
+      # The link residual is diagonal: switching it off leaves the
+      # off-diagonal (shared) covariance unchanged.
+      expect_identical(shared_auto, shared_none)
       expect_identical(dim(unit_total$R), dim(correlation_jl))
 
       residual <- gllvmTMB:::link_residual_per_trait(fit)
@@ -251,6 +272,7 @@ for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
       expect_true(all(
         c("tier", "trait_i", "trait_j", "correlation") %in% names(correlations)
       ))
+      expect_identical(unique(as.character(correlations$tier)), "unit")
 
       pair_i <- match(correlations$trait_i, traits)
       pair_j <- match(correlations$trait_j, traits)

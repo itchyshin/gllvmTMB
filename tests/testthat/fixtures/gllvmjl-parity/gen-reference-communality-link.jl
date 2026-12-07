@@ -25,7 +25,7 @@
 # their rows are assembled from public pieces: per-trait fitted mean
 # mu_t = mean_s predict(fit, Y; type = :response)[t, s], the scalar
 # `link_residual(family, link, mu_t, dispersion_t)` with the per-trait shape
-# (fit.alpha) or precision (fit.phi), and Lambda Lambda^T + diag(link residual).
+# (fit.α) or precision (fit.φ), and Lambda Lambda^T + diag(link residual).
 # Dispersion is recorded too.
 # Ordinal probit / logit K = 1 are `fit_ordinal_gllvm_pertrait(Y; K = 1, link)`
 # (OrdinalPerTraitFit, native methods) = gllvmTMB ordinal_probit() /
@@ -46,14 +46,21 @@ const GLLVMJL_COMMIT = "dc132ec95c90a1172dda90e2f7ba25c885698898"
 src = ARGS[1]
 head = strip(read(`git -C $src rev-parse HEAD`, String))
 head == GLLVMJL_COMMIT || error("GLLVModels.jl checkout is at $head, not $GLLVMJL_COMMIT")
+loaded = Base.pkgdir(GLLVModels)
+realpath(loaded) == realpath(src) ||
+    error("Julia loaded GLLVModels from $loaded, not the checked-out $src")
 dirty = strip(read(`git -C $src status --porcelain --untracked-files=no`, String))
 isempty(dirty) || error("GLLVModels.jl checkout has local edits")
 
 wide(d) = begin
     traits = sort(unique(d.trait)); sites = sort(unique(d.site))
-    Y = Matrix{Float64}(undef, length(traits), length(sites))
+    nrow(d) == length(traits) * length(sites) ||
+        error("data are not one row per site and trait")
+    Y = fill(NaN, length(traits), length(sites))
     for r in eachrow(d)
-        Y[findfirst(==(r.trait), traits), findfirst(==(r.site), sites)] = r.y
+        i = findfirst(==(r.trait), traits); j = findfirst(==(r.site), sites)
+        isnan(Y[i, j]) || error("duplicate row for trait $(r.trait), site $(r.site)")
+        Y[i, j] = r.y
     end
     Y
 end
@@ -82,7 +89,8 @@ for (fam, file, K, fitfn) in native_cases
     Y = wide(CSV.read(file, DataFrame))
     # Counts and categories as Int: communality() (via getLV) refuses
     # non-integer-typed responses.
-    fam in ("poisson", "ordinal_probit", "ordinal_logit") && (Y = round.(Int, Y))
+    # Int.() errors on a non-integral value instead of rounding it.
+    fam in ("poisson", "ordinal_probit", "ordinal_logit") && (Y = Int.(Y))
     fit = fitfn(Y)
     case = "$(fam)_K$(K)"
     c = communality(fit, Y)

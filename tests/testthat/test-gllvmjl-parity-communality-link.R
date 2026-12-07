@@ -2,17 +2,26 @@
 ## total covariance and correlation.
 ##
 ## The fixtures (tests/testthat/fixtures/gllvmjl-parity/, see README.md there)
-## store GLLVModels.jl communality(fit, Y), link_residual(fit, Y),
-## sigma_y_site(fit, Y), correlation(fit, Y), and Laplace log-likelihoods
-## from a pinned commit, generated with Julia 1.12.6. Julia is not needed
-## to run these tests. The ext_extract_communality row in GLLVModels.jl
-## PR #1649 covers Gaussian fits only.
+## store GLLVModels.jl reference quantities and Laplace log-likelihoods from
+## a pinned commit, generated with Julia 1.12.6. Julia is not needed to run
+## these tests. The ext_extract_communality row in GLLVModels.jl PR #1649
+## covers Gaussian fits only.
 ##
 ## Model: y ~ 0 + trait + latent(0 + trait | site, d = K, unique = FALSE).
+## All R fits use unique = FALSE, not the latent() default of unique = TRUE.
 ## With no trait-specific Psi, the default link_residual = "auto" gives
-## c2_t = (Lambda Lambda^T)_tt / ((Lambda Lambda^T)_tt + v_t), where v_t is
-## pi^2/3 for logit binomial and log(1 + 1/mu_t) for Poisson, with mu_t the
-## trait's mean fitted rate. Without the link residual, c2_t must be 1.
+## c2_t = (Lambda Lambda^T)_tt / ((Lambda Lambda^T)_tt + v_t).
+## The link residual v_t is pi^2/3 for logit binomial, log(1 + 1/mu_t) for
+## Poisson, trigamma(shape_t) for Gamma(log), and
+## trigamma(mu_t phi_t) + trigamma((1 - mu_t) phi_t) for Beta(logit),
+## where mu_t is the trait's mean fitted mean. Without v_t, c2_t must be 1.
+##
+## The pinned Julia commit has no communality(fit, Y) or
+## link_residual(fit, Y) method for GammaGroupedFit or BetaGroupedFit.
+## For these fits, the reference values are assembled from the public scalar
+## link_residual(family, link, mu_t, dispersion_t) and the fitted Lambda
+## (see gen-reference-communality-link.jl).
+##
 ## Compare v_t from the internal helper and from the difference in the
 ## public total covariance diagonals with and without the link residual.
 ## Compare the full total covariance Lambda Lambda^T + diag(v) and its
@@ -20,8 +29,8 @@
 ## from extract_correlations.
 ##
 ## Use the scorecard's elementwise band: 1e-6 + rtol * max(|R|, |Julia|),
-## with rtol = 1e-4 for communality, link residuals, covariance, and
-## correlation, and 1e-6 for log-likelihood.
+## with rtol = 1e-4 for communality, link residuals, covariance, correlation,
+## and dispersion, and 1e-6 for log-likelihood.
 ##
 ## Left out on purpose: binomial K = 2 (Julia stops unconverged at a
 ## Heywood solution; same skip as in test-gllvmjl-parity-fixtures.R,
@@ -32,21 +41,27 @@ gllvmjl_communality_link_commit <- "dc132ec95c90a1172dda90e2f7ba25c885698898"
 gllvmjl_communality_link_dir <- test_path("fixtures", "gllvmjl-parity")
 
 gllvmjl_communality_link_cases <- list(
-  poisson_K1 = list(family = "poisson", K = 1L),
-  poisson_K2 = list(family = "poisson", K = 2L),
-  binomial_K1 = list(family = "binomial", K = 1L)
+  poisson_K1 = list(file = "data-poisson.csv", family = "poisson", K = 1L),
+  poisson_K2 = list(file = "data-poisson.csv", family = "poisson", K = 2L),
+  binomial_K1 = list(file = "data-binomial.csv", family = "binomial", K = 1L),
+  gamma_K1 = list(file = "data-cl-gamma.csv", family = "gamma", K = 1L),
+  beta_K1 = list(file = "data-cl-beta.csv", family = "beta", K = 1L)
 )
 
-gllvmjl_communality_link_fit <- function(fam, K) {
-  d <- read.csv(file.path(
-    gllvmjl_communality_link_dir, sprintf("data-%s.csv", fam)
-  ))
+gllvmjl_communality_link_fit <- function(spec) {
+  d <- read.csv(file.path(gllvmjl_communality_link_dir, spec$file))
   d$site <- factor(d$site)
   d$trait <- factor(d$trait)
   form <- as.formula(sprintf(
-    "y ~ 0 + trait + latent(0 + trait | site, d = %d, unique = FALSE)", K
+    "y ~ 0 + trait + latent(0 + trait | site, d = %d, unique = FALSE)", spec$K
   ))
-  family <- switch(fam, poisson = poisson(), binomial = binomial())
+  family <- switch(
+    spec$family,
+    poisson = poisson(),
+    binomial = binomial(),
+    gamma = Gamma(link = "log"),
+    beta = Beta()
+  )
   suppressMessages(suppressWarnings(gllvmTMB(
     form, data = d, trait = "trait", unit = "site", family = family
   )))
@@ -107,7 +122,7 @@ for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
       ))
       ref <- ref[ref$case == case, ]
 
-      fit <- gllvmjl_communality_link_fit(spec$family, spec$K)
+      fit <- gllvmjl_communality_link_fit(spec)
       expect_identical(fit$opt$convergence, 0L)
 
       ll_jl <- ref$value[
@@ -119,6 +134,25 @@ for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
       )
 
       traits <- paste0("t", seq_len(5L))
+      disp_jl <- ref[ref$quantity == "dispersion", ]
+      if (spec$family %in% c("gamma", "beta")) {
+        disp_r <- switch(
+          spec$family, gamma = fit$report$phi_gamma, beta = fit$report$phi_beta
+        )
+        disp_jl <- disp_jl[order(disp_jl$i), ]
+        expect_length(disp_r, length(traits))
+        expect_identical(disp_jl$i, seq_along(traits))
+        expect_identical(disp_jl$j, rep(0L, length(traits)))
+        for (i in seq_along(traits)) {
+          gllvmjl_communality_link_expect_close(
+            disp_r[i], disp_jl$value[i], rtol = 1e-4,
+            quantity = sprintf("dispersion for %s", traits[i])
+          )
+        }
+      } else {
+        expect_length(disp_jl$value, 0L)
+      }
+
       c2_none <- suppressMessages(extract_communality(
         fit, level = "unit", link_residual = "none"
       ))

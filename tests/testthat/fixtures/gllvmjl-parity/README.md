@@ -94,3 +94,17 @@ for the logit binomial and log(1 + 1/mu_t) for the Poisson.
 Pinned GLLVModels.jl commit: `dc132ec95c90a1172dda90e2f7ba25c885698898`
 (Julia 1.12.6). Generated 2026-12-07 on Totoro. Binomial K = 2 and nbinom2 are
 left out (see the test file header).
+
+The test also refits `gamma_K1` (Gamma with a log link) and `beta_K1` (Beta
+with a logit link) from `data-cl-gamma.csv` and `data-cl-beta.csv`. Both tables
+are written in long format (`site`, `trait`, `y`) by
+`gen-data-communality-link.R` and fitted with `K = 1` and `unique = FALSE`.
+The pinned Julia commit has no fit-level `communality(fit, Y)` or
+`link_residual(fit, Y)` methods for `GammaGroupedFit` or `BetaGroupedFit`, so
+`gen-reference-communality-link.jl` assembles the references from the public
+scalar `link_residual(family, link, mu_t, dispersion_t)` and the fitted `Lambda`.
+Only these two cases have `dispersion` rows in `reference-communality-link.csv`:
+one per trait (`j = 0`), storing Gamma shape or Beta precision for comparison
+with R's `fit$report$phi_gamma` or `fit$report$phi_beta`, respectively.
+`gen-data-communality-link.R` uses the GLLVModels.jl scorecard recipe and seeds
+(`gamma` seed 142, `beta` seed 141; GLLVModels.jl #1649).

@@ -68,3 +68,25 @@ covariates act on the zero part too).
 
 To regenerate: `Rscript gen-data-extra.R`, then `julia --project=<env>
 gen-reference-extra.jl <GLLVModels.jl checkout>`. Generated 2026-11-01.
+
+## Communality with the link-implicit residual (non-Gaussian)
+
+Reference values for `tests/testthat/test-gllvmjl-parity-communality-link.R`.
+The test refits the existing `data-poisson.csv` (K = 1, 2) and
+`data-binomial.csv` (K = 1) tables with `latent(0 + trait | site, d = K,
+unique = FALSE)` and compares `extract_communality(fit, level = "unit")`
+(default `link_residual = "auto"`) with GLLVModels.jl `communality(fit, Y)`
+after `fit_gllvm(Y; family = Poisson() / Binomial(), K = K)`. Both define
+c2_t = (Lambda Lambda^T)_tt / ((Lambda Lambda^T)_tt + v_t), with v_t = pi^2/3
+for the logit binomial and log(1 + 1/mu_t) for the Poisson.
+
+- `reference-communality-link.csv`: `case`, `quantity` (`loglik`,
+  `communality`), `i` (trait), `j`, `value`.
+- `reference-communality-link-meta.csv`: per case, the GLLVModels.jl fit type,
+  its `converged` flag and log-likelihood.
+- `gen-reference-communality-link.jl`: writes both files; refuses to run unless
+  the GLLVModels.jl checkout is clean and at the pinned commit.
+
+Pinned GLLVModels.jl commit: `dc132ec95c90a1172dda90e2f7ba25c885698898`
+(Julia 1.12.6). Generated 2026-12-07 on Totoro. Binomial K = 2 and nbinom2 are
+left out (see the test file header).

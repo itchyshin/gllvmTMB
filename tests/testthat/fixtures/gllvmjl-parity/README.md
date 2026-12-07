@@ -108,3 +108,16 @@ one per trait (`j = 0`), storing Gamma shape or Beta precision for comparison
 with R's `fit$report$phi_gamma` or `fit$report$phi_beta`, respectively.
 `gen-data-communality-link.R` uses the GLLVModels.jl scorecard recipe and seeds
 (`gamma` seed 142, `beta` seed 141; GLLVModels.jl #1649).
+
+The test also refits `ordinal_probit_K1`, `ordinal_logit_K1` and `student_K1`
+from `data-cl-ordinal_probit.csv`, `data-cl-ordinal_logit.csv` and
+`data-cl-student.csv` (same generator; scorecard seeds 151, 152 and 144,
+n = 200). Julia fits are `fit_ordinal_gllvm_pertrait(Y; K = 1, link)` (native
+`communality`, `link_residual`, `sigma_y_site`, `correlation`) and
+`fit_gllvm(Y; family = StudentTFamily(4.0), K = 1, disp_group = :species)`,
+matching R `ordinal_probit()`, `ordinal_logit()` (with the scorecard's
+tightened `nlminb` setting) and `student(df = 4)`. `StudentTFit` has
+`link_residual(fit, Y)` but no `communality` / `sigma_y_site` / `correlation`
+method at the pinned commit, so its rows are assembled from
+`link_residual(fit, Y)` and the fitted `Lambda`. The Student-t `dispersion`
+rows hold the per-trait scale, compared with R's `fit$report$sigma_student`.

@@ -7,7 +7,7 @@
 #   julia --project=<env> gen-reference-communality-link.jl <path/to/GLLVModels.jl>
 # Run from tests/testthat/fixtures/gllvmjl-parity/. Reads the existing
 # data-poisson.csv and data-binomial.csv (written by gen-data.R) and
-# data-cl-gamma.csv and data-cl-beta.csv (written by gen-data-communality-link.R).
+# data-cl-*.csv (written by gen-data-communality-link.R).
 #
 # Cases: Poisson K = 1 and K = 2, Binomial (logit) K = 1, each
 # `fit_gllvm(Y; family, K)` = gllvmTMB `latent(0 + trait | site, d = K,
@@ -27,6 +27,14 @@
 # `link_residual(family, link, mu_t, dispersion_t)` with the per-trait shape
 # (fit.alpha) or precision (fit.phi), and Lambda Lambda^T + diag(link residual).
 # Dispersion is recorded too.
+# Ordinal probit / logit K = 1 are `fit_ordinal_gllvm_pertrait(Y; K = 1, link)`
+# (OrdinalPerTraitFit, native methods) = gllvmTMB ordinal_probit() /
+# ordinal_logit(). Student-t K = 1 is `fit_gllvm(Y; family = StudentTFamily(4.0),
+# K = 1, disp_group = :species)` = gllvmTMB student(df = 4) with per-trait scale;
+# StudentTFit has `link_residual(fit, Y)` but no communality / sigma_y_site /
+# correlation method at this commit, so those rows are assembled from
+# `link_residual(fit, Y)` and the fitted Lambda; its per-trait scale is the
+# `dispersion` row.
 # Binomial K = 2 is left out: at this commit `fit_gllvm` stops there unconverged
 # at a Heywood solution (runaway loading on trait 2), a different optimum from
 # gllvmTMB's.
@@ -62,11 +70,20 @@ end
 rows = DataFrame(case = String[], quantity = String[], i = Int[], j = Int[], value = Float64[])
 meta = DataFrame(case = String[], family = String[], K = Int[], route = String[],
                  converged = Bool[], loglik = Float64[])
-for (fam, D, K) in (("poisson", Poisson(), 1), ("poisson", Poisson(), 2), ("binomial", Binomial(), 1))
-    Y = wide(CSV.read("data-$fam.csv", DataFrame))
-    # Counts as Int: communality() (via getLV) refuses non-integer-typed counts.
-    fam == "poisson" && (Y = round.(Int, Y))
-    fit = fit_gllvm(Y; family = D, K = K)
+native_cases = (
+    ("poisson", "data-poisson.csv", 1, Y -> fit_gllvm(Y; family = Poisson(), K = 1)),
+    ("poisson", "data-poisson.csv", 2, Y -> fit_gllvm(Y; family = Poisson(), K = 2)),
+    ("binomial", "data-binomial.csv", 1, Y -> fit_gllvm(Y; family = Binomial(), K = 1)),
+    ("ordinal_probit", "data-cl-ordinal_probit.csv", 1,
+     Y -> fit_ordinal_gllvm_pertrait(Y; K = 1, link = ProbitLink())),
+    ("ordinal_logit", "data-cl-ordinal_logit.csv", 1,
+     Y -> fit_ordinal_gllvm_pertrait(Y; K = 1, link = LogitLink())))
+for (fam, file, K, fitfn) in native_cases
+    Y = wide(CSV.read(file, DataFrame))
+    # Counts and categories as Int: communality() (via getLV) refuses
+    # non-integer-typed responses.
+    fam in ("poisson", "ordinal_probit", "ordinal_logit") && (Y = round.(Int, Y))
+    fit = fitfn(Y)
     case = "$(fam)_K$(K)"
     c = communality(fit, Y)
     push!(rows, (case, "loglik", 0, 0, fit.loglik))
@@ -86,13 +103,19 @@ for (fam, D, file, fitfn, dispfn) in (
         ("gamma", Gamma(), "data-cl-gamma.csv",
          Y -> fit_gllvm(Y; family = Gamma(), K = 1, disp_group = :species), f -> f.α),
         ("beta", GLLVModels.Beta(), "data-cl-beta.csv",
-         Y -> fit_gllvm(Y; family = GLLVModels.Beta(), K = 1), f -> f.φ))
+         Y -> fit_gllvm(Y; family = GLLVModels.Beta(), K = 1), f -> f.φ),
+        ("student", nothing, "data-cl-student.csv",
+         Y -> fit_gllvm(Y; family = StudentTFamily(4.0), K = 1, disp_group = :species), f -> f.σ))
     Y = wide(CSV.read(file, DataFrame))
     fit = fitfn(Y)
     case = "$(fam)_K1"
     disp = dispfn(fit)
-    mu = vec(mean(predict(fit, Y; type = :response); dims = 2))
-    v = [Float64(link_residual(D, fit.link, mu[t], disp[t])) for t in eachindex(mu)]
+    v = if D === nothing
+        Float64.(link_residual(fit, Y))
+    else
+        mu = vec(mean(predict(fit, Y; type = :response); dims = 2))
+        [Float64(link_residual(D, fit.link, mu[t], disp[t])) for t in eachindex(mu)]
+    end
     L = fit.Λ * fit.Λ'
     S = L + Diagonal(v)
     s = sqrt.(diag(S)); R = S ./ (s * s')

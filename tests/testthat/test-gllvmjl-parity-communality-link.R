@@ -14,13 +14,18 @@
 ## The link residual v_t is pi^2/3 for logit binomial, log(1 + 1/mu_t) for
 ## Poisson, trigamma(shape_t) for Gamma(log), and
 ## trigamma(mu_t phi_t) + trigamma((1 - mu_t) phi_t) for Beta(logit),
-## where mu_t is the trait's mean fitted mean. Without v_t, c2_t must be 1.
+## where mu_t is the trait's mean fitted mean; 1 for ordinal probit and
+## pi^2/3 for ordinal logit; sigma_t^2 df / (df - 2) for Student-t with
+## fixed df = 4 and per-trait scale sigma_t. Without v_t, c2_t must be 1.
 ##
 ## The pinned Julia commit has no communality(fit, Y) or
 ## link_residual(fit, Y) method for GammaGroupedFit or BetaGroupedFit.
 ## For these fits, the reference values are assembled from the public scalar
 ## link_residual(family, link, mu_t, dispersion_t) and the fitted Lambda
-## (see gen-reference-communality-link.jl).
+## (see gen-reference-communality-link.jl). StudentTFit has
+## link_residual(fit, Y) but no communality, sigma_y_site or correlation
+## method there; its rows are assembled from link_residual(fit, Y) and Lambda.
+## Ordinal fits use the native Julia methods.
 ##
 ## Compare v_t from the internal helper and from the difference in the
 ## public total covariance diagonals with and without the link residual.
@@ -30,7 +35,7 @@
 ##
 ## Use the scorecard's elementwise band: 1e-6 + rtol * max(|R|, |Julia|),
 ## with rtol = 1e-4 for communality, link residuals, covariance, correlation,
-## and dispersion, and 1e-6 for log-likelihood.
+## and dispersion (Gamma shape, Beta precision, Student-t scale), and 1e-6 for log-likelihood.
 ##
 ## Left out on purpose: binomial K = 2 (Julia stops unconverged at a
 ## Heywood solution; same skip as in test-gllvmjl-parity-fixtures.R,
@@ -45,7 +50,14 @@ gllvmjl_communality_link_cases <- list(
   poisson_K2 = list(file = "data-poisson.csv", family = "poisson", K = 2L),
   binomial_K1 = list(file = "data-binomial.csv", family = "binomial", K = 1L),
   gamma_K1 = list(file = "data-cl-gamma.csv", family = "gamma", K = 1L),
-  beta_K1 = list(file = "data-cl-beta.csv", family = "beta", K = 1L)
+  beta_K1 = list(file = "data-cl-beta.csv", family = "beta", K = 1L),
+  ordinal_probit_K1 = list(
+    file = "data-cl-ordinal_probit.csv", family = "ordinal_probit", K = 1L
+  ),
+  ordinal_logit_K1 = list(
+    file = "data-cl-ordinal_logit.csv", family = "ordinal_logit", K = 1L
+  ),
+  student_K1 = list(file = "data-cl-student.csv", family = "student", K = 1L)
 )
 
 gllvmjl_communality_link_fit <- function(spec) {
@@ -60,10 +72,23 @@ gllvmjl_communality_link_fit <- function(spec) {
     poisson = poisson(),
     binomial = binomial(),
     gamma = Gamma(link = "log"),
-    beta = Beta()
+    beta = Beta(),
+    ordinal_probit = ordinal_probit(),
+    ordinal_logit = ordinal_logit(),
+    student = student(df = 4)
   )
+  # Same tightened nlminb setting as the scorecard's fam_ordinal_logit row:
+  # the default rel.tol stops short on this flat likelihood.
+  control <- if (spec$family == "ordinal_logit") {
+    gllvmTMBcontrol(n_init = 1L, optArgs = list(control = list(
+      rel.tol = 1e-14, eval.max = 2000, iter.max = 2000
+    )))
+  } else {
+    gllvmTMBcontrol()
+  }
   suppressMessages(suppressWarnings(gllvmTMB(
-    form, data = d, trait = "trait", unit = "site", family = family
+    form, data = d, trait = "trait", unit = "site", family = family,
+    control = control
   )))
 }
 
@@ -135,9 +160,12 @@ for (gllvmjl_communality_link_case in names(gllvmjl_communality_link_cases)) {
 
       traits <- paste0("t", seq_len(5L))
       disp_jl <- ref[ref$quantity == "dispersion", ]
-      if (spec$family %in% c("gamma", "beta")) {
+      if (spec$family %in% c("gamma", "beta", "student")) {
         disp_r <- switch(
-          spec$family, gamma = fit$report$phi_gamma, beta = fit$report$phi_beta
+          spec$family,
+          gamma = fit$report$phi_gamma,
+          beta = fit$report$phi_beta,
+          student = fit$report$sigma_student
         )
         disp_jl <- disp_jl[order(disp_jl$i), ]
         expect_length(disp_r, length(traits))

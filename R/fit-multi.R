@@ -8663,9 +8663,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## is the conditional score at `fresh_full_par`; `spHess(..., random =
       ## TRUE)` selects the matching random-effect block rather than the full
       ## joint Hessian.
-      joint_score <- TMB:::EvalADFunObject(
-        fresh$env$ADGrad, fresh_full_par, order = 0L
-      )
+      ## `env$f()` is MakeADFun's internal evaluator, reached through the
+      ## returned object rather than the unexported EvalADFunObject in TMB
+      ## (a CRAN NOTE).  With `type = "ADGrad"` it makes the same
+      ## `EvalADFunObject(ADGrad, theta, order = 0)` call and returns its
+      ## result; it only adds a retape if the ADFun pointer is null and a
+      ## data-changed flag, and it does not update `last.par`.
+      joint_score <- fresh$env$f(fresh_full_par, order = 0, type = "ADGrad")
       if (!is.numeric(joint_score) || length(joint_score) != n_full ||
           any(!is.finite(joint_score))) {
         stop("conditional random-effect score is unavailable", call. = FALSE)

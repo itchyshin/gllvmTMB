@@ -1,5 +1,11 @@
 # gllvmTMB 0.9.1
 
+* The developer-only optimizer diagnostics no longer call the unexported
+  `TMB:::EvalADFunObject`, which drew a CRAN NOTE. They use the equivalent
+  `obj$env$f(theta, order = 0, type = "ADGrad")` from the `MakeADFun` object.
+  A regression test checks that package R code and tests contain no parsed
+  `TMB:::` call.
+
 * Fix the GCC 16 installation warning when TMB constructs three-dimensional
   arrays on x86-64 Linux.
 

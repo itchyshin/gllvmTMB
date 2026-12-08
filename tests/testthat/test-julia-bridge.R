@@ -3093,6 +3093,42 @@ test_that("engine = 'julia' nb1 with fixed-effect X matches native TMB (#488 ste
   )
 })
 
+test_that("control$julia_bridge is a validated flag, default FALSE, and opt-in does not widen other X families (#488 steps 2-3)", {
+  expect_false(gllvmTMBcontrol()$julia_bridge)
+  expect_true(gllvmTMBcontrol(julia_bridge = TRUE)$julia_bridge)
+  expect_true(gllvmTMBcontrol(julia_bridge = 1)$julia_bridge)
+  expect_error(gllvmTMBcontrol(julia_bridge = "yes"), "julia_bridge")
+  expect_error(gllvmTMBcontrol(julia_bridge = NA), "julia_bridge")
+
+  ## Default: the X-family refusal message does not list the opt-in families.
+  default_set <- .gllvm_julia_x_families_admitted(FALSE)
+  expect_false(any(c("nb1", "ordinal", "ordinal_probit") %in% default_set))
+  expect_identical(
+    .gllvm_julia_x_families_admitted(TRUE),
+    .GLLVM_JULIA_X_FAMILIES
+  )
+
+  ## Opt-in still refuses binomial probit/cloglog + X before Julia is started.
+  df <- make_long()
+  df$x <- stats::rnorm(nrow(df))
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
+  for (fam in list(binomial(link = "probit"), binomial(link = "cloglog"))) {
+    expect_error(
+      gllvmTMB(
+        value ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+        data = df,
+        trait = "trait",
+        unit = "unit",
+        family = fam,
+        control = ctrl,
+        engine = "julia"
+      ),
+      "GJL-GATE-X-FAMILY"
+    )
+  }
+})
+
+
 test_that("engine argument is validated by match.arg", {
   df <- make_long()
   expect_error(

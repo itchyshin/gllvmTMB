@@ -363,8 +363,8 @@ K_tip <- diag(n)
 dimnames(K_phy) <- dimnames(K_tip) <- list(unit_levels, unit_levels)
 Sigma_phy <- diag(0.4, 4) + tcrossprod(c(0.8, 0.5, 0.6, -0.4))
 Sigma_tip <- diag(0.4, 4) + tcrossprod(c(0.4, -0.7, 0.5, 0.8))
-Y <- t(chol(K_phy)) %*% matrix(rnorm(4 * n), n) %*% chol(Sigma_phy) +
-  matrix(rnorm(4 * n), n) %*% chol(Sigma_tip)
+Y <- t(chol(K_phy)) \%*\% matrix(rnorm(4 * n), n) \%*\% chol(Sigma_phy) +
+  matrix(rnorm(4 * n), n) \%*\% chol(Sigma_tip)
 dat_pair <- expand.grid(unit = unit_levels, trait = trait_levels)
 dat_pair$value <- as.vector(Y)
 fit_pair <- gllvmTMB(

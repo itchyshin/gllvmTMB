@@ -53,6 +53,29 @@ test_that("#1397: the increment floor scales with sd_thresh (log(sd_thresh))", {
                 gllvmTMB:::.gllvmTMB_boundary_flags(fit, sd_thresh = 1e-3))
 })
 
+test_that("#1397: the floor is strict (exactly log(sd_thresh) is not flagged) and any one collapsed increment flags", {
+  floor_default <- log(1e-4)
+  at_floor <- list(report = list(),
+                   opt = list(par = c(ordinal_log_increments = floor_default)),
+                   use = list())
+  expect_false("boundary_ordinal_cutpoint" %in%
+                 gllvmTMB:::.gllvmTMB_boundary_flags(at_floor))
+  below_floor <- list(report = list(),
+                      opt = list(par = c(ordinal_log_increments = floor_default - 1e-6)),
+                      use = list())
+  expect_true("boundary_ordinal_cutpoint" %in%
+                gllvmTMB:::.gllvmTMB_boundary_flags(below_floor))
+  ## Several collapsed increments: still one flag, reported once.
+  two_collapsed <- list(report = list(),
+                        opt = list(par = c(ordinal_log_increments = -12,
+                                           ordinal_log_increments = 0.3,
+                                           ordinal_log_increments = -20)),
+                        use = list())
+  flags <- gllvmTMB:::.gllvmTMB_boundary_flags(two_collapsed)
+  expect_identical(sum(flags == "boundary_ordinal_cutpoint"), 1L)
+})
+
+
 .fit_ordinal_cat_1397 <- function(empty = integer(), drop_top = FALSE,
                                   family = ordinal_probit()) {
   set.seed(8)

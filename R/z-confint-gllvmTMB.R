@@ -34,13 +34,10 @@
   }
   low <- mat[, 1L, drop = TRUE]
   high <- mat[, 2L, drop = TRUE]
-  had_infinite <- (is.infinite(low) & low < 0) | (is.infinite(high) & high > 0)
-  if (any(had_infinite, na.rm = TRUE)) {
-    low[had_infinite] <- NA_real_
-    high[had_infinite] <- NA_real_
-    mat <- cbind(low, high)
-    colnames(mat) <- colnames(out)
-  }
+  low[is.infinite(low) & low < 0] <- NA_real_
+  high[is.infinite(high) & high > 0] <- NA_real_
+  mat[, 1L] <- low
+  mat[, 2L] <- high
   unbounded <- is.na(low) | is.na(high)
   if (any(unbounded, na.rm = TRUE)) {
     terms <- rownames(mat)

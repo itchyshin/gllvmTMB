@@ -36,8 +36,8 @@ test_that("confint(method = 'wald') matches vcov() / tidy Wald on issue #1959 re
   expect_equal(rownames(ci), td$term)
   expect_equal(as.numeric(ci[, 1L]), td$conf.low, tolerance = 1e-6)
   expect_equal(as.numeric(ci[, 2L]), td$conf.high, tolerance = 1e-6)
-  expect_equal(as.numeric(ci[, 1L]), est - z * se, tolerance = 1e-6)
-  expect_equal(as.numeric(ci[, 2L]), est + z * se, tolerance = 1e-6)
+  expect_equal(as.numeric(ci[, 1L]), unname(est - z * se), tolerance = 1e-6)
+  expect_equal(as.numeric(ci[, 2L]), unname(est + z * se), tolerance = 1e-6)
   expect_false(any(is.infinite(ci)))
 })
 
@@ -49,8 +49,7 @@ test_that("profile confint does not return -Inf on issue #1959 repro", {
   skip_if(is.null(fit$sd_report), "no sd_report")
 
   ci_x <- suppressWarnings(confint(fit, parm = "x", method = "profile", level = 0.95))
-  expect_false(any(ci_x == -Inf))
-  expect_false(any(ci_x == Inf))
+  expect_false(any(is.infinite(ci_x)))
 })
 
 test_that("b_fix profile which aligns one label per tidy row (#1959)", {

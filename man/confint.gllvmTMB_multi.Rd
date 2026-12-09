@@ -133,8 +133,9 @@ fixed effects are profiled.
 \code{"bootstrap"}. For \code{parm = "Sigma_kernel"},
 \code{"Sigma_shared_kernel"}, \code{"Gamma_kernel"},
 \code{"C_HP"}, \code{"Psi_kernel"}, and \code{"Psi_sd_kernel"},
-omitting \code{method} selects Wald; no other method is currently
-supported. For \code{parm = "Lambda..."} the accepted
+omitting \code{method} selects Wald. Explicit \code{method = "profile"}
+also supports one \code{"Psi_kernel"} variance.
+For \code{parm = "Lambda..."} the accepted
 methods are \code{c("wald", "wald_asym", "profile")} with default
 \code{"wald"} (matching the base R \code{confint()} convention).
 \code{"wald_asym"} returns Fisher-z intervals for standardised
@@ -147,7 +148,8 @@ value (e.g. \code{50}) during development or testing.}
 \item{seed}{Optional integer RNG seed forwarded to \code{\link[=bootstrap_Sigma]{bootstrap_Sigma()}}
 (only meaningful when \code{method = "bootstrap"}).}
 
-\item{...}{For \code{"Gamma_kernel"}, supply character vectors
+\item{...}{For a \code{"Psi_kernel"} profile, supply one \code{kernel} and one
+\code{trait} name. For \code{"Gamma_kernel"}, supply character vectors
 \code{row_traits} and \code{col_traits}. For \code{"C_HP"}, supply
 a \code{targets} data frame with the columns described above. For
 \code{C_HP}, also choose \code{c_hp_component = "shared"} (default;
@@ -258,8 +260,13 @@ fit with a non-positive-definite Hessian raises an error.
 For a tier with any fitted direct \code{Psi} variance at or below \code{1e-8}, the
 returned rows retain the point estimates and local standard errors, but the
 interval bounds are \code{NA} and the boundary flag is \code{TRUE}. This route is not
-coverage-calibrated. Named-kernel profile
-and parametric-bootstrap intervals are not currently available.
+coverage-calibrated. Named-kernel parametric-bootstrap intervals are unavailable.
+A direct Psi variance can also be profiled by name. The profile result has
+one row with variance-scale bounds and a status for each side. The search
+uses a chi-square likelihood-ratio reference with one degree of freedom.
+An evaluated zero inside the likelihood-ratio set is a zero lower bound.
+Unresolved crossings and optimizer failures return missing bounds.
+The reference cutoff has not been calibrated for boundary fits.
 On this route, \code{parm = "Psi_kernel"} returns intervals for direct
 trait-specific Psi variances, and \code{parm = "Psi_sd_kernel"} returns
 intervals for their square roots using the delta method. At or below the
@@ -401,6 +408,8 @@ confint(fit_pair, parm = "Gamma_kernel",
 confint(fit_pair, parm = "Sigma_shared_kernel")
 confint(fit_pair, parm = "Sigma_kernel")
 confint(fit_pair, parm = "Psi_kernel")
+confint(fit_pair, parm = "Psi_kernel", method = "profile",
+        kernel = "phy", trait = "host_A")
 confint(fit_pair, parm = "Psi_sd_kernel")
 confint(fit_pair, parm = "C_HP", targets = data.frame(
   row_level = "u1", col_level = "u2",

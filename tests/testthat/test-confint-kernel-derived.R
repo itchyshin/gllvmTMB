@@ -77,7 +77,7 @@ make_fake_kernel_derived_fit <- function() {
   )
 }
 
-test_that("named-kernel profile and bootstrap intervals fail closed", {
+test_that("unsupported named-kernel interval methods fail closed", {
   fit <- make_fake_kernel_derived_fit()
   class(fit) <- "gllvmTMB_multi"
   cases <- list(
@@ -103,6 +103,7 @@ test_that("named-kernel profile and bootstrap intervals fail closed", {
 
   for (case in cases) {
     for (method in c("profile", "bootstrap")) {
+      if (identical(case$parm, "Psi_kernel") && method == "profile") next
       expect_error(
         do.call(
           stats::confint,

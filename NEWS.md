@@ -1,5 +1,7 @@
 # gllvmTMB 0.9.1
 
+* `confint()` can profile one named Psi variance at a time on the exact paired Gaussian route. It returns the variance-scale limits and a status for each side. The chi-square reference cutoff has not been calibrated for boundary fits.
+
 * `confint()` now provides pointwise Wald intervals for named-kernel covariance and Ψ targets on the exact paired Gaussian route. It withholds bounds for affected Ψ boundary targets and requires a positive-definite fitted Hessian. Interval coverage remains uncalibrated.
 
 * Fix the GCC 16 installation warning when TMB constructs three-dimensional

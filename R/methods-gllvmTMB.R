@@ -1162,6 +1162,14 @@ summary.gllvmTMB_multi <- function(object, ...) {
         axis_effect = extract_lv_effects(object, type = "axis_effect"),
         trait_effect = extract_lv_effects(object, type = "trait_effect")
       )
+      # The admitted fixed-effect design is constant within each trait.
+      # Evaluate that design to accommodate both indicator and contrast coding.
+      traits <- unique(out$lv_effects$trait_effect$trait)
+      rows <- match(traits, object$data[[object$trait_col]])
+      if (nrow(df) > 0L && !is.null(object$X_fix) && !anyNA(rows)) {
+        baseline <- object$X_fix[rows, , drop = FALSE] %*% df$Estimate
+        out$lv_effects$trait_intercept <- setNames(as.numeric(baseline), traits)
+      }
     }
   }
   ## These five extractors call extract_Sigma() on the same tiers, so a
@@ -1357,7 +1365,15 @@ print.summary.gllvmTMB_multi <- function(x, digits = 3, ...) {
       cat("  Raw-axis coefficients (axis scale and rotation dependent):\n")
       print_lv_table(x$lv_effects$axis_effect, c("axis", "predictor"))
       cat("\n  Induced trait effects (loading times score coefficient; response link scale):\n")
-      print_lv_table(x$lv_effects$trait_effect, c("trait", "predictor"))
+      trait_effect <- x$lv_effects$trait_effect
+      labels <- c("trait", "predictor")
+      if (!is.null(x$lv_effects$trait_intercept)) {
+        trait_effect$trait_intercept <- round(
+          unname(x$lv_effects$trait_intercept[trait_effect$trait]), digits
+        )
+        labels <- c("trait", "trait_intercept", "predictor")
+      }
+      print_lv_table(trait_effect, labels)
       posterior <- any(grepl("loading_ridge_posterior_sd", x$lv_effects$axis_effect$uncertainty_status,
                              fixed = TRUE))
       if (posterior) {

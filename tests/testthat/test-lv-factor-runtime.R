@@ -143,6 +143,21 @@ test_that("latent lv factor predictors fit and recover B_lv", {
   expect_lv_factor_runtime_reports(fit, truth)
   expect_lv_factor_runtime_recovery(fit, truth, b_tol = 0.18)
 
+  sm <- summary(fit)
+  effects <- sm$lv_effects$trait_effect
+  B <- matrix(effects$estimate, nrow = fit$n_traits)
+  baseline <- unname(sm$lv_effects$trait_intercept)
+  fixed_mean <- as.numeric(fit$X_fix %*% sm$fixef$Estimate)
+  lv_mean <- fit$tmb_data$X_lv_B %*% t(B)
+  trait_idx <- as.integer(fit$data[[fit$trait_col]])
+  unit_idx <- match(fit$data[[fit$unit_col]], fit$lv$unit_names)
+  expect_false(anyNA(unit_idx))
+  expect_equal(baseline[trait_idx] + lv_mean[cbind(unit_idx, trait_idx)],
+               fixed_mean + rowSums(
+                 fit$report$U_lv_mean_B[unit_idx, , drop = FALSE] *
+                   fit$report$Lambda_B[trait_idx, , drop = FALSE]
+               ))
+
   total <- extract_ordination(fit, level = "unit", component = "total")
   innovation <- extract_ordination(
     fit,

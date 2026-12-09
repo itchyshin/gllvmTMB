@@ -1,5 +1,7 @@
 # gllvmTMB 0.9.1
 
+* `confint()` now provides pointwise Wald intervals for named-kernel covariance and Ψ targets on the exact paired Gaussian route. It withholds bounds for affected Ψ boundary targets and requires a positive-definite fitted Hessian. Interval coverage remains uncalibrated.
+
 * Fix the GCC 16 installation warning when TMB constructs three-dimensional
   arrays on x86-64 Linux.
 

@@ -19,6 +19,42 @@
 
 \item{parm}{One of:
 \itemize{
+\item \code{"Sigma_kernel"} -- the upper-triangle total covariance
+entries for each of the two named kernel tiers, including direct Psi
+on the diagonal. This token supports only
+\code{method = "wald"} on the exact paired-kernel Gaussian route.
+A non-positive-definite fitted Hessian raises an error. Bounds are
+withheld for a tier when any direct \code{Psi} variance in that tier
+is at or below \code{1e-8}. The intervals are not coverage-calibrated;
+named-kernel profile and parametric-bootstrap intervals are not
+currently available.
+\item \code{"Sigma_shared_kernel"} -- the upper-triangle entries of
+each named tier's shared loading covariance \eqn{\Lambda\Lambda^T},
+excluding direct Psi. It supports only \code{method = "wald"} on the
+exact paired-kernel Gaussian route. Bounds are withheld for a tier
+with any direct Psi at or below \code{1e-8}; diagonal lower bounds are
+truncated at zero. These intervals are not coverage-calibrated.
+\item \code{"Psi_kernel"} -- direct trait-specific Psi variance
+parameters for both named kernels. \code{"Psi_sd_kernel"} -- their
+standard deviations, obtained with the delta method. Both require
+\code{method = "wald"}; rows at or below the \code{1e-8} boundary
+retain their estimates and are flagged, with standard errors and
+bounds set to \code{NA}. Interior lower bounds are truncated at zero.
+These intervals are not coverage-calibrated.
+\item \code{"Gamma_kernel"} -- selected cross-trait covariance entries
+for each named kernel tier. Supply \code{row_traits} and
+\code{col_traits} through \code{...}; the result keeps the supplied
+trait order. Bounds are withheld for a tier with a direct Psi variance
+at or below \code{1e-8}.
+\item \code{"C_HP"} -- selected host-partner covariance entries
+reconstructed from the named raw kernels. Supply \code{targets} as
+described above and \code{c_hp_component} to select shared
+\eqn{\Lambda\Lambda^T} covariance (default) or total covariance
+including \code{Psi}. The joint delta method retains covariance
+between kernel tiers. Bounds are withheld when a boundary Psi occurs
+in any tier contributing to that target.
+These Wald intervals are not coverage-calibrated; profile and
+parametric-bootstrap intervals are unavailable.
 \item \code{"Sigma_unit"} -- between-unit trait covariance matrix.
 \item \code{"Sigma_unit_obs"} -- within-unit trait covariance matrix.
 \item \code{"Sigma_cluster"} and \code{"Sigma_cluster2"} --
@@ -94,7 +130,11 @@ fixed effects are profiled.
 \item{level}{Confidence level in \code{(0, 1)}. Default \code{0.95}.}
 
 \item{method}{One of \code{"profile"} (default), \code{"wald"},
-\code{"bootstrap"}. For \code{parm = "Lambda..."} the accepted
+\code{"bootstrap"}. For \code{parm = "Sigma_kernel"},
+\code{"Sigma_shared_kernel"}, \code{"Gamma_kernel"},
+\code{"C_HP"}, \code{"Psi_kernel"}, and \code{"Psi_sd_kernel"},
+omitting \code{method} selects Wald; no other method is currently
+supported. For \code{parm = "Lambda..."} the accepted
 methods are \code{c("wald", "wald_asym", "profile")} with default
 \code{"wald"} (matching the base R \code{confint()} convention).
 \code{"wald_asym"} returns Fisher-z intervals for standardised
@@ -107,11 +147,21 @@ value (e.g. \code{50}) during development or testing.}
 \item{seed}{Optional integer RNG seed forwarded to \code{\link[=bootstrap_Sigma]{bootstrap_Sigma()}}
 (only meaningful when \code{method = "bootstrap"}).}
 
-\item{...}{For \code{"rho..."} tokens, \code{link_residual}
+\item{...}{For \code{"Gamma_kernel"}, supply character vectors
+\code{row_traits} and \code{col_traits}. For \code{"C_HP"}, supply
+a \code{targets} data frame with the columns described above. For
+\code{C_HP}, also choose \code{c_hp_component = "shared"} (default;
+\eqn{\Lambda\Lambda^T}) or \code{"total"} (shared plus Psi multiplied
+by the raw kernel entry).
+\code{"Sigma_kernel"}, \code{"Sigma_shared_kernel"},
+\code{"Psi_kernel"}, and \code{"Psi_sd_kernel"} need no additional
+arguments. For
+\code{"rho..."} tokens, \code{link_residual}
 (\code{"auto"}, the default, or \code{"none"}) is passed to
 \code{\link[=extract_correlations]{extract_correlations()}}: \code{"auto"} adds the per-family
 link-residual variance to the diagonal before the correlation is
-computed on non-Gaussian fits. Otherwise currently unused.}
+computed on non-Gaussian fits. Other tokens currently do not use
+additional arguments.}
 }
 \value{
 \itemize{
@@ -128,7 +178,11 @@ With \code{method = "wald"} on a tier that has a \code{latent()} term,
 only available standard error covers the unique-variance part, not the
 total. Use \code{method = "bootstrap"}, or
 \code{\link[=profile_ci_total_variance]{profile_ci_total_variance()}} for the diagonal. Asking for a Sigma tier
-the fit does not have is an error that names the public tier.
+the fit does not have is an error that names the public tier. For
+\code{parm = "Sigma_kernel"}, rows identify the named kernel and
+upper-triangle trait pair; additional columns are \code{kernel},
+\code{std.error}, and \code{boundary}. Bounds are \code{NA} for a
+boundary tier.
 \item \strong{Lambda path} -- a \code{data.frame} with columns
 \code{parameter} (e.g. \code{"Lambda[trait_1,LV1]"} for raw rows or
 \code{"rho[trait_1,LV1]"} for standardised rows),
@@ -146,6 +200,18 @@ a numeric matrix with two columns named after the requested
 rownames identifying the entry, e.g. \code{"icc:trait_1"},
 \code{"communality:unit:trait_1"}, \code{"rho:unit:1,2"}, or
 \code{"proportion:shared_unit:trait_1"}.
+\item \strong{Named-kernel derived covariance path}
+(\code{"Sigma_kernel"} / \code{"Sigma_shared_kernel"} /
+\code{"Gamma_kernel"} / \code{"C_HP"} / \code{"Psi_kernel"} /
+\code{"Psi_sd_kernel"}) -- a data frame with the
+requested kernel or species-trait target, \code{estimate},
+\code{std.error}, \code{lower}, \code{upper}, \code{method}, and
+\code{boundary} columns. Boundary rows retain their estimate and
+standard error, with \code{NA} bounds. Direct Psi variance and SD
+boundary rows also have \code{NA} standard errors; SD intervals use
+the delta method. Interior lower bounds for Psi variance and SD are
+truncated at zero. \code{"Sigma_shared_kernel"} excludes Psi;
+\code{"Sigma_kernel"} includes Psi on its diagonal.
 \item \strong{Fixed-effects / variance-component path} -- a numeric
 matrix with rownames = parameter names and two columns named
 \code{"2.5 \%"} / \code{"97.5 \%"} (or the analogous quantiles for
@@ -181,6 +247,26 @@ bootstrap because those entries are nonlinear functions of rotation-equivalent
 loadings and diagonal \eqn{\Psi}. Non-Gaussian bootstrap and broader
 derived-target coverage are not universally calibrated; inspect the returned
 method and the target-specific article before reporting bounds.
+For the exact two-named-kernel Gaussian route, \code{parm = "Sigma_kernel"}
+requests pointwise delta-method Wald intervals for total covariance
+entries, including Psi on the diagonal. \code{parm = "Sigma_shared_kernel"}
+targets only the shared loading covariance \eqn{\Lambda\Lambda^T}. Each
+returns one row for every upper-triangle entry, including the diagonal, in
+each named kernel tier; columns identify the kernel and trait pair and
+report the estimate, standard error, bounds, method, and boundary flag. A
+fit with a non-positive-definite Hessian raises an error.
+For a tier with any fitted direct \code{Psi} variance at or below \code{1e-8}, the
+returned rows retain the point estimates and local standard errors, but the
+interval bounds are \code{NA} and the boundary flag is \code{TRUE}. This route is not
+coverage-calibrated. Named-kernel profile
+and parametric-bootstrap intervals are not currently available.
+On this route, \code{parm = "Psi_kernel"} returns intervals for direct
+trait-specific Psi variances, and \code{parm = "Psi_sd_kernel"} returns
+intervals for their square roots using the delta method. At or below the
+\code{1e-8} boundary, estimates are retained while standard errors and bounds
+are withheld. Interior lower bounds are truncated at zero to respect the
+nonnegative parameter space. These local Wald intervals are not
+coverage-calibrated.
 Fits using non-unit likelihood weights target a weighted estimating
 objective, not the ordinary likelihood used by these interval routes.
 \code{confint()} therefore refuses them; no sandwich interval is currently
@@ -263,6 +349,64 @@ sim2 <- simulate_unit_trait(n_units = 50, n_obs_per_unit = 2,
 fit2 <- gllvmTMB(value ~ 0 + trait + indep(0 + trait | unit),
                  data = sim2$data, trait = "trait", unit = "unit")
 confint(fit2, parm = "Sigma_unit")
+
+# A paired exact-zero Gaussian fit can report selected host-partner
+# covariance intervals. This compact fit runs only when examples are
+# explicitly evaluated.
+\donttest{
+set.seed(2)
+n <- 80L
+unit_levels <- paste0("u", seq_len(n))
+trait_levels <- c("host_A", "host_B", "partner_A", "partner_B")
+K_phy <- 0.8^abs(outer(seq_len(n), seq_len(n), "-"))
+K_tip <- diag(n)
+dimnames(K_phy) <- dimnames(K_tip) <- list(unit_levels, unit_levels)
+Sigma_phy <- diag(0.4, 4) + tcrossprod(c(0.8, 0.5, 0.6, -0.4))
+Sigma_tip <- diag(0.4, 4) + tcrossprod(c(0.4, -0.7, 0.5, 0.8))
+Y <- t(chol(K_phy)) \%*\% matrix(rnorm(4 * n), n) \%*\% chol(Sigma_phy) +
+  matrix(rnorm(4 * n), n) \%*\% chol(Sigma_tip)
+dat_pair <- expand.grid(unit = unit_levels, trait = trait_levels)
+dat_pair$value <- as.vector(Y)
+fit_pair <- gllvmTMB(
+  value ~ 0 + trait +
+    kernel_latent(unit, K = K_phy, d = 1, name = "phy", unique = TRUE) +
+    kernel_latent(unit, K = K_tip, d = 1, name = "tip", unique = TRUE),
+  data = dat_pair, trait = "trait", unit = "unit", cluster = "unit",
+  family = gaussian(), known_sigma_eps = 0,
+  control = gllvmTMBcontrol(se = TRUE)
+)
+# The same model can be fitted from wide data through traits(...).
+wide_pair <- data.frame(
+  unit = unit_levels,
+  host_A = vapply(unit_levels, function(u) dat_pair$value[
+    dat_pair$unit == u & dat_pair$trait == "host_A"], numeric(1)),
+  host_B = vapply(unit_levels, function(u) dat_pair$value[
+    dat_pair$unit == u & dat_pair$trait == "host_B"], numeric(1)),
+  partner_A = vapply(unit_levels, function(u) dat_pair$value[
+    dat_pair$unit == u & dat_pair$trait == "partner_A"], numeric(1)),
+  partner_B = vapply(unit_levels, function(u) dat_pair$value[
+    dat_pair$unit == u & dat_pair$trait == "partner_B"], numeric(1))
+)
+fit_pair_wide <- gllvmTMB(
+  traits(host_A, host_B, partner_A, partner_B) ~ 1 +
+    kernel_latent(unit, K = K_phy, d = 1, name = "phy", unique = TRUE) +
+    kernel_latent(unit, K = K_tip, d = 1, name = "tip", unique = TRUE),
+  data = wide_pair, unit = "unit", cluster = "unit",
+  family = gaussian(), known_sigma_eps = 0,
+  control = gllvmTMBcontrol(se = TRUE)
+)
+confint(fit_pair, parm = "Gamma_kernel",
+        row_traits = c("host_A", "host_B"),
+        col_traits = c("partner_A", "partner_B"))
+confint(fit_pair, parm = "Sigma_shared_kernel")
+confint(fit_pair, parm = "Sigma_kernel")
+confint(fit_pair, parm = "Psi_kernel")
+confint(fit_pair, parm = "Psi_sd_kernel")
+confint(fit_pair, parm = "C_HP", targets = data.frame(
+  row_level = "u1", col_level = "u2",
+  row_trait = "host_A", col_trait = "partner_A"
+))
+}
 
 # With latent(), each Sigma_unit entry combines several parameters, so
 # confint(fit, parm = "Sigma_unit") switches to a parametric bootstrap

@@ -2011,7 +2011,11 @@ confint.gllvmTMB_multi <- function(
     ))
   }
 
-  method <- if (missing(method) && identical(parm, "Sigma_kernel")) "wald" else match.arg(method)
+  method <- if (missing(method) && !missing(parm) && identical(parm, "Sigma_kernel")) {
+    "wald"
+  } else {
+    match.arg(method)
+  }
 
   ## ---- Sigma matrix path ---------------------------------------------------
   if (.is_sigma_parm(parm)) {

@@ -12,6 +12,50 @@
   unique(c(head, nested))
 }
 
+.gllvmTMB_namespace_qualified_symbol <- function(head) {
+  if (!is.call(head)) return(NULL)
+  op <- head[[1L]]
+  if (!(is.name(op) && as.character(op) %in% c("::", ":::"))) return(NULL)
+  if (length(head) < 3L) return(NULL)
+  sym <- head[[3L]]
+  if (is.name(sym)) as.character(sym) else NULL
+}
+
+.gllvmTMB_abort_namespaced_covstruct_call <- function(e) {
+  ns_fn <- .gllvmTMB_namespace_qualified_symbol(e[[1L]])
+  if (!is.null(ns_fn) && ns_fn %in% .traits_covstruct_keywords) {
+    cli::cli_abort(c(
+      "Covariance keywords must not be namespace-qualified in the formula.",
+      "x" = "Found {.code {deparse(e)}}.",
+      ">" = "Write {.code {ns_fn}(...)} without a {.code pkg::} prefix; qualification inside arguments is still fine."
+    ), class = "gllvmTMB_namespaced_covstruct_keyword")
+  }
+  invisible(TRUE)
+}
+
+.gllvmTMB_reject_namespaced_covstruct_keywords <- function(e) {
+  if (!is.call(e)) return(invisible(NULL))
+  .gllvmTMB_abort_namespaced_covstruct_call(e)
+  fn <- as.character(e[[1L]])
+  if (length(fn) == 1L && fn %in% c("+")) {
+    for (i in seq_along(e)[-1L]) .gllvmTMB_reject_namespaced_covstruct_keywords(e[[i]])
+    return(invisible(NULL))
+  }
+  if (length(fn) == 1L && fn %in% c("-")) {
+    if (length(e) == 3L) {
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[3L]])
+    } else {
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+    }
+    return(invisible(NULL))
+  }
+  if (length(fn) == 1L && fn == "(" && length(e) == 2L) {
+    .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+  }
+  invisible(NULL)
+}
+
 .gllvmTMB_reject_unsupported_formula_helpers <- function(expr) {
   heads <- .gllvmTMB_formula_function_heads(expr)
   unsupported <- intersect(c("s", "te", "strata", "cluster", "weights"), heads)
@@ -83,6 +127,7 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
 
   walk <- function(e, sign = 1L) {
     if (is.call(e)) {
+      .gllvmTMB_abort_namespaced_covstruct_call(e)
       fn <- as.character(e[[1L]])
       if (fn %in% c("+")) {
         for (i in seq_along(e)[-1L]) walk(e[[i]], sign)

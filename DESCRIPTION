@@ -1,7 +1,7 @@
 Type: Package
 Package: gllvmTMB
 Title: Generalised Linear Latent Variable Models
-Version: 0.9.1
+Version: 0.9.2
 Authors@R:
     person("Shinichi", "Nakagawa", , "itchyshin@gmail.com",
            role = c("aut", "cre", "cph"),

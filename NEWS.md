@@ -1,3 +1,10 @@
+# gllvmTMB 0.9.2
+
+* Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
+  fitted trait intercept beside the induced slopes or factor contrasts on the
+  response link scale. The native engine and the R-to-Julia bridge use their
+  existing fitted baselines. `extract_lv_effects()` keeps its existing output.
+
 # gllvmTMB 0.9.1
 
 * `confint()` can profile one named Psi variance at a time on the exact paired Gaussian route. It returns the variance-scale limits and a status for each side. The chi-square reference cutoff has not been calibrated for boundary fits.

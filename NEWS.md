@@ -1,8 +1,15 @@
-# gllvmTMB 0.9.1
+# gllvmTMB 0.9.2
+
+* Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
+  fitted trait intercept beside the induced slopes or factor contrasts on the
+  response link scale. The native engine and the R-to-Julia bridge use their
+  existing fitted baselines. `extract_lv_effects()` keeps its existing output.
 
 * `confint()` can profile one named Psi variance at a time on the exact paired Gaussian route. It returns the variance-scale limits and a status for each side. The chi-square reference cutoff has not been calibrated for boundary fits.
 
 * `confint()` now provides pointwise Wald intervals for named-kernel covariance and Ψ targets on the exact paired Gaussian route. It withholds bounds for affected Ψ boundary targets and requires a positive-definite fitted Hessian. Interval coverage remains uncalibrated.
+
+# gllvmTMB 0.9.1
 
 * Fix the GCC 16 installation warning when TMB constructs three-dimensional
   arrays on x86-64 Linux.

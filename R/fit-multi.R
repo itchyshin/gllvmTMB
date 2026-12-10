@@ -8659,13 +8659,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         stop("conditional-mode parameter state is unavailable or does not match the outer endpoint",
           call. = FALSE)
       }
-      ## EvalADFunObject on ADGrad is the joint exact score.  Its random block
-      ## is the conditional score at `fresh_full_par`; `spHess(..., random =
-      ## TRUE)` selects the matching random-effect block rather than the full
-      ## joint Hessian.
-      joint_score <- TMB:::EvalADFunObject(
-        fresh$env$ADGrad, fresh_full_par, order = 0L
-      )
+      ## The ADGrad tape returns the exact joint score at the full parameter
+      ## vector. Its random block is the conditional score, paired with the
+      ## random-effect Hessian from spHess(..., random = TRUE).
+      joint_score <- fresh$env$f(fresh_full_par, order = 0L, type = "ADGrad")
       if (!is.numeric(joint_score) || length(joint_score) != n_full ||
           any(!is.finite(joint_score))) {
         stop("conditional random-effect score is unavailable", call. = FALSE)

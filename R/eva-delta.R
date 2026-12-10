@@ -22,8 +22,9 @@
 ##
 ## This file is separate from the sealed R/eva-proto.R on purpose.
 
-## Full log density, vectorised over an n_obs x H matrix of eta (y and n are
-## recycled down the rows). family: 0 Gaussian (known sd), 1 binomial-logit,
+## Full log density, vectorised over an n_obs x H matrix of eta (one column per
+## GH node; `length(ell)` is n_obs * H, not n_obs). y and n_trials are recycled
+## down the rows. family: 0 Gaussian (known sd), 1 binomial-logit,
 ## 2 Poisson-log -- the codes of inst/tmb/gllvmTMB_eva.cpp.
 .eva_delta_log_density <- function(y, n_trials, eta, family, gaussian_sd) {
   if (family == 0L) {

@@ -2102,7 +2102,7 @@ confint.gllvmTMB_multi <- function(
   if (method == "wald") {
     td <- tidy(object, "fixed", conf.int = FALSE)
     crit <- stats::qnorm((1 + level) / 2)
-    V <- vcov(object)
+    V <- stats::vcov(object)
     se_vcov <- sqrt(diag(V))
     if (length(se_vcov) == nrow(td)) {
       td$conf.low <- td$estimate - crit * se_vcov

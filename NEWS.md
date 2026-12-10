@@ -16,6 +16,8 @@
 
 # gllvmTMB 0.9.0
 
+* Documented a known limitation for `ordinal_probit()` and `ordinal_logit()`: when the highest ordinal category has no observations, K is taken from the largest observed code and no fit-time warning is given (unlike empty intermediate categories). Recode or merge unused top levels before fitting (refs #1397).
+
 * An opt-in prior table now supports Normal and Student-t priors for supported
   coefficients, Gamma priors for supported natural-scale random-effect SDs,
   and LKJ priors for supported correlations. Named `unique_variance` targets

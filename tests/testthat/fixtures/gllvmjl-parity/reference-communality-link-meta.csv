@@ -1,0 +1,9 @@
+case,family,K,route,converged,loglik
+poisson_K1,poisson,1,PoissonFit,true,-889.8078693808644
+poisson_K2,poisson,2,PoissonFit,true,-852.0234095610532
+binomial_K1,binomial,1,BinomialFit,true,-334.7213268769496
+ordinal_probit_K1,ordinal_probit,1,OrdinalPerTraitFit,true,-1292.8097809419728
+ordinal_logit_K1,ordinal_logit,1,OrdinalPerTraitFit,true,-1330.8675650682203
+gamma_K1,gamma,1,GammaGroupedFit+assembled,true,-1095.2305984660732
+beta_K1,beta,1,BetaGroupedFit+assembled,true,314.8138352239494
+student_K1,student,1,StudentTFit+assembled,true,-1072.7057438356298

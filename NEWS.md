@@ -1,5 +1,9 @@
 # gllvmTMB 0.9.2
 
+* The `sigma_eps` auto-suppress note now says when the absolute floor of 1e-6
+  fixed `sigma_eps` instead of 1/1000 of sd(y), so a tiny-scale response is not
+  told the wrong rule. The pin value is unchanged (#2050).
+
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the
   response link scale. The native engine and the R-to-Julia bridge use their

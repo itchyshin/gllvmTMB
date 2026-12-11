@@ -7836,7 +7836,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
-      .inform_sigma_eps_autosuppress(level_lab, small_eps)
+      .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd)
     }
   }
 
@@ -12989,12 +12989,24 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## Gaussian / lognormal observation residual. Do not name `indep()`:
 ## the same pin fires for the folded Psi of `latent(..., unique = TRUE)`
 ## and for a legacy `unique()` term (#1580).
-.inform_sigma_eps_autosuppress <- function(level_lab, small_eps) {
+.inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
+                                           data_sd = NA_real_) {
+  ## The pin is max(1e-3 * sd(y), 1e-6). Say which side of the max applied, so
+  ## a tiny-scale response is not told "1/1000 of sd(y)" when the absolute
+  ## 1e-6 floor is what fixed sigma_eps (#2050).
+  pin_note <- if (is.finite(data_sd) && small_eps > 1e-3 * data_sd) {
+    paste0("the absolute floor 1e-6; 1/1000 of sd(y) would be ",
+           format(signif(1e-3 * data_sd, 3)))
+  } else if (is.finite(data_sd)) {
+    "1/1000 of sd(y)"
+  } else {
+    "1/1000 of sd(y), floored at 1e-6"
+  }
   cli::cli_inform(c(
     "i" = paste0(
       "Auto-suppressing {.code sigma_eps}: ",
       "the per-row diagonal at {.val {level_lab}} already absorbs the observation residual."
     ),
-    "*" = "Fixed at {.val {signif(small_eps, 3)}} (~1/1000 of sd(y)) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
+    "*" = "Fixed at {.val {signif(small_eps, 3)}} ({pin_note}) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
 }

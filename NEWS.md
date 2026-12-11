@@ -1,5 +1,7 @@
 # gllvmTMB 0.9.2
 
+* `indep(..., common = TRUE)` and `scalar()` on the `cluster` and `cluster2` slots now estimate one shared trait variance at that grouping. `extract_Sigma()` returns that value on every diagonal entry, and the fit counts one free variance parameter there. Default `indep()` at those slots still estimates a separate variance per trait. In: the pooled point estimate for non-multinomial families that already fit `indep()` on those slots. Partial: interval calibration for that pooled variance is not established. Multinomial `common = TRUE` at those slots stays refused (refs #2083).
+
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the
   response link scale. The native engine and the R-to-Julia bridge use their

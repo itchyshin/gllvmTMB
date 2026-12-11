@@ -2311,6 +2311,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     !diag_is_unique_augmented
   use_diag_species <- any(kinds == "diag" & groupings == species &
                             !diag_claimed_by_B)
+  ## `indep(..., common = TRUE)` / `scalar()` on the cluster slot: one shared
+  ## trait variance (Sigma = sigma^2 I_T). Same TMB `map` as `diag_B_common`.
+  ## A diagonal already claimed by the unit tier stays on `diag_B_common`.
+  diag_species_common <- FALSE
+  if (!is.null(species)) {
+    idx_species_common <- which(
+      kinds == "diag" & groupings == species & !diag_claimed_by_B
+    )
+    diag_species_common <- length(idx_species_common) > 0L &&
+      isTRUE(parsed$covstructs[[idx_species_common[1L]]]$extra$common)
+  }
   ## ---- cluster2: a SECOND independent diagonal grouping slot ------------
   ## A renamed copy of the `cluster` (diag_species / q_sp) tier on a
   ## distinct grouping column, so a user can fit two crossed/nested plain
@@ -2321,6 +2332,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   cluster2_col <- if (is.null(cluster2)) NULL else as.character(cluster2)[1]
   use_diag_cluster2 <- !is.null(cluster2_col) &&
     any(kinds == "diag" & groupings == cluster2_col)
+  ## Same shared-variance request on the cluster2 slot. The predicate matches
+  ## `use_diag_cluster2`, so a term that does not activate this slot is not
+  ## pooled here.
+  diag_cluster2_common <- FALSE
+  if (isTRUE(use_diag_cluster2)) {
+    idx_cluster2_common <- which(kinds == "diag" & groupings == cluster2_col)
+    diag_cluster2_common <- length(idx_cluster2_common) > 0L &&
+      isTRUE(parsed$covstructs[[idx_cluster2_common[1L]]]$extra$common)
+  }
   use_propto <- any(kinds == "propto")
   use_equalto <- any(kinds == "equalto")
   use_spde   <- any(kinds == "spde")
@@ -7420,10 +7440,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (!use_diag_species) {
     tmb_map$theta_diag_species <- factor(rep(NA_integer_, n_traits))
     tmb_map$q_sp               <- factor(rep(NA_integer_, length(tmb_params$q_sp)))
+  } else if (diag_species_common) {
+    ## One shared cluster-tier SD across traits. The vector stays length
+    ## n_traits so the C++ template is unchanged; TMB's map collapses it
+    ## to one estimable value. Same trick as theta_diag_B / theta_diag_W.
+    tmb_map$theta_diag_species <- factor(rep(1L, n_traits))
   }
   if (!use_diag_cluster2) {
     tmb_map$theta_diag_cluster2 <- factor(rep(NA_integer_, n_traits))
     tmb_map$r_c2                <- factor(rep(NA_integer_, length(tmb_params$r_c2)))
+  } else if (diag_cluster2_common) {
+    tmb_map$theta_diag_cluster2 <- factor(rep(1L, n_traits))
   }
   if (!use_equalto || exact_pair_marginal) {
     tmb_map$e_eq <- factor(rep(NA_integer_, length(tmb_params$e_eq)))

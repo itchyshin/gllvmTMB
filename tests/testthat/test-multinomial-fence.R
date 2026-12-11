@@ -200,11 +200,9 @@ test_that("indep() at the cluster2 tier is admitted for multinomial (Slice 4, sa
 })
 
 ## ---- Blocked: cluster/cluster2 common = TRUE (the scalar() modifier) -----
-## The generic engine has no common-pooling map for use_diag_species /
-## use_diag_cluster2 (unlike the unit/unit_obs diag_B_common/diag_W_common
-## map tricks), so admitting a common = TRUE request would silently ignore
-## it rather than actually pool to one shared level -- refused explicitly,
-## matching phylo_scalar()/animal_scalar()/kernel_scalar().
+## Non-multinomial families pool this request. Multinomial still refuses
+## one shared level across contrasts, matching phylo_scalar()/animal_scalar()/
+## kernel_scalar().
 
 test_that("indep(..., common = TRUE) at the cluster tier is not admitted for multinomial", {
   skip_on_cran()

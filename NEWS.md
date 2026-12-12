@@ -23,6 +23,8 @@
   them. Unsupported estimator and model combinations, including MSPL Psi
   priors, are refused explicitly.
 
+* `phylo_*()` bar markers with an omitted `cluster`, as in `phylo_latent(0 + trait | taxon, tree = tree)` or `phylo_unique(1 + x | taxon, tree = tree)`, now group by the column on the right of the bar when it is in `data`, matching an explicit `cluster = "taxon"`. Previously the fit used a placeholder `species` column and checked the tree against that. A bar column missing from `data`, or `phylo_*()` terms that name different columns with `cluster` omitted, stop with a message naming the column or asking for one `cluster`. An explicit `cluster` is unchanged, and `kernel_*()` and `animal_*()` bar forms keep their existing behaviour (refs #1766).
+
 * `simulate()` now stops when the stored per-row binomial trial-count vector length does not match the model rows, and `engine = "julia"` fits refuse a `N` matrix that is not traits x units. Correctly sized trial counts are unchanged (refs #1865).
 * `known_sigma_eps = 0` is now admitted for a narrowly defined native TMB Gaussian model with exactly two named `kernel_latent(..., unique = TRUE)` tiers, one observation per unit-trait cell, trait-specific intercepts, unit weights, and unpenalized ML with Laplace integration. The likelihood uses the supplied kernels without a diagonal floor and omits the observation-error covariance exactly. One-kernel, Julia, non-Gaussian, predictor, offset, prior, penalty, and non-unit-weight variants remain unsupported. Initial fixed-seed fits show substantial component-recovery error, so this route is experimental; interval calibration and broad recovery are not established.
 

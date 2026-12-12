@@ -135,6 +135,13 @@ used so \code{K} is checked against it. A named \code{unit} argument is used eve
 when it is not written first, as in \code{kernel_indep(K = K, unit = g)}.
 An explicit \code{cluster} is unchanged,
 including the replicated kernel example that passes \code{cluster = "site"}.
+For \code{phylo_latent()}, \code{phylo_unique()}, \code{phylo_scalar()}, \code{phylo_indep()},
+and \code{phylo_dep()} with \code{cluster} omitted, the column on the right of a
+bar is used when it is in \code{data}, as in
+\code{phylo_latent(0 + trait | taxon, tree = tree)} or
+\code{phylo_unique(1 + x | taxon, vcv = V)}. That matches an explicit
+\code{cluster = "taxon"}. \verb{kernel_*()} and \verb{animal_*()} bar forms are slopes
+and do not adopt \code{cluster}.
 If supplied but no covariance keyword uses
 that column, \code{\link[=gllvmTMB]{gllvmTMB()}} warns; omit the argument or use the column in
 the intended covariance keyword.

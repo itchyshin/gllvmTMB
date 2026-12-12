@@ -163,6 +163,13 @@
 #'   when it is not written first, as in `kernel_indep(K = K, unit = g)`.
 #'   An explicit `cluster` is unchanged,
 #'   including the replicated kernel example that passes `cluster = "site"`.
+#'   For `phylo_latent()`, `phylo_unique()`, `phylo_scalar()`, `phylo_indep()`,
+#'   and `phylo_dep()` with `cluster` omitted, the column on the right of a
+#'   bar is used when it is in `data`, as in
+#'   `phylo_latent(0 + trait | taxon, tree = tree)` or
+#'   `phylo_unique(1 + x | taxon, vcv = V)`. That matches an explicit
+#'   `cluster = "taxon"`. `kernel_*()` and `animal_*()` bar forms are slopes
+#'   and do not adopt `cluster`.
 #'   If supplied but no covariance keyword uses
 #'   that column, [gllvmTMB()] warns; omit the argument or use the column in
 #'   the intended covariance keyword.
@@ -1331,6 +1338,8 @@ gllvmTMB <- function(
 
   ## #1766: omitted `cluster` on phylo_* adopts the species column named in the
   ## keyword (sibling of #1752 / #1765). Kernel and animal resolution run first.
+  ## Bar-form markers (`phylo_latent(0 + trait | taxon, ...)`) use the RHS of
+  ## the bar via `.gllvmTMB_phylo_bare_groups(..., bar_fallback = TRUE)`.
   if (!cluster_supplied && !species_alias_supplied && is.data.frame(data)) {
     phylo_groups <- .gllvmTMB_phylo_bare_groups(formula)
     if (nrow(phylo_groups) > 0L) {

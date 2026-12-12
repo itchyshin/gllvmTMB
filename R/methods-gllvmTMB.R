@@ -1893,6 +1893,15 @@ tidy.gllvmTMB_multi <- function(
 #'   path (predictions on unseen data) still falls back to a
 #'   Gaussian-on-link-scale draw for every family, with its own warning;
 #'   family-aware `newdata` simulation is not yet implemented.
+## Masked response rows (missing = include) must not return finite draws.
+.gllvmTMB_simulate_na_masked_response <- function(object, y) {
+  iyo <- object$tmb_data$is_y_observed
+  if (!is.null(iyo) && length(iyo) == length(y)) {
+    y[as.integer(iyo) == 0L] <- NA_real_
+  }
+  y
+}
+
 #' @importFrom stats simulate
 #' @export
 simulate.gllvmTMB_multi <- function(
@@ -1935,8 +1944,9 @@ simulate.gllvmTMB_multi <- function(
 
   if (isTRUE(object$temporal$active) && is.null(newdata)) {
     if (isTRUE(condition_on_RE)) {
-      out <- replicate(nsim, .draw_y_per_family(
-        object, as.numeric(object$report$eta)
+      out <- replicate(nsim, .gllvmTMB_simulate_na_masked_response(
+        object,
+        .draw_y_per_family(object, as.numeric(object$report$eta))
       ))
       if (is.null(dim(out))) out <- as.matrix(out)
       return(out)
@@ -1956,7 +1966,7 @@ simulate.gllvmTMB_multi <- function(
     out <- replicate(nsim, {
       eta <- .simulate_eta_unconditional(object) +
         .simulate_temporal_effect(object, redraw_scores = TRUE)
-      .draw_y_per_family(object, eta)
+      .gllvmTMB_simulate_na_masked_response(object, .draw_y_per_family(object, eta))
     })
     if (is.null(dim(out))) out <- as.matrix(out)
     return(out)
@@ -1969,7 +1979,9 @@ simulate.gllvmTMB_multi <- function(
     if (is.null(newdata)) {
       ## eta length matches family_id_vec length — family-aware OK.
       eta <- .aghq_conditional_training_eta(object)
-      out <- replicate(nsim, .draw_y_per_family(object, eta))
+      out <- replicate(nsim, .gllvmTMB_simulate_na_masked_response(
+        object, .draw_y_per_family(object, eta)
+      ))
     } else {
       ## newdata supplied — eta length doesn't necessarily match the
       ## training data's family_id_vec. Fall back to Gaussian-on-link-
@@ -2035,7 +2047,9 @@ simulate.gllvmTMB_multi <- function(
   ## Gaussian fits behave exactly as before (sigma_eps shared).
   out <- replicate(nsim, {
     eta_new <- .simulate_eta_unconditional(object)
-    .draw_y_per_family(object, eta_new)
+    .gllvmTMB_simulate_na_masked_response(
+      object, .draw_y_per_family(object, eta_new)
+    )
   })
   if (is.null(dim(out))) {
     out <- as.matrix(out)

@@ -713,8 +713,12 @@ extract_ordination <- function(
   if (identical(fit$source_strength$source, "spatial")) {
     return(NULL)
   }
-  Lambda <- as.matrix(fit$report$Lambda_spde)
-  if (is.null(Lambda) || ncol(Lambda) != lv_k) {
+  Lambda <- fit$report$Lambda_spde
+  if (is.null(Lambda)) {
+    return(NULL)
+  }
+  Lambda <- as.matrix(Lambda)
+  if (ncol(Lambda) != lv_k) {
     return(NULL)
   }
   rownames(Lambda) <- trait_names

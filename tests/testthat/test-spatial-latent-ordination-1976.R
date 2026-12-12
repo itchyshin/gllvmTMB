@@ -1,5 +1,13 @@
 ## #1976: spatial_latent()-only fits expose projected LV scores for ordination helpers.
 
+test_that("missing spatial loadings return NULL before matrix conversion", {
+  fit <- list(tmb_data = list(spde_lv_k = 1L),
+              use = list(spatial_latent = TRUE),
+              source_strength = list(source = "none"),
+              report = list())
+  expect_null(.extract_spatial_latent_ordination(fit, "total", "trait1"))
+})
+
 test_that("getLV and extract_ordination return spatial_latent scores when rr_B is absent (#1976)", {
   skip_on_cran()
   if (!requireNamespace("fmesher", quietly = TRUE)) {

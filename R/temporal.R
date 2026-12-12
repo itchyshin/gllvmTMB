@@ -106,6 +106,28 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
     replicate = substitute(replicate))
 }
 
+## Match a raw marker call against the public constructor's signature, so a
+## positional marker argument binds exactly as it does when the constructor is
+## called (temporal_indep(f, time = t, "ou") sets structure).  Reading the
+## unevaluated call by name only would silently ignore positional arguments.
+.temporal_match_marker <- function(marker, marker_name) {
+  constructor <- switch(marker_name,
+    temporal_indep = temporal_indep,
+    temporal_dep = temporal_dep,
+    temporal_latent = temporal_latent
+  )
+  tryCatch(
+    match.call(constructor, marker, expand.dots = FALSE),
+    error = function(e) {
+      detail <- conditionMessage(e)
+      .temporal_abort(c(
+        "{.fn {marker_name}} was called with arguments that do not match its signature.",
+        "x" = "{detail}"
+      ))
+    }
+  )
+}
+
 .parse_temporal_latent_formula <- function(formula, data, trait_col = "trait") {
   rhs <- formula[[length(formula)]]
   marker <- NULL
@@ -130,6 +152,7 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
   if (n_marker != 1L) {
     .temporal_abort("Only one temporal covariance term is supported in a model.")
   }
+  marker <- .temporal_match_marker(marker, marker_name)
 
   ## Version 1 has one temporal intercept block only.  Do this check while
   ## the public marker is still present, so no later covariance desugaring can

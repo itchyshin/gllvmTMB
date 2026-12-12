@@ -147,6 +147,13 @@ test_that("getLoadings(rotate = 'none') emits rotation hint at most once per lev
   )
   expect_length(msgs, 1L)
 
+  # An exiting message handler still received the advisory. It must not
+  # trigger the same one-shot hint on the next call.
+  gllvmTMB:::.gllvmTMB_reset_rotation_hints()
+  first <- tryCatch(getLoadings(fit, rotate = "none"), message = identity)
+  expect_s3_class(first, "message")
+  expect_no_message(getLoadings(fit, rotate = "none"))
+
   gllvmTMB:::.gllvmTMB_reset_rotation_hints()
   fit2 <- gllvmTMB(
     value ~ 0 + trait + latent(0 + trait | unit, d = 2, unique = TRUE),

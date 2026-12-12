@@ -841,7 +841,7 @@
   out
 }
 
-.gllvmTMB_binomial_prevalence_loading_row <- function(
+.gllvmTMB_binomial_prevalence_tab <- function(
   object,
   prevalence_thresh = 0.9,
   saturation_prob_thresh = 0.99,
@@ -931,31 +931,50 @@
     tab$relative_loading >= loading_relative_thresh
   tab$saturated_fit <- is.finite(tab$saturation_share) &
     tab$saturation_share >= saturation_share_thresh
-  ## A loading this far above the other traits' is an improper solution
-  ## whatever the marginal prevalence does. Quasi-complete separation is a
-  ## property of the fitted linear predictor, so it runs a loading away at
-  ## ordinary prevalence -- which the extreme-prevalence conjunct below cannot
-  ## see. `dominant_loading` stays gated on prevalence because at 8x it is a
-  ## hint that needs corroboration; `runaway_loading` does not, because a
-  ## healthy fit does not reach it.
   tab$runaway_loading <- is.finite(tab$relative_loading) &
     tab$relative_loading >= loading_runaway_thresh
-  ## A ratio is blind to a loading matrix inflated as a whole: under
-  ## Lambda -> c * Lambda every per-trait maximum scales by c, the denominator
-  ## scales by c, and the ratio does not move. The link scale supplies the
-  ## missing absolute reference here -- the latent scores are standard normal by
-  ## identification, so a binomial loading IS the trait's latent SD in link
-  ## units, and a value this large means a fitted probability indistinguishable
-  ## from 0 or 1 across an ordinary swing of the axis.
-  ## judged on the unit tiers only -- see the note in
-  ## `.gllvmTMB_max_loading_by_trait()`; a structured tier's loadings are not on
-  ## the link scale this threshold is defined against.
   tab$extreme_magnitude <- is.finite(tab$max_loading_unit) &
     tab$max_loading_unit >= loading_absolute_thresh
   tab$flag <- (tab$extreme_prevalence &
     (tab$dominant_loading | tab$saturated_fit)) |
     tab$runaway_loading |
     tab$extreme_magnitude
+  attr(tab, "modes_unavailable") <- modes_unavailable
+  tab
+}
+
+## Trait labels that would WARN on the binomial prevalence/loading screen in
+## check_gllvmTMB() (per-trait, not only the headline trait).
+.gllvmTMB_binomial_prevalence_warn_traits <- function(object, ...) {
+  tab <- .gllvmTMB_binomial_prevalence_tab(object, ...)
+  if (is.null(tab) || !any(tab$flag)) {
+    return(character(0))
+  }
+  as.character(tab$trait[tab$flag])
+}
+
+.gllvmTMB_binomial_prevalence_loading_row <- function(
+  object,
+  prevalence_thresh = 0.9,
+  saturation_prob_thresh = 0.99,
+  saturation_share_thresh = 0.5,
+  loading_relative_thresh = 8,
+  loading_runaway_thresh = 25,
+  loading_absolute_thresh = 8
+) {
+  tab <- .gllvmTMB_binomial_prevalence_tab(
+    object,
+    prevalence_thresh = prevalence_thresh,
+    saturation_prob_thresh = saturation_prob_thresh,
+    saturation_share_thresh = saturation_share_thresh,
+    loading_relative_thresh = loading_relative_thresh,
+    loading_runaway_thresh = loading_runaway_thresh,
+    loading_absolute_thresh = loading_absolute_thresh
+  )
+  if (is.null(tab)) {
+    return(NULL)
+  }
+  modes_unavailable <- isTRUE(attr(tab, "modes_unavailable"))
 
   score <- abs(tab$prevalence - 0.5)
   score[!is.finite(score)] <- -Inf

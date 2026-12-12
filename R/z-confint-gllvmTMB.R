@@ -2131,6 +2131,25 @@ confint.gllvmTMB_multi <- function(
   if (!missing(parm)) {
     td <- td[.confint_resolve_parm(parm, td$term), , drop = FALSE]
   }
+  if (method == "wald") {
+    warn_traits <- .gllvmTMB_binomial_prevalence_warn_traits(object)
+    if (length(warn_traits) > 0L && nrow(td) > 0L) {
+      trait_by_term <- stats::setNames(
+        .per_fixef_trait(object),
+        object$X_fix_names %||% character(0)
+      )
+      row_trait <- unname(trait_by_term[td$term])
+      refuse <- !is.na(row_trait) & row_trait %in% warn_traits
+      if (any(refuse)) {
+        td$conf.low[refuse] <- NA_real_
+        td$conf.high[refuse] <- NA_real_
+        cli::cli_warn(c(
+          "Wald {.fn confint} intervals withheld for fixed effects on {length(unique(row_trait[refuse]))} trait{?s} flagged by the binomial runaway screen ({.val {unique(row_trait[refuse])}}).",
+          "i" = "Other traits keep Wald intervals; inspect {.fn check_gllvmTMB} or refit with {.code gllvmTMBcontrol(loading_ridge = ...)}."
+        ), class = "gllvmTMB_confint_wald_runaway_trait_refused")
+      }
+    }
+  }
   out <- as.matrix(td[, c("conf.low", "conf.high")])
   rownames(out) <- td$term
   .confint_finalize_matrix(out, level)

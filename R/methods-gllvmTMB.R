@@ -3027,6 +3027,18 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   lid_train <- object$tmb_data$link_id_vec
   if (is.null(fid_train) || is.null(lid_train)) return(NULL)
 
+  trait_col <- object$trait_col
+  has_trait <- !is.null(trait_col) && trait_col %in% names(nd)
+  if (has_trait) {
+    fitted_levels <- levels(object$data[[trait_col]])
+    trait_idx <- match(as.character(nd[[trait_col]]), fitted_levels)
+    if (anyNA(trait_idx)) return(NULL)
+  } else if (object$n_traits == 1L) {
+    trait_idx <- rep(1L, n)
+  } else {
+    return(NULL)
+  }
+
   per_row <- .gllvmTMB_newdata_family_ids(object, nd)
   if (!is.null(per_row)) {
     fids <- per_row$fid
@@ -3034,8 +3046,8 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   } else if (length(unique(fid_train)) == 1L) {
     fids <- rep(as.integer(fid_train[1L]), n)
     lids <- rep(as.integer(lid_train[1L]), n)
-  } else if (!is.null(object$trait_col) && object$trait_col %in% names(nd)) {
-    n_tr <- nlevels(object$data[[object$trait_col]])
+  } else if (has_trait) {
+    n_tr <- length(fitted_levels)
     fid_by_trait <- integer(n_tr)
     lid_by_trait <- integer(n_tr)
     tids_train <- object$tmb_data$trait_id
@@ -3049,20 +3061,8 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
         lid_by_trait[t] <- .modal_integer_id(lid_train[rows_t], lid_train[1L])
       }
     }
-    tr_out <- as.integer(nd[[object$trait_col]])
-    tr_out[is.na(tr_out)] <- 1L
-    if (anyNA(tr_out) || any(tr_out < 1L | tr_out > n_tr)) return(NULL)
-    fids <- fid_by_trait[tr_out]
-    lids <- lid_by_trait[tr_out]
-  } else {
-    return(NULL)
-  }
-
-  if (!is.null(object$trait_col) && object$trait_col %in% names(nd)) {
-    trait_id <- as.integer(nd[[object$trait_col]]) - 1L
-    trait_id[is.na(trait_id)] <- 0L
-  } else if (object$n_traits == 1L) {
-    trait_id <- rep(0L, n)
+    fids <- fid_by_trait[trait_idx]
+    lids <- lid_by_trait[trait_idx]
   } else {
     return(NULL)
   }
@@ -3080,7 +3080,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   list(
     family_id_vec = as.integer(fids),
     link_id_vec = as.integer(lids),
-    trait_id = as.integer(trait_id),
+    trait_id = trait_idx - 1L,
     n_trials = n_trials
   )
 }

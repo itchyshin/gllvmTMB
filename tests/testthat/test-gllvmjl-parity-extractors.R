@@ -25,7 +25,9 @@ test_that("extractor parity fixtures are pinned and complete", {
   dir <- test_path("fixtures", "gllvmjl-parity")
   pin <- "dc132ec95c90a1172dda90e2f7ba25c885698898"
   generator <- readLines(file.path(dir, "gen-reference-extractors.jl"))
-  expect_true(any(grepl(pin, generator, fixed = TRUE)))
+  # The active revision constant must carry the pin; a stale SHA left in a
+  # comment must not satisfy this check.
+  expect_true(any(trimws(generator) == sprintf('const GLLVMJL_COMMIT = "%s"', pin)))
 
   ref <- read.csv(file.path(dir, "reference-extractors.csv"))
   meta <- read.csv(file.path(dir, "reference-extractors-meta.csv"))

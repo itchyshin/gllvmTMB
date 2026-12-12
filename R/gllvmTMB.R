@@ -2470,7 +2470,7 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
 ## Guess a printable response-column name for long-format formula hints.
 .gllvmTMB_suggest_long_response_col <- function(data, trait_col = "trait") {
   preferred <- c("value", "y", "response")
-  hit <- intersect(preferred, names(data))
+  hit <- intersect(preferred, setdiff(names(data), c(trait_col, "trait")))
   if (length(hit) > 0L) return(hit[[1L]])
   num_cols <- names(data)[vapply(
     data,
@@ -2487,11 +2487,12 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   lhs <- if (length(fixed_formula) >= 2L) fixed_formula[[2L]] else NULL
   if (!is.null(lhs) && .is_zero_plus_trait(lhs, trait_col = trait_col)) {
     resp_col <- .gllvmTMB_suggest_long_response_col(data, trait_col = trait_col)
+    resp_code <- deparse(as.name(resp_col), backtick = TRUE)
     fml_txt <- paste(deparse(fixed_formula), collapse = " ")
     cli::cli_abort(c(
       "Long-format {.fn gllvmTMB} formulas need a {.emph response} column on the left of {.code ~}, not {.code 0 + {trait_col}}.",
       "i" = "You wrote {.code {fml_txt}}. The per-row response lives in a numeric column (often {.field value}); {.code 0 + {trait_col}} belongs on the right-hand side as the per-trait intercept block.",
-      ">" = "Rewrite as {.code {resp_col} ~ 0 + {trait_col} + ...}, with your response column name in place of {.field {resp_col}} if it differs."
+      ">" = "Rewrite as {.code {resp_code} ~ 0 + {trait_col} + ...}, with your response column name in place of {.field {resp_col}} if it differs."
     ), class = "gllvmTMB_reversed_long_formula")
   }
   cli::cli_abort(c(

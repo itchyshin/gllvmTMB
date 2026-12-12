@@ -44,7 +44,17 @@
                              stdout = FALSE, stderr = FALSE)),
     error = function(e) 1L
   )
-  if (identical(as.integer(status), 0L)) "-fno-gnu-unique" else ""
+  if (!identical(as.integer(status), 0L)) return("")
+  # TMB::compile(flags = ) replaces the CXXFLAGS R is configured with, so a
+  # non-empty value must carry them (for example -O2, or -fsanitize=address
+  # from ~/.R/Makevars) rather than silently dropping them.
+  configured <- tryCatch(
+    suppressWarnings(system2(file.path(R.home("bin"), "R"),
+                             c("CMD", "config", "CXXFLAGS"),
+                             stdout = TRUE, stderr = FALSE)),
+    error = function(e) character(0)
+  )
+  trimws(paste(c(configured, "-fno-gnu-unique"), collapse = " "))
 }
 
 .compile_tmb_fixture <- function(cpp) {

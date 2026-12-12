@@ -7,8 +7,13 @@
   valid <- is.finite(y) & y >= 0 & y == floor(y) & is.finite(mu) & mu > 0 &
     is.finite(g) & g > 0 & is.finite(h) & h > 0
   log_mass <- rep(-Inf, length(y))
-  log_mass[valid] <- stats::dpois(y[valid], (mu[valid] / g[valid]) * h[valid],
-                                  log = TRUE) - log1p(alpha * y[valid])
+  rate <- (mu[valid] / g[valid]) * h[valid]
+  # When y equals mu, h equals g and the exact rate is y. Avoid a
+  # divide-then-multiply rounding error in the Poisson deviance.
+  equal <- y[valid] == mu[valid]
+  rate[equal] <- y[valid][equal]
+  log_mass[valid] <- stats::dpois(y[valid], rate, log = TRUE) -
+    log1p(alpha * y[valid])
   log_mass
 }
 

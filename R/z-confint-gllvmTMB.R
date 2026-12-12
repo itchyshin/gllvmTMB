@@ -1901,7 +1901,7 @@ confint.gllvmTMB_multi <- function(
   .gllvmTMB_require_unweighted_inference(object, "confint")
   ## `link_residual` is honoured only by the rho route (#1588). Every other
   ## route drops it, so say so instead of ignoring it silently.
-  if ("link_residual" %in% names(list(...)) && !.is_rho_parm(parm)) {
+  if ("link_residual" %in% ...names() && !.is_rho_parm(parm)) {
     cli::cli_warn(c(
       "{.arg link_residual} is ignored by {.fn confint} for this {.arg parm}.",
       "i" = "Only {.code parm = \"rho:...\"} uses {.arg link_residual}; call the extractor (for example {.fn extract_communality} or {.fn extract_repeatability}) directly to set it."

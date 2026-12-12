@@ -38,6 +38,21 @@ test_that("#1911 predict() accepts re.form as an alias of re_form; se_fit still 
   w0 <- predict(fit, newdata = nd, re.form = ~0)
   expect_equal(w0$est, pop$est)
   expect_warning(
+    both_null <- predict(fit, newdata = nd, re_form = NULL, re.form = NA),
+    regexp = "re.form", class = "gllvmTMB_predict_unused_arg"
+  )
+  expect_equal(both_null$est, predict(fit, newdata = nd, re_form = NULL)$est)
+  expect_warning(
+    both_default <- predict(fit, newdata = nd, re_form = ~., re.form = NA),
+    regexp = "re.form", class = "gllvmTMB_predict_unused_arg"
+  )
+  expect_equal(both_default$est, full$est)
+  expect_warning(
+    both_population <- predict(fit, newdata = nd, re_form = NA, re.form = NULL),
+    regexp = "re.form", class = "gllvmTMB_predict_unused_arg"
+  )
+  expect_equal(both_population$est, pop$est)
+  expect_warning(
     predict(fit, se_fit = TRUE),
     regexp = "se.fit",
     class = "gllvmTMB_predict_unused_arg"

@@ -108,18 +108,17 @@ Type gll_log_pois_survival(Type log_mu, int C)
   Type cut = Type(-1e-4);
   Type log_cdf_comp = CppAD::CondExpLt(log_cdf, cut, log_cdf, cut);
   Type log_sf_comp = log(Type(1.0) - exp(log_cdf_comp));
-  Type log_sf = Type(C) * log_mu - mu - lgamma(Type(C + 1));
-  // Upper-tail path must stay accurate when mu is near C (both CondExp
-  // branches are evaluated on the CppAD tape). A fixed 40-term cap truncates
-  // too early at large C (#1748 review).
-  const int hard_cap = 50000;
+  const Type first_count = Type(C);
+  Type log_sf = first_count * log_mu - mu - lgamma(first_count + Type(1));
+  // The upper-tail series is selected only when the lower CDF is near one,
+  // hence mu < C. Use that data bound so the loop length stays valid even
+  // when the tape was built at a lower rate. Keep the existing hard cap.
+  const double bound = 40.0 + std::ceil(10.0 * std::sqrt(static_cast<double>(C)));
+  const int j_max = static_cast<int>(std::min(50000.0, bound));
   const Type rel_tol = Type(1e-14);
-  double mu_d = asDouble(mu);
-  int j_max = 40 + static_cast<int>(std::ceil(10.0 * std::sqrt(std::max(1.0, mu_d))));
-  if (j_max > hard_cap) j_max = hard_cap;
-  if (j_max < 40) j_max = 40;
   for (int j = 1; j < j_max; ++j) {
-    Type log_term = Type(C + j) * log_mu - mu - lgamma(Type(C + j + 1));
+    const Type count = first_count + Type(j);
+    Type log_term = count * log_mu - mu - lgamma(count + Type(1));
     Type log_sf_next = logspace_add(log_sf, log_term);
     // Fixed loop length; negligible terms are skipped on the tape via CondExp.
     Type thresh = log_sf + log(rel_tol);

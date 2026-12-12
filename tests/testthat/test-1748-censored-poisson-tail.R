@@ -45,6 +45,46 @@ test_that("#1748 a right-censored row stays finite for a very negative predictor
   }
 })
 
+test_that("#1837 a tape made at a small rate remains accurate at a large rate", {
+  skip_on_cran()
+  C <- 1000L
+  dat <- data.frame(
+    site = factor(rep(seq_len(4L), 2L)),
+    trait = factor(rep(seq_len(2L), each = 4L)),
+    y = rep(1:4, 2L),
+    censored = 0L
+  )
+  fit <- suppressWarnings(suppressMessages(gllvmTMB(
+    cbind(y, censored) ~ 0 + trait,
+    data = dat, family = censored_poisson(), unit = "site",
+    control = gllvmTMBcontrol(se = FALSE, n_init = 1L, laplace_auto_refit = FALSE),
+    silent = TRUE
+  )))
+  data <- fit$tmb_data
+  data$y[] <- C
+  data$cens_limit[] <- C
+  objective <- function(eta) {
+    params <- fit$tmb_params
+    params$b_fix[] <- eta
+    TMB::MakeADFun(
+      data, params, map = fit$tmb_map, random = NULL,
+      DLL = "gllvmTMB", silent = TRUE
+    )
+  }
+  obj <- objective(0)
+  p <- obj$par
+  p[names(p) == "b_fix"] <- log(880)
+  log_sf <- stats::ppois(C - 1L, 880, lower.tail = FALSE, log.p = TRUE)
+  score <- exp(stats::dpois(C - 1L, 880, log = TRUE) + log(880) - log_sf)
+  expect_equal(as.numeric(obj$fn(p)), -nrow(dat) * log_sf, tolerance = 1e-8)
+  expect_equal(as.numeric(obj$gr(p)[names(p) == "b_fix"]),
+               rep(-4 * score, 2L), tolerance = 1e-8)
+
+  large_rate <- objective(39)
+  expect_equal(as.numeric(large_rate$fn(large_rate$par)), 0)
+  expect_true(all(is.finite(large_rate$gr(large_rate$par))))
+})
+
 test_that("#1748 large C right-censored tail matches ppois survival (eta > 0)", {
   skip_on_cran()
   C <- 1000L

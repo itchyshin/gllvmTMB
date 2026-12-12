@@ -464,6 +464,7 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     x$criterion, x$selected_d
   ))
   tab <- x$table
+  saturated <- tab[["rank_saturated"]]
   mark <- ifelse(tab$d == x$selected_d, "*", " ")
   show <- data.frame(
     mark = mark,
@@ -475,13 +476,15 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     AICc = round(tab$aicc, 3),
     conv = tab$converged,
     pdHess = tab$pd_hessian,
-    saturated = tab$rank_saturated,
     check.names = FALSE
   )
+  if (!is.null(saturated)) {
+    show$saturated <- saturated
+  }
   names(show)[1] <- ""
   print(show, row.names = FALSE)
-  if (any(!is.na(tab$rank_saturated) & tab$rank_saturated)) {
-    sat_d <- tab$d[!is.na(tab$rank_saturated) & tab$rank_saturated]
+  sat_d <- tab$d[saturated %in% TRUE]
+  if (length(sat_d)) {
     cat(sprintf(
       "\nRank-saturated (logLik tied to a smaller d): %s\n",
       paste(sat_d, collapse = ", ")

@@ -2417,9 +2417,15 @@ simulate.gllvmTMB_multi <- function(
       C_i <- if (!is.null(cens_limit) && length(cens_limit) >= i) cens_limit[i] else 0
       mu_i <- exp(eta_i)
       if (is.finite(C_i) && C_i >= 1) {
-        p_lo <- stats::ppois(C_i - 1L, lambda = mu_i)
-        u <- stats::runif(1L, min = p_lo, max = 1)
-        y[i] <- stats::qpois(u, lambda = mu_i)
+        ## Sample on the log survival scale so a lower CDF rounded to
+        ## one still leaves a nonzero interval for the conditional draw.
+        log_tail <- stats::ppois(
+          C_i - 1L, lambda = mu_i, lower.tail = FALSE, log.p = TRUE
+        )
+        log_u <- log_tail + log1p(-stats::runif(1L))
+        y[i] <- stats::qpois(
+          log_u, lambda = mu_i, lower.tail = FALSE, log.p = TRUE
+        )
         if (y[i] < C_i) {
           y[i] <- C_i
         }

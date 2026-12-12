@@ -213,3 +213,22 @@ test_that("the unsupported-family warning fires on every call, not just the firs
     class = "gllvmTMB_simulate_unsupported_family"
   )
 })
+
+test_that("censored Poisson draws stay finite when its lower CDF rounds to one", {
+  n <- 256L
+  limit <- 25L
+  fit <- list(
+    tmb_data = list(
+      family_id_vec = rep(21L, n),
+      link_id_vec = rep(0L, n),
+      trait_id = rep(0L, n),
+      cens_limit = rep(limit, n)
+    )
+  )
+  set.seed(42)
+  draws <- gllvmTMB:::.draw_y_per_family(fit, rep(0, n))
+
+  expect_true(all(is.finite(draws)))
+  expect_true(all(draws >= limit))
+  expect_true(any(draws == limit) && any(draws > limit))
+})

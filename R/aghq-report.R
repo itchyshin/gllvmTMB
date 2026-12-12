@@ -202,13 +202,21 @@
   invisible(NULL)
 }
 
-## S3 overrides for the base generics. These intentionally do their own
-## engine-consistency check and then hand off to `NextMethod()` (which
-## resolves to `stats:::AIC.default` / `stats:::BIC.default`, since
-## gllvmTMB_multi has no other class in its chain) for the actual
-## computation -- so the returned data.frame, its row names, and the
-## single-object numeric-vector return path are byte-identical to the
-## pre-existing (undecorated) behaviour.
+## S3 overrides for the base generics. Each method does its own
+## engine-consistency check first. `AIC()` then hands off to
+## `NextMethod()` (`stats:::AIC.default`). `BIC()` cannot: Rule A keeps
+## the `nobs` attribute on `logLik()` equal to every model-frame row,
+## while the BIC penalty uses the likelihood-contributing count from
+## `.gllvmTMB_bic_n()`. `stats:::BIC.default` reads that `nobs`
+## attribute, so `NextMethod()` would charge the all-row sample size.
+## This method applies the effective-n penalty itself. One model returns
+## a length-one numeric vector; two or more models return the same
+## `data.frame(df, BIC)` with call row names that `BIC.default` builds.
+##
+## `BIC(other_fit, gllvm_fit)` never enters this method. S3 dispatches
+## on the first argument, and `BIC.default` then uses the all-row `nobs`
+## attribute. Sending that comparison through the effective-n penalty
+## would require changing the attribute, which Rule A forbids.
 ##
 ## EXPORT NOTE (revised, Arc O5 / issue #1242): the AGHQ arc-0 slice that
 ## created these functions worked under a scope fence ("Do NOT edit
@@ -296,20 +304,35 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   .aghq_check_engine_consistency(objs)
   .aghq_check_penalised(objs, "BIC")
   .gllvmTMB_check_reml_comparability(objs, "BIC")
+  ## df and the Rule A penalty in one logLik() call. A non-gllvm object
+  ## keeps its own BIC() value; its df still comes from logLik(), matching
+  ## the columns of stats:::BIC.default.
   bic_one <- function(obj) {
-    ll <- stats::logLik(obj)
-    -2 * as.numeric(ll) + log(.gllvmTMB_bic_n(obj)) * attr(ll, "df")
-  }
-  if (length(objs) == 1L) {
-    return(bic_one(object))
-  }
-  vapply(objs, function(obj) {
     if (inherits(obj, "gllvmTMB_multi")) {
-      bic_one(obj)
+      ll <- stats::logLik(obj)
+      n_eff <- .gllvmTMB_bic_n(obj)
+      c(
+        df = as.numeric(attr(ll, "df")),
+        BIC = -2 * as.numeric(ll) + log(n_eff) * attr(ll, "df")
+      )
     } else {
-      stats::BIC(obj)
+      ll <- stats::logLik(obj)
+      c(
+        df = as.numeric(attr(ll, "df")),
+        BIC = as.numeric(stats::BIC(obj))
+      )
     }
-  }, numeric(1L))
+  }
+  if (missing(...)) {
+    return(unname(bic_one(object)[["BIC"]]))
+  }
+  vals <- vapply(objs, bic_one, numeric(2L))
+  data.frame(
+    df = unname(vals[1L, ]),
+    BIC = unname(vals[2L, ]),
+    row.names = as.character(match.call()[-1L]),
+    check.names = FALSE
+  )
 }
 
 ## ---------------------------------------------------------------------

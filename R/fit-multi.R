@@ -4030,8 +4030,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   trait_id        <- as.integer(data[[trait]]) - 1L
   site_id         <- as.integer(data[[site]]) - 1L
   site_species_id <- as.integer(data[[ss_name]]) - 1L
+  ## Observation cells are (unit_obs, trait). `site_id` is the between-unit
+  ## factor and is shared by every species at a site, so a duplicate check
+  ## keyed on it rejects valid multi-species rows.
   .gllvmTMB_check_unique_observed_cells(
-    unit_id = site_id,
+    unit_id = site_species_id,
     trait_id = trait_id,
     family_id_vec = family_id_vec,
     n_trials = n_trials,

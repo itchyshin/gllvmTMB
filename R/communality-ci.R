@@ -51,10 +51,10 @@
 ) {
   if (!inherits(fit, "gllvmTMB_multi"))
     .gllvmTMB_abort_not_multi_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L ||
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
       level <= 0 || level >= 1)
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  if (!is.numeric(trait_idx) || length(trait_idx) != 1L)
+  if (!is.numeric(trait_idx) || length(trait_idx) != 1L || !is.finite(trait_idx))
     cli::cli_abort("{.arg trait_idx} must be a single integer.")
   trait_idx <- as.integer(trait_idx)
   link_residual <- match.arg(link_residual)
@@ -229,12 +229,12 @@
                                       nsim = 999L, seed = NULL) {
   if (!inherits(fit, "gllvmTMB_multi"))
     .gllvmTMB_abort_not_multi_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L ||
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
       level <= 0 || level >= 1)
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  if (!is.numeric(nsim) || length(nsim) != 1L || nsim < 1)
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1)
     cli::cli_abort("{.arg nsim} must be a positive integer.")
-  if (!is.numeric(trait_idx) || length(trait_idx) != 1L)
+  if (!is.numeric(trait_idx) || length(trait_idx) != 1L || !is.finite(trait_idx))
     cli::cli_abort("{.arg trait_idx} must be a single integer.")
   trait_idx <- as.integer(trait_idx)
 

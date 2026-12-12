@@ -52,7 +52,14 @@
     rhs <- call("+", rhs, call("offset", fit$offset_expr))
   }
   lhs <- fit$formula[[2L]]
-  stats::as.formula(paste(deparse(call("~", lhs, rhs)), collapse = " "))
+  ## Re-attach the environment the model was fitted in: as.formula() would
+  ## otherwise bind this helper's frame, and a term that refers to an object
+  ## held only in environment(fit$formula) (for example I(x^power)) could not
+  ## be resolved on refit.
+  stats::as.formula(
+    paste(deparse(call("~", lhs, rhs)), collapse = " "),
+    env = environment(fit$formula) %||% parent.frame()
+  )
 }
 
 .bootstrap_validate_count <- function(x, arg) {

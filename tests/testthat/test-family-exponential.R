@@ -113,4 +113,14 @@ test_that("exponential() family metadata uses dispersion 1 and the exponential A
     fam$aic(y, 1, mu, rep(1, 3), 0),
     -2 * sum(stats::dexp(y, rate = 1 / mu, log = TRUE))
   )
+  ## Weights multiply each log-density.
+  expect_equal(
+    fam$aic(y, 1, mu, c(1, 2, 3), 0),
+    -2 * sum(c(1, 2, 3) * stats::dexp(y, rate = 1 / mu, log = TRUE))
+  )
+  ## A tiny positive mean makes 1 / mu overflow, but the log-density is finite.
+  tiny <- 1e-310
+  expect_true(is.infinite(1 / tiny))
+  expect_equal(fam$aic(tiny, 1, tiny, 1, 0), -2 * (-log(tiny) - 1))
+  expect_true(is.finite(fam$aic(tiny, 1, tiny, 1, 0)))
 })

@@ -278,7 +278,9 @@ exponential <- function(link = "log") {
   out <- stats::Gamma(link = "log")
   out$dispersion <- 1
   out$aic <- function(y, n, mu, wt, dev) {
-    -2 * sum(wt * stats::dexp(y, rate = 1 / mu, log = TRUE))
+    ## Mean-scale log-density, -log(mu) - y / mu. dexp(rate = 1 / mu) returns
+    ## NaN once 1 / mu overflows, although this form stays finite.
+    -2 * sum(wt * (-log(mu) - y / mu))
   }
   out$gllvmTMB_exponential <- TRUE
   out

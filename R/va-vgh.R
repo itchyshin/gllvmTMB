@@ -550,6 +550,9 @@
       th2 <- pack(s2$Beta, s2$Lambda)
       e2 <- elbo_at(s2$Beta, s2$Lambda, s2$Svec, s2$logdetS)
       cur <- s2
+      ## The trial sweeps below overwrite the carried variational state; keep
+      ## the state that belongs to `cur` so a rejected trial can restore it.
+      state_cur <- state
       r <- th1 - th0; vv <- th2 - th1 - r
       alpha <- .vgh_squarem_alpha(r, vv)
       if (alpha < -1) {
@@ -563,6 +566,8 @@
               cur <- sp; accel_used <- accel_used + 1L
               break
             }
+            ## Rejected: drop the trial's variational state.
+            state <- state_cur
           }
           alpha <- (alpha - 1) / 2
           if (alpha >= -1.0000001) break

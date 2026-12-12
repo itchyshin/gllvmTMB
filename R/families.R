@@ -257,6 +257,35 @@ lognormal <- function(link = "log") {
                 c("identity", "log", "inverse"))
 }
 
+#' Exponential response family
+#'
+#' For strictly positive continuous responses with conditional mean
+#' \eqn{\mu = \exp(\eta)} and variance \eqn{\mu^2}. The family is fitted
+#' as a Gamma with shape fixed at one. The family object keeps the
+#' \code{"Gamma"} family label, its dispersion is 1, and its \code{aic}
+#' function uses the exponential log-density.
+#'
+#' @param link The link name. Only \code{"log"} is supported.
+#' @return A \code{family} object for \code{\link{gllvmTMB}}.
+#' @export
+#' @examples
+#' exponential(link = "log")
+exponential <- function(link = "log") {
+  link_obj <- .gllvm_link(substitute(link), link, "log", "exponential")
+  if (!identical(link_obj$name, "log")) {
+    cli::cli_abort("exponential: only the log link is supported.")
+  }
+  out <- stats::Gamma(link = "log")
+  out$dispersion <- 1
+  out$aic <- function(y, n, mu, wt, dev) {
+    ## Mean-scale log-density, -log(mu) - y / mu. dexp(rate = 1 / mu) returns
+    ## NaN once 1 / mu overflows, although this form stays finite.
+    -2 * sum(wt * (-log(mu) - y / mu))
+  }
+  out$gllvmTMB_exponential <- TRUE
+  out
+}
+
 #' @keywords internal
 #' @export
 #' @rdname families

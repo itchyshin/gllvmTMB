@@ -322,6 +322,9 @@ residuals.gllvmTMB_multi <- function(
     simulations = simulations[keep, , drop = FALSE],
     yrep = t(simulations[keep, , drop = FALSE]),
     row_data = row_meta[keep, , drop = FALSE],
+    ## 1 = observed response, 0 = masked (`missing = miss_control(response =
+    ## "include")`); masked cells carry the sentinel y = 0 in `observed`.
+    observed_mask = .gllvmTMB_is_y_observed(object)[keep],
     nsim = nsim,
     seed = seed,
     condition_on_RE = isTRUE(condition_on_RE),
@@ -1125,6 +1128,21 @@ residuals.gllvmTMB_multi <- function(
     ))
   }
   group_value <- draws$row_data[[group]]
+  ## Masked responses carry the sentinel y = 0 (and an unrelated simulated
+  ## value); they are not data, so leave them out of every grouped statistic.
+  observed_rows <- if (is.null(draws$observed_mask)) {
+    rep(TRUE, length(group_value))
+  } else {
+    draws$observed_mask != 0L
+  }
+  if (!all(observed_rows)) {
+    draws$observed <- draws$observed[observed_rows]
+    draws$simulations <- draws$simulations[observed_rows, , drop = FALSE]
+    group_value <- group_value[observed_rows]
+    if (is.factor(group_value)) {
+      group_value <- droplevels(group_value)
+    }
+  }
   stat_fun <- switch(
     stat,
     mean = function(x) mean(x, na.rm = TRUE),

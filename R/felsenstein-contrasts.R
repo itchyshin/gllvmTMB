@@ -19,8 +19,20 @@
   children <- lapply(children, sort.int)
   n_tip <- info$n_tip
   n_total <- n_tip + info$n_node
+  # Work on branch lengths rescaled by an exact power of two so the longest is
+  # in [1, 2). Scaling by 2^k is exact in floating point, so ordinary trees give
+  # identical numbers, while lengths near the subnormal limit no longer lose the
+  # variance corrections to underflow. Weights and the root variance are
+  # scaled back at the end; the contrast rows and centroid weights do not
+  # depend on the length units.
+  scale_pow2 <- function(x, k) {
+    half <- trunc(k / 2)
+    x * 2^half * 2^(k - half)
+  }
+  pow2 <- -floor(log2(max(tree$edge.length)))
+  if (!is.finite(pow2)) pow2 <- 0
   extended_length <- numeric(n_total)
-  extended_length[tree$edge[, 2L]] <- tree$edge.length
+  extended_length[tree$edge[, 2L]] <- scale_pow2(tree$edge.length, pow2)
 
   # Reverse a low-child-first depth-first traversal to match Julia's row order.
   stack <- integer(n_total)
@@ -85,6 +97,14 @@
   c_root[tips[[info$root]]] <- coefficients[[info$root]]
   # Each substitution maps two child centroids to their weighted average and
   # difference. Its determinant has magnitude one, so the full log modulus is 0.
+  weights <- scale_pow2(weights, -pow2)
+  t_root <- scale_pow2(extended_length[[info$root]], -pow2)
+  if (!all(is.finite(c(weights, t_root)))) {
+    cli::cli_abort(c(
+      "The sum of extended branch lengths must be finite.",
+      ">" = "Rescale the branch-length units before computing contrasts."
+    ))
+  }
   list(U = U, weights = weights, c_root = c_root,
-       t_root = extended_length[[info$root]], logabsdet_T = 0)
+       t_root = t_root, logabsdet_T = 0)
 }

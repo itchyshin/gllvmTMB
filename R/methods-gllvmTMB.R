@@ -3503,7 +3503,7 @@ predict.gllvmTMB_multi <- function(
 ) {
   type <- match.arg(type)
   dots <- list(...)
-  if ("re.form" %in% names(dots)) {
+  if (missing(re_form) && "re.form" %in% names(dots)) {
     re_form <- dots[["re.form"]]
     dots <- dots[names(dots) != "re.form"]
   }

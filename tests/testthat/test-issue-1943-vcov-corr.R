@@ -24,4 +24,16 @@ test_that("#1943 vcov(..., corr = TRUE) returns a correlation matrix", {
   free <- stats::complete.cases(diag(C))
   expect_equal(unname(diag(C)[free]), rep(1, sum(free)), tolerance = 1e-6)
   expect_equal(C, stats::cov2cor(V), tolerance = 1e-8, ignore_attr = TRUE)
+
+  ## A coefficient held fixed has no sampling covariance or correlation.
+  fixed_fit <- fit
+  fixed_fit$Xcoef_fixed$status <- c("estimated", "estimated", "fixed")
+  cv <- fixed_fit$sd_report$cov.fixed
+  idx <- which(rownames(cv) == "b_fix")
+  fixed_fit$sd_report$cov.fixed <- cv[-idx[3L], -idx[3L], drop = FALSE]
+  fixed_cor <- vcov(fixed_fit, corr = TRUE)
+  expect_true(all(is.na(fixed_cor[3L, ])))
+  expect_true(all(is.na(fixed_cor[, 3L])))
+  expect_equal(unname(fixed_cor[1:2, 1:2]),
+               unname(stats::cov2cor(V[1:2, 1:2])), tolerance = 1e-8)
 })

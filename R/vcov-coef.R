@@ -153,13 +153,12 @@ vcov.gllvmTMB_multi <- function(object, corr = FALSE, ...) {
     out[] <- cv[keep, keep, drop = FALSE]
   }
   if (isTRUE(corr)) {
-    dn <- dimnames(out)
-    inf_status <- attr(out, "inference_status")
-    out <- stats::cov2cor(out)
-    dimnames(out) <- dn
-    if (!is.null(inf_status)) {
-      attr(out, "inference_status") <- inf_status
+    valid <- is.finite(diag(out)) & diag(out) > 0
+    if (any(valid)) {
+      out[valid, valid] <- stats::cov2cor(out[valid, valid, drop = FALSE])
     }
+    out[!valid, ] <- NA_real_
+    out[, !valid] <- NA_real_
   }
   out
 }

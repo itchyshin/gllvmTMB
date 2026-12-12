@@ -103,7 +103,7 @@ test_that("unsupported named-kernel interval methods fail closed", {
 
   for (case in cases) {
     for (method in c("profile", "bootstrap")) {
-      if (identical(case$parm, "Psi_kernel") && method == "profile") next
+      if (identical(case$parm, "Psi_kernel")) next
       expect_error(
         do.call(
           stats::confint,

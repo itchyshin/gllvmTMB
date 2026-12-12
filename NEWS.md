@@ -1,5 +1,7 @@
 # gllvmTMB 0.9.2
 
+* `confint()` now offers parametric bootstrap percentile limits for direct Psi variances on complete-data exact-zero paired Gaussian fits. It preserves zero draws and reports failed refits. Coverage remains unverified.
+
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the
   response link scale. The native engine and the R-to-Julia bridge use their

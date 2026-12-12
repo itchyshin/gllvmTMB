@@ -1143,7 +1143,10 @@ residuals.gllvmTMB_multi <- function(
     )
   }
   sim_df <- do.call(rbind, sim_rows)
-  split_sim <- split(sim_df$value, sim_df$group)
+  ## split() orders groups as text ("1", "10", "2", ...) while tapply() above
+  ## orders them by the grouping variable; re-index by name so each band stays
+  ## on its own group.
+  split_sim <- split(sim_df$value, sim_df$group)[names(observed)]
   summary_df <- data.frame(
     group = names(observed),
     observed = as.numeric(observed),

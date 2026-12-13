@@ -7710,7 +7710,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       n_gamma <- tabulate(gamma_traits, nbins = n_traits)
       n_exp <- tabulate(gamma_traits[exponential_rows], nbins = n_traits)
       if (any(mask_gamma & n_exp > 0L & n_exp < n_gamma)) {
-        cli::cli_abort("A trait cannot mix {.fn exponential} and ordinary Gamma responses.")
+        cli::cli_abort(c(
+          "A trait cannot mix {.fn exponential} and ordinary Gamma responses.",
+          ">" = "Give each trait one family: use {.fn exponential} for every row of the trait or {.fn Gamma} for every row."
+        ))
       }
       pin_exponential <- mask_gamma & n_exp > 0L
     }

@@ -273,7 +273,10 @@ lognormal <- function(link = "log") {
 exponential <- function(link = "log") {
   link_obj <- .gllvm_link(substitute(link), link, "log", "exponential")
   if (!identical(link_obj$name, "log")) {
-    cli::cli_abort("exponential: only the log link is supported.")
+    cli::cli_abort(c(
+      "exponential: only the log link is supported.",
+      ">" = "Use {.code exponential()}, which uses the log link by default."
+    ))
   }
   out <- stats::Gamma(link = "log")
   out$dispersion <- 1

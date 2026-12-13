@@ -485,11 +485,17 @@ compare_loadings <- function(Lambda_a, Lambda_b) {
     cli::cli_abort("Lambda_a and Lambda_b must have the same dimensions.")
   }
   if (ncol(Lambda_a) == 0L) {
-    cli::cli_abort("Lambda_a and Lambda_b must have at least one column (factor).")
+    cli::cli_abort(c(
+      "Lambda_a and Lambda_b must have at least one column (factor).",
+      ">" = "Pass loading matrices with one column per latent factor."
+    ))
   }
   if (!is.numeric(Lambda_a) || !is.numeric(Lambda_b) ||
       any(!is.finite(Lambda_a)) || any(!is.finite(Lambda_b))) {
-    cli::cli_abort("Lambda_a and Lambda_b must be numeric with finite entries (no NA, NaN or Inf).")
+    cli::cli_abort(c(
+      "Lambda_a and Lambda_b must be numeric with finite entries (no NA, NaN or Inf).",
+      ">" = "Remove or impute the non-finite loadings before comparing."
+    ))
   }
   rn_a <- rownames(Lambda_a)
   rn_b <- rownames(Lambda_b)

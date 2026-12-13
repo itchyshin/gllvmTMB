@@ -62,7 +62,9 @@
 #' @return A data.frame of class `profile_loadings` with columns:
 #'   `trait`, `axis`, `i`, `k`, `profile_value`, `objective`
 #'   (the negative log-likelihood evaluated at that value),
-#'   `delta_deviance` (= 2 * (objective - min(objective))),
+#'   `delta_deviance` (= 2 * (objective - reference), where the reference is
+#'   the fitted model's objective, or the lowest grid objective if a refit
+#'   beats it),
 #'   `estimate`, `conf_level`. Pinned entries do not appear in the
 #'   output.
 #'
@@ -356,7 +358,9 @@ loading_profile <- function(fit,
       if (lo + 1L > length(pv)) NA_real_ else {
         x0 <- pv[lo]; x1 <- pv[lo + 1L]
         y0 <- dv[lo]; y1 <- dv[lo + 1L]
-        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0)
+        ## Interpolate only across a true crossing: the inner point must
+        ## sit at or below the cutoff, else the grid is too coarse here.
+        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0 || y1 > cutoff)
           NA_real_
         else x0 + (cutoff - y0) * (x1 - x0) / (y1 - y0)
       }
@@ -366,7 +370,7 @@ loading_profile <- function(fit,
       if (hi - 1L < 1L) NA_real_ else {
         x0 <- pv[hi - 1L]; x1 <- pv[hi]
         y0 <- dv[hi - 1L]; y1 <- dv[hi]
-        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0)
+        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0 || y0 > cutoff)
           NA_real_
         else x0 + (cutoff - y0) * (x1 - x0) / (y1 - y0)
       }

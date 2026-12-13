@@ -40,3 +40,24 @@ test_that("a refit that beats the fitted objective keeps deviances non-negative"
   expect_gte(min(pf$delta_deviance), 0)
   expect_equal(min(pf$delta_deviance), 0)
 })
+
+
+test_that("profile inversion does not extrapolate when no grid point is below the cutoff", {
+  pf <- data.frame(trait = factor("t"), axis = factor("LV1"), i = 2L, k = 1L,
+                   profile_value = c(-3, -1, 1, 3),
+                   objective = c(40.5, 4.5, 5, 42.5),
+                   delta_deviance = c(81, 9, 10, 85),
+                   estimate = 0, conf_level = 0.95)
+  class(pf) <- c("profile_loadings", class(pf))
+  attr(pf, "conf_level") <- 0.95
+  b <- gllvmTMB:::.invert_profile_loadings(pf)
+  expect_true(is.na(b$lower))
+  expect_true(is.na(b$upper))
+  ## An ordinary bracketing curve still inverts.
+  pf$delta_deviance <- c(9, 0, 1, 9)
+  pf$objective <- pf$delta_deviance / 2
+  b2 <- gllvmTMB:::.invert_profile_loadings(pf)
+  expect_true(is.finite(b2$lower) && is.finite(b2$upper))
+  expect_lt(b2$lower, -1)
+  expect_gt(b2$upper, 1)
+})

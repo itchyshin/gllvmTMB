@@ -1,5 +1,7 @@
 # gllvmTMB 0.9.2
 
+* `confint(method = "bootstrap")` on fixed effects, and on a direct variance or dispersion parameter, stops with class `gllvmTMB_fixef_bootstrap_not_implemented`. The message names `method = "wald"` and `method = "profile"`. `nsim` and `seed` do not produce an interval on that path. Covariance-matrix bootstrap, including `parm = "Sigma_unit"`, is unchanged. In: this refusal. Partial: a parametric bootstrap for those parameters is still not implemented (refs #2073).
+
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the
   response link scale. The native engine and the R-to-Julia bridge use their

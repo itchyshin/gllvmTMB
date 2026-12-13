@@ -902,17 +902,19 @@ delta_poisson_link_lognormal <- function(link1 = "log", link2 = "log") {
 #' betabinomial(link = "logit")
 #' @rdname families
 betabinomial <- function(link = "logit") {
+  # The compiled likelihood (family id 8) forms the mean with invlogit.
+  # Recognise cloglog so an unquoted name still reaches this refusal,
+  # rather than being offered as a link the fitter can fit.
   link_name <- .gllvm_link(substitute(link), link, c("logit", "cloglog"),
                            "betabinomial()")$name
-  if (!link_name %in% c("logit", "cloglog")) {
+  if (!identical(link_name, "logit")) {
     cli::cli_abort(c(
-      "{.fn betabinomial} supports only logit and cloglog links.",
+      "{.fn betabinomial} supports only the logit link.",
       "i" = "Received {.val {link_name}}.",
-      ">" = "Pass {.code link = \"logit\"} (the default) or {.code link = \"cloglog\"}."
+      ">" = "Pass {.code link = \"logit\"} (the default)."
     ))
   }
-  .gllvm_family("betabinomial", link_name, link_name,
-                c("logit", "cloglog"))
+  .gllvm_family("betabinomial", "logit", "logit", "logit")
 }
 
 

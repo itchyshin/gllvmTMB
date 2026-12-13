@@ -8,19 +8,11 @@
 ## matching `_from` helpers with an explicit testthat directory, because
 ## test_path() ignores the working directory while testthat is running.
 
-gllvmTMB_vignette_rel_roots <- function() {
-  list(
-    c("..", ".."),
-    c("..", "..", "00_pkg_src", "gllvmTMB"),
-    c("..", "..", "..", "00_pkg_src", "gllvmTMB")
-  )
-}
-
 gllvmTMB_vignette_source_candidates_from <- function(testthat_dir, ...) {
   under_vignettes <- do.call(file.path, list(...))
   rel <- file.path("vignettes", under_vignettes)
   vapply(
-    gllvmTMB_vignette_rel_roots(),
+    gllvmTMB_pkg_rel_roots(),
     function(segs) {
       do.call(file.path, c(list(testthat_dir), as.list(segs), list(rel)))
     },

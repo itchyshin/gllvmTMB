@@ -165,3 +165,8 @@
 ## validation records. The SVG files under tests/testthat/_snaps are generated
 ## visual regression snapshots of gllvmTMB-owned plots. They are distributed
 ## with the package under GPL-3 by Shinichi Nakagawa.
+##
+## The issue #1367 runaway-warning test constructs its own synthetic data
+## and fitted values. The issue #1713 integration test loads sat.act from
+## the optional psych package at runtime. The tarball includes neither
+## the original vegan::sipoo data nor a copy of psych::sat.act.

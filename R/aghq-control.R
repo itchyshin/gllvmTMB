@@ -21,7 +21,7 @@
 ## adding `statmod` as a dependency (not currently in DESCRIPTION Imports) for
 ## ~15 lines of linear algebra.
 .gauss_hermite_physicist <- function(k) {
-  if (!is.numeric(k) || length(k) != 1L || k < 1 || k != as.integer(k)) {
+  if (!is.numeric(k) || length(k) != 1L || !is.finite(k) || k < 1 || k != as.integer(k)) {
     stop(".gauss_hermite_physicist: k must be a positive integer.", call. = FALSE)
   }
   k <- as.integer(k)
@@ -78,7 +78,7 @@
 ##     dimension j's z-coordinate (probabilists' scale, unadapted at mode 0,
 ##     scale I), and logw is the log of the per-row product weight.
 .aghq_grid <- function(d, k) {
-  if (!is.numeric(d) || length(d) != 1L || d < 1 || d != as.integer(d)) {
+  if (!is.numeric(d) || length(d) != 1L || !is.finite(d) || d < 1 || d != as.integer(d)) {
     stop(".aghq_grid: d must be a positive integer.", call. = FALSE)
   }
   d <- as.integer(d)

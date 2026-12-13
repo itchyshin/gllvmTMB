@@ -1052,7 +1052,7 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
     ), class = "gllvmTMB_nonlinear_profile_withdrawn")
   }
   link_residual <- match.arg(link_residual)
-  if (!is.numeric(conf) || length(conf) != 1L || conf <= 0 || conf >= 1) {
+  if (!is.numeric(conf) || length(conf) != 1L || !is.finite(conf) || conf <= 0 || conf >= 1) {
     cli::cli_abort("{.arg conf} must be a single number in (0, 1); got {conf}.")
   }
   lvl_internal <- .normalise_level(level, arg_name = "level", .skip_warn = TRUE)

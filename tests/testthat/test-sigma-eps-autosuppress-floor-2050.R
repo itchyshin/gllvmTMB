@@ -8,13 +8,15 @@ capture_note <- function(expr) {
     msgs <<- c(msgs, conditionMessage(m))
     invokeRestart("muffleMessage")
   })
-  paste(msgs, collapse = "\n")
+  ## collapse whitespace: cli wraps long lines at the console width
+  gsub("[[:space:]]+", " ", paste(msgs, collapse = "\n"))
 }
 
 test_that("auto-suppress note names the 1e-6 floor when it binds (#2050)", {
   note <- capture_note(gllvmTMB:::.inform_sigma_eps_autosuppress("site", 1e-6, 6.4e-7))
   expect_match(note, "absolute floor 1e-6", fixed = TRUE)
-  expect_match(note, "would be 6.4e-10", fixed = TRUE)
+  ## format() as the note does, so scipen/digits options cannot break the match
+  expect_match(note, paste0("would be ", format(signif(6.4e-10, 3))), fixed = TRUE)
   expect_false(grepl("(~1/1000 of sd(y))", note, fixed = TRUE))
 })
 

@@ -177,11 +177,24 @@
     par_plus <- par_best
     par_plus[fixed_idx[p]] <- par_plus[fixed_idx[p]] + eps
     rep_plus <- tryCatch(obj$report(par_plus), error = function(e) NULL)
-    if (is.null(rep_plus)) {
+    if (!is.null(rep_plus)) {
+      H2_plus <- .phylo_signal_H2_from_report(rep_plus, T = T, unit_is_cluster = uic)
+      J[, p] <- (H2_plus - H2_base) / eps
       next
     }
-    H2_plus <- .phylo_signal_H2_from_report(rep_plus, T = T, unit_is_cluster = uic)
-    J[, p] <- (H2_plus - H2_base) / eps
+    ## The forward report failed: retry with a backward step. If that also
+    ## fails the derivative is unknown, so mark the column NA (the Wald
+    ## variance then becomes NA and the interval is withheld) instead of
+    ## silently treating the derivative as zero.
+    par_minus <- par_best
+    par_minus[fixed_idx[p]] <- par_minus[fixed_idx[p]] - eps
+    rep_minus <- tryCatch(obj$report(par_minus), error = function(e) NULL)
+    if (!is.null(rep_minus)) {
+      H2_minus <- .phylo_signal_H2_from_report(rep_minus, T = T, unit_is_cluster = uic)
+      J[, p] <- (H2_base - H2_minus) / eps
+    } else {
+      J[, p] <- NA_real_
+    }
   }
   list(H2 = H2_base, J = J)
 }

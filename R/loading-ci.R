@@ -202,7 +202,7 @@ loading_ci <- function(fit,
       i = "The current profile targets raw {.code Lambda}; use {.code loading_scale = \"raw\"}, or a standardised Wald method."
     ))
 
-  if (!is.numeric(conf_level) || length(conf_level) != 1L ||
+  if (!is.numeric(conf_level) || length(conf_level) != 1L || !is.finite(conf_level) ||
       conf_level <= 0 || conf_level >= 1)
     cli::cli_abort("{.code conf_level} must be a single number in (0, 1).")
 

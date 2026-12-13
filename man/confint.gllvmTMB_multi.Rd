@@ -134,7 +134,8 @@ fixed effects are profiled.
 \code{"Sigma_shared_kernel"}, \code{"Gamma_kernel"},
 \code{"C_HP"}, \code{"Psi_kernel"}, and \code{"Psi_sd_kernel"},
 omitting \code{method} selects Wald. Explicit \code{method = "profile"}
-also supports one \code{"Psi_kernel"} variance.
+also supports one \code{"Psi_kernel"} variance. The bootstrap method supports
+all direct \code{"Psi_kernel"} variances on complete-data exact-zero fits.
 For \code{parm = "Lambda..."} the accepted
 methods are \code{c("wald", "wald_asym", "profile")} with default
 \code{"wald"} (matching the base R \code{confint()} convention).
@@ -260,13 +261,18 @@ fit with a non-positive-definite Hessian raises an error.
 For a tier with any fitted direct \code{Psi} variance at or below \code{1e-8}, the
 returned rows retain the point estimates and local standard errors, but the
 interval bounds are \code{NA} and the boundary flag is \code{TRUE}. This route is not
-coverage-calibrated. Named-kernel parametric-bootstrap intervals are unavailable.
+coverage-calibrated. Bootstrap support is limited to direct Psi variances.
 A direct Psi variance can also be profiled by name. The profile result has
 one row with variance-scale bounds and a status for each side. The search
 uses a chi-square likelihood-ratio reference with one degree of freedom.
 An evaluated zero inside the likelihood-ratio set is a zero lower bound.
 Unresolved crossings and optimizer failures return missing bounds.
 The reference cutoff has not been calibrated for boundary fits.
+For complete data on the exact-zero route, \code{parm = "Psi_kernel"}
+with \code{method = "bootstrap"} refits \code{nsim} parametric draws.
+The result preserves zero estimates and reports requested, admissible
+and failed counts. If any refit fails, both percentile limits are missing.
+Statistical interval coverage remains unverified.
 On this route, \code{parm = "Psi_kernel"} returns intervals for direct
 trait-specific Psi variances, and \code{parm = "Psi_sd_kernel"} returns
 intervals for their square roots using the delta method. At or below the
@@ -410,6 +416,8 @@ confint(fit_pair, parm = "Sigma_kernel")
 confint(fit_pair, parm = "Psi_kernel")
 confint(fit_pair, parm = "Psi_kernel", method = "profile",
         kernel = "phy", trait = "host_A")
+# Use a small draw count here to demonstrate the bootstrap output.
+confint(fit_pair, parm = "Psi_kernel", method = "bootstrap", nsim = 2, seed = 8)
 confint(fit_pair, parm = "Psi_sd_kernel")
 confint(fit_pair, parm = "C_HP", targets = data.frame(
   row_level = "u1", col_level = "u2",

@@ -103,7 +103,7 @@ test_that("unsupported named-kernel interval methods fail closed", {
 
   for (case in cases) {
     for (method in c("profile", "bootstrap")) {
-      if (identical(case$parm, "Psi_kernel") && method == "profile") next
+      if (identical(case$parm, "Psi_kernel")) next
       expect_error(
         do.call(
           stats::confint,
@@ -546,4 +546,25 @@ test_that("total named-kernel covariance defaults to Wald", {
     stats::confint(fit, parm = "Sigma_kernel"),
     stats::confint(fit, parm = "Sigma_kernel", method = "wald")
   )
+})
+
+test_that("percentile summaries retain zeros and tier-major order", {
+  estimate <- c(phy.Trait2 = 0.2, tip.Trait2 = 0.4)
+  draws <- lapply(seq_len(200L), function(i) {
+    setNames(c(if (i <= 55L) 0 else i / 200, i / 400), names(estimate))
+  })
+  summary <- gllvmTMB:::.psi_bootstrap_summary(estimate, draws, 0.95)
+  expect_identical(summary$estimate, unname(estimate))
+  expect_identical(summary$lower[1], 0)
+  expect_equal(summary$upper, c(0.975125, 0.4875625))
+  expect_identical(unique(summary$n_failed), 0L)
+
+  draws[2L] <- list(NULL)
+  draws[[3L]] <- rev(draws[[3L]])
+  summary <- gllvmTMB:::.psi_bootstrap_summary(estimate, draws, 0.95)
+  expect_identical(unique(summary$n_requested), 200L)
+  expect_identical(unique(summary$n_admissible), 198L)
+  expect_identical(unique(summary$n_failed), 2L)
+  expect_identical(summary$lower, rep(NA_real_, 2L))
+  expect_identical(summary$upper, rep(NA_real_, 2L))
 })

@@ -1521,13 +1521,18 @@
 #' For a tier with any fitted direct `Psi` variance at or below `1e-8`, the
 #' returned rows retain the point estimates and local standard errors, but the
 #' interval bounds are `NA` and the boundary flag is `TRUE`. This route is not
-#' coverage-calibrated. Named-kernel parametric-bootstrap intervals are unavailable.
+#' coverage-calibrated. Bootstrap support is limited to direct Psi variances.
 #' A direct Psi variance can also be profiled by name. The profile result has
 #' one row with variance-scale bounds and a status for each side. The search
 #' uses a chi-square likelihood-ratio reference with one degree of freedom.
 #' An evaluated zero inside the likelihood-ratio set is a zero lower bound.
 #' Unresolved crossings and optimizer failures return missing bounds.
 #' The reference cutoff has not been calibrated for boundary fits.
+#' For complete data on the exact-zero route, \code{parm = "Psi_kernel"}
+#' with \code{method = "bootstrap"} refits \code{nsim} parametric draws.
+#' The result preserves zero estimates and reports requested, admissible
+#' and failed counts. If any refit fails, both percentile limits are missing.
+#' Statistical interval coverage remains unverified.
 #' On this route, `parm = "Psi_kernel"` returns intervals for direct
 #' trait-specific Psi variances, and `parm = "Psi_sd_kernel"` returns
 #' intervals for their square roots using the delta method. At or below the
@@ -1577,7 +1582,7 @@
 #'       A non-positive-definite fitted Hessian raises an error. Bounds are
 #'       withheld for a tier when any direct \code{Psi} variance in that tier
 #'       is at or below \code{1e-8}. The intervals are not coverage-calibrated;
-#'       named-kernel parametric-bootstrap intervals are unavailable.
+#'       bootstrap support is limited to direct Psi variances.
 #'     \item \code{"Sigma_shared_kernel"} -- the upper-triangle entries of
 #'       each named tier's shared loading covariance \eqn{\Lambda\Lambda^T},
 #'       excluding direct Psi. It supports only \code{method = "wald"} on the
@@ -1682,7 +1687,8 @@
 #'   \code{"Sigma_shared_kernel"}, \code{"Gamma_kernel"},
 #'   \code{"C_HP"}, \code{"Psi_kernel"}, and \code{"Psi_sd_kernel"},
 #'   omitting \code{method} selects Wald. Explicit \code{method = "profile"}
-#'   also supports one \code{"Psi_kernel"} variance.
+#'   also supports one \code{"Psi_kernel"} variance. The bootstrap method supports
+#'   all direct \code{"Psi_kernel"} variances on complete-data exact-zero fits.
 #'   For \code{parm = "Lambda..."} the accepted
 #'   methods are \code{c("wald", "wald_asym", "profile")} with default
 #'   \code{"wald"} (matching the base R \code{confint()} convention).
@@ -1871,6 +1877,8 @@
 #' confint(fit_pair, parm = "Psi_kernel")
 #' confint(fit_pair, parm = "Psi_kernel", method = "profile",
 #'         kernel = "phy", trait = "host_A")
+#' # Use a small draw count here to demonstrate the bootstrap output.
+#' confint(fit_pair, parm = "Psi_kernel", method = "bootstrap", nsim = 2, seed = 8)
 #' confint(fit_pair, parm = "Psi_sd_kernel")
 #' confint(fit_pair, parm = "C_HP", targets = data.frame(
 #'   row_level = "u1", col_level = "u2",
@@ -2012,6 +2020,9 @@ confint.gllvmTMB_multi <- function(
     }
     if (identical(parm, "Psi_kernel") && identical(method_kernel, "profile")) {
       return(.confint_named_kernel_psi_profile(object, level, ...))
+    }
+    if (identical(parm, "Psi_kernel") && identical(method_kernel, "bootstrap")) {
+      return(.confint_named_kernel_psi_bootstrap(object, level, nsim, seed, ...))
     }
     return(.confint_kernel_derived_wald(
       object,
@@ -2471,7 +2482,7 @@ confint.gllvmTMB_multi <- function(
     cli::cli_abort(
       c(
         "{.code {parm}} currently supports Wald intervals only.",
-        "i" = "Profile support is limited to direct Psi variances. Named-kernel bootstrap intervals remain unavailable.",
+        "i" = "Profile support is limited to direct Psi variances. Bootstrap support is limited to direct Psi variances on complete data.",
         ">" = "Use the default Wald method for an interior fit and report that it is not coverage-calibrated."
       ),
       class = "gllvmTMB_kernel_derived_interval_unsupported"

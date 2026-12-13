@@ -3099,6 +3099,16 @@ test_that("control$julia_bridge is a validated flag, default FALSE, and opt-in d
   expect_true(gllvmTMBcontrol(julia_bridge = 1)$julia_bridge)
   expect_error(gllvmTMBcontrol(julia_bridge = "yes"), "julia_bridge")
   expect_error(gllvmTMBcontrol(julia_bridge = NA), "julia_bridge")
+  ## `julia_bridge` is appended after every pre-existing argument, so it cannot
+  ## shift an argument that a caller passes by position.
+  nm <- names(formals(gllvmTMBcontrol))
+  pos <- match("julia_bridge", nm)
+  expect_gt(pos, match("va_polish", nm))
+  expect_identical(
+    nm[match("allow_nongaussian_reml", nm) + 1L],
+    "loading_ridge"
+  )
+  expect_identical(nm[pos + 1L], "...")
 
   ## Default: the X-family refusal message does not list the opt-in families.
   default_set <- .gllvm_julia_x_families_admitted(FALSE)

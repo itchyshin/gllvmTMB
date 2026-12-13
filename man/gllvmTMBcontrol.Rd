@@ -42,6 +42,7 @@ gllvmTMBcontrol(
   optimizer_passes = 1L,
   svd_start = TRUE,
   va_polish = TRUE,
+  julia_bridge = FALSE,
   ...
 )
 }
@@ -448,6 +449,10 @@ controlled optimizer comparisons. The four primary starts and their
 existing agreement rule are unchanged. BFGS uses a dense inverse-Hessian
 approximation, so its memory use grows quadratically with the parameter
 count; use it as an opt-in method for modest models.}
+
+\item{julia_bridge}{If \code{TRUE}, \code{engine = "julia"} may route NB1 and per-trait
+ordinal fixed-effect \code{X} point fits (#488 steps 2–3). Default \code{FALSE} until
+twin CI has Julia. Ignored on \code{engine = "tmb"}.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning.}
 }

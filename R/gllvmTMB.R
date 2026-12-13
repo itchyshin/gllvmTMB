@@ -3207,13 +3207,15 @@ gllvmTMBcontrol <- function(
   laplace_warn_thresh = 2,
   laplace_auto_refit = TRUE,
   allow_nongaussian_reml = FALSE,
-  julia_bridge = FALSE,
   loading_ridge = NULL,
   fixed_effect_priors = NULL,
   kernel_psi_sd_prior = NULL,
   optimizer_passes = 1L,
   svd_start = TRUE,
   va_polish = TRUE,
+  ## Appended after every pre-existing argument so that adding it does not
+  ## shift the position of any argument a caller may pass positionally.
+  julia_bridge = FALSE,
   ...
 ) {
   ## Did the CALLER name `aghq_ridge`, or is this the package default? The

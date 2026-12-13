@@ -14,15 +14,28 @@
 # heap in a state where a later MakeADFun can segfault (shard 3/4 of the suite,
 # test-va-mixed-family.R).  Free the ADFun objects first, then collect, then
 # unload.
-.unload_tmb_fixture <- function(dll, env = parent.frame()) {
+.unload_tmb_fixture <- function(dll, env = parent.frame(),
+                                free = TMB::FreeADFun,
+                                unload = dyn.unload) {
+  freed_ok <- TRUE
   for (nm in c("obj", "tmb_obj")) {
     if (exists(nm, envir = env, inherits = FALSE)) {
       o <- get(nm, envir = env, inherits = FALSE)
       if (is.list(o) && is.environment(o$env)) {
-        try(TMB::FreeADFun(o), silent = TRUE)
+        res <- tryCatch(free(o), error = function(e) e)
+        if (inherits(res, "error")) {
+          freed_ok <- FALSE
+          warning("FreeADFun failed for `", nm, "`: ",
+                  conditionMessage(res),
+                  "; leaving the DLL loaded rather than unloading under a ",
+                  "live ADFun pointer.", call. = FALSE)
+        }
       }
     }
   }
   invisible(gc(verbose = FALSE))
-  dyn.unload(dll)
+  # Leaking a loaded DLL in a test process is safe; unloading under a live
+  # ADFun external pointer is not.
+  if (freed_ok) unload(dll)
+  invisible(freed_ok)
 }

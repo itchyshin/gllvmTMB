@@ -46,7 +46,7 @@
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a scalar in (0, 1); got {.val {level}}.")
   }
   trait_names <- levels(fit$data[[fit$trait_col]])

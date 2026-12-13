@@ -241,6 +241,14 @@ loading_profile <- function(fit,
     -as.numeric(stats::logLik(fit_test))    # NEGATIVE logLik (objective)
   }
 
+  ## The fitted model's own objective, on the same scale the worker returns:
+  ## the penalised optimisation NLL for a ridged fit, else -logLik.
+  fit_obj <- tryCatch({
+    v <- if (ridged) fit$objective_components$optimization_nll
+         else -as.numeric(stats::logLik(fit))
+    if (length(v) == 1L && is.finite(v)) as.numeric(v) else NA_real_
+  }, error = function(e) NA_real_)
+
   ## Build curve for each entry
   out_list <- vector("list", nrow(free_idx))
   for (r in seq_len(nrow(free_idx))) {
@@ -262,6 +270,12 @@ loading_profile <- function(fit,
       ))
     }
     obj_min <- if (all(is.na(obj))) NA_real_ else min(obj, na.rm = TRUE)
+    ## Measure the curve from the fitted objective, not from the lowest
+    ## sampled grid point: a grid that skips the estimate (e.g. an even
+    ## n_grid) would otherwise shift every deviance down. If a refit beats
+    ## the fit's own objective, fall back to that lower value so deviances
+    ## stay non-negative.
+    obj_ref <- if (is.finite(fit_obj)) min(fit_obj, obj_min, na.rm = TRUE) else obj_min
     out_list[[r]] <- data.frame(
       trait          = trait_names[i],
       axis           = axis_names[k],
@@ -269,7 +283,7 @@ loading_profile <- function(fit,
       k              = k,
       profile_value  = pv,
       objective      = obj,
-      delta_deviance = 2 * (obj - obj_min),
+      delta_deviance = 2 * (obj - obj_ref),
       estimate       = est,
       conf_level     = conf_level,
       stringsAsFactors = FALSE

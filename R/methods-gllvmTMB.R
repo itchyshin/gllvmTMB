@@ -1877,6 +1877,9 @@ tidy.gllvmTMB_multi <- function(
 #'   the stored latent modes at the fitted parameters. Forced to
 #'   `TRUE` when `newdata` is supplied (RE modes for unseen levels
 #'   cannot be redrawn).
+#' @param n Must not be used. A bare `n =` argument partially matches both
+#'   `nsim` and `newdata` in R; supplying it triggers a classed error that
+#'   names `nsim` as the supported spelling.
 #' @param ... Currently unused.
 #'
 #' @return A matrix of dimension `n_obs x nsim` (or `nrow(newdata) x nsim`
@@ -1901,8 +1904,26 @@ simulate.gllvmTMB_multi <- function(
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
+  n = NULL,
   ...
 ) {
+  mc <- match.call(expand.dots = FALSE)
+  n_given <- "n" %in% names(mc)
+  nsim_given <- "nsim" %in% names(mc)
+  if (isTRUE(n_given)) {
+    if (isTRUE(nsim_given)) {
+      cli::cli_abort(c(
+        "Supply only one of {.arg nsim} and {.arg n}.",
+        "i" = "Both were set in this {.fn simulate} call.",
+        ">" = "Use {.code nsim = ...} for the number of simulations."
+      ), class = "gllvmTMB_simulate_n_nsim_conflict")
+    }
+    cli::cli_abort(c(
+      "This {.fn simulate} method uses {.arg nsim}, not {.arg n}.",
+      "i" = "A bare {.code n =} argument partially matches both {.arg nsim} and {.arg newdata} in R.",
+      ">" = "Call {.code simulate(fit, nsim = ...)} instead."
+    ), class = "gllvmTMB_simulate_n_use_nsim")
+  }
   nsim_value <- suppressWarnings(as.numeric(nsim))
   if (
     length(nsim) != 1L ||

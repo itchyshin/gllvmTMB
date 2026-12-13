@@ -121,7 +121,9 @@ test_that("pedigree_to_A() rejects a frame with fewer than 3 columns", {
 })
 
 abort_msg <- function(expr) {
-  conditionMessage(tryCatch(expr, error = function(e) e))
+  ## cli wraps long bullets at the console width; collapse whitespace so
+  ## the pins do not depend on where the line breaks fall.
+  gsub("[[:space:]]+", " ", conditionMessage(tryCatch(expr, error = function(e) e)))
 }
 
 test_that("pedigree helpers name a next step when the frame is invalid (#1247)", {

@@ -71,7 +71,7 @@ test_that("explicit ordinal indep() warning text has no internal parameter names
       }
     )
   )
-  text <- paste(warns, collapse = "\n")
+  text <- gsub("[[:space:]]+", " ", paste(warns, collapse = "\n"))
   expect_match(text, "not estimated", fixed = TRUE)
   expect_false(grepl("theta_diag_B", text, fixed = TRUE))
   expect_false(grepl("s_B", text, fixed = TRUE))

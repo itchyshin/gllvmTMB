@@ -34,7 +34,7 @@ skip_on_cran()
 
 test_that("VA Wald cutoff stays finite at the largest valid level", {
   fx <- .va_intervals_fixture()
-  skip_if_not(identical(fx$fit$status, "healthy"))
+  expect_identical(fx$fit$status, "healthy")
   L <- 1 - 2^-53
   z_ref <- stats::qnorm((1 - L) / 2, lower.tail = FALSE)
   expect_true(is.finite(z_ref))
@@ -47,6 +47,16 @@ test_that("VA Wald cutoff stays finite at the largest valid level", {
   lci <- .va_wald_loadings_ci(fx$fit, level = L)
   expect_true(all(is.finite(lci$lower)))
   expect_true(all(is.finite(lci$upper)))
+
+  sci <- .va_sandwich_beta_ci(fx$fit, level = L)
+  ok <- is.finite(sci$se) & sci$se > 0
+  expect_true(any(ok))
+  expect_true(all(is.finite(sci$lower[ok])))
+  expect_true(all(is.finite(sci$upper[ok])))
+
+  slci <- .va_sandwich_loadings_ci(fx$fit, level = L)
+  expect_true(all(is.finite(slci$lower)))
+  expect_true(all(is.finite(slci$upper)))
 
   ## Ordinary levels are unchanged.
   ci95 <- .va_wald_beta_ci(fx$fit, level = 0.95)

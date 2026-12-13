@@ -4275,6 +4275,27 @@ Type objective_function<Type>::operator()()
       if (site_id(o) < 0 || site_id(o) >= n_sites)
         error("gllvmTMB_multi: site_id out of range under use_aghq");
     }
+    // Optional live adaptation (#2049). Absent on every ordinary tape, so
+    // those tapes stay constant-data and bit-identical. When the flag is 1,
+    // DATA_UPDATE re-reads the three adaptation arrays on each forward sweep.
+    // Values may change; shapes may not. Do not branch on the values.
+    int aghq_live_adapt = 0;
+    SEXP aghq_live_flag = getListElement(
+      TMB_OBJECTIVE_PTR->data, "aghq_live_adapt");
+    if (!Rf_isNull(aghq_live_flag)) {
+      if (Rf_length(aghq_live_flag) != 1 ||
+          !(Rf_isInteger(aghq_live_flag) || Rf_isReal(aghq_live_flag)))
+        error("gllvmTMB_multi: aghq_live_adapt must be scalar 0 or 1");
+      double live_flag = Rf_asReal(aghq_live_flag);
+      if (!(live_flag == 0.0 || live_flag == 1.0))
+        error("gllvmTMB_multi: aghq_live_adapt must be 0 or 1");
+      aghq_live_adapt = static_cast<int>(live_flag);
+    }
+    if (aghq_live_adapt == 1) {
+      DATA_UPDATE(aghq_mode);
+      DATA_UPDATE(aghq_Lt);
+      DATA_UPDATE(aghq_logdet);
+    }
     Type half_log_2pi = Type(0.5) * log(Type(2.0) * M_PI);
     for (int s = 0; s < n_sites; s++) {
       for (int j = 0; j < aghq_n_node; j++) {

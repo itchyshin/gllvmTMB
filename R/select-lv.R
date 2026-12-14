@@ -231,9 +231,9 @@
 #'   confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
 #'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (joint
-#'   held-out log score for Gaussian, one-part lognormal, Poisson log, NB2
-#'   log, Bernoulli or grouped binomial logit, or mixed Gaussian-Poisson
-#'   responses).
+#'   held-out log score for Gaussian, one-part lognormal, Poisson,
+#'   right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Bernoulli,
+#'   grouped binomial, or mixed Gaussian-Poisson responses).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
@@ -243,7 +243,7 @@
 #'   favor the lower total rank, then the ranks in model term order.
 #' @param folds One fold label per input row for structured
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
-#'   With lognormal, right-censored or zero-truncated Poisson, NB2, Gamma,
+#'   With lognormal, right-censored or zero-truncated Poisson, NB1, NB2, Gamma,
 #'   Bernoulli, grouped binomial, and mixed Gaussian-Poisson responses, all rows of each
 #'   unit group must share a fold label.
 #'
@@ -353,6 +353,21 @@
 #' mode and observed Hessian. The selector checks the training likelihood
 #' against the native fit and applies the fitted rate diagnostic to training
 #' fits and the full-data refit. Predictive calibration remains unverified.
+#' NB1 blocked CV uses trait intercepts with the same fixed phylogenetic
+#' and ordinary latent covariance sources. Set `cluster` to the unit column.
+#' Supply complete nonnegative integer trait columns and give all rows of
+#' each unit the same fold label. Each training fold needs at least two
+#' units and a positive count for each trait. The selector uses one
+#' training dispersion per trait and scores the held responses jointly
+#' by subtracting the training Laplace log likelihood from the full-data
+#' Laplace log likelihood. Both calculations use the training estimates
+#' and their own conditional modes and positive-definite Hessians assembled
+#' from the signed observed curvature. The selector checks the training
+#' likelihood against the native fit and applies the NB1 dispersion
+#' diagnostics to training fits and the full-data refit. The fold table
+#' lists failed folds. Selection requires a finite score for every
+#' candidate in every fold.
+#' Predictive calibration of the approximation remains unverified.
 #' NB2 blocked CV uses the same two covariance sources and trait intercepts
 #' with complete nonnegative integer counts and whole-unit folds. Replicate
 #' rows within each unit share a fold label, and `cluster` names the unit

@@ -644,13 +644,13 @@ test_that("NB1 rank selection checks response support and both dispersion bounda
   f <- traits(y1, y2) ~ latent(0 + trait | species)
   d <- data.frame(species = c("a", "b", "b"), y1 = c(1, 2, 0), y2 = c(3, 4, 0))
   run <- function(data = d, criterion = "bic", family = nbinom1(), ...) {
-    select_lv(f, data, unit = "species", ranks = list(tip = 2L), criterion = criterion,
+    select_lv(f, data, unit = "species", ranks = list(tip = 0L), criterion = criterion,
               family = family, ...)
   }
   wrong_link <- nbinom1()
   wrong_link$link <- "identity"
   expect_error(run(family = wrong_link), "NB1 log")
-  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(criterion = "blocked_cv"), "NB1 blocked CV currently requires trait intercepts")
   expect_error(run(known_sigma_eps = 0.1), "NB1 rank selection cannot use known_sigma_eps")
   expect_error(run(transform(d, y1 = y1 + 0.5)), "finite nonnegative counts")
   expect_error(run(transform(d, y1 = c(-1, 2, 0))), "finite nonnegative counts")
@@ -715,6 +715,62 @@ test_that("public NB1 rank scores audit the response mask, family, and fitted di
   expect_null(.lv_check_rank_cells(fit, expected))
   fit$tmb_data$family_id_vec[1L] <- 5L
   expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")
+})
+
+test_that("NB1 Laplace prediction uses signed conditional curvature", {
+  y <- c(0L, 3L, 12L)
+  eta <- log(c(0.8, 0.24, 4))
+  dispersion <- c(0.7, 2, 1.8)
+  covariance <- 0.25 * 0.7 ^ abs(outer(1:3, 1:3, "-"))
+  training <- .lv_nb1_laplace(y[1L], eta[1L], covariance[1L, 1L, drop = FALSE], dispersion[1L])
+  full <- .lv_nb1_laplace(y, eta, covariance, dispersion)
+  # The independent observed-Hessian calculation has a negative cell weight.
+  # Zeroing that weight at the same mode changes the result by 0.00049.
+  expect_equal(training, -0.62861651222419, tolerance = 1e-10)
+  expect_equal(full - training, -8.33007556228280, tolerance = 1e-10)
+  expect_gt(full - (-8.95918693041811), 0.0004)
+  expect_equal(.lv_nb1_laplace(y, eta, matrix(0, 3L, 3L), dispersion),
+               sum(dnbinom(y, size = exp(eta) / dispersion, prob = 1 / (1 + dispersion), log = TRUE)))
+  # The initial Hessian is indefinite. A scalar root of the score gives
+  # the mode at eta = 2.31626660309 with a positive conditional Hessian.
+  expect_equal(.lv_nb1_laplace(9L, log(0.15), matrix(30), 3.5),
+               -5.246185517059686, tolerance = 1e-10)
+  expect_error(.lv_nb1_laplace(y, eta, covariance, c(0, 1, 1)), "finite positive dispersion")
+  expect_error(.lv_nb1_laplace(y, eta, -covariance, dispersion), "positive semidefinite")
+  expect_error(.lv_joint_laplace(0, matrix(2), "NB1", function(eta) {
+    list(loglik = eta^2 / 2, score = eta, curvature = -1)
+  }, signed_curvature = TRUE), "conditional Hessian.*not positive definite")
+})
+
+test_that("NB1 blocked CV refuses split units and retains unsupported training folds", {
+  skip_if_not_installed("tidyr")
+  units <- letters[1:4]
+  K <- 0.65 ^ abs(outer(1:4, 1:4, "-"))
+  dimnames(K) <- list(units, units)
+  f <- traits(y1, y2, y3) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  folds <- rep(1:2, each = 4L)
+  d <- data.frame(species = rep(units, each = 2L), y1 = 2L * (folds == 1L),
+                  y2 = 3L * (folds == 2L), y3 = 4L)
+  run <- function(data = d, labels = folds) suppressMessages(select_lv(
+    f, data, ranks = list(phy = 0:1, tip = 1L), criterion = "blocked_cv", folds = labels,
+    family = nbinom1(), unit = "species", cluster = "species"
+  ))
+  expect_error(run(labels = NULL), "one nonmissing fold label per data row")
+  expect_error(run(labels = replace(folds, 1L, 2L)), "every row of a unit group")
+  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_integer_))), "NB1 blocked CV requires complete responses")
+  expect_error(run(transform(d, y1 = I(cbind(y1, y1)))), "finite nonnegative counts")
+  failed <- run()
+  expect_equal(nrow(failed$folds), 4L)
+  expect_true(all(is.na(failed$folds$log_score)))
+  expect_true(all(grepl("positive count for every trait", failed$folds$message, fixed = TRUE)))
+  expect_identical(failed$table$status, rep("incomplete", 2L))
+  expect_false(failed$complete)
+  expect_null(failed$winner)
+  expect_null(failed$selected_fit)
+  too_few_units <- run(transform(d[1:4, ], y1 = 2L, y2 = 3L), rep(1:2, each = 2L))
+  expect_true(all(grepl("requires at least two units", too_few_units$folds$message, fixed = TRUE)))
 })
 
 test_that("NB2 rank selection checks support and reports the Poisson limit", {

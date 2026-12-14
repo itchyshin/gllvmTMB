@@ -551,11 +551,14 @@
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
+  truncated_poisson_cv <- truncated_poisson && criterion == "blocked_cv"
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
   gamma_cv <- gamma && criterion == "blocked_cv"
   binomial_cv <- binomial && criterion == "blocked_cv"
-  count_cv <- poisson_cv || nbinom2_cv
-  count_label <- if (binomial_cv) "Binomial" else if (nbinom2_cv) "NB2" else "Poisson"
+  count_cv <- poisson_cv || nbinom2_cv || truncated_poisson_cv
+  count_label <- if (truncated_poisson_cv) {
+    "Zero-truncated Poisson"
+  } else if (binomial_cv) "Binomial" else if (nbinom2_cv) "NB2" else "Poisson"
   if (!mixed && !gaussian && !poisson && !censored_poisson && !truncated_poisson &&
       !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
@@ -571,7 +574,7 @@
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv &&
       !gamma_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
-               "NB2 log, Gamma log, Bernoulli or grouped binomial logit,",
+               "zero-truncated Poisson log, NB2 log, Gamma log, Bernoulli or grouped binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
@@ -659,7 +662,8 @@
       minimum <- if (truncated_poisson) 1L else 0L
       valid <- vapply(data[count_traits], function(y) {
         observed <- y[!is.na(y)]
-        is.numeric(y) && all(is.finite(observed) & observed >= minimum & observed == floor(observed))
+        is.numeric(y) && (!truncated_poisson_cv || is.null(dim(y))) &&
+          all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
       if (!all(valid)) {
         if (truncated_poisson) {
@@ -695,7 +699,7 @@
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
       }
     }
-    if (truncated_poisson) {
+    if (truncated_poisson && !truncated_poisson_cv) {
       above_one <- vapply(data[responses], function(y) any(y > 1L, na.rm = TRUE), logical(1L))
       if (!all(above_one)) {
         stop(paste0("Every zero-truncated Poisson trait requires an observed count above one ",
@@ -825,7 +829,13 @@
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
-        if (count_cv && (length(train_groups) < 2L || any(colSums(train_data[responses]) == 0))) {
+        if (truncated_poisson_cv) {
+          above_one <- vapply(train_data[responses], function(y) any(y > 1L), logical(1L))
+          if (length(train_groups) < 2L || !all(above_one)) {
+            stop("Each zero-truncated Poisson training fold requires at least two units and a count above one for every trait.",
+                 call. = FALSE)
+          }
+        } else if (count_cv && (length(train_groups) < 2L || any(colSums(train_data[responses]) == 0))) {
           stop("Each ", count_label, " training fold requires at least two units and a positive count for every trait.",
                call. = FALSE)
         }
@@ -854,6 +864,7 @@
           expected_train <- .lv_rank_cells(rewrite, !is.na(y), y)
           if (nbinom2_cv) expected_train$family_id <- 5L
           if (gamma_cv) expected_train$family_id <- 4L
+          if (truncated_poisson_cv) expected_train$family_id <- 10L
           if (mixed_cv) {
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
@@ -870,7 +881,9 @@
         if (binomial_cv) {
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
         } else if (count_cv) {
-          .lv_count_blocked_log_score(result, data[responses], training, groups, kernel, count_label)
+          count_responses <- data[responses]
+          if (truncated_poisson_cv) names(count_responses) <- expected$traits
+          .lv_count_blocked_log_score(result, count_responses, training, groups, kernel, count_label)
         } else if (gamma_cv) {
           .lv_gamma_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                       training, groups, kernel)
@@ -882,7 +895,7 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((nbinom2_cv || binomial_cv || gamma_cv || mixed_cv) &&
+        if ((nbinom2_cv || binomial_cv || gamma_cv || mixed_cv || truncated_poisson_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
           stop("Full-data ", if (gamma_cv || mixed_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
@@ -911,11 +924,12 @@
   nbinom2 <- identical(family, "nbinom2")
   binomial <- identical(family, "binomial")
   gamma <- identical(family, "Gamma")
-  replicated <- lognormal || nbinom2 || binomial || gamma
+  truncated_poisson <- identical(family, "truncated_poisson")
+  replicated <- lognormal || nbinom2 || binomial || gamma || truncated_poisson
   reject <- function() {
     if (replicated) {
       label <- switch(family, binomial = "Binomial", nbinom2 = "NB2",
-                      Gamma = "Gamma", "Lognormal")
+                      Gamma = "Gamma", truncated_poisson = "Zero-truncated Poisson", "Lognormal")
       stop(paste(label, "blocked CV currently requires trait intercepts,",
                  "a fixed phylogenetic kernel, and phylo_latent(vcv = ...) plus latent()",
                  "at the same unit grouping."), call. = FALSE)
@@ -1076,12 +1090,16 @@
   .lv_count_laplace(y, mean, covariance)
 }
 
-.lv_count_laplace <- function(y, mean, covariance, size = NULL, trials = NULL) {
+.lv_count_laplace <- function(y, mean, covariance, size = NULL, trials = NULL,
+                              truncated = FALSE) {
   n <- length(y)
   nbinom2 <- !is.null(size)
   binomial <- !is.null(trials)
-  label <- if (binomial) "Binomial" else if (nbinom2) "NB2" else "Poisson"
-  if (length(mean) != n || any(!is.finite(y) | y < 0 | y != floor(y))) {
+  label <- if (truncated) {
+    "Zero-truncated Poisson"
+  } else if (binomial) "Binomial" else if (nbinom2) "NB2" else "Poisson"
+  minimum <- if (truncated) 1L else 0L
+  if (length(mean) != n || any(!is.finite(y) | y < minimum | y != floor(y))) {
     stop("Invalid counts or means for the joint ", label, " score.", call. = FALSE)
   }
   if (nbinom2 && (length(size) != n || any(!is.finite(size) | size <= 0))) {
@@ -1119,6 +1137,27 @@
       # Use the observed curvature, which depends on the realised count.
       score <- y * q - size * p
       curvature <- (y + size) * p * q
+    } else if (truncated) {
+      rate <- exp(eta)
+      if (any(!is.finite(eta) | !is.finite(rate))) return(list(loglik = -Inf))
+      small <- rate < 0.01
+      x <- rate[small]
+      x2 <- x^2
+      # Expand the truncated log normalizer, mean minus one, and variance
+      # to avoid cancellation at the zero-rate limit, including when y = 1.
+      log_mass <- excess_mean <- curvature <- numeric(n)
+      log_mass[small] <- (y[small] - 1) * eta[small] - normalizer[small] -
+        x / 2 - x2 * (1 / 24 - x2 / 2880)
+      excess_mean[small] <- x / 2 + x2 * (1 / 12 - x2 / 720)
+      curvature[small] <- x / 2 + x2 * (1 / 6 - x2 / 180)
+      x <- rate[!small]
+      positive <- -expm1(-x)
+      truncated_mean <- x / positive
+      log_mass[!small] <- stats::dpois(y[!small], x, log = TRUE) - log(positive)
+      excess_mean[!small] <- truncated_mean - 1
+      curvature[!small] <- truncated_mean * (1 - exp(-x) * truncated_mean)
+      ll <- sum(log_mass)
+      score <- (y - 1) - excess_mean
     } else {
       rate <- exp(eta)
       ll <- sum(y * eta - rate - normalizer)
@@ -1239,7 +1278,8 @@
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
   source_rows <- fit$traits_meta$source_row
   nbinom2 <- identical(label, "NB2")
-  family_id <- switch(label, Binomial = 1L, NB2 = 5L, Poisson = 2L)
+  truncated <- identical(label, "Zero-truncated Poisson")
+  family_id <- switch(label, Binomial = 1L, NB2 = 5L, Poisson = 2L, `Zero-truncated Poisson` = 10L)
   if (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(units))) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(units))) ||
       !identical(units, groups[training][source_rows])) {
@@ -1263,12 +1303,12 @@
   # The distribution extracts observed cells in column order.
   trials <- trials[!is.na(as.matrix(responses))]
   train_ll <- .lv_count_laplace(y[train], mean[train], covariance[train, train, drop = FALSE],
-                               size[train], trials[train])
+                               size[train], trials[train], truncated)
   if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
     stop("Training fit and joint predictive model have different ", label, " likelihoods.", call. = FALSE)
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
-  .lv_count_laplace(y, mean, covariance, size, trials) - train_ll
+  .lv_count_laplace(y, mean, covariance, size, trials, truncated) - train_ll
 }
 
 .lv_gamma_blocked_log_score <- function(result, responses, training, groups, kernel) {

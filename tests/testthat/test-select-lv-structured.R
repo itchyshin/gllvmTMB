@@ -338,7 +338,7 @@ test_that("zero-truncated Poisson rank selection requires positive counts above 
   wrong_link <- truncated_poisson()
   wrong_link$link <- "identity"
   expect_error(run(family = wrong_link), "zero-truncated Poisson log")
-  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires")
+  expect_error(run(criterion = "blocked_cv"), "Zero-truncated Poisson blocked CV requires complete responses")
   expect_error(run(known_sigma_eps = 0.1), "Zero-truncated Poisson rank selection cannot use known_sigma_eps")
 })
 
@@ -406,6 +406,114 @@ test_that("public truncated Poisson rank selection uses the exact mask without a
   ))
   fit$tmb_data$family_id_vec[1L] <- 2L
   expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")
+})
+
+test_that("zero-truncated Poisson blocked CV validates support and retains invalid folds", {
+  skip_if_not_installed("tidyr")
+  labels <- letters[1:4]
+  d <- data.frame(species = rep(labels, each = 2L), y1 = 1L, y2 = rep(1:2, 4L), y3 = 2L)
+  K <- 0.5^abs(outer(1:4, 1:4, "-"))
+  dimnames(K) <- list(labels, labels)
+  f <- traits(y2, y1, y3) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(data = d, folds = rep(1:2, each = 4L), formula = f, ...) {
+    suppressMessages(select_lv(
+      formula, data, unit = "species", cluster = "species", family = truncated_poisson(),
+      ranks = list(phy = 0L, tip = 0:1), criterion = "blocked_cv", folds = folds, ...
+    ))
+  }
+  for (bad in c(0, -1, 1.5, Inf)) {
+    expect_error(run(transform(d, y1 = replace(y1, 1L, bad))), "finite positive integer counts")
+  }
+  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_integer_))), "requires complete responses")
+  expect_error(run(folds = rep(1:2, 4L)), "every row of a unit group")
+  expect_error(run(control = list(start_from = list())), "cannot use start_from")
+  expect_error(run(control = gllvmTMBcontrol(loading_ridge = 1)), "requires unpenalized fits")
+  with_predictor <- f
+  with_predictor[[3L]] <- call("+", f[[3L]], quote(y2))
+  expect_error(run(formula = with_predictor), "Zero-truncated Poisson blocked CV.*trait intercepts")
+
+  all_one <- run()
+  # One retained unit fails even when every trait has counts above one.
+  one_unit <- run(transform(d[1:4, ], y1 = y2), folds = rep(1:2, each = 2L))
+  for (failed in list(all_one, one_unit)) {
+    expect_identical(failed$folds$fold, rep(1:2, 2L))
+    expect_identical(failed$table$status, rep("incomplete", 2L))
+    expect_true(all(is.na(failed$folds$log_score)))
+    expect_true(all(grepl("at least two units and a count above one", failed$folds$message)))
+    expect_false(failed$complete)
+    expect_false(failed$provisional)
+    expect_null(failed$winner)
+    expect_null(failed$selected_fit)
+  }
+})
+
+test_that("zero-truncated Poisson blocked density is stable at the zero-rate limit", {
+  density <- function(y, eta, covariance) .lv_count_laplace(y, eta, covariance, truncated = TRUE)
+  counts <- c(1, 2, 6)
+  rates <- c(0.2, 1.2, 5)
+  expect_equal(density(counts, log(rates), matrix(0, 3L, 3L)),
+               sum(dpois(counts, rates, log = TRUE) - log(-expm1(-rates))), tolerance = 1e-12)
+  expect_equal(density(1, log(1e-9), matrix(0)) / 1e-9, -0.5000000000416667,
+               tolerance = 1e-14)
+  expect_equal(density(c(1, 2), c(-800, -800), diag(2L) * 0.65),
+               -800 - log(2) + 0.65 / 2, tolerance = 1e-12)
+  covariance <- 0.65 * (0.25 * diag(3L) + 0.75 * 0.8^abs(outer(1:3, 1:3, "-")))
+  eta <- log(c(1.8, 2.2, 1.3))
+  training <- density(2, eta[1L], covariance[1L, 1L, drop = FALSE])
+  # Independent conditional modes and Hessians in the normalized count likelihood.
+  expect_equal(training, -1.43789644242234, tolerance = 1e-11)
+  expect_equal(density(c(2, 1, 4), eta, covariance) - training, -4.27983182835632,
+               tolerance = 1e-11)
+  expect_equal(density(c(2, 5, 4), eta, covariance) - training, -5.27109524664747,
+               tolerance = 1e-11)
+  expect_error(density(0, 0, matrix(0)), "Invalid counts or means")
+})
+
+test_that("zero-truncated Poisson blocked CV uses native rates and checks the full refit", {
+  skip_if_not_installed("tidyr")
+  set.seed(8402L)
+  n <- 24L
+  labels <- paste0("u", seq_len(n))
+  groups <- rep(seq_len(n), each = 2L)
+  K <- 0.65^abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  eta_by_group <- 0.5 * t(chol(K)) %*% matrix(rnorm(2L * n), n, 2L) +
+    0.45 * matrix(rnorm(2L * n), n, 2L)
+  rate <- exp(0.7 + eta_by_group[groups, ])
+  counts <- qpois(exp(-rate) + runif(length(rate)) * (-expm1(-rate)), rate)
+  d <- data.frame(species = factor(labels[groups], levels = labels), y1 = counts[, 1L], y2 = counts[, 2L])
+  f <- traits(y2, y1) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function() {
+    set.seed(805L)
+    suppressMessages(select_lv(
+      f, d, ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
+      folds = rep(1:2, each = n), family = truncated_poisson(), unit = "species", cluster = "species",
+      control = gllvmTMBcontrol(se = FALSE)
+    ))
+  }
+  cv <- run()
+  expect_true(cv$complete, info = paste(cv$folds$message, collapse = " | "))
+  expect_equal(cv$table$blocked_cv, -sum(cv$folds$log_score))
+  expect_s3_class(cv$selected_fit, "gllvmTMB_multi")
+  fit <- cv$selected_fit
+  expect_equal(nobs(fit), length(counts))
+  expect_equal(attr(logLik(fit), "df"), 6L)
+  expect_true(all(fit$tmb_data$family_id_vec == 10L & fit$tmb_data$link_id_vec == 0L))
+  expect_false(any(grepl("^log_phi_|^log_sigma_eps$", names(fit$opt$par))))
+
+  check_rate <- .lv_poisson_rate_rank_diagnostic
+  testthat::local_mocked_bindings(.lv_poisson_rate_rank_diagnostic = function(log_rates, observed,
+                                                                           parameter_names, label) {
+    if (length(observed) == length(counts)) log_rates[1L] <- -Inf
+    check_rate(log_rates, observed, parameter_names, label)
+  }, .package = "gllvmTMB")
+  failed <- run()
+  expect_identical(failed$folds, cv$folds)
+  expect_identical(failed$selected_ranks, cv$selected_ranks)
+  expect_null(failed$selected_fit)
+  expect_match(failed$refit_message, "zero or nonfinite rate")
 })
 
 test_that("NB1 rank selection checks response support and both dispersion boundaries", {

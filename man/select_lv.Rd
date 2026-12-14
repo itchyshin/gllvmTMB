@@ -132,11 +132,11 @@ zero-truncated Poisson log, Bernoulli logit, multi-trial binomial logit,
 multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
 and one-part lognormal log responses.
 Every Poisson, NB1, or NB2 trait must have at least one observed positive
-count. Zero-truncated Poisson requires positive integer counts and at
-least one observed count above one per trait to distinguish the
-zero-rate limit. It estimates no separate dispersion. Candidates with
-a zero or nonfinite underlying Poisson rate at an observed cell are
-ineligible.
+count. For information criteria, zero-truncated Poisson requires positive
+integer counts and at least one observed count above one per trait to
+distinguish the zero-rate limit. It estimates no separate dispersion.
+A zero or nonfinite underlying Poisson rate at an observed cell fails
+the fit diagnostic.
 For right-censored Poisson, supply long-format \code{cbind(y, censored)} with
 a trait column (set \code{trait} for a custom name). Use \code{censored = 0} for an
 exact nonnegative integer count, including zero. Use \code{censored = 1} and
@@ -218,6 +218,19 @@ estimates and their own conditional modes and observed Hessians. The
 selector checks the training likelihood against the native fit before
 scoring the held responses jointly. Predictive calibration of this
 approximation remains unverified.
+Zero-truncated Poisson blocked CV uses trait intercepts with the same
+fixed phylogenetic and ordinary latent covariance sources. Set \code{cluster}
+to the unit column and give all rows of each unit the same fold label.
+Supply complete positive integer counts. Every training fold needs at
+least two units and a count above one for each trait. An invalid training
+fold is recorded in the fold table and prevents rank selection. At the
+native training estimates, the score subtracts the training Laplace log
+likelihood from the full-data Laplace log likelihood using the count
+distribution conditional on a positive count. Each calculation uses its
+own conditional mode and observed Hessian. The selector checks the
+training likelihood against the native fit. The training fits and the
+full-data refit must pass the fitted rate diagnostic. Predictive
+calibration of this approximation remains unverified.
 Gamma blocked CV uses trait intercepts with the same fixed phylogenetic
 and ordinary latent covariance sources. Set \code{cluster} to the unit column.
 Supply complete, finite, positive responses and one fold label per row.

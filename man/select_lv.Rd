@@ -3,14 +3,23 @@
 \name{select_lv}
 \alias{select_lv}
 \alias{print.gllvmTMB_select_lv}
-\title{Select a latent-variable rank by information criterion}
+\title{Select latent-variable ranks}
 \usage{
-select_lv(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"))
+select_lv(
+  formula,
+  data,
+  ...,
+  d_max,
+  criterion = c("bic", "aic", "aicc"),
+  ranks = NULL,
+  tie_atol = 1e-08,
+  folds = NULL
+)
 
 \method{print}{gllvmTMB_select_lv}(x, ...)
 }
 \arguments{
-\item{formula}{A gllvmTMB model formula containing \strong{exactly one}
+\item{formula}{For \code{d_max}, a gllvmTMB model formula containing \strong{exactly one}
 ordinary \code{latent(...)} term (the between-unit reduced-rank ordination;
 \code{latent(0 + trait | unit, ...)}). Any \verb{d = } argument already present in
 that term is overwritten for each swept value; write it without \verb{d =},
@@ -18,11 +27,16 @@ or with any placeholder value, since it will be replaced. Structured
 source-specific terms (\code{phylo_latent()}, \code{spatial_latent()},
 \code{kernel_latent()}, \code{animal_latent()}) are not swept and are rejected if
 present, because their own \code{d} is a different rank than the one this
-function selects.}
+workflow selects. For \code{ranks}, use a wide \code{traits()} formula with the
+ordinary \code{latent()}, \code{phylo_latent()}, or named \code{kernel_latent()} terms
+you want to vary.}
 
 \item{data}{A data frame, as passed to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
 
-\item{...}{Currently unused.}
+\item{...}{Further arguments forwarded to \code{\link[=gllvmTMB]{gllvmTMB()}} for every fit in
+the sweep (\verb{trait =}, \verb{unit =}, \verb{family =}, \verb{control =}, etc.). Must not
+include \code{REML = TRUE} or non-unit likelihood \verb{weights =} (see Details).
+The print method ignores these arguments.}
 
 \item{d_max}{Single positive integer: the largest rank to try. Fitting is
 only identifiable up to the number of traits \code{p} (a \code{p}-row loading
@@ -33,12 +47,25 @@ rejected before any fitting is attempted, naming \code{p}.}
 the row that minimises this criterion among fits that converged with a
 positive-definite Hessian; a fit that did not is excluded from selection
 (and reported with a warning) even though its row still appears in the
-table.}
+table. With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed
+response cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"}
+(Gaussian joint held-out log score).}
+
+\item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
+\code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
+\code{kernel_latent()}. Omitted terms keep their specified ranks. Rank zero
+retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
+
+\item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
+favor the lower total rank, then the ranks in model term order.}
+
+\item{folds}{One fold label per row of the wide data for structured
+\code{"blocked_cv"}. Use identical group assignments for all candidates.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }
 \value{
-An object of class \code{"gllvmTMB_select_lv"}, a list with:
+With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \describe{
 \item{table}{A \code{data.frame} with one row per attempted \code{d}: \code{d},
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
@@ -50,13 +77,20 @@ message when a fit failed, else \code{NA}).}
 objects that succeeded; \code{NULL} for \code{d} that failed.}
 \item{selected_fit}{The fit at \code{selected_d}.}
 }
+With \code{ranks}, the result contains the full candidate \code{table}, the
+\code{selected_ranks}, \code{selected_fit}, tie indices, and completeness flags.
+For information criteria, an eligible choice from an incomplete grid
+is marked \code{provisional}. A required fold failure withholds the
+blocked CV choice. The selected fit is conditional on the selected ranks.
 }
 \description{
 Fits the same model at latent rank (number of ordination axes) \verb{d = 1, ..., d_max} by sweeping the \code{d} argument of the formula's single ordinary
 \code{latent(...)} covstruct term, and reports AIC, BIC, and AICc for each. The
 fit at the \code{criterion}-minimising rank is reported as \code{selected_d}.
+To compare ranks across several covariance sources, supply \code{ranks}
+and an explicit \code{criterion}. This workflow returns \code{selected_ranks}.
 
-\code{select_lv()} is a \strong{information-criterion workflow tool}, not a
+\code{select_lv()} is a \strong{model-selection tool}, not a
 hypothesis test: it says nothing about statistical significance and
 carries no interval on the chosen \code{d}. For a likelihood-ratio test of one
 additional latent dimension (with the appropriate boundary correction, and
@@ -72,6 +106,13 @@ failing \code{k} (an error from \code{\link[=gllvmTMB]{gllvmTMB()}}, non-converg
 Hessian) does not abort the sweep; it is recorded in the table with \code{NA}
 criteria and excluded from selection, with a warning naming which \code{d}
 failed and why.
+With \code{ranks}, supply the unit column name through \code{unit} in \code{...}.
+Supported structured information criteria use unweighted TMB Laplace
+likelihoods for Gaussian identity, Poisson log, multi-trial binomial
+logit, and NB2 log responses. Write grouped binomial responses as
+\code{traits(cbind(successes, failures), ...)}. The Gaussian blocked score
+uses the phylogenetic and ordinary latent terms, fixed kernels, trait
+intercepts, and a positive fixed observation SD.
 }
 
 \examples{

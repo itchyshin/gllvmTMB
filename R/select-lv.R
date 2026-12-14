@@ -118,22 +118,24 @@
   any(uses_lw & abs(weights_i - 1) > sqrt(.Machine$double.eps))
 }
 
-#' Select a latent-variable rank by information criterion
+#' Select latent-variable ranks
 #'
 #' @description
 #' Fits the same model at latent rank (number of ordination axes) `d = 1,
 #' ..., d_max` by sweeping the `d` argument of the formula's single ordinary
 #' `latent(...)` covstruct term, and reports AIC, BIC, and AICc for each. The
 #' fit at the `criterion`-minimising rank is reported as `selected_d`.
+#' To compare ranks across several covariance sources, supply `ranks`
+#' and an explicit `criterion`. This workflow returns `selected_ranks`.
 #'
-#' `select_lv()` is a **information-criterion workflow tool**, not a
+#' `select_lv()` is a **model-selection tool**, not a
 #' hypothesis test: it says nothing about statistical significance and
 #' carries no interval on the chosen `d`. For a likelihood-ratio test of one
 #' additional latent dimension (with the appropriate boundary correction, and
 #' an explicit refusal when that correction is not justified), see
 #' [anova.gllvmTMB_multi()].
 #'
-#' @param formula A gllvmTMB model formula containing **exactly one**
+#' @param formula For `d_max`, a gllvmTMB model formula containing **exactly one**
 #'   ordinary `latent(...)` term (the between-unit reduced-rank ordination;
 #'   `latent(0 + trait | unit, ...)`). Any `d = ` argument already present in
 #'   that term is overwritten for each swept value; write it without `d =`,
@@ -141,11 +143,14 @@
 #'   source-specific terms (`phylo_latent()`, `spatial_latent()`,
 #'   `kernel_latent()`, `animal_latent()`) are not swept and are rejected if
 #'   present, because their own `d` is a different rank than the one this
-#'   function selects.
+#'   workflow selects. For `ranks`, use a wide `traits()` formula with the
+#'   ordinary `latent()`, `phylo_latent()`, or named `kernel_latent()` terms
+#'   you want to vary.
 #' @param data A data frame, as passed to [gllvmTMB()].
 #' @param ... Further arguments forwarded to [gllvmTMB()] for every fit in
 #'   the sweep (`trait =`, `unit =`, `family =`, `control =`, etc.). Must not
 #'   include `REML = TRUE` or non-unit likelihood `weights =` (see Details).
+#'   The print method ignores these arguments.
 #' @param d_max Single positive integer: the largest rank to try. Fitting is
 #'   only identifiable up to the number of traits `p` (a `p`-row loading
 #'   matrix cannot have rank greater than `p`); `d_max` greater than `p` is
@@ -154,7 +159,17 @@
 #'   the row that minimises this criterion among fits that converged with a
 #'   positive-definite Hessian; a fit that did not is excluded from selection
 #'   (and reported with a warning) even though its row still appears in the
-#'   table.
+#'   table. With `ranks`, explicitly choose `"aic"`, `"bic"` (observed
+#'   response cells), `"bic_sites"` (observed units), or `"blocked_cv"`
+#'   (Gaussian joint held-out log score).
+#' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
+#'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
+#'   `kernel_latent()`. Omitted terms keep their specified ranks. Rank zero
+#'   retains a diagonal trait covariance for a term with `unique = TRUE`.
+#' @param tie_atol Absolute score tolerance for ties with `ranks`. Ties
+#'   favor the lower total rank, then the ranks in model term order.
+#' @param folds One fold label per row of the wide data for structured
+#'   `"blocked_cv"`. Use identical group assignments for all candidates.
 #'
 #' @details
 #' # Scope
@@ -166,8 +181,15 @@
 #' Hessian) does not abort the sweep; it is recorded in the table with `NA`
 #' criteria and excluded from selection, with a warning naming which `d`
 #' failed and why.
+#' With `ranks`, supply the unit column name through `unit` in `...`.
+#' Supported structured information criteria use unweighted TMB Laplace
+#' likelihoods for Gaussian identity, Poisson log, multi-trial binomial
+#' logit, and NB2 log responses. Write grouped binomial responses as
+#' `traits(cbind(successes, failures), ...)`. The Gaussian blocked score
+#' uses the phylogenetic and ordinary latent terms, fixed kernels, trait
+#' intercepts, and a positive fixed observation SD.
 #'
-#' @return An object of class `"gllvmTMB_select_lv"`, a list with:
+#' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{
 #'   \item{table}{A `data.frame` with one row per attempted `d`: `d`,
 #'     `npar`, `logLik`, `aic`, `bic`, `aicc`, `converged` (optimizer
@@ -179,6 +201,11 @@
 #'     objects that succeeded; `NULL` for `d` that failed.}
 #'   \item{selected_fit}{The fit at `selected_d`.}
 #' }
+#' With `ranks`, the result contains the full candidate `table`, the
+#' `selected_ranks`, `selected_fit`, tie indices, and completeness flags.
+#' For information criteria, an eligible choice from an incomplete grid
+#' is marked `provisional`. A required fold failure withholds the
+#' blocked CV choice. The selected fit is conditional on the selected ranks.
 #'
 #' @seealso [anova.gllvmTMB_multi()], [AIC.gllvmTMB_multi()],
 #'   [BIC.gllvmTMB_multi()]
@@ -212,8 +239,28 @@
 #' sel$selected_d
 #' }
 #'
+#' @md
 #' @export
-select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc")) {
+select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"),
+                      ranks = NULL, tie_atol = 1e-8, folds = NULL) {
+  if (!is.null(ranks)) {
+    if (!missing(d_max) || missing(criterion)) {
+      cli::cli_abort("Supply an explicit {.arg criterion} with {.arg ranks} and omit {.arg d_max}.",
+                     class = "gllvmTMB_select_lv_bad_args")
+    }
+    dots <- list(...)
+    if (!"unit" %in% names(dots)) {
+      cli::cli_abort("Supply the {.arg unit} column name with {.arg ranks}.",
+                     class = "gllvmTMB_select_lv_bad_args")
+    }
+    return(do.call(.lv_select_structured, c(list(formula = formula, data = data, ranks = ranks,
+                                                criterion = criterion, tie_atol = tie_atol, folds = folds),
+                                           dots)))
+  }
+  if (!missing(tie_atol) || !is.null(folds)) {
+    cli::cli_abort("{.arg tie_atol} and {.arg folds} apply to selection with {.arg ranks}.",
+                   class = "gllvmTMB_select_lv_bad_args")
+  }
   criterion <- match.arg(criterion)
   dots <- list(...)
 
@@ -411,7 +458,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
 
 #' @rdname select_lv
 #' @param x A `"gllvmTMB_select_lv"` object.
-#' @param ... Currently unused.
+#' @md
 #' @export
 print.gllvmTMB_select_lv <- function(x, ...) {
   cat(sprintf(

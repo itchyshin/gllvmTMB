@@ -1,0 +1,265 @@
+test_that("structured rank candidates preserve environments and fixed terms", {
+  K <- diag(4)
+  f <- traits(y1, y2, y3, y4, y5) ~ size +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, d = 2, common = TRUE)
+  terms <- .lv_rank_terms(f, 5L)
+  grid <- .lv_rank_grid(list(tip = c(2L, 1L), phy = c(1L, 0L)), terms, 5L)
+  expect_identical(names(grid), c("phy", "tip"))
+  expect_identical(as.integer(grid$phy), c(0L, 0L, 1L, 1L))
+  expect_identical(as.integer(grid$tip), c(1L, 2L, 1L, 2L))
+
+  diagonal <- .lv_rank_formula(f, terms, list(phy = 0L))
+  expect_identical(environment(diagonal), environment(f))
+  expect_identical(diagonal[[3L]][[3L]], f[[3L]][[3L]])
+  expect_identical(diagonal[[3L]][[2L]][[3L]],
+                   quote(phylo_indep(formula = 0 + trait | species, vcv = K)))
+  tip_diagonal <- .lv_rank_formula(f, terms, list(tip = 0L))
+  expect_identical(tip_diagonal[[3L]][[3L]], quote(indep(formula = 0 + trait | species, common = TRUE)))
+  expect_error(.lv_rank_grid(list(phy = c(1L, 1L)), terms, 5L), "Invalid candidate")
+  expect_error(.lv_rank_grid(list(phy = 3L), terms, 5L), "more free coordinates")
+  expect_error(.lv_rank_grid(list(unknown = 1L), terms, 5L), "named list")
+})
+
+test_that("structured rank audit retains failures and breaks ties deterministically", {
+  grid <- data.frame(phy = c(0L, 0L, 1L, 1L), tip = c(1L, 2L, 1L, 2L))
+  candidate <- function(ranks) {
+    if (ranks$phy == 1L && ranks$tip == 2L) stop("injected failure")
+    list(loglik = -20, npar = 4L, nobs = 12L, converged = TRUE, fit = ranks)
+  }
+  result <- .lv_select_rank_grid(grid, candidate, 12L, 4L, "bic", 1e-8)
+  expect_equal(result$table$bic[1L], 40 + 4 * log(12))
+  expect_equal(result$table$bic_sites[1L], 40 + 4 * log(4))
+  expect_identical(result$table$status, c("ok", "ok", "ok", "error"))
+  expect_match(result$table$message[4L], "injected failure")
+  expect_identical(result$ties, 1:3)
+  expect_identical(result$selected_ranks, list(phy = 0L, tip = 1L))
+  expect_false(result$complete)
+  expect_true(result$provisional)
+
+  wrong <- function(ranks) list(loglik = -20, npar = 4L, nobs = 11L, converged = TRUE, fit = ranks)
+  rejected <- .lv_select_rank_grid(grid, wrong, 12L, 4L, "aic", 1e-8)
+  expect_true(all(rejected$table$status == "incomparable"))
+  expect_null(rejected$selected_fit)
+  expect_false(rejected$complete)
+  expect_false(rejected$provisional)
+
+  tied <- grid[2:3, ]
+  result <- .lv_select_rank_grid(tied, candidate, 12L, 4L, "aic", 1e-8)
+  expect_equal(result$table$bic[result$winner], min(result$table$bic))
+  expect_true(result$complete)
+
+  flagged <- function(ranks) {
+    row <- candidate(ranks)
+    if (ranks$tip == 1L) row$diagnostic <- "Loading screen failed."
+    row
+  }
+  result <- .lv_select_rank_grid(grid[1:2, ], flagged, 12L, 4L, "bic", 1e-8)
+  expect_identical(result$table$status, c("diagnostic_failure", "ok"))
+  expect_identical(result$table$message[1L], "Loading screen failed.")
+  expect_equal(result$table$loglik[1L], -20)
+  expect_identical(result$winner, 2L)
+  expect_true(result$provisional)
+})
+
+test_that("structured rank search refuses alternate likelihood routes before fitting", {
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b"), y1 = c(1, 2), y2 = c(3, 4))
+  run <- function(...) .lv_select_structured(f, d, list(tip = 1L), "bic", "species", ...)
+  expect_error(run(fam = stats::poisson()), "exact named fit arguments")
+  expect_error(run(stats::poisson()), "exact named fit arguments")
+  expect_error(run(control = list(prior_table = list(1))), "unpenalized fits")
+  expect_error(run(control = list(residual_sd_prior = list(1))), "unpenalized fits")
+  expect_error(run(control = list(integration = "va")), "Laplace integration")
+  expect_error(run(control = list(aghq = TRUE)), "Laplace integration")
+})
+
+test_that("blocked selection accounts for all folds and withholds a partial-grid winner", {
+  grid <- data.frame(phy = c(0L, 1L), tip = 1L)
+  folds <- c("a", "a", "b", "b")
+  observed <- matrix(TRUE, 4, 2)
+  scored <- function(candidate, training) {
+    expect_equal(sum(training), 2L)
+    if (candidate$phy == 1L && training[1L]) stop("injected fold error")
+    -10 - candidate$phy
+  }
+  refit <- function(candidate) list(converged = TRUE, fit = candidate)
+  failed <- .lv_select_blocked_grid(grid, folds, observed, scored, refit, 1e-8)
+  expect_false(failed$complete)
+  expect_null(failed$winner)
+  expect_null(failed$selected_fit)
+  expect_equal(nrow(failed$folds), 4L)
+  expect_equal(sum(is.na(failed$folds$log_score)), 1L)
+  expect_match(tail(failed$folds$message, 1L), "injected fold error")
+  done <- .lv_select_blocked_grid(grid, folds, observed,
+                                 function(candidate, training) -10 - candidate$phy, refit, 1e-8)
+  expect_true(done$complete)
+  expect_identical(done$selected_fit, list(phy = 0L, tip = 1L))
+  expect_equal(done$table$blocked_cv, c(20, 22))
+  expect_error(.lv_select_blocked_grid(grid, rep("a", 4), observed, scored, refit, 1e-8),
+               "at least two folds")
+  observed[3:4, 1L] <- FALSE
+  expect_error(.lv_select_blocked_grid(grid, folds, observed, scored, refit, 1e-8),
+               "retain every training trait")
+})
+
+test_that("blocked selection refuses fit-derived starts", {
+  f <- traits(y1, y2) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  dat <- data.frame(species = letters[1:4], y1 = 1:4, y2 = 4:1)
+  expect_error(
+    .lv_select_structured(
+      f, dat, list(phy = 0L), "blocked_cv", "species", cluster = "species",
+      known_sigma_eps = 0.1, control = list(start_from = list()), folds = c(1, 1, 2, 2)
+    ),
+    "cannot use start_from"
+  )
+})
+
+
+test_that("structured Poisson admission requires counts and information criteria", {
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b"), y1 = c(1, 2.5), y2 = c(3, 4))
+  expect_error(
+    .lv_select_structured(f, d, list(tip = 1L), "bic", "species", family = stats::poisson()),
+    "finite nonnegative counts"
+  )
+  expect_error(
+    .lv_select_structured(f, d, list(tip = 1L), "blocked_cv", "species", family = stats::poisson()),
+    "Blocked CV currently requires Gaussian"
+  )
+  expect_error(
+    .lv_select_structured(f, d, list(tip = 1L), "bic", "species", family = stats::binomial()),
+    "requires cbind"
+  )
+  expect_error(
+    .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
+                          family = stats::poisson(link = "identity")),
+    "Gaussian identity, Poisson log, multi-trial binomial logit and NB2 log"
+  )
+  expect_error(
+    .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
+                          family = stats::poisson(), known_sigma_eps = 0.1),
+    "cannot use known_sigma_eps"
+  )
+})
+
+test_that("NB2 rank selection checks support and reports the Poisson limit", {
+  skip_if_not_installed("tidyr")
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b", "b"), y1 = c(1, 2, 0), y2 = c(3, 4, 0))
+  run <- function(d, criterion = "bic", ...) {
+    .lv_select_structured(f, d, list(tip = 0L), criterion, "species", family = nbinom2(), ...)
+  }
+  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, known_sigma_eps = 0.1), "cannot use known_sigma_eps")
+  expect_error(run(transform(d, y1 = y1 + 0.5)), "finite nonnegative counts")
+  expect_error(run(transform(d, y2 = 0)), "positive total count")
+  expect_null(.lv_nb2_rank_diagnostic(c(1, 2), c("y1", "y2")))
+  expect_match(.lv_nb2_rank_diagnostic(c(1, 1e4), c("y1", "y2")), "Poisson-limit.*y2")
+  expect_match(.lv_nb2_rank_diagnostic(c(1, Inf), c("y1", "y2")), "finite positive size")
+})
+
+test_that("binomial rank data retain grouped counts and the correct observation mask", {
+  skip_if_not_installed("tidyr")
+  d <- data.frame(species = letters[1:4], y1 = c(2, 1, 0, 3), n1 = c(5, 5, 0, 5),
+                  y2 = c(NA, 1, 3, 4), n2 = rep(6, 4))
+  f <- traits(first = cbind(y1, n1 - y1), cbind(y2, n2 - y2)) ~ latent(0 + trait | species)
+  checked <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, NULL))
+  expect_identical(checked$traits, c("first", "y2"))
+  expect_identical(checked$source_rows, c(1L, 2L, 2L, 3L, 4L, 4L))
+  expect_equal(checked$successes, c(2, 1, 1, 3, 3, 4))
+  expect_equal(checked$trials, c(5, 5, 6, 6, 5, 6))
+  kept <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, miss_control(response = "include")))
+  expect_identical(kept$rows, rep(1:4, each = 2))
+  expect_identical(kept$observed, c(TRUE, FALSE, TRUE, TRUE, FALSE, TRUE, TRUE, TRUE))
+  expect_identical(kept$trait, rep(c("first", "y2"), 4))
+  expect_identical(kept$source_rows, checked$source_rows)
+  expect_equal(kept$trials, checked$trials)
+  run <- function(data, criterion = "bic", ...) {
+    .lv_select_structured(f, data, list(tip = 1L), criterion, "species",
+                          family = stats::binomial(), ...)
+  }
+  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, known_sigma_eps = 0.1), "cannot use known_sigma_eps")
+  expect_error(suppressMessages(run(transform(d, n1 = c(5, 1, 0, 5)))),
+               "at least two trials")
+  expect_error(suppressMessages(run(transform(d, y1 = c(2, 1.5, 0, 3)))),
+               "finite integer successes and failures")
+  expect_error(suppressMessages(run(transform(d, y1 = n1))),
+               "both successes and failures")
+  excessive <- transform(d, y1 = c(2^53, 1, 0, 3), failures = c(1, 4, 0, 2))
+  pair <- traits(cbind(y1, failures), cbind(y2, n2 - y2)) ~ latent(0 + trait | species)
+  expect_error(suppressMessages(.lv_binomial_rank_data(pair, excessive, NULL, NULL)),
+               "at most 2\\^53")
+})
+
+test_that("multi-trial binomial ranks use grouped cells under both missing-data modes", {
+  skip_if_not_heavy()
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 40L
+  labels <- paste0("u", seq_len(n))
+  K <- 0.65 ^ abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  eta <- tcrossprod(drop(t(chol(K)) %*% rnorm(n)), c(0.6, -0.45, 0.35, 0.25, -0.2)) +
+    tcrossprod(rnorm(n), c(0.3, 0.4, -0.5, 0.2, -0.35))
+  trials <- matrix(12L + (row(eta) + col(eta)) %% 4L, nrow = n)
+  counts <- matrix(rbinom(length(eta), trials, plogis(1.4 * eta)), nrow = n)
+  colnames(counts) <- paste0("t", 1:5)
+  failures <- trials - counts
+  colnames(failures) <- paste0("f", 1:5)
+  d <- data.frame(species = factor(labels, levels = labels), counts, failures)
+  f <- traits(cbind(t1, f1), cbind(t2, f2), cbind(t3, f3), cbind(t4, f4), cbind(t5, f5)) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(d, ranks, response = "drop") suppressMessages(.lv_select_structured(
+    f, d, ranks, "bic", "species", family = stats::binomial(), cluster = "species",
+    control = gllvmTMBcontrol(se = FALSE), missing = miss_control(response = response)))
+  complete <- run(d, list(phy = 0:2, tip = 1:2))
+  expect_true(complete$complete, info = paste(complete$table$message, collapse = "; "))
+  expect_equal(complete$table$nobs, rep(200, 6))
+  expect_equal(complete$table$npar, c(20, 24, 25, 29, 29, 33))
+  expect_identical(complete$selected_ranks, list(phy = 1L, tip = 1L))
+  expect_equal(complete$table$bic, -2 * complete$table$loglik + log(200) * complete$table$npar)
+  d$t1[2L] <- NA
+  d$t2[3L] <- d$f2[3L] <- 0
+  dropped <- run(d, list(phy = 1L, tip = 1L))
+  included <- run(d, list(phy = 1L, tip = 1L), response = "include")
+  expect_true(dropped$complete)
+  expect_true(included$complete)
+  expect_equal(dropped$table$nobs, 198)
+  expect_equal(included$table$nobs, 198)
+  expect_equal(included$table$loglik, dropped$table$loglik)
+})
+
+test_that("Poisson structured ranks compare the same observed cells", {
+  skip_if_not_heavy()
+  set.seed(181)
+  n <- 40L
+  p <- 5L
+  labels <- paste0("u", seq_len(n))
+  K <- 0.65 ^ abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  phy_loading <- c(0.6, -0.45, 0.35, 0.25, -0.2)
+  tip_loading <- c(0.3, 0.4, -0.5, 0.2, -0.35)
+  eta <- tcrossprod(drop(t(chol(K)) %*% rnorm(n)), phy_loading) +
+    tcrossprod(rnorm(n), tip_loading)
+  counts <- matrix(rpois(n * p, exp(1.7 + eta)), n, p,
+                   dimnames = list(NULL, paste0("t", seq_len(p))))
+  data <- data.frame(species = factor(labels, levels = labels), counts)
+  formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  result <- suppressMessages(.lv_select_structured(
+    formula, data, list(phy = 0:2, tip = 1:2), "bic", "species",
+    cluster = "species", family = stats::poisson(), control = gllvmTMBcontrol(se = FALSE)
+  ))
+  expect_true(result$complete)
+  expect_equal(result$table$nobs, rep(n * p, 6L))
+  expect_equal(result$table$npar, c(20, 24, 25, 29, 29, 33))
+  expect_equal(result$table$bic, -2 * result$table$loglik + log(n*p) * result$table$npar)
+  expect_equal(result$table$bic[result$winner], min(result$table$bic))
+  expect_equal(BIC(result$selected_fit), result$table$bic[result$winner])
+})

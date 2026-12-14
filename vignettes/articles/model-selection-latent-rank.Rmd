@@ -468,6 +468,91 @@ intervals are nominal, first-order approximations whose empirical
 coverage is not yet calibrated for these models, so treat them as
 indicative rather than a calibrated decision rule.
 
+## Compare two covariance ranks
+
+When traits can covary at both a phylogenetic and a nonphylogenetic level,
+the two ranks answer different questions. This synthetic example has five
+traits measured on 24 units. We use a fixed phylogenetic kernel and an
+observation SD of 0.1. The phylogenetic rank-zero candidate retains each
+trait's phylogenetic variance, with zero covariance between traits.
+
+```{r structured-gaussian-ranks}
+rank_data <- function(name) {
+  read.csv(system.file("extdata", "examples", name, package = "gllvmTMB"))
+}
+y <- rank_data("structured-rank-gaussian.csv")
+units <- paste0("u", seq_len(nrow(y)))
+dat <- data.frame(unit = factor(units, levels = units), y)
+K <- 0.82 ^ abs(outer(seq_along(units), seq_along(units), "-"))
+dimnames(K) <- list(units, units)
+f <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+
+grid <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                  ranks = list(phy = 0:1, tip = 1:2), criterion = "bic",
+                  known_sigma_eps = 0.1, control = gllvmTMBcontrol(se = FALSE))
+grid$selected_ranks
+grid$table[c("phy", "tip", "nobs", "status", "bic")]
+```
+
+The grid compares all four combinations on 120 observed cells. To vary
+one rank while holding the other fixed, give the fixed source an
+explicit `d` in the formula and omit its name from `ranks`. Check the
+score differences and candidate statuses before interpreting the chosen
+covariance.
+
+```{r structured-rank-diagnostics}
+eligible <- subset(grid$table, status == "ok")
+transform(eligible[c("phy", "tip", "bic")],
+          delta_bic = bic - min(eligible$bic))
+
+short <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                   ranks = list(phy = 0:1, tip = 1:2), criterion = "bic",
+                   known_sigma_eps = 0.1,
+                   control = gllvmTMBcontrol(se = FALSE, optimizer = "nlminb",
+                     optArgs = list(control = list(iter.max = 1L, eval.max = 5L))))
+subset(short$table, status != "ok", select = c(phy, tip, status, message))
+short$selected_ranks
+```
+
+The short run deliberately limits optimisation to show failed or
+nonconverged candidates. An eligible winner from an incomplete
+information-criterion grid is provisional. If every candidate fails,
+the selected ranks and fit are empty. Intervals from `grid$selected_fit`
+are conditional on the selected ranks. The grid uses `se = FALSE`.
+To obtain intervals, refit the selected numeric-rank formula with
+`gllvmTMBcontrol(se = TRUE)` and check that standard errors are
+available. Use `phylo_indep()` for a selected phylogenetic rank of zero.
+
+## Compare ranks for grouped binomial responses
+
+Here each trait is a success count from 12 to 15 trials per unit.
+The formula supplies both successes and failures. BIC uses the number
+of measured groups of trials, one per observed trait and unit.
+
+```{r structured-binomial-ranks}
+success <- rank_data("structured-rank-binomial.csv")
+counts <- as.matrix(success)
+size <- 12L + (row(counts) + col(counts)) %% 4L
+failure <- size - counts
+colnames(failure) <- paste0("f", seq_len(ncol(failure)))
+units <- paste0("u", seq_len(nrow(success)))
+dat <- data.frame(unit = factor(units, levels = units), success, failure)
+K <- 0.65 ^ abs(outer(seq_along(units), seq_along(units), "-"))
+dimnames(K) <- list(units, units)
+f <- traits(cbind(t1, f1), cbind(t2, f2), cbind(t3, f3),
+            cbind(t4, f4), cbind(t5, f5)) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+
+grid <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                  ranks = list(phy = 0:2, tip = 1:2), criterion = "bic",
+                  family = binomial(), control = gllvmTMBcontrol(se = FALSE))
+grid$table[c("phy", "tip", "nobs", "status", "bic")]
+grid$selected_ranks
+```
+
 ## What To Report
 
 Report the candidate set and the checks that constrained it.
@@ -481,7 +566,7 @@ Report the candidate set and the checks that constrained it.
 | Rotation-invariant summaries | `Sigma`, correlations, and communalities are safer than raw loading labels. |
 | Biological interpretation | A rank is useful only if the resulting summaries answer the study question. |
 
-This article covers a model-selection workflow for Gaussian
+The ordinary-latent example covers a model-selection workflow for Gaussian
 ordinary `latent()` candidate ranks using base `AIC()` / `BIC()`,
 `logLik()`, and `check_gllvmTMB()` fit-health rows, then shows a
 Gaussian-only `REML = TRUE` refit for the chosen rank.

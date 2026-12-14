@@ -537,6 +537,24 @@ To obtain intervals, refit the selected numeric-rank formula with
 `gllvmTMBcontrol(se = TRUE)` and check that standard errors are
 available. Use `phylo_indep()` for a selected phylogenetic rank of zero.
 
+### Return the selected fit directly
+
+Pass the same rank grid and criterion to `gllvmTMB()` to receive the
+selected fit. Its `select_lv` field holds the comparison.
+
+```{r structured-rank-shortcut}
+fit <- gllvmTMB(f, data = dat, unit = "unit", cluster = "unit",
+               rank_candidates = list(phy = 0:1, tip = 1:2), rank_criterion = "bic",
+               known_sigma_eps = 0.1, control = gllvmTMBcontrol(se = FALSE))
+fit$select_lv$selected_ranks
+```
+
+If that grid has no eligible fit, the error contains a `rank_selection`
+field with the candidate table. Use `select_lv(..., criterion = "blocked_cv",
+folds = ...)` to inspect every fold score from predictive selection.
+For a single ordinary latent term, `latent(d = "auto")` searches positive
+ranks using site-based BIC and also stores the comparison in `fit$select_lv`.
+
 ## Compare ranks for grouped binomial responses
 
 Here each trait is a success count from 12 to 15 trials per unit.

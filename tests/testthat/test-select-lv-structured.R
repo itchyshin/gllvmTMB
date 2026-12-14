@@ -493,13 +493,101 @@ test_that("NB2 rank selection checks support and reports the Poisson limit", {
   run <- function(d, criterion = "bic", ...) {
     .lv_select_structured(f, d, list(tip = 0L), criterion, "species", family = nbinom2(), ...)
   }
-  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, "blocked_cv"), "NB2 blocked CV currently requires trait intercepts")
   expect_error(run(d, known_sigma_eps = 0.1), "cannot use known_sigma_eps")
   expect_error(run(transform(d, y1 = y1 + 0.5)), "finite nonnegative counts")
   expect_error(run(transform(d, y2 = 0)), "positive total count")
   expect_null(.lv_nb2_rank_diagnostic(c(1, 2), c("y1", "y2")))
   expect_match(.lv_nb2_rank_diagnostic(c(1, 1e4), c("y1", "y2")), "Poisson-limit.*y2")
   expect_match(.lv_nb2_rank_diagnostic(c(1, Inf), c("y1", "y2")), "finite positive size")
+})
+
+test_that("NB2 Laplace prediction uses observed curvature and joint held counts", {
+  y <- c(3L, 0L, 5L)
+  mean <- log(c(2.7, 1.9, 3.1))
+  size <- c(1.8, 2.2, 1.4)
+  covariance <- 0.42 * 0.8 ^ abs(outer(1:3, 1:3, "-"))
+  log_density <- function(i) .lv_count_laplace(y[i], mean[i], covariance[i, i, drop = FALSE], size[i])
+  train <- log_density(1L)
+  joint <- log_density(1:3) - train
+  marginal_sum <- log_density(1:2) + log_density(c(1L, 3L)) - 2 * train
+  expect_equal(train, -2.2152784919883328, tolerance = 1e-10)
+  expect_equal(joint, -4.2692626712396660, tolerance = 1e-10)
+  expect_equal(marginal_sum, -4.1530641429099822, tolerance = 1e-10)
+  expect_gt(abs(joint - marginal_sum), 0.1)
+  expect_gt(abs(joint - (-4.2605538817112301)), 0.008)
+  expect_equal(.lv_count_laplace(y, mean, matrix(0, 3L, 3L), size),
+               sum(dnbinom(y, size = size, mu = exp(mean), log = TRUE)))
+  expect_error(.lv_count_laplace(y, mean, covariance, c(0, 1, 1)), "finite positive size for every cell")
+  expect_error(.lv_count_laplace(y, mean, -covariance, size), "positive semidefinite")
+
+  trait_names <- c("y1", "y2")
+  expect_null(.lv_nb2_blocked_size_diagnostic(c(1, 2), log(c(1, 2)), trait_names))
+  expect_match(.lv_nb2_blocked_size_diagnostic(c(1, 2), 0, trait_names), "one estimated size per trait")
+  expect_match(.lv_nb2_blocked_size_diagnostic(c(1, 2), log(c(1, 3)), trait_names), "matching the fitted value")
+  expect_match(.lv_nb2_blocked_size_diagnostic(c(1, 1e-6), log(c(1, 1e-6)), trait_names), "heavy-tail boundary.*y2")
+  expect_match(.lv_nb2_blocked_size_diagnostic(c(1, 1e4), log(c(1, 1e4)), trait_names), "Poisson-limit.*y2")
+})
+
+test_that("NB2 blocked CV uses only training data and holds out whole replicated groups", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 20L
+  groups <- rep(seq_len(n), each = 2L)
+  labels <- paste0("u", seq_len(n))
+  K <- 0.65 ^ abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  eta <- tcrossprod(drop(t(chol(K)) %*% rnorm(n)), c(0.6, -0.45, 0.35)) +
+    tcrossprod(rnorm(n), c(0.3, 0.4, -0.5))
+  rates <- exp(1.5 + eta[groups, ])
+  counts <- matrix(rnbinom(length(rates), size = rep(c(0.8, 0.6, 1.4), each = length(groups)),
+                           mu = rates), ncol = 3L)
+  colnames(counts) <- c("y1", "y2", "y3")
+  d <- data.frame(species = factor(labels[groups], levels = labels), counts)
+  f <- traits(y1, y2, y3) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  folds <- ifelse(groups <= 10L, 1L, 2L)
+  run <- function(data = d, fold_labels = folds, ranks = list(phy = 0L, tip = 1L)) {
+    set.seed(18101)
+    suppressMessages(select_lv(f, data, unit = "species", cluster = "species", ranks = ranks,
+                               criterion = "blocked_cv", folds = fold_labels, family = nbinom2(),
+                               control = gllvmTMBcontrol(se = FALSE)))
+  }
+  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_integer_))), "NB2 blocked CV requires complete responses")
+  expect_error(run(fold_labels = replace(folds, 1L, folds[1L] + 1L)), "every row of a unit group")
+
+  training_fits <- list()
+  native_score <- .lv_count_blocked_log_score
+  testthat::local_mocked_bindings(.lv_count_blocked_log_score = function(result, responses, training,
+                                                                      groups, kernel, label) {
+    if (all(!training[folds == 1L])) {
+      training_fits[[length(training_fits) + 1L]] <<- list(nobs = result$nobs, loglik = result$loglik,
+                                                         coefficients = result$fit$opt$par)
+    }
+    native_score(result, responses, training, groups, kernel, label)
+  }, .package = "gllvmTMB")
+
+  result <- run()
+  expect_true(result$complete, info = paste(result$folds$message, collapse = "; "))
+  expect_true(all(is.finite(result$folds$log_score)))
+  expect_equal(result$table$blocked_cv, -sum(result$folds$log_score))
+  expect_identical(result$selected_ranks, list(phy = 0L, tip = 1L))
+  expect_s3_class(result$selected_fit, "gllvmTMB_multi")
+
+  altered <- run(transform(d, y1 = y1 + ifelse(folds == 1L, 2L, 0L)))
+  expect_equal(training_fits[[1L]]$nobs, 60L)
+  expect_identical(training_fits[[1L]], training_fits[[2L]])
+  expect_gt(abs(result$folds$log_score[1L] - altered$folds$log_score[1L]), 0.01)
+
+  zero_train <- transform(d, y1 = as.integer(folds == 1L), y2 = as.integer(folds == 2L))
+  failed <- run(zero_train, ranks = list(phy = 0:1, tip = 1L))
+  expect_equal(nrow(failed$folds), 4L)
+  expect_true(all(grepl("positive count for every trait", failed$folds$message, fixed = TRUE)))
+  expect_identical(failed$table$status, rep("incomplete", 2L))
+  expect_false(failed$complete)
+  expect_null(failed$winner)
+  expect_null(failed$selected_fit)
 })
 
 test_that("Gamma rank selection checks responses and shape boundaries", {

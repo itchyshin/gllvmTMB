@@ -51,7 +51,8 @@ criterion among converged fits with an available score and no
 confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
 cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
-  held-out log score for Gaussian, one-part lognormal, or Poisson log responses).}
+  held-out log score for Gaussian, one-part lognormal, Poisson log, or NB2
+  log responses).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -64,7 +65,7 @@ favor the lower total rank, then the ranks in model term order.}
 
 \item{folds}{One fold label per row of the wide data for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
-With lognormal responses, all rows of each unit group must share a
+With lognormal and NB2 responses, all rows of each unit group must share a
 fold label.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
@@ -100,7 +101,7 @@ fit at the \code{criterion}-minimising rank is reported as \code{selected_d}.
 To compare ranks across several covariance sources, supply \code{ranks}
 and an explicit \code{criterion}. This workflow returns \code{selected_ranks}.
 Structured rank selection is experimental. It compares candidates for
-specific response families under a common likelihood or Gaussian
+specific response families under a common likelihood or held-out
 predictive score, as described below. The scores measure relative model
 support on the candidate grid. Recovery of the generating rank and
 post-selection interval coverage remain unverified for structured models.
@@ -195,6 +196,17 @@ use the training parameter estimates and their own conditional modes.
 The selector checks the training score against the native fit's likelihood
 and withholds selection if any candidate fold fails. Predictive calibration
 of the Poisson approximation remains unverified.
+NB2 blocked CV uses the same two covariance sources and trait intercepts
+with complete nonnegative integer counts and whole-unit folds. Replicate
+rows within each unit share a fold label, and \code{cluster} names the unit
+column. Each training fold needs at least two units and a positive count
+for each trait. Each fitted trait size must be greater than \code{1e-6} and
+below the native Poisson-limit diagnostic threshold (\code{1e4} by default).
+The full and training Laplace calculations use the native training
+estimates and their own conditional modes and observed Hessians. The
+selector checks the training likelihood against the native fit before
+scoring the held responses jointly. Predictive calibration of this
+approximation remains unverified.
 }
 
 \examples{

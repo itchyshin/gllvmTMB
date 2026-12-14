@@ -489,6 +489,12 @@
   NULL
 }
 
+.lv_gamma_blocked_shape_diagnostic <- function(shapes, fitted_log, traits) {
+  diagnostic <- .lv_estimated_dispersion_diagnostic(shapes, fitted_log, traits, "Gamma blocked CV", "shape")
+  if (!is.null(diagnostic)) return(diagnostic)
+  .lv_gamma_rank_diagnostic(shapes, traits)
+}
+
 .lv_beta_rank_diagnostic <- function(precisions, traits) {
   if (length(precisions) != length(traits) || any(!is.finite(precisions) | precisions <= 0)) {
     return("Beta fit did not return a finite positive precision for every trait.")
@@ -546,6 +552,7 @@
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
+  gamma_cv <- gamma && criterion == "blocked_cv"
   binomial_cv <- binomial && criterion == "blocked_cv"
   count_cv <- poisson_cv || nbinom2_cv
   count_label <- if (binomial_cv) "Binomial" else if (nbinom2_cv) "NB2" else "Poisson"
@@ -561,9 +568,11 @@
     stop("Censored Poisson rank selection supports only information criteria (aic, bic, bic_sites).",
          call. = FALSE)
   }
-  if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv && !mixed_cv) {
+  if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv &&
+      !gamma_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
-               "NB2 log, Bernoulli or grouped binomial logit, or mixed Gaussian identity and Poisson log responses."),
+               "NB2 log, Gamma log, Bernoulli or grouped binomial logit,",
+               "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
@@ -663,7 +672,8 @@
       upper <- if (beta) 1 else Inf
       valid <- vapply(data[responses], function(y) {
         observed <- y[!is.na(y)]
-        is.numeric(y) && all(is.finite(observed) & observed > 0 & observed < upper)
+        is.numeric(y) && (!gamma_cv || is.null(dim(y))) &&
+          all(is.finite(observed) & observed > 0 & observed < upper)
       }, logical(1L))
       if (!all(valid)) {
         range_message <- if (beta) "finite and strictly between zero and one" else "finite and strictly positive"
@@ -671,8 +681,9 @@
       }
     }
     measured <- !is.na(data[responses])
-    if ((count_cv || mixed_cv) && !all(measured)) {
-      stop(if (mixed_cv) label else count_label, " blocked CV requires complete responses.", call. = FALSE)
+    if ((count_cv || gamma_cv || mixed_cv) && !all(measured)) {
+      stop(if (gamma_cv || mixed_cv) label else count_label,
+           " blocked CV requires complete responses.", call. = FALSE)
     }
     if (any(colSums(measured) == 0L)) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
@@ -710,6 +721,7 @@
       }
       if (nbinom1) expected$family_id <- 15L
       if (nbinom2_cv) expected$family_id <- 5L
+      if (gamma_cv) expected$family_id <- 4L
       if (truncated_poisson) expected$family_id <- 10L
     }
   }
@@ -778,7 +790,13 @@
       diagnostic <- .lv_betabinomial_rank_diagnostic(fit$report$phi_betabinom, fitted_log_precisions,
                                                     fitted_traits)
     } else if (gamma) {
-      diagnostic <- .lv_gamma_rank_diagnostic(.gllvmTMB_gamma_shapes(fit), fit_expected$traits)
+      shapes <- .gllvmTMB_gamma_shapes(fit)
+      diagnostic <- if (gamma_cv) {
+        fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_gamma"]
+        .lv_gamma_blocked_shape_diagnostic(shapes, fitted_log, fit_expected$traits)
+      } else {
+        .lv_gamma_rank_diagnostic(shapes, fit_expected$traits)
+      }
     } else if (beta) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_beta_rank_diagnostic(fit$report$phi_beta, fitted_traits)
@@ -794,7 +812,7 @@
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
     kernel <- if (mixed_cv) mixed_kernel else .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
-    if (lognormal || count_cv || binomial_cv || mixed_cv) {
+    if (lognormal || count_cv || binomial_cv || gamma_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
       if (binomial_cv) {
         responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
@@ -816,10 +834,11 @@
                      "and a positive count for every Poisson trait."), call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
+        if ((binomial_cv || gamma_cv) && length(train_groups) < 2L) {
+          stop("Each ", if (gamma_cv) label else count_label,
+               " training fold requires at least two units.", call. = FALSE)
+        }
         if (binomial_cv) {
-          if (length(train_groups) < 2L) {
-            stop("Each Binomial training fold requires at least two units.", call. = FALSE)
-          }
           expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing,
                                                    blocked = TRUE, training_fold = TRUE)
           index <- cbind(which(training)[expected_train$source_rows],
@@ -834,6 +853,7 @@
           y <- rewrite$data_long$.y_wide_
           expected_train <- .lv_rank_cells(rewrite, !is.na(y), y)
           if (nbinom2_cv) expected_train$family_id <- 5L
+          if (gamma_cv) expected_train$family_id <- 4L
           if (mixed_cv) {
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
@@ -851,6 +871,9 @@
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
         } else if (count_cv) {
           .lv_count_blocked_log_score(result, data[responses], training, groups, kernel, count_label)
+        } else if (gamma_cv) {
+          .lv_gamma_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
+                                      training, groups, kernel)
         } else if (mixed_cv) {
           .lv_mixed_blocked_log_score(result, data[responses], training, groups, kernel, family_ids == 0L)
         } else {
@@ -859,8 +882,10 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((nbinom2_cv || binomial_cv || mixed_cv) && (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data ", if (mixed_cv) label else count_label, " refit did not return a comparable likelihood and observation count.",
+        if ((nbinom2_cv || binomial_cv || gamma_cv || mixed_cv) &&
+            (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
+          stop("Full-data ", if (gamma_cv || mixed_cv) label else count_label,
+               " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
         full
@@ -885,10 +910,12 @@
   poisson <- identical(family, "poisson")
   nbinom2 <- identical(family, "nbinom2")
   binomial <- identical(family, "binomial")
-  replicated <- lognormal || nbinom2 || binomial
+  gamma <- identical(family, "Gamma")
+  replicated <- lognormal || nbinom2 || binomial || gamma
   reject <- function() {
     if (replicated) {
-      label <- if (binomial) "Binomial" else if (nbinom2) "NB2" else "Lognormal"
+      label <- switch(family, binomial = "Binomial", nbinom2 = "NB2",
+                      Gamma = "Gamma", "Lognormal")
       stop(paste(label, "blocked CV currently requires trait intercepts,",
                  "a fixed phylogenetic kernel, and phylo_latent(vcv = ...) plus latent()",
                  "at the same unit grouping."), call. = FALSE)
@@ -1103,6 +1130,28 @@
   .lv_joint_laplace(mean, covariance, label, log_kernel)
 }
 
+.lv_gamma_laplace <- function(y, mean, covariance, shape) {
+  if (length(y) != length(mean) || any(!is.finite(y) | y <= 0)) {
+    stop("The joint Gamma score requires finite positive responses.", call. = FALSE)
+  }
+  if (length(shape) != length(y) || any(!is.finite(shape) | shape <= 0)) {
+    stop("The joint Gamma score requires a finite positive shape for every cell.", call. = FALSE)
+  }
+  log_y <- log(y)
+  # On the response scale, log p(y | eta) = S(shape) - log(y) - shape * (r - 1 - log(r)),
+  # where r = y / exp(eta) and S(shape) is the log density at the unit mean.
+  constant <- stats::dgamma(1, shape = shape, rate = shape, log = TRUE) - log_y
+  log_kernel <- function(eta) {
+    if (any(!is.finite(eta))) return(list(loglik = -Inf))
+    log_ratio <- log_y - eta
+    ratio_minus_one <- expm1(log_ratio)
+    curvature <- shape * exp(log_ratio)
+    list(loglik = sum(constant - shape * (ratio_minus_one - log_ratio)),
+         score = shape * ratio_minus_one, curvature = curvature)
+  }
+  .lv_joint_laplace(mean, covariance, "Gamma", log_kernel)
+}
+
 .lv_mixed_laplace <- function(y, mean, covariance, gaussian, sigma) {
   label <- "mixed Gaussian-Poisson"
   if (!is.logical(gaussian) || length(gaussian) != length(y) || anyNA(gaussian) ||
@@ -1220,6 +1269,31 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   .lv_count_laplace(y, mean, covariance, size, trials) - train_ll
+}
+
+.lv_gamma_blocked_log_score <- function(result, responses, training, groups, kernel) {
+  fit <- result$fit
+  tmb <- fit$tmb_data
+  units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
+  if (!identical(units, groups[training][fit$traits_meta$source_row])) {
+    stop("Training units did not match the intended Gamma fold.", call. = FALSE)
+  }
+  distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
+  train <- distribution$train_cells
+  if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
+    stop("Training fit did not return a comparable Gamma likelihood and observation count.", call. = FALSE)
+  }
+  y <- distribution$y
+  mean <- distribution$mean
+  covariance <- distribution$covariance
+  shapes <- .gllvmTMB_gamma_shapes(fit)
+  shape <- unname(shapes[colnames(responses)[distribution$trait]])
+  train_ll <- .lv_gamma_laplace(y[train], mean[train], covariance[train, train, drop = FALSE], shape[train])
+  if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different Gamma likelihoods.", call. = FALSE)
+  }
+  # Held responses enter only this evaluation, at a separately solved conditional mode.
+  .lv_gamma_laplace(y, mean, covariance, shape) - train_ll
 }
 
 .lv_mixed_blocked_log_score <- function(result, responses, training, groups, kernel, gaussian) {

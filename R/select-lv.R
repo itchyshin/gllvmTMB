@@ -351,6 +351,18 @@
 #' selector checks the training likelihood against the native fit before
 #' scoring the held responses jointly. Predictive calibration of this
 #' approximation remains unverified.
+#' Gamma blocked CV uses trait intercepts with the same fixed phylogenetic
+#' and ordinary latent covariance sources. Set `cluster` to the unit column.
+#' Supply complete, finite, positive responses and one fold label per row.
+#' All rows of a unit share a fold, and each training fold needs at least
+#' two units. Each training fit and the full-data refit estimate one Gamma
+#' shape per trait, greater than `1e-6` and less than `1e5`. The score subtracts
+#' the training Laplace log likelihood from the full-data Laplace log
+#' likelihood at the same training estimates. Each calculation uses its own
+#' conditional mode and observed Gamma Hessian. The selector checks the
+#' training likelihood against the native fit, retains failed fold rows,
+#' and requires a finite score for every candidate and fold. Predictive
+#' calibration of the approximation remains unverified.
 #' Bernoulli and grouped binomial blocked CV use the same two covariance
 #' sources and trait intercepts, with `cluster` set to the unit column.
 #' For Bernoulli responses, supply complete zero/one or logical columns

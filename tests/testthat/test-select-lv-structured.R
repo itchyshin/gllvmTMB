@@ -601,7 +601,7 @@ test_that("Gamma rank selection checks responses and shape boundaries", {
   for (bad in c(0, -1, Inf, -Inf)) {
     expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
   }
-  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, "blocked_cv"), "Gamma blocked CV requires complete responses")
   expect_error(run(d, family = stats::Gamma(link = "identity")), "Gamma log")
   expect_error(run(d, known_sigma_eps = 0.1), "Gamma rank selection cannot use known_sigma_eps")
   expect_error(run(d), "Invalid candidate rank vector")
@@ -611,6 +611,133 @@ test_that("Gamma rank selection checks responses and shape boundaries", {
   expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, y2 = 1e5), c("y1", "y2")), "boundary.*y2")
   expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, y2 = Inf), c("y1", "y2")), "finite positive shape")
   expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, other = 5), c("y1", "y2")), "for every trait")
+})
+
+test_that("Gamma blocked CV validates data, geometry, and fold accounting", {
+  skip_if_not_installed("tidyr")
+  groups <- c("a", "a", "b", "b")
+  d <- data.frame(species = groups, y1 = c(1.5, 2, 5, 2.8), y2 = c(3, 4, 1, 3.2),
+                  y3 = c(1.7, 3.1, 1.6, 4.2), x = 1:4)
+  K <- matrix(c(1, 0.6, 0.6, 1), 2L, dimnames = list(c("a", "b"), c("a", "b")))
+  f <- traits(y2, y1, y3) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(data = d, folds = c(1L, 1L, 2L, 2L), formula = f, ...) {
+    select_lv(formula, data, ranks = list(phy = 0:1, tip = 0L),
+              criterion = "blocked_cv", folds = folds, family = stats::Gamma(link = "log"),
+              unit = "species", cluster = "species", ...)
+  }
+  expect_error(run(folds = c(1L, 2L, 2L, 2L)), "every row of a unit group")
+  expect_error(run(folds = c(1L, 1L)), "one nonmissing fold label per data row")
+  for (handling in c("drop", "include")) {
+    expect_error(run(transform(d, y1 = replace(y1, 1L, NA_real_)),
+                     missing = miss_control(response = handling)), "requires complete responses")
+  }
+  for (bad in c(0, -1, Inf, -Inf)) {
+    expect_error(run(transform(d, y2 = replace(y2, 1L, bad))), "finite and strictly positive")
+  }
+  with_predictor <- f
+  with_predictor[[3L]] <- call("+", f[[3L]], quote(x))
+  expect_error(run(formula = with_predictor), "Gamma blocked CV.*trait intercepts")
+  expect_error(run(control = gllvmTMBcontrol(loading_ridge = 1)), "requires unpenalized fits")
+  expect_error(run(control = list(start_from = list())), "cannot use start_from")
+
+  failed <- run()
+  expect_identical(failed$folds$fold, rep(1:2, 2L))
+  expect_identical(failed$table$status, rep("incomplete", 2L))
+  expect_true(all(is.na(failed$folds$log_score)))
+  expect_true(all(grepl("Gamma training fold requires at least two units", failed$folds$message)))
+  expect_false(failed$complete)
+  expect_false(failed$provisional)
+  expect_null(failed$winner)
+  expect_null(failed$selected_ranks)
+  expect_null(failed$selected_fit)
+})
+
+test_that("Gamma blocked CV checks the reported shape against the per-trait fit", {
+  traits <- c("y2", "y1")
+  shapes <- stats::setNames(c(3, 5), traits)
+  check <- .lv_gamma_blocked_shape_diagnostic
+  expect_null(check(shapes, log(shapes), traits))
+  expect_match(check(shapes, log(3), traits), "one estimated shape per trait")
+  expect_match(check(shapes, c(log(3), Inf), traits), "one estimated shape per trait")
+  expect_match(check(shapes, log(c(3, 6)), traits), "matching the fitted value")
+  expect_match(check(rev(shapes), log(rev(shapes)), traits), "shape for every trait")
+  expect_match(check(replace(shapes, 1L, Inf), log(shapes), traits), "finite positive shape")
+  for (boundary in c(1e-6, 1e5)) {
+    at_boundary <- replace(shapes, 1L, boundary)
+    expect_match(check(at_boundary, log(at_boundary), traits), "boundary.*y2")
+  }
+})
+
+test_that("Gamma held score uses observed curvature and a separate full mode", {
+  responses <- c(1.1, 2.6, 0.7)
+  eta <- c(-0.25, 0.25, -0.1)
+  shapes <- c(2.5, 4, 7)
+  K <- 0.65 * 0.8^abs(outer(1:3, 1:3, "-"))
+  train <- 1L
+  zero <- matrix(0, 3L, 3L)
+  expect_equal(.lv_gamma_laplace(responses, eta, zero, shapes),
+               sum(dgamma(responses, shapes, scale = exp(eta) / shapes, log = TRUE)))
+  training <- .lv_gamma_laplace(responses[train], eta[train], K[train, train, drop = FALSE],
+                                shapes[train])
+  # Reference values use a Cholesky factor of the group covariance and stats::dgamma().
+  expect_equal(training, -1.16956114679355, tolerance = 1e-10)
+  expect_equal(.lv_gamma_laplace(responses, eta, K, shapes) - training,
+               -2.55451598015139, tolerance = 1e-10)
+  held_changed <- replace(responses, 2L, 4.9)
+  expect_equal(.lv_gamma_laplace(held_changed, eta, K, shapes) - training,
+               -4.69121624019655, tolerance = 1e-10)
+  expect_error(.lv_gamma_laplace(responses, eta, K, shapes[-1L]), "shape for every cell")
+})
+
+test_that("Gamma blocked CV fits native shapes and checks the full-data refit", {
+  skip_if_not_installed("tidyr")
+  set.seed(6651)
+  n <- 24L
+  groups <- rep(seq_len(n), each = 3L)
+  labels <- paste0("u", seq_len(n))
+  K <- 0.7^abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  eta_by_group <- 0.7 * t(chol(K)) %*% matrix(rnorm(2L * n), n, 2L) +
+    0.5 * matrix(rnorm(2L * n), n, 2L)
+  d <- data.frame(species = factor(labels[groups], levels = labels),
+                  y1 = rgamma(length(groups), 5, scale = exp(0.1 + eta_by_group[groups, 1L]) / 5),
+                  y2 = rgamma(length(groups), 9, scale = exp(0.4 + eta_by_group[groups, 2L]) / 9))
+  f <- traits(y2, y1) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function() {
+    set.seed(805L)
+    suppressMessages(select_lv(
+      f, d, ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
+      folds = rep(1:2, each = length(groups) / 2L), family = stats::Gamma(link = "log"),
+      unit = "species", cluster = "species", control = gllvmTMBcontrol(se = FALSE)
+    ))
+  }
+  cv <- run()
+  expect_true(cv$complete, info = paste(cv$folds$message, collapse = " | "))
+  expect_equal(cv$table$blocked_cv, -sum(cv$folds$log_score))
+  expect_s3_class(cv$selected_fit, "gllvmTMB_multi")
+  fit <- cv$selected_fit
+  shapes <- .gllvmTMB_gamma_shapes(fit)
+  expected_traits <- c("y2", "y1")
+  expect_identical(names(shapes), expected_traits)
+  expect_equal(unname(shapes), unname(exp(fit$opt$par[names(fit$opt$par) == "log_phi_gamma"])))
+  expect_equal(nobs(fit), 2L * nrow(d))
+
+  report_shapes <- .gllvmTMB_gamma_shapes
+  testthat::local_mocked_bindings(
+    .gllvmTMB_gamma_shapes = function(fit) {
+      shapes <- report_shapes(fit)
+      if (nobs(fit) == 2L * nrow(d)) shapes[1L] <- Inf
+      shapes
+    }, .package = "gllvmTMB"
+  )
+  refit_failed <- run()
+  expect_true(refit_failed$complete)
+  expect_identical(refit_failed$folds, cv$folds)
+  expect_identical(refit_failed$selected_ranks, cv$selected_ranks)
+  expect_null(refit_failed$selected_fit)
+  expect_match(refit_failed$refit_message, "finite positive shape")
 })
 
 test_that("Beta rank selection checks the response range and precision floor", {

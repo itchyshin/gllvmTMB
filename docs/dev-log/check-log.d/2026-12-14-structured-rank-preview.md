@@ -11,8 +11,8 @@ Ran from the package root on the preview worktree.
 ```sh
 git diff --exit-code be3e29176 -- src DESCRIPTION
 test -z "$(git ls-files --others --exclude-standard -- src DESCRIPTION)"
-scratch=/Users/z3437171/.codex/worktrees/structured-rank-preview
-baseline_dll=/Users/z3437171/.codex/worktrees/rank-selection-baseline-r/library/gllvmTMB/libs/gllvmTMB.so
+scratch="$HOME/.codex/worktrees/structured-rank-preview"
+baseline_dll="$HOME/.codex/worktrees/rank-selection-baseline-r/library/gllvmTMB/libs/gllvmTMB.so"
 mkdir -p "$scratch/r-audit-library"
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 R CMD INSTALL --no-libs --no-test-load --library="$scratch/r-audit-library" .
 mkdir -p "$scratch/r-audit-library/gllvmTMB/libs"
@@ -42,7 +42,8 @@ print(totals)
 stopifnot(all(totals[c("failed", "warning", "error")] == 0L))
 RS
 Rscript --vanilla - <<'RS'
-preview <- "/Users/z3437171/.codex/worktrees/structured-rank-preview/tutorial-audit"
+preview <- file.path(path.expand("~"), ".codex", "worktrees",
+                     "structured-rank-preview", "tutorial-audit")
 dir.create(preview, recursive = TRUE, showWarnings = FALSE)
 env <- new.env()
 path <- rmarkdown::render("vignettes/articles/model-selection-latent-rank.Rmd", output_dir = preview,

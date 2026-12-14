@@ -149,7 +149,7 @@ comparison9
 
 ```{r likelihood-ratios, fig.width=6, fig.height=2.7, fig.alt="The likelihood-ratio statistic is about 0.16 at both node counts. The four-node fit provides an approximate p-value. Diagnostics withhold it at nine nodes.", fig.cap="The test statistic is similar at both node counts. The p-value depends on the fit diagnostics at each count."}
 node_comparison <- data.frame(
-  nodes = factor(c("4 nodes", "9 nodes"), levels = c("9 nodes", "4 nodes")),
+  nodes = factor(c("4", "9"), levels = c("9", "4")),
   statistic = c(comparison4$LRT[2], comparison9$LRT[2]),
   reference = ifelse(
     is.finite(c(comparison4$p.value[2], comparison9$p.value[2])),
@@ -161,10 +161,10 @@ ggplot(node_comparison, aes(statistic, nodes)) +
                colour = "#ACB9BF", linewidth = 1.1) +
   geom_point(aes(shape = reference, colour = reference), size = 3.5) +
   geom_text(aes(label = sprintf("%.4f", statistic)), hjust = -0.4, size = 3.7) +
-  scale_x_continuous(limits = c(0, .22), breaks = seq(0, .20, .05)) +
+  scale_x_continuous(expand = expansion(mult = c(0.04, 0.28))) +
   scale_colour_manual(values = c("#006C78", "#AD481B")) +
   scale_shape_manual(values = c(16, 17)) +
-  labs(x = "Likelihood-ratio statistic", y = "Per dimension",
+  labs(x = "Likelihood-ratio statistic", y = "Nodes per dimension",
        colour = NULL, shape = NULL) +
   theme_minimal(base_size = 12) +
   theme(legend.position = "top", panel.grid.minor = element_blank(),

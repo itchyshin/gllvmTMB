@@ -489,6 +489,12 @@ log density of the held observations at those estimates. Inspect `grid$folds`
 for fold scores and messages. If any required fold fails, the grid has no
 winner.
 
+For complete positive Gamma responses, use `family = Gamma(link = "log")`
+and `criterion = "blocked_cv"`. Assign each unit to one fold and retain
+at least two units for training. Each training fit estimates a shape per
+trait. The joint held score uses those shapes and the fitted covariance
+at the training estimates. Inspect `grid$folds` and `grid$refit_message`.
+
 For Bernoulli logit responses, supply each trait as a plain 0/1 column
 in `traits()`. Both outcomes must occur among the observed cells
 of each trait. The selector keeps the scores of fits flagged by

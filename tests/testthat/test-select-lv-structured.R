@@ -150,6 +150,84 @@ test_that("structured Poisson admission requires counts and information criteria
   )
 })
 
+test_that("NB1 rank selection checks response support and both dispersion boundaries", {
+  skip_if_not_installed("tidyr")
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b", "b"), y1 = c(1, 2, 0), y2 = c(3, 4, 0))
+  run <- function(data = d, criterion = "bic", family = nbinom1(), ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 2L), criterion = criterion,
+              family = family, ...)
+  }
+  wrong_link <- nbinom1()
+  wrong_link$link <- "identity"
+  expect_error(run(family = wrong_link), "NB1 log")
+  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(known_sigma_eps = 0.1), "NB1 rank selection cannot use known_sigma_eps")
+  expect_error(run(transform(d, y1 = y1 + 0.5)), "finite nonnegative counts")
+  expect_error(run(transform(d, y1 = c(-1, 2, 0))), "finite nonnegative counts")
+  expect_error(run(transform(d, y2 = 0)), "Every NB1 trait must have positive total count")
+
+  check <- function(phi, fitted = log(phi)) .lv_nb1_rank_diagnostic(phi, fitted, c("y1", "y2"))
+  expect_null(check(c(1.01e-6, 9999)))
+  expect_match(check(c(0.4, 2), log(0.4)), "one estimated dispersion")
+  for (phi in list(c(0.4, 0), c(0.4, Inf), c(0.4, NA), c(0.4, 3))) {
+    expect_match(check(phi, log(c(0.4, 2))), "finite positive dispersion matching")
+  }
+  diagnostic <- check(c(1e-6, 1e4))
+  expect_match(diagnostic, "Poisson-limit diagnostic.*y1")
+  expect_match(diagnostic, "heavy-tail diagnostic.*y2")
+  audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
+    if (ranks$tip == 0L) {
+      list(loglik = -5, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
+    } else {
+      list(loglik = -7, npar = 4L, nobs = 6L, converged = TRUE)
+    }
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  expect_identical(audit$table$status, c("diagnostic_failure", "ok"))
+  expect_lt(audit$table$bic[1L], audit$table$bic[2L])
+  expect_identical(audit$selected_ranks, list(tip = 1L))
+  expect_true(audit$provisional)
+})
+
+test_that("public NB1 rank scores audit the response mask, family, and fitted dispersions", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  eta <- tcrossprod(rnorm(n), c(0.6, -0.45, 0.35))
+  mu <- exp(1.7 + eta[group, ])
+  phi <- rep(c(0.9, 1.5, 1.8), each = length(group))
+  counts <- matrix(rnbinom(length(mu), size = mu / phi, mu = mu), ncol = 3L)
+  colnames(counts) <- c("y1", "y2", "y3")
+  d <- data.frame(species = factor(group), counts)
+  d$y1[2L] <- d$y2[3L] <- NA_real_
+  f <- traits(y1, y2, y3) ~ 1 + latent(0 + trait | species, unique = TRUE)
+  run <- function(response) suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", ranks = list(tip = 0L), criterion = "bic",
+    family = nbinom1(), missing = miss_control(response = response),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  dropped <- run("drop")
+  included <- run("include")
+  expect_true(dropped$complete, info = dropped$table$message)
+  expect_true(included$complete, info = included$table$message)
+  expect_equal(dropped$table$nobs, length(counts) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(included$table$npar, 9L)
+  fit <- included$selected_fit
+  expect_length(fit$report$phi_nbinom1, 3L)
+  expect_true(all(is.finite(fit$report$phi_nbinom1) & fit$report$phi_nbinom1 > 0))
+  expect_equal(sum(names(fit$opt$par) == "log_phi_nbinom1"), 3L)
+  rewrite <- suppressMessages(rewrite_traits_lhs(f, d, missing = miss_control(response = "include")))
+  y <- rewrite$data_long$.y_wide_
+  expected <- .lv_rank_cells(rewrite, !is.na(y), y)
+  expected$family_id <- 15L
+  expect_null(.lv_check_rank_cells(fit, expected))
+  fit$tmb_data$family_id_vec[1L] <- 5L
+  expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")
+})
+
 test_that("NB2 rank selection checks support and reports the Poisson limit", {
   skip_if_not_installed("tidyr")
   f <- traits(y1, y2) ~ latent(0 + trait | species)

@@ -201,6 +201,11 @@
       !identical(as.numeric(tmb$n_trials[observed]), expected$trials)) {
     stop("Fit did not use the expected binomial trial counts.", call. = FALSE)
   }
+  if (!is.null(expected$family_id) &&
+      (!identical(as.integer(tmb$family_id_vec), rep.int(expected$family_id, length(observed))) ||
+       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(observed))))) {
+    stop("Fit did not use the expected response family and link.", call. = FALSE)
+  }
 }
 
 .lv_nb2_rank_diagnostic <- function(sizes, traits) {
@@ -216,14 +221,43 @@
   NULL
 }
 
+.lv_estimated_dispersion_diagnostic <- function(values, fitted_log, traits, family, parameter) {
+  if (length(fitted_log) != length(traits) || any(!is.finite(fitted_log))) {
+    return(paste0(family, " rank selection requires one estimated ", parameter, " per trait."))
+  }
+  if (length(values) != length(traits) || any(!is.finite(values) | values <= 0) ||
+      !isTRUE(all.equal(as.numeric(values), exp(as.numeric(fitted_log))))) {
+    return(paste0(family, " fit did not report a finite positive ", parameter,
+                  " matching the fitted value for every trait."))
+  }
+  NULL
+}
+
+.lv_nb1_rank_diagnostic <- function(dispersions, fitted_log, traits) {
+  diagnostic <- .lv_estimated_dispersion_diagnostic(dispersions, fitted_log, traits, "NB1", "dispersion")
+  if (!is.null(diagnostic)) return(diagnostic)
+  floor <- 1e-6
+  ceiling <- formals(check_gllvmTMB)$phi_nbinom1_ceiling_thresh
+  poisson_limit <- traits[dispersions <= floor]
+  heavy_tail <- traits[dispersions >= ceiling]
+  messages <- c(
+    if (length(poisson_limit)) {
+      paste0("NB1 dispersion reached the Poisson-limit diagnostic (dispersion <= ", floor,
+             ") for ", paste(poisson_limit, collapse = ", "), ".")
+    },
+    if (length(heavy_tail)) {
+      paste0("NB1 dispersion reached the heavy-tail diagnostic (dispersion >= ", ceiling,
+             ") for ", paste(heavy_tail, collapse = ", "), ".")
+    }
+  )
+  if (length(messages)) paste(messages, collapse = " ") else NULL
+}
+
 .lv_betabinomial_rank_diagnostic <- function(precisions, fitted_log_precisions, traits) {
-  if (length(fitted_log_precisions) != length(traits) || any(!is.finite(fitted_log_precisions))) {
-    return("Beta-binomial rank selection requires one estimated precision per trait.")
-  }
-  if (length(precisions) != length(traits) || any(!is.finite(precisions) | precisions <= 0) ||
-      !isTRUE(all.equal(as.numeric(precisions), exp(as.numeric(fitted_log_precisions))))) {
-    return("Beta-binomial fit did not report a finite positive precision matching the fitted value for every trait.")
-  }
+  diagnostic <- .lv_estimated_dispersion_diagnostic(
+    precisions, fitted_log_precisions, traits, "Beta-binomial", "precision"
+  )
+  if (!is.null(diagnostic)) return(diagnostic)
   cutoff <- formals(check_gllvmTMB)$phi_betabinom_ceiling_thresh
   flagged <- precisions >= cutoff
   if (any(flagged)) {
@@ -277,8 +311,11 @@
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
     identical(family$link, "log")
+  nbinom1 <- inherits(family, "family") && identical(family$family, "nbinom1") &&
+    identical(family$link, "log")
   nbinom2 <- inherits(family, "family") && identical(family$family, "nbinom2") &&
     identical(family$link, "log")
+  negative_binomial <- nbinom1 || nbinom2
   gamma <- inherits(family, "family") && identical(family$family, "Gamma") &&
     identical(family$link, "log")
   beta <- inherits(family, "family") && isTRUE(family$family %in% c("Beta", "beta")) &&
@@ -289,8 +326,8 @@
     identical(family$link, "logit")
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
     identical(family$link, "logit")
-  if (!gaussian && !poisson && !binomial && !beta_binomial && !nbinom2 && !gamma && !beta && !lognormal) {
-    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit.",
+  if (!gaussian && !poisson && !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal) {
+    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB1 log, NB2 log, Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian) {
@@ -307,7 +344,7 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
-  label <- switch(family$family, betabinomial = "Beta-binomial", Gamma = "Gamma", Beta = "Beta",
+  label <- switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial", Gamma = "Gamma", Beta = "Beta",
                   beta = "Beta", lognormal = "Lognormal", "Count-response")
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
     stop(label, " rank selection cannot use known_sigma_eps.", call. = FALSE)
@@ -346,7 +383,7 @@
     if (anyDuplicated(responses) || !all(responses %in% names(data))) {
       stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
     }
-    if (poisson || nbinom2) {
+    if (poisson || negative_binomial) {
       valid <- vapply(data[responses], function(y) {
         is.numeric(y) && all(is.finite(y[!is.na(y)])) &&
           all(y[!is.na(y)] >= 0 & y[!is.na(y)] == floor(y[!is.na(y)]))
@@ -378,14 +415,16 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (nbinom2 || gamma || beta || lognormal) {
+    if (negative_binomial || gamma || beta || lognormal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
       expected <- .lv_rank_cells(rewrite, !is.na(y), y)
-      if (nbinom2 && any(table(rewrite$data_long$trait[!is.na(y) & y > 0]) == 0)) {
-        stop("Every NB2 trait must have positive total count.", call. = FALSE)
+      if (negative_binomial && any(table(rewrite$data_long$trait[!is.na(y) & y > 0]) == 0)) {
+        name <- if (nbinom1) "NB1" else "NB2"
+        stop("Every ", name, " trait must have positive total count.", call. = FALSE)
       }
+      if (nbinom1) expected$family_id <- 15L
     }
   }
   if (sites < 2L) {
@@ -403,7 +442,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (grouped_trials || nbinom2 || gamma || beta || lognormal) .lv_check_rank_cells(fit, expected)
+    if (grouped_trials || negative_binomial || gamma || beta || lognormal) .lv_check_rank_cells(fit, expected)
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -411,7 +450,11 @@
                               as.character(screen$value)), collapse = " ")
       }
     }
-    if (nbinom2) {
+    if (nbinom1) {
+      fitted_traits <- levels(fit$data[[fit$trait_col]])
+      fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_nbinom1"]
+      diagnostic <- .lv_nb1_rank_diagnostic(fit$report$phi_nbinom1, fitted_log, fitted_traits)
+    } else if (nbinom2) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_nb2_rank_diagnostic(fit$report$phi_nbinom2, fitted_traits)
     } else if (beta_binomial) {

@@ -11,8 +11,8 @@ vignette: >
 ---
 
 Does water level help explain whether species `a` is present? We
-compare two models for six species surveyed at the same 100 sites.
-Both models use two latent variables, which capture associations
+generate a simulated survey of six species at 100 sites using
+the code below. Both models use two latent variables, which capture associations
 among species within a site after accounting for water level. The
 reduced model fixes the water effect for species `a` to zero. We
 fit the same pair at several quadrature node counts to see how

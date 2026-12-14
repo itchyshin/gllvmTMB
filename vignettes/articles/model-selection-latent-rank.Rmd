@@ -486,6 +486,11 @@ in `traits()`. Both outcomes must occur among the observed cells
 of each trait. The selector keeps the scores of fits flagged by
 the prevalence and loading diagnostic so you can inspect them.
 
+For right-censored Poisson information criteria, use long data with
+`cbind(y, censored)` and `family = censored_poisson()`. Record an exact
+count, including zero, with `censored = 0`. Record the smallest possible
+count with `censored = 1`.
+
 When traits can covary at both a phylogenetic and a nonphylogenetic level,
 the two ranks answer different questions. This synthetic example has five
 traits measured on 24 units. We use a fixed phylogenetic kernel and an

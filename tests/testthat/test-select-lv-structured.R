@@ -224,6 +224,91 @@ test_that("Poisson blocked CV scores whole units and retains failures", {
   expect_null(failed$selected_fit)
 })
 
+test_that("zero-truncated Poisson rank selection requires positive counts above the zero-rate limit", {
+  f <- traits(y1, y2) ~ latent(0 + trait | species, unique = TRUE)
+  d <- data.frame(species = c("a", "a", "b"), y1 = c(1, 2, 3), y2 = c(1, NA, 2))
+  run <- function(data = d, family = truncated_poisson(), criterion = "bic", ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 0L),
+              family = family, criterion = criterion, ...)
+  }
+  expect_error(run(transform(d, y1 = c(0, 2, 3))), "finite positive integer counts")
+  expect_error(run(transform(d, y1 = c(1.5, 2, 3))), "finite positive integer counts")
+  expect_error(run(transform(d, y1 = c(Inf, 2, 3))), "finite positive integer counts")
+  expect_error(run(transform(d, y2 = c(1, NA, 1))), "zero-rate limit.*y2")
+  expect_error(run(family = truncated_nbinom2()), "zero-truncated Poisson log")
+  wrong_link <- truncated_poisson()
+  wrong_link$link <- "identity"
+  expect_error(run(family = wrong_link), "zero-truncated Poisson log")
+  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires")
+  expect_error(run(known_sigma_eps = 0.1), "Zero-truncated Poisson rank selection cannot use known_sigma_eps")
+})
+
+test_that("truncated Poisson rates use observed cells and retain rejected scores", {
+  check <- function(log_rates, parameters = "b_fix") {
+    .lv_truncated_poisson_rank_diagnostic(log_rates, c(TRUE, FALSE), parameters)
+  }
+  expect_null(check(c(-700, -Inf)))
+  expect_match(check(c(0, 1), "log_phi_truncnb2"), "without a fitted dispersion")
+  expect_match(check(c(0, 1), "log_sigma_eps"), "without a fitted dispersion")
+  expect_match(check(numeric()), "did not report")
+  for (log_rate in c(-1000, 1000, NA_real_, Inf)) {
+    expect_match(check(c(log_rate, 0)), "zero or nonfinite rate")
+  }
+  diagnostic <- check(c(-1000, 0))
+  audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
+    if (ranks$tip == 0L) {
+      list(loglik = -5, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
+    } else {
+      list(loglik = -7, npar = 4L, nobs = 6L, converged = TRUE)
+    }
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  expect_identical(audit$table$status, c("diagnostic_failure", "ok"))
+  expect_lt(audit$table$bic[1L], audit$table$bic[2L])
+  expect_identical(audit$selected_ranks, list(tip = 1L))
+})
+
+test_that("public truncated Poisson rank selection uses the exact mask without a dispersion", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  means <- tcrossprod(rnorm(n), c(0.6, -0.45, 0.35))
+  rate <- exp(0.7 + means[group, ])
+  counts <- matrix(qpois(exp(-rate) + runif(length(rate)) * (-expm1(-rate)), rate), ncol = 3L)
+  colnames(counts) <- c("y1", "y2", "y3")
+  d <- data.frame(species = factor(group), counts)
+  d$y1[2L] <- d$y2[3L] <- NA_real_
+  f <- traits(y1, y2, y3) ~ 1 + latent(0 + trait | species, unique = TRUE)
+  ranks <- list(tip = 0L)
+  dropped <- suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", ranks = ranks, criterion = "bic",
+    family = truncated_poisson(), control = gllvmTMBcontrol(se = FALSE)
+  ))
+  fit <- suppressMessages(gllvmTMB(
+    f, d, unit = "species", cluster = "species", rank_candidates = ranks, rank_criterion = "bic",
+    family = truncated_poisson(), missing = miss_control(response = "include"),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  included <- fit$select_lv
+  expect_true(dropped$complete)
+  expect_true(included$complete)
+  expect_equal(dropped$table$nobs, length(counts) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(included$table$npar, 6L)
+  expect_false(any(grepl("^log_phi_|^log_sigma_eps$", names(fit$opt$par))))
+  rewrite <- suppressMessages(rewrite_traits_lhs(f, d, missing = miss_control(response = "include")))
+  y <- rewrite$data_long$.y_wide_
+  expected <- .lv_rank_cells(rewrite, !is.na(y), y)
+  expected$family_id <- 10L
+  expect_null(.lv_check_rank_cells(fit, expected))
+  expect_null(.lv_truncated_poisson_rank_diagnostic(
+    fit$report$eta, expected$observed, names(fit$opt$par)
+  ))
+  fit$tmb_data$family_id_vec[1L] <- 2L
+  expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")
+})
+
 test_that("NB1 rank selection checks response support and both dispersion boundaries", {
   skip_if_not_installed("tidyr")
   f <- traits(y1, y2) ~ latent(0 + trait | species)

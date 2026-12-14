@@ -212,6 +212,20 @@
   }
 }
 
+.lv_truncated_poisson_rank_diagnostic <- function(log_rates, observed, parameter_names) {
+  if ("log_sigma_eps" %in% parameter_names || any(grepl("^log_phi_", parameter_names))) {
+    return("Zero-truncated Poisson rank selection requires the model without a fitted dispersion.")
+  }
+  if (length(log_rates) != length(observed)) {
+    return("Zero-truncated Poisson fit did not report a rate for each fitted cell.")
+  }
+  rates <- exp(log_rates[observed])
+  if (any(!is.finite(rates) | rates <= 0)) {
+    return("Zero-truncated Poisson fit reached a zero or nonfinite rate for an observed cell.")
+  }
+  NULL
+}
+
 .lv_nb2_rank_diagnostic <- function(sizes, traits) {
   if (length(sizes) != length(traits) || any(!is.finite(sizes) | sizes <= 0)) {
     return("NB2 fit did not return a finite positive size for every trait.")
@@ -316,6 +330,8 @@
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
     identical(family$link, "log")
+  truncated_poisson <- inherits(family, "family") && identical(family$family, "truncated_poisson") &&
+    identical(family$link, "log") && !isTRUE(family$delta)
   nbinom1 <- inherits(family, "family") && identical(family$family, "nbinom1") &&
     identical(family$link, "log")
   nbinom2 <- inherits(family, "family") && identical(family$family, "nbinom2") &&
@@ -332,8 +348,11 @@
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
-  if (!gaussian && !poisson && !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal) {
-    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB1 log, NB2 log, Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit.",
+  if (!gaussian && !poisson && !truncated_poisson && !binomial && !beta_binomial &&
+      !negative_binomial && !gamma && !beta && !lognormal) {
+    stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
+               "zero-truncated Poisson log, multi-trial binomial logit, NB1 log, NB2 log,",
+               "Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit."),
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !poisson) {
@@ -351,7 +370,8 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
-  label <- switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial", Gamma = "Gamma", Beta = "Beta",
+  label <- switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
+                  truncated_poisson = "Zero-truncated Poisson", Gamma = "Gamma", Beta = "Beta",
                   beta = "Beta", lognormal = "Lognormal", "Count-response")
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
     stop(label, " rank selection cannot use known_sigma_eps.", call. = FALSE)
@@ -390,12 +410,18 @@
     if (anyDuplicated(responses) || !all(responses %in% names(data))) {
       stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
     }
-    if (poisson || negative_binomial) {
+    if (poisson || truncated_poisson || negative_binomial) {
+      minimum <- if (truncated_poisson) 1L else 0L
       valid <- vapply(data[responses], function(y) {
-        is.numeric(y) && all(is.finite(y[!is.na(y)])) &&
-          all(y[!is.na(y)] >= 0 & y[!is.na(y)] == floor(y[!is.na(y)]))
+        observed <- y[!is.na(y)]
+        is.numeric(y) && all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
-      if (!all(valid)) stop("Responses must be finite nonnegative counts.", call. = FALSE)
+      if (!all(valid)) {
+        if (truncated_poisson) {
+          stop("Zero-truncated Poisson responses must be finite positive integer counts.", call. = FALSE)
+        }
+        stop("Responses must be finite nonnegative counts.", call. = FALSE)
+      }
     }
     if (gamma || beta || lognormal) {
       upper <- if (beta) 1 else Inf
@@ -422,10 +448,18 @@
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
       }
     }
+    if (truncated_poisson) {
+      above_one <- vapply(data[responses], function(y) any(y > 1L, na.rm = TRUE), logical(1L))
+      if (!all(above_one)) {
+        stop(paste0("Every zero-truncated Poisson trait requires an observed count above one ",
+                    "to distinguish the zero-rate limit. Check ",
+                    paste(names(above_one)[!above_one], collapse = ", "), "."), call. = FALSE)
+      }
+    }
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (poisson_cv || negative_binomial || gamma || beta || lognormal) {
+    if (poisson_cv || truncated_poisson || negative_binomial || gamma || beta || lognormal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -435,6 +469,7 @@
         stop("Every ", name, " trait must have positive total count.", call. = FALSE)
       }
       if (nbinom1) expected$family_id <- 15L
+      if (truncated_poisson) expected$family_id <- 10L
     }
   }
   if (sites < 2L) {
@@ -459,7 +494,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (poisson_cv || grouped_trials || negative_binomial || gamma || beta || lognormal) {
+    if (poisson_cv || truncated_poisson || grouped_trials || negative_binomial || gamma || beta || lognormal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
     if (binomial) {
@@ -469,7 +504,11 @@
                               as.character(screen$value)), collapse = " ")
       }
     }
-    if (nbinom1) {
+    if (truncated_poisson) {
+      diagnostic <- .lv_truncated_poisson_rank_diagnostic(
+        fit$report$eta, fit_expected$observed, names(fit$opt$par)
+      )
+    } else if (nbinom1) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_nbinom1"]
       diagnostic <- .lv_nb1_rank_diagnostic(fit$report$phi_nbinom1, fitted_log, fitted_traits)

@@ -256,10 +256,15 @@
 #'
 #' With `ranks`, pass the unit column name through `unit` in `...`.
 #' Supported structured information criteria use unweighted TMB Laplace
-#' likelihoods for Gaussian identity, Poisson log, multi-trial binomial
-#' logit, multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log,
-#' Beta logit, and one-part lognormal log responses. Every Poisson, NB1, or NB2 trait must
-#' have at least one observed positive count. Write grouped binomial and
+#' likelihoods for Gaussian identity, Poisson log, zero-truncated Poisson
+#' log, multi-trial binomial logit, multi-trial beta-binomial logit, NB1 log,
+#' NB2 log, Gamma log, Beta logit, and one-part lognormal log responses.
+#' Every Poisson, NB1, or NB2 trait must have at least one observed positive
+#' count. Zero-truncated Poisson requires positive integer counts and at
+#' least one observed count above one per trait to distinguish the
+#' zero-rate limit. It estimates no separate dispersion. Candidates with
+#' a zero or nonfinite underlying Poisson rate at an observed cell are
+#' ineligible. Write grouped binomial and
 #' beta-binomial responses as `traits(cbind(successes, failures), ...)`
 #' with at least two trials per observed cell. Beta-binomial candidates
 #' must estimate one finite positive precision per trait. A precision

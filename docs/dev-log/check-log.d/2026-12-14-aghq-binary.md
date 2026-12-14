@@ -39,3 +39,8 @@ combined candidate passed. With that build, `testthat::test_file()`
 passed 71 assertions in the AGHQ, spatial orientation and
 percentage-cover test files. The two original simulations matched the
 archived datasets and both full/reduced pairs converged at order four.
+
+After merging `origin/main` at `35d0330da` into the PR branch,
+the regenerated ledger passed the generator check and all 32 assertions
+again. `pkgdown::check_pkgdown()` passed. The tracked package code
+and tests matched the earlier private integration build.

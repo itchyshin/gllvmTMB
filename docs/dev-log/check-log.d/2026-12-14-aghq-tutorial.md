@@ -1,16 +1,26 @@
 # 2026-12-14 | AGHQ tutorial
 
 The tutorial demonstrates the partial workflow in AGHQ-BIN-02 through
-`gllvmTMB()`. The six synthetic fits use complete rank-two Bernoulli
-panels without a loading penalty. The four-node long and wide
-likelihood-ratio comparisons agree. The nine-node comparison gives
-a similar statistic and withholds its p-value on fit diagnostics.
+`gllvmTMB()`. The synthetic data are complete rank-two Bernoulli panels.
+The four-node long and wide likelihood-ratio comparisons agree. The
+five-count sweep compares elapsed time, the focal response coefficient,
+the likelihood-ratio statistic, and diagnostic status on the same data.
+The 4, 5, 7, 9 and 13 node comparisons complete. The figures and the table
+describe the fitted example, and the timings
+describe the machine that built the article.
 
-`Rscript --vanilla aghq-guide-example.R` exercised the six fits with the
-isolated GitHub build from `4d3d61da7`. The rendered article repeats the
-same fits in executable chunks. `pkgdown::build_article("articles/aghq-bernoulli",
-lazy = FALSE)` renders the two plots. `pkgdown::check_pkgdown()` checks the
-configured site. Pandoc reports deprecation warnings for its math flags.
+`Rscript --vanilla check-unique.R` in the private verification directory
+checked the exact build from `4d3d61da7`. The explicit `unique = FALSE`,
+explicit `TRUE`, and omitted `unique` cases use AGHQ and have equal log
+likelihoods on the example. Comparing `extract_Sigma()` with
+`link_residual = "auto"` and `"none"` added π²/3 to each diagonal.
+The resolved control scale was 2 for `loading_ridge = 2`,
+`aghq_ridge = 2`, and a loading row specifying `ridge(0.25)`.
+
+`pkgdown::build_article("articles/aghq-bernoulli", lazy = FALSE)` executed
+the renamed long-data example, the wide example, and all five node
+counts in the same build. `pkgdown::check_pkgdown()` passed. Pandoc
+reported deprecation warnings for its math flags.
 
 Scans used `rg -n "binary-priors|^articles:|^navbar:" _pkgdown.yml`
 for placement and `rg -ni "AGHQ|adaptive (Gauss|quadrature)"` on the

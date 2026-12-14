@@ -10,8 +10,9 @@ the comparison when the statistic and p-value diagnostics differ.
 
 `vignettes/articles/aghq-bernoulli.Rmd` uses a generated survey and
 shows equivalent long and wide formulas. Two figures show the
-observed presence fractions and the likelihood-ratio statistic
-at four and nine nodes per dimension. Both figures have alt text.
+observed presence fractions and the five-count comparison of
+elapsed time, likelihood-ratio statistics, and the estimated
+water effect. Both figures have alt text.
 We inspected the plotted values, legends, axes and labels at
 article width. Colour and shape both identify the groups.
 
@@ -19,7 +20,11 @@ article width. Colour and shape both identify the groups.
 remains partial under AGHQ-BIN-02. Rose checked the navigation,
 public control names, default and supported regime. The revised
 text gives both nine-node fit diagnostics and leaves broader
-interval coverage open. Neither the API nor the implementation
+interval coverage open. It explains the automatically dropped
+diagonal for single-observation Bernoulli data and the implicit
+logit variance. New examples use the integration-neutral
+`loading_ridge` spelling. Issues #2143 and #2144 track terminology
+and the historical ridge spelling for future API work. Neither the API nor the implementation
 changes in this article branch.
 
 ## Checks and publication

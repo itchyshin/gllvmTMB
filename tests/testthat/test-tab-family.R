@@ -99,8 +99,16 @@ test_that("ZITAB prediction and residuals account for both sources of zeros", {
   data <- data.frame(unit = factor(seq_len(n)), trait = factor("cover"), value = y)
   fit <- suppressMessages(gllvmTMB(
     value ~ 1, data = data, unit = "unit", trait = "trait",
+    family = zi_tab(delta), control = gllvmTMBcontrol(se = FALSE)
+  ))
+  legacy <- suppressMessages(gllvmTMB(
+    value ~ 1, data = data, unit = "unit", trait = "trait",
     family = zitab(delta), control = gllvmTMBcontrol(se = FALSE)
   ))
+  expect_identical(zi_tab, zitab)
+  expect_identical(fit$tmb_data$family_id_vec, legacy$tmb_data$family_id_vec)
+  expect_equal(fit$opt$par, legacy$opt$par)
+  expect_equal(logLik(fit), logLik(legacy))
   expect_equal(fit$opt$convergence, 0L)
   eta <- fitted(fit, type = "link")$est[1]
   phi <- fit$report$phi_beta[1]

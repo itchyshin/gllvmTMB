@@ -40,11 +40,11 @@ long$trait <- factor(long$trait, levels = c("grass", "moss"))
 
 fit_long <- gllvmTMB(
   cover ~ 0 + trait + trait:moisture, data = long,
-  unit = "site", trait = "trait", family = tab(delta)
+  unit = "site", trait = "trait", family = tab(delta = delta)
 )
 fit_wide <- gllvmTMB(
   traits(grass, moss) ~ 1 + moisture, data = wide,
-  unit = "site", family = tab(delta)
+  unit = "site", family = tab(delta = delta)
 )
 stopifnot(isTRUE(all.equal(as.numeric(logLik(fit_long)), as.numeric(logLik(fit_wide)))))
 ```
@@ -62,7 +62,7 @@ the cutoff used in the field.
 TAB models underlying cover with a beta distribution and applies the
 recording rule to its tails. The logit link describes the underlying beta
 mean. `fitted(fit_long)` returns expected **recorded** cover after rounding.
-ZITAB adds an extra-zero probability that is constant across sites for each
+`zi_tab()` fits ZITAB, which adds an extra-zero probability that is constant across sites for each
 response. The simulation includes this mechanism at rates of 0.20 for grass
 and 0.10 for moss. In field data, the fitted probability describes a mixture
 component. Its biological interpretation depends on the survey design.
@@ -77,11 +77,11 @@ agreement overall and still miss a pattern within a moisture class.
 ```{r compare-endpoints, message=FALSE}
 fit_zi <- gllvmTMB(
   cover ~ 0 + trait + trait:moisture, data = long,
-  unit = "site", trait = "trait", family = zitab(delta)
+  unit = "site", trait = "trait", family = zi_tab(delta = delta)
 )
 fit_zi_wide <- gllvmTMB(
   traits(grass, moss) ~ 1 + moisture, data = wide,
-  unit = "site", family = zitab(delta)
+  unit = "site", family = zi_tab(delta = delta)
 )
 stopifnot(isTRUE(all.equal(as.numeric(logLik(fit_zi)), as.numeric(logLik(fit_zi_wide)))))
 setNames(fit_zi$report$zi, levels(long$trait))
@@ -132,10 +132,10 @@ moisture deliberately and compare the residuals by moisture class.
 
 ```{r residual-check, message=FALSE, fig.alt="Cover residuals by moisture group for a ZITAB model with moisture and one without it. Group shifts indicate cover systematically higher or lower than the model predicts."}
 fit_omit <- gllvmTMB(
-  cover ~ 0 + trait, data = long, unit = "site", trait = "trait", family = zitab(delta)
+  cover ~ 0 + trait, data = long, unit = "site", trait = "trait", family = zi_tab(delta = delta)
 )
 fit_omit_wide <- gllvmTMB(
-  traits(grass, moss) ~ 1, data = wide, unit = "site", family = zitab(delta)
+  traits(grass, moss) ~ 1, data = wide, unit = "site", family = zi_tab(delta = delta)
 )
 stopifnot(isTRUE(all.equal(as.numeric(logLik(fit_omit)), as.numeric(logLik(fit_omit_wide)))))
 

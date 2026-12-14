@@ -2,15 +2,18 @@
 % Please edit documentation in R/tab-family.R
 \name{tab}
 \alias{tab}
+\alias{zi_tab}
 \alias{zitab}
 \title{Tail-adjusted beta family for recorded cover}
 \usage{
 tab(delta, link = "logit")
 
+zi_tab(delta, link = "logit")
+
 zitab(delta, link = "logit")
 }
 \arguments{
-\item{delta}{Fixed rounding threshold strictly between zero and 0.5.
+\item{delta}{Fixed recording cutoff strictly between zero and 0.5.
 Recode tail observations to zero or one as specified by the recording
 protocol before fitting. Interior values must be in
 \code{[delta, 1 - delta]}.}
@@ -27,10 +30,13 @@ beta distribution. Supply the cutoff on the proportion scale. Use this
 family with native TMB Laplace fits.
 }
 \details{
-\code{zitab()} adds a separate probability of zero, estimated
+\code{zi_tab()} adds a separate probability of zero, estimated
 per trait and constant across observations. With many rounded zeros,
 the data may estimate the total zero probability more precisely than
-its extra-zero component. Beta precision is bounded above by 10,000
+its extra-zero component. \code{zitab()} is a compatibility alias
+for \code{zi_tab()}.
+
+Beta precision is bounded above by 10,000
 for numerical stability. Inspect estimates close to that limit.
 Simulation is available for the fitted rows. To extract covariance
 of the random effects alone, use \code{link_residual = "none"} in
@@ -39,5 +45,5 @@ these families because recorded cover includes 0 and 1.
 }
 \examples{
 tab(delta = 0.025)
-zitab(delta = 0.025)
+zi_tab(delta = 0.025)
 }

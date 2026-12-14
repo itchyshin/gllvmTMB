@@ -224,6 +224,84 @@ test_that("Poisson blocked CV scores whole units and retains failures", {
   expect_null(failed$selected_fit)
 })
 
+test_that("NB1 rank selection checks response support and both dispersion boundaries", {
+  skip_if_not_installed("tidyr")
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b", "b"), y1 = c(1, 2, 0), y2 = c(3, 4, 0))
+  run <- function(data = d, criterion = "bic", family = nbinom1(), ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 2L), criterion = criterion,
+              family = family, ...)
+  }
+  wrong_link <- nbinom1()
+  wrong_link$link <- "identity"
+  expect_error(run(family = wrong_link), "NB1 log")
+  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(known_sigma_eps = 0.1), "NB1 rank selection cannot use known_sigma_eps")
+  expect_error(run(transform(d, y1 = y1 + 0.5)), "finite nonnegative counts")
+  expect_error(run(transform(d, y1 = c(-1, 2, 0))), "finite nonnegative counts")
+  expect_error(run(transform(d, y2 = 0)), "Every NB1 trait must have positive total count")
+
+  check <- function(phi, fitted = log(phi)) .lv_nb1_rank_diagnostic(phi, fitted, c("y1", "y2"))
+  expect_null(check(c(1.01e-6, 9999)))
+  expect_match(check(c(0.4, 2), log(0.4)), "one estimated dispersion")
+  for (phi in list(c(0.4, 0), c(0.4, Inf), c(0.4, NA), c(0.4, 3))) {
+    expect_match(check(phi, log(c(0.4, 2))), "finite positive dispersion matching")
+  }
+  diagnostic <- check(c(1e-6, 1e4))
+  expect_match(diagnostic, "Poisson-limit diagnostic.*y1")
+  expect_match(diagnostic, "heavy-tail diagnostic.*y2")
+  audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
+    if (ranks$tip == 0L) {
+      list(loglik = -5, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
+    } else {
+      list(loglik = -7, npar = 4L, nobs = 6L, converged = TRUE)
+    }
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  expect_identical(audit$table$status, c("diagnostic_failure", "ok"))
+  expect_lt(audit$table$bic[1L], audit$table$bic[2L])
+  expect_identical(audit$selected_ranks, list(tip = 1L))
+  expect_true(audit$provisional)
+})
+
+test_that("public NB1 rank scores audit the response mask, family, and fitted dispersions", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  eta <- tcrossprod(rnorm(n), c(0.6, -0.45, 0.35))
+  mu <- exp(1.7 + eta[group, ])
+  phi <- rep(c(0.9, 1.5, 1.8), each = length(group))
+  counts <- matrix(rnbinom(length(mu), size = mu / phi, mu = mu), ncol = 3L)
+  colnames(counts) <- c("y1", "y2", "y3")
+  d <- data.frame(species = factor(group), counts)
+  d$y1[2L] <- d$y2[3L] <- NA_real_
+  f <- traits(y1, y2, y3) ~ 1 + latent(0 + trait | species, unique = TRUE)
+  run <- function(response) suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", ranks = list(tip = 0L), criterion = "bic",
+    family = nbinom1(), missing = miss_control(response = response),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  dropped <- run("drop")
+  included <- run("include")
+  expect_true(dropped$complete, info = dropped$table$message)
+  expect_true(included$complete, info = included$table$message)
+  expect_equal(dropped$table$nobs, length(counts) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(included$table$npar, 9L)
+  fit <- included$selected_fit
+  expect_length(fit$report$phi_nbinom1, 3L)
+  expect_true(all(is.finite(fit$report$phi_nbinom1) & fit$report$phi_nbinom1 > 0))
+  expect_equal(sum(names(fit$opt$par) == "log_phi_nbinom1"), 3L)
+  rewrite <- suppressMessages(rewrite_traits_lhs(f, d, missing = miss_control(response = "include")))
+  y <- rewrite$data_long$.y_wide_
+  expected <- .lv_rank_cells(rewrite, !is.na(y), y)
+  expected$family_id <- 15L
+  expect_null(.lv_check_rank_cells(fit, expected))
+  fit$tmb_data$family_id_vec[1L] <- 5L
+  expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")
+})
+
 test_that("NB2 rank selection checks support and reports the Poisson limit", {
   skip_if_not_installed("tidyr")
   f <- traits(y1, y2) ~ latent(0 + trait | species)
@@ -380,6 +458,87 @@ test_that("binomial rank data retain grouped counts and the correct observation 
   pair <- traits(cbind(y1, failures), cbind(y2, n2 - y2)) ~ latent(0 + trait | species)
   expect_error(suppressMessages(.lv_binomial_rank_data(pair, excessive, NULL, NULL)),
                "at most 2\\^53")
+})
+
+test_that("beta-binomial rank selection validates trial pairs and precision", {
+  skip_if_not_installed("tidyr")
+  f <- traits(cbind(y1, f1), cbind(y2, f2)) ~ latent(0 + trait | species)
+  d <- data.frame(species = letters[1:3], y1 = c(0, 2, 3), f1 = c(6, 4, 3),
+                  y2 = c(2, 3, 4), f2 = c(4, 3, 2))
+  run <- function(data = d, family = betabinomial(), criterion = "bic", formula = f, ...) {
+    select_lv(formula, data, unit = "species", ranks = list(tip = 1L),
+              criterion = criterion, family = family, ...)
+  }
+  expect_error(run(family = betabinomial(link = "cloglog")), "beta-binomial logit")
+  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(known_sigma_eps = 0.1), "Beta-binomial rank selection cannot use known_sigma_eps")
+  expect_error(run(formula = traits(y1, y2) ~ latent(0 + trait | species)),
+               "beta-binomial rank selection requires cbind")
+  expect_error(run(transform(d, f1 = c(1, 4, 3))), "at least two trials")
+  expect_error(run(transform(d, y1 = c(0, 1.5, 3))), "finite integer successes and failures")
+  expect_error(run(transform(d, y1 = c(2^53, 2, 3), f1 = c(1, 4, 3))), "at most 2\\^53")
+  expect_error(run(transform(d, y1 = 0)), "beta-binomial trait must have both successes and failures")
+
+  check <- function(precision, fitted = log(precision)) {
+    .lv_betabinomial_rank_diagnostic(precision, fitted, c("y1", "y2"))
+  }
+  expect_null(check(c(2, 9999)))
+  expect_null(check(c(1e-8, 2)))
+  expect_match(check(c(3, 4), log(3)), "one estimated precision")
+  for (precision in list(c(3, 0), c(3, Inf), c(3, NA), c(3, 5))) {
+    expect_match(check(precision, log(c(3, 4))), "finite positive precision matching")
+  }
+  diagnostic <- check(c(3, 1e4))
+  expect_match(diagnostic, "binomial-limit diagnostic.*y2")
+  scored <- .lv_select_rank_grid(data.frame(tip = 1L), function(ranks) {
+    list(loglik = -10, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  expect_identical(scored$table$status, "diagnostic_failure")
+  expect_true(is.finite(scored$table$bic))
+  expect_null(scored$winner)
+})
+
+test_that("public beta-binomial rank scores audit observed counts and denominators", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  means <- tcrossprod(rnorm(n), c(0.6, -0.45, 0.35))
+  probability <- plogis(means[group, ])
+  trials <- 10L + (row(probability) + col(probability)) %% 4L
+  precision <- c(3, 4, 5)[col(probability)]
+  counts <- matrix(rbinom(length(trials), trials,
+                          rbeta(length(trials), precision * probability, precision * (1 - probability))),
+                   ncol = 3L)
+  failures <- trials - counts
+  colnames(counts) <- c("y1", "y2", "y3")
+  colnames(failures) <- c("f1", "f2", "f3")
+  d <- data.frame(species = factor(group), counts, failures)
+  d$y1[2L] <- NA_real_
+  d$y2[3L] <- d$f2[3L] <- 0
+  f <- traits(cbind(y1, f1), cbind(y2, f2), cbind(y3, f3)) ~ 1 +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(response, criterion) suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", ranks = list(tip = 0L), criterion = criterion,
+    family = betabinomial(), missing = miss_control(response = response),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  dropped <- run("drop", "bic")
+  included <- run("include", "bic_sites")
+  expect_true(dropped$complete, info = dropped$table$message)
+  expect_true(included$complete, info = included$table$message)
+  expect_equal(dropped$table$nobs, length(trials) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(dropped$table$npar, 9)
+  expect_equal(dropped$table$bic, -2 * dropped$table$loglik + log(length(trials) - 2L) * 9)
+  expect_equal(included$table$bic_sites, -2 * included$table$loglik + log(n) * 9)
+  fit <- included$selected_fit
+  expect_length(fit$report$phi_betabinom, 3L)
+  expect_true(all(is.finite(fit$report$phi_betabinom) & fit$report$phi_betabinom > 0))
+  expected <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, miss_control(response = "include")))
+  fit$tmb_data$n_trials[which(expected$observed)[1L]] <- 2
+  expect_error(.lv_check_rank_cells(fit, expected), "did not use the expected binomial trial counts")
 })
 
 test_that("multi-trial binomial ranks use grouped cells under both missing-data modes", {

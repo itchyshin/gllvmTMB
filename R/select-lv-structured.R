@@ -230,6 +230,18 @@
   NULL
 }
 
+.lv_beta_rank_diagnostic <- function(precisions, traits) {
+  if (length(precisions) != length(traits) || any(!is.finite(precisions) | precisions <= 0)) {
+    return("Beta fit did not return a finite positive precision for every trait.")
+  }
+  flagged <- precisions <= 1e-6
+  if (any(flagged)) {
+    return(paste0("Beta precision reached the lower selector boundary (precision <= 1e-6) for ",
+                  paste(traits[flagged], collapse = ", "), "."))
+  }
+  NULL
+}
+
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
@@ -241,10 +253,12 @@
     identical(family$link, "log")
   gamma <- inherits(family, "family") && identical(family$family, "Gamma") &&
     identical(family$link, "log")
+  beta <- inherits(family, "family") && isTRUE(family$family %in% c("Beta", "beta")) &&
+    identical(family$link, "logit")
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
     identical(family$link, "logit")
-  if (!gaussian && !poisson && !binomial && !nbinom2 && !gamma) {
-    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log and Gamma log.",
+  if (!gaussian && !poisson && !binomial && !nbinom2 && !gamma && !beta) {
+    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log and Beta logit.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian) {
@@ -262,8 +276,8 @@
   }
   dots <- list(...)
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
-    stop(if (gamma) "Gamma" else "Count-response",
-         " rank selection cannot use known_sigma_eps.", call. = FALSE)
+    label <- if (gamma) "Gamma" else if (beta) "Beta" else "Count-response"
+    stop(label, " rank selection cannot use known_sigma_eps.", call. = FALSE)
   }
   protected <- c("formula", "data", "unit", "site", "family", "REML", "estimator",
                  "weights", "engine")
@@ -304,12 +318,16 @@
       }, logical(1L))
       if (!all(valid)) stop("Responses must be finite nonnegative counts.", call. = FALSE)
     }
-    if (gamma) {
+    if (gamma || beta) {
+      upper <- if (beta) 1 else Inf
       valid <- vapply(data[responses], function(y) {
         observed <- y[!is.na(y)]
-        is.numeric(y) && all(is.finite(observed) & observed > 0)
+        is.numeric(y) && all(is.finite(observed) & observed > 0 & observed < upper)
       }, logical(1L))
-      if (!all(valid)) stop("Gamma responses must be finite and strictly positive.", call. = FALSE)
+      if (!all(valid)) {
+        stop(if (beta) "Beta responses must be finite and strictly between zero and one."
+             else "Gamma responses must be finite and strictly positive.", call. = FALSE)
+      }
     }
     measured <- !is.na(data[responses])
     if (any(colSums(measured) == 0L)) {
@@ -325,7 +343,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (nbinom2 || gamma) {
+    if (nbinom2 || gamma || beta) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -350,7 +368,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (binomial || nbinom2 || gamma) .lv_check_rank_cells(fit, expected)
+    if (binomial || nbinom2 || gamma || beta) .lv_check_rank_cells(fit, expected)
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -363,6 +381,9 @@
       diagnostic <- .lv_nb2_rank_diagnostic(fit$report$phi_nbinom2, fitted_traits)
     } else if (gamma) {
       diagnostic <- .lv_gamma_rank_diagnostic(.gllvmTMB_gamma_shapes(fit), expected$traits)
+    } else if (beta) {
+      fitted_traits <- levels(fit$data[[fit$trait_col]])
+      diagnostic <- .lv_beta_rank_diagnostic(fit$report$phi_beta, fitted_traits)
     }
     list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)

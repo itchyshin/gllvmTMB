@@ -141,7 +141,7 @@ test_that("structured Poisson admission requires counts and information criteria
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
                           family = stats::poisson(link = "identity")),
-    "Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log and Gamma log"
+    "Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log and Beta logit"
   )
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
@@ -178,7 +178,7 @@ test_that("Gamma rank selection checks responses and shape boundaries", {
     expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
   }
   expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
-  expect_error(run(d, family = stats::Gamma(link = "identity")), "NB2 log and Gamma log")
+  expect_error(run(d, family = stats::Gamma(link = "identity")), "NB2 log, Gamma log and Beta logit")
   expect_error(run(d, known_sigma_eps = 0.1), "Gamma rank selection cannot use known_sigma_eps")
   expect_error(run(d), "Invalid candidate rank vector")
 
@@ -187,6 +187,33 @@ test_that("Gamma rank selection checks responses and shape boundaries", {
   expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, y2 = 1e5), c("y1", "y2")), "boundary.*y2")
   expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, y2 = Inf), c("y1", "y2")), "finite positive shape")
   expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, other = 5), c("y1", "y2")), "for every trait")
+})
+
+test_that("Beta rank selection checks the response range and precision floor", {
+  skip_if_not_installed("tidyr")
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b", "b"), y1 = c(0.15, 0.2, NA), y2 = c(0.3, 0.4, 0.1))
+  run <- function(data, criterion = "bic", family = Beta(), ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 3L), criterion = criterion,
+              family = family, ...)
+  }
+  for (bad in c(0, 1, -0.1, 1.1, Inf, -Inf)) {
+    expect_error(run(transform(d, y2 = c(0.3, 0.4, bad))), "finite and strictly between zero and one")
+  }
+  expect_error(run(transform(d, y2 = as.character(y2))), "finite and strictly between zero and one")
+  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, family = Beta(link = "probit")), "Beta logit")
+  expect_error(run(d, known_sigma_eps = 0.1), "Beta rank selection cannot use known_sigma_eps")
+  expect_error(run(d), "Invalid candidate rank vector")
+  lower_case <- Beta()
+  lower_case$family <- "beta"
+  expect_error(run(d, family = lower_case), "Invalid candidate rank vector")
+
+  expect_null(.lv_beta_rank_diagnostic(c(2e-6, 1e9), c("y1", "y2")))
+  expect_match(.lv_beta_rank_diagnostic(c(1e-6, 5), c("y1", "y2")), "boundary.*y1")
+  expect_match(.lv_beta_rank_diagnostic(c(3, Inf), c("y1", "y2")), "finite positive precision")
+  expect_match(.lv_beta_rank_diagnostic(c(3, 0), c("y1", "y2")), "finite positive precision")
+  expect_match(.lv_beta_rank_diagnostic(3, c("y1", "y2")), "for every trait")
 })
 
 test_that("binomial rank data retain grouped counts and the correct observation mask", {

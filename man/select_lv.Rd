@@ -47,8 +47,8 @@ rejected before any fitting is attempted, naming \code{p}.}
 \code{"aicc"}. The sweep minimizes the criterion among converged fits with
 an available score and no confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
-cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (Gaussian
-joint held-out log score).}
+cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
+held-out log score for Gaussian or one-part lognormal responses).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -59,7 +59,9 @@ retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
 favor the lower total rank, then the ranks in model term order.}
 
 \item{folds}{One fold label per row of the wide data for structured
-\code{"blocked_cv"}. Use identical group assignments for all candidates.}
+\code{"blocked_cv"}. Use identical group assignments for all candidates.
+With lognormal responses, all rows of each unit group must share a
+fold label.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }
@@ -140,8 +142,15 @@ diagnostic details.
 
 The Gaussian blocked score uses one row per unit, phylogenetic and
 ordinary latent terms, a fixed phylogenetic kernel, trait intercepts,
-and a positive fixed observation SD. Each training fit must converge
-and each fold must return a finite joint held-out log score.
+and a positive fixed observation SD. Lognormal blocked CV uses the
+same two covariance sources and trait intercepts. Set \code{cluster} to
+the unit grouping column. It holds out entire groups, including any
+repeated measurements, and estimates a shared log-scale residual SD
+from training groups. The held log score is joint on the original
+response scale and includes the log transformation's Jacobian.
+Each training fit must converge and each fold must return a finite
+score. Evidence for the lognormal score is limited to this two-source
+structure. Predictive calibration remains unverified.
 }
 
 \examples{

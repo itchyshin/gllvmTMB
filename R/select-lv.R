@@ -164,8 +164,8 @@
 #'   `"aicc"`. The sweep minimizes the criterion among converged fits with
 #'   an available score and no confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
-#'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (Gaussian
-#'   joint held-out log score).
+#'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (joint
+#'   held-out log score for Gaussian or one-part lognormal responses).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Rank zero
@@ -174,6 +174,8 @@
 #'   favor the lower total rank, then the ranks in model term order.
 #' @param folds One fold label per row of the wide data for structured
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
+#'   With lognormal responses, all rows of each unit group must share a
+#'   fold label.
 #'
 #' @details
 #' # Scope
@@ -212,8 +214,15 @@
 #'
 #' The Gaussian blocked score uses one row per unit, phylogenetic and
 #' ordinary latent terms, a fixed phylogenetic kernel, trait intercepts,
-#' and a positive fixed observation SD. Each training fit must converge
-#' and each fold must return a finite joint held-out log score.
+#' and a positive fixed observation SD. Lognormal blocked CV uses the
+#' same two covariance sources and trait intercepts. Set `cluster` to
+#' the unit grouping column. It holds out entire groups, including any
+#' repeated measurements, and estimates a shared log-scale residual SD
+#' from training groups. The held log score is joint on the original
+#' response scale and includes the log transformation's Jacobian.
+#' Each training fit must converge and each fold must return a finite
+#' score. Evidence for the lognormal score is limited to this two-source
+#' structure. Predictive calibration remains unverified.
 #'
 #' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{

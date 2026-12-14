@@ -76,7 +76,8 @@
   grid[do.call(order, unname(as.list(grid))), , drop = FALSE]
 }
 
-.lv_rank_formula <- function(formula, terms, configuration) {
+.lv_rank_formula <- function(formula, terms, configuration, phy_kernel = NULL) {
+  if (!is.null(phy_kernel)) terms$phy$matched[["vcv"]] <- phy_kernel
   formula[[3L]] <- .lv_map_terms(formula[[3L]], function(term) {
     for (name in names(configuration)) {
       source <- terms[[name]]
@@ -96,6 +97,9 @@
         names(candidate)[names(candidate) == "species"] <- "formula"
       }
       return(as.call(candidate))
+    }
+    if (!is.null(phy_kernel) && identical(term, terms$phy$original)) {
+      return(terms$phy$matched)
     }
     term
   })
@@ -274,8 +278,8 @@
     stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log, Beta logit and lognormal log.",
          call. = FALSE)
   }
-  if (criterion == "blocked_cv" && !gaussian) {
-    stop("Blocked CV currently requires Gaussian responses.", call. = FALSE)
+  if (criterion == "blocked_cv" && !gaussian && !lognormal) {
+    stop("Blocked CV currently requires Gaussian identity or lognormal log responses.", call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
     stop("tie_atol must be finite and nonnegative.", call. = FALSE)
@@ -371,8 +375,8 @@
   }
   terms <- .lv_rank_terms(formula, ntraits)
   grid <- .lv_rank_grid(ranks, terms, ntraits)
-  fit_candidate <- function(configuration, fit_data = data) {
-    rewritten <- .lv_rank_formula(formula, terms, configuration)
+  fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL) {
+    rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel)
     fit <- do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
       family = family, REML = FALSE, estimator = "ml", engine = "tmb"), dots))
     ll <- stats::logLik(fit)
@@ -381,7 +385,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (binomial || nbinom2 || gamma || beta || lognormal) .lv_check_rank_cells(fit, expected)
+    if (binomial || nbinom2 || gamma || beta || lognormal) .lv_check_rank_cells(fit, fit_expected)
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -393,7 +397,7 @@
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_nb2_rank_diagnostic(fit$report$phi_nbinom2, fitted_traits)
     } else if (gamma) {
-      diagnostic <- .lv_gamma_rank_diagnostic(.gllvmTMB_gamma_shapes(fit), expected$traits)
+      diagnostic <- .lv_gamma_rank_diagnostic(.gllvmTMB_gamma_shapes(fit), fit_expected$traits)
     } else if (beta) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_beta_rank_diagnostic(fit$report$phi_beta, fitted_traits)
@@ -405,7 +409,24 @@
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)
   }
   if (criterion == "blocked_cv") {
-    kernel <- .lv_blocked_kernel(formula, terms, data, unit, dots)
+    kernel <- .lv_blocked_kernel(formula, terms, data, unit, dots, lognormal)
+    if (lognormal) {
+      groups <- as.character(data[[unit]])
+      score <- function(configuration, training) {
+        train_data <- droplevels(data[training, , drop = FALSE])
+        train_groups <- unique(groups[training])
+        train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
+        rewrite <- rewrite_traits_lhs(formula, train_data, missing = dots$missing %||% miss_control())
+        y <- rewrite$data_long$.y_wide_
+        expected_train <- .lv_rank_cells(rewrite, !is.na(y), y)
+        result <- fit_candidate(configuration, train_data, expected_train, train_kernel)
+        if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
+        if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
+        .lv_lognormal_blocked_log_score(result, data[responses], training, groups, kernel)
+      }
+      refit <- function(configuration) fit_candidate(configuration, phy_kernel = kernel)
+      return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups))
+    }
     score <- function(configuration, training) {
       train_data <- data
       train_data[!training, responses] <- NA
@@ -419,19 +440,24 @@
   .lv_select_rank_grid(grid, fit_candidate, cells, sites, criterion, tie_atol)
 }
 
-.lv_blocked_kernel <- function(formula, terms, data, unit, dots) {
+.lv_blocked_kernel <- function(formula, terms, data, unit, dots, lognormal = FALSE) {
   reject <- function() {
+    if (lognormal) {
+      stop(paste("Lognormal blocked CV currently requires trait intercepts,",
+                 "a fixed phylogenetic kernel, and phylo_latent(vcv = ...) plus latent()",
+                 "at the same unit grouping."), call. = FALSE)
+    }
     stop(paste("Blocked CV currently requires one row per unit, trait intercepts, a fixed",
                "positive observation SD, and phylo_latent(vcv = ...) plus latent()."),
          call. = FALSE)
   }
-  if (anyDuplicated(data[[unit]]) || !identical(dots$cluster, unit) ||
+  if ((!lognormal && anyDuplicated(data[[unit]])) || !identical(dots$cluster, unit) ||
       !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent"))) reject()
   if (!is.null(dots$control$start_from)) {
     stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
   }
   sigma <- dots$known_sigma_eps
-  if (!is.numeric(sigma) || length(sigma) != 1L || !is.finite(sigma) || sigma <= 0) reject()
+  if (!lognormal && (!is.numeric(sigma) || length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) reject()
   if (!identical(sort(names(terms)), c("phy", "tip"))) reject()
   phy <- terms$phy$matched
   tip <- terms$tip$matched
@@ -447,14 +473,27 @@
   if (length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1))) reject()
   K <- eval(phy[["vcv"]], environment(formula))
   labels <- as.character(data[[unit]])
+  if (lognormal) labels <- unique(labels)
   if (!is.matrix(K) || !all(labels %in% rownames(K)) || !all(labels %in% colnames(K))) reject()
-  K[labels, labels, drop = FALSE]
+  K <- K[labels, labels, drop = FALSE]
+  if (lognormal && (!is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12))) reject()
+  K
 }
 
 .lv_blocked_log_density <- function(covariance, y) {
   U <- chol(covariance)
   z <- backsolve(U, y, transpose = TRUE)
   -(length(y) * log(2 * pi) + 2 * sum(log(diag(U))) + sum(z^2)) / 2
+}
+
+.lv_blocked_trait_means <- function(fit, observed, fitted_traits, ntraits) {
+  beta <- fit$opt$par[names(fit$opt$par) == "b_fix"]
+  means <- drop(fit$tmb_data$X_fix[observed, , drop = FALSE] %*% beta)
+  vapply(seq_len(ntraits), function(j) {
+    values <- unique(means[fitted_traits == j])
+    if (length(values) != 1L) stop("Expected an intercept for each trait.", call. = FALSE)
+    values
+  }, numeric(1L))
 }
 
 .lv_blocked_log_score <- function(result, responses, training, kernel, sigma) {
@@ -480,13 +519,7 @@
       !isTRUE(all.equal(tmb$y[observed], unname(as.matrix(responses)[fitted_cells]), tolerance = 1e-12))) {
     stop("Training response mask did not match the intended fold.", call. = FALSE)
   }
-  beta <- fit$opt$par[names(fit$opt$par) == "b_fix"]
-  means <- drop(tmb$X_fix[observed, , drop = FALSE] %*% beta)
-  trait_means <- vapply(seq_along(traits), function(j) {
-    values <- unique(means[fitted_cells[, 2L] == j])
-    if (length(values) != 1L) stop("Expected an intercept for each trait.", call. = FALSE)
-    values
-  }, numeric(1L))
+  trait_means <- .lv_blocked_trait_means(fit, observed, fitted_cells[, 2L], length(traits))
   covariance <- kernel[unit, unit] * phy[trait, trait] +
     outer(unit, unit, "==") * tip[trait, trait]
   diag(covariance) <- diag(covariance) + sigma^2
@@ -498,9 +531,66 @@
   .lv_blocked_log_density(covariance, centered) - train_ll
 }
 
-.lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol) {
+.lv_lognormal_blocked_log_score <- function(result, responses, training, groups, kernel) {
+  fit <- result$fit
+  tmb <- fit$tmb_data
+  observed <- which(tmb$is_y_observed == 1L)
+  fitted_groups <- levels(fit$data[[fit$species_col]])
+  source_rows <- fit$traits_meta$source_row[observed]
+  if (!all(fitted_groups %in% groups[training]) ||
+      !identical(fitted_groups[tmb$species_id[observed] + 1L], groups[training][source_rows])) {
+    stop("Training groups did not match the intended fold.", call. = FALSE)
+  }
+  precision <- as.matrix(tmb$Ainv_phy_rr %||% numeric())
+  train_kernel <- kernel[fitted_groups, fitted_groups, drop = FALSE]
+  if (!identical(dim(precision), dim(train_kernel))) {
+    stop("Training fit did not return the phylogenetic group precision.", call. = FALSE)
+  }
+  delta <- solve(precision) - train_kernel
+  ridge <- mean(diag(delta))
+  if (any(!is.finite(delta)) || ridge < -1e-12 ||
+      max(abs(delta - diag(ridge, nrow(delta)))) > 1e-12) {
+    stop("Training phylogenetic kernel did not match the supplied kernel plus a group diagonal ridge.",
+         call. = FALSE)
+  }
+  diag(kernel) <- diag(kernel) + ridge
+
+  values <- as.matrix(responses)
+  observed_cells <- which(!is.na(values), arr.ind = TRUE)
+  rows <- observed_cells[, 1L]
+  trait <- observed_cells[, 2L]
+  group <- groups[rows]
+  train_cells <- training[rows]
+  trait_names <- names(responses)
+  fitted_traits <- match(levels(fit$data[[fit$trait_col]])[tmb$trait_id[observed] + 1L], trait_names)
+  trait_means <- .lv_blocked_trait_means(fit, observed, fitted_traits, length(trait_names))
+  source_cov <- function(level) {
+    extract_Sigma(fit, level = level, part = "total", link_residual = "none")$Sigma[trait_names, trait_names]
+  }
+  phy <- source_cov("phy")
+  tip <- source_cov("unit")
+  covariance <- kernel[group, group] * phy[trait, trait] +
+    outer(group, group, "==") * tip[trait, trait]
+  diag(covariance) <- diag(covariance) + as.numeric(fit$report$sigma_eps)^2
+  log_response <- log(values[observed_cells])
+  centered <- log_response - trait_means[trait]
+  train_ll <- .lv_blocked_log_density(covariance[train_cells, train_cells, drop = FALSE],
+                                     centered[train_cells]) - sum(log_response[train_cells])
+  if (!isTRUE(result$nobs == sum(train_cells)) || !is.finite(train_ll) ||
+      !is.finite(result$loglik) || abs(train_ll - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different original-scale likelihoods.",
+         call. = FALSE)
+  }
+  .lv_blocked_log_density(covariance, centered) - sum(log_response) - train_ll
+}
+
+.lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL) {
   if (length(folds) != nrow(measured) || anyNA(folds) || length(unique(folds)) < 2L) {
-    stop("Supply one nonmissing fold label per unit and at least two folds.", call. = FALSE)
+    label_for <- if (is.null(groups)) "unit" else "data row"
+    stop("Supply one nonmissing fold label per ", label_for, " and at least two folds.", call. = FALSE)
+  }
+  if (!is.null(groups) && any(vapply(split(folds, groups), function(x) length(unique(x)) != 1L, logical(1L)))) {
+    stop("Assign every row of a unit group to the same fold.", call. = FALSE)
   }
   labels <- unique(folds)
   training <- lapply(labels, function(label) folds != label)
@@ -539,6 +629,7 @@
   result$selected_fit <- tryCatch({
     full <- refit(result$selected_ranks)
     if (!isTRUE(full$converged)) stop("Full-data refit did not converge.", call. = FALSE)
+    if (!is.null(full$diagnostic)) stop(full$diagnostic, call. = FALSE)
     full$fit
   }, error = function(err) {
     result$refit_message <<- conditionMessage(err)

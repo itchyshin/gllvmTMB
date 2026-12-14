@@ -227,7 +227,6 @@ test_that("lognormal rank selection checks the response range and fitted residua
   for (bad in c(0, -1, Inf, -Inf)) {
     expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
   }
-  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
   expect_error(run(d, family = lognormal(link = "identity")), "lognormal log")
   expect_error(run(d, family = delta_lognormal()), "lognormal log")
   expect_error(run(d, known_sigma_eps = 0.1), "Lognormal rank selection cannot use known_sigma_eps")
@@ -240,6 +239,39 @@ test_that("lognormal rank selection checks the response range and fitted residua
   expect_match(.lv_lognormal_rank_diagnostic(NA_real_, log(0.4)), "did not report")
   expect_match(.lv_lognormal_rank_diagnostic(0, log(0.4)), "did not report")
   expect_match(.lv_lognormal_rank_diagnostic(0.6, log(0.4)), "matching the fitted value")
+})
+
+test_that("lognormal blocked CV keeps repeated groups together and withholds an incomplete winner", {
+  skip_if_not_installed("tidyr")
+  set.seed(128)
+  labels <- paste0("u", seq_len(24L))
+  group <- rep(seq_along(labels), times = rep(c(2L, 1L), each = 12L))
+  K <- 0.65 ^ abs(outer(seq_along(labels), seq_along(labels), "-"))
+  dimnames(K) <- list(labels, labels)
+  d <- data.frame(species = factor(labels[group], levels = labels),
+                  y1 = exp(rnorm(24L, sd = 0.3)[group] + rnorm(length(group), sd = 0.4)),
+                  y2 = exp(rnorm(24L, sd = 0.3)[group] + rnorm(length(group), sd = 0.4)))
+  f <- traits(y1, y2) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  folds <- ifelse(group <= 12L, 1L, 2L)
+  run <- function(fold_ids) {
+    suppressMessages(select_lv(f, d, unit = "species", cluster = "species",
+                               ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
+                               folds = fold_ids, family = lognormal(),
+                               control = gllvmTMBcontrol(se = FALSE)))
+  }
+  expect_error(run(folds[-1L]), "one nonmissing fold label per data row")
+  expect_error(run(replace(folds, 2L, 2L)), "every row of a unit group to the same fold")
+  result <- run(folds)
+  expect_false(result$complete)
+  expect_identical(result$table$status, "incomplete")
+  expect_identical(result$folds$fold, 1:2)
+  expect_true(is.na(result$folds$log_score[1L]))
+  expect_match(result$folds$message[1L], "requires one estimated residual SD")
+  expect_true(is.finite(result$folds$log_score[2L]))
+  expect_null(result$winner)
+  expect_null(result$selected_ranks)
+  expect_null(result$selected_fit)
 })
 
 test_that("binomial rank data retain grouped counts and the correct observation mask", {

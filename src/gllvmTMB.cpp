@@ -25,6 +25,7 @@
 
 #define TMB_LIB_INIT R_init_gllvmTMB
 #include "lane_b_jeffreys_maxvol_atomic_v8.h"
+#include "gllvmTMB_tab.h"
 #include "../inst/include/gllvmTMB/detail/column_prior.hpp"
 
 // Independently implemented standard lower-triangular factor-loading unpack.
@@ -1177,6 +1178,12 @@ Type objective_function<Type>::operator()()
   // invlogit(eta) for presence and mu_pos = exp(eta) for the positive
   // continuous part. A future release may decouple the two predictors.
   DATA_IVECTOR(family_id_vec);
+  vector<Type> tab_delta;
+  if (!Rf_isNull(getListElement(TMB_OBJECTIVE_PTR->data, "tab_delta"))) {
+    tab_delta = asVector<Type>(getListElement(TMB_OBJECTIVE_PTR->data, "tab_delta"));
+    if (tab_delta.size() != n_traits)
+      error("gllvmTMB: invalid TAB threshold payload");
+  }
 
   // link_id_vec is length n_obs (matched to family_id_vec). Currently
   // only the binomial family (fid 1) is link-flexible; for other
@@ -3787,6 +3794,28 @@ Type objective_function<Type>::operator()()
               + (a_b - Type(1.0)) * log(y(o))
               + (b_b - Type(1.0)) * log(Type(1.0) - y(o));
       ll += ld;
+    } else if (fid == 22 || fid == 23) {
+      if (tab_delta.size() == 0)
+        error("gllvmTMB: missing cover rounding threshold");
+      int t = trait_id(o);
+      Type phi = gll_tab_precision(log_phi_beta(t));
+      Type a = invlogit(eta_o) * phi;
+      Type b = invlogit(-eta_o) * phi;
+      Type delta = tab_delta(t);
+      bool zero = asDouble(y(o)) == 0.0;
+      Type log_base;
+      if (zero)
+        log_base = gll_tab_log_beta(delta, a, b);
+      else if (asDouble(y(o)) == 1.0)
+        log_base = gll_tab_log_beta(delta, b, a);
+      else
+        log_base = dbeta(y(o), a, b, true);
+      if (fid == 23) {
+        log_base += gll_log1m_inv_logit(logit_zi(t));
+        if (zero)
+          log_base = logspace_add(gll_log_inv_logit(logit_zi(t)), log_base);
+      }
+      ll += log_base;
     } else if (fid == 8) {
       // Beta-binomial family (Hilbe 2014; Bolker 2008).
       // mu = invlogit(eta), a = mu phi, b = (1 - mu) phi:
@@ -4992,6 +5021,10 @@ Type objective_function<Type>::operator()()
     p_tweedie(i) = gll_tweedie_p(logit_p_tweedie(i));
   }
   vector<Type> phi_beta = exp(log_phi_beta);
+  for (int t = 0; t < tab_delta.size(); ++t) {
+    if (R_FINITE(asDouble(tab_delta(t))))
+      phi_beta(t) = gll_tab_precision(log_phi_beta(t));
+  }
   vector<Type> phi_betabinom = exp(log_phi_betabinom);
   REPORT(phi_nbinom2);
   REPORT(phi_nbinom1);

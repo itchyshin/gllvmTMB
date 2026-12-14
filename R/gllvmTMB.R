@@ -846,6 +846,12 @@ gllvmTMB <- function(
   ## `temporal_latent`). The scan in `expand_multinomial_response()`
   ## stays as a no-op on an already-resolved family (#1781).
   family <- .gllvmTMB_resolve_family_constructors(family)
+  cover_families <- if (inherits(family, "family")) list(family) else family
+  uses_cover_family <- is.list(cover_families) && any(vapply(
+    cover_families,
+    function(f) is.list(f) && isTRUE(f$family %in% c("tab", "zitab")),
+    logical(1)
+  ))
 
   estimator_missing <- missing(estimator)
   estimator <- match.arg(estimator)
@@ -859,6 +865,15 @@ gllvmTMB <- function(
   ## engine = "julia" routes through the experimental GLLVModels.jl bridge fitting
   ## path via JuliaCall; "tmb" (default) keeps the native TMB engine below.
   engine <- match.arg(engine)
+  if (uses_cover_family &&
+      (!identical(engine, "tmb") || !identical(estimator, "ml") ||
+       !identical(control$integration %||% "laplace", "laplace") ||
+       !identical(control$aghq %||% FALSE, FALSE) || isTRUE(REML))) {
+    cli::cli_abort(c(
+      "The cover families require native TMB maximum likelihood with Laplace integration.",
+      ">" = "Use {.code engine = \"tmb\"}, {.code estimator = \"ml\"}, and Laplace integration."
+    ))
+  }
   if (!is.null(known_sigma_eps) &&
       (!is.numeric(known_sigma_eps) || length(known_sigma_eps) != 1L ||
        !is.finite(known_sigma_eps) || known_sigma_eps < 0)) {

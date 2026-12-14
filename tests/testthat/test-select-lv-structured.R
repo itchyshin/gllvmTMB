@@ -239,7 +239,7 @@ test_that("right-censored Poisson rank selection checks the long response and sc
   wrong_link <- censored_poisson()
   wrong_link$link <- "identity"
   expect_error(run(family = wrong_link), "censored Poisson log")
-  expect_error(run(criterion = "blocked_cv"), "Censored Poisson.*only information criteria")
+  expect_error(run(criterion = "blocked_cv"), "Censored Poisson blocked CV.*trait intercepts")
   expect_error(run(folds = 1:4), "Fold assignments require")
   expect_error(run(known_sigma_eps = 0.2), "Censored Poisson.*cannot use known_sigma_eps")
   expect_error(run(weights = rep(1, 4)), "unweighted TMB maximum likelihood")
@@ -321,6 +321,129 @@ test_that("censored Poisson rank selection audits exact zeros, limits and missin
   expect_false(partial$complete)
   expect_true(partial$provisional)
   expect_identical(partial$selected_ranks, list(tip = 0L))
+})
+
+test_that("censored Poisson blocked CV uses complete long rows and keeps unit groups together", {
+  groups <- rep(letters[1:4], each = 6L)
+  d <- data.frame(species = groups, trait = rep(letters[1:3], 8L),
+                  y = rep(c(0, 2, 3, 5, 5, 5), 4L), censored = rep(c(0, 0, 0, 1, 1, 1), 4L))
+  K <- 0.5^abs(outer(1:4, 1:4, "-"))
+  dimnames(K) <- rep(list(unique(groups)), 2L)
+  f <- cbind(y, censored) ~ 0 + trait +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  folds <- rep(1:2, each = 12L)
+  run <- function(data = d, formula = f, labels = folds) {
+    select_lv(formula, data, unit = "species", cluster = "species", ranks = list(phy = 0L, tip = 0:1),
+              family = censored_poisson(), criterion = "blocked_cv", folds = labels)
+  }
+  expect_error(run(transform(d, y = replace(y, 1L, NA))), "requires complete counts")
+  expect_error(run(transform(d, censored = replace(censored, 1L, NA))), "requires complete counts")
+  expect_error(run(transform(d, y = replace(y, 4L, 0))), "limits must be positive integers")
+  with_predictor <- with_intercept <- f
+  with_predictor[[3L]] <- call("+", f[[3L]], quote(y))
+  with_intercept[[3L]] <- call("+", f[[3L]], 1)
+  expect_error(run(formula = with_predictor), "requires trait intercepts")
+  expect_error(run(formula = with_intercept), "requires trait intercepts")
+  expect_error(run(labels = rep(1:2, each = 4L)), "one nonmissing fold label per data row")
+  expect_error(run(labels = replace(folds, 1L, 2L)), "same fold")
+
+  # One trait has only censored observations everywhere. Every candidate has
+  # one row per fold, with the training-specific reason for its failed score.
+  degenerate <- transform(d, y = ifelse(trait == "a", pmax(y, 1L), y),
+                          censored = ifelse(trait == "a", 1L, censored))
+  bad <- run(degenerate)
+  expect_false(bad$complete)
+  expect_null(bad$winner)
+  expect_null(bad$selected_fit)
+  expect_identical(bad$folds$fold, rep(1:2, 2L))
+  expect_true(all(is.na(bad$folds$log_score)))
+  expect_true(all(grepl("requires an exact count", bad$folds$message)))
+  expect_identical(bad$table$status, rep("incomplete", 2L))
+  zero <- run(transform(d, y = ifelse(trait == "a", 0, y),
+                        censored = ifelse(trait == "a", 0L, censored)))
+  expect_true(all(grepl("positive count or censoring limit", zero$folds$message)))
+  few <- run(degenerate, labels = ifelse(groups == "a", 1L, 2L))
+  expect_true(all(grepl("at least two units", few$folds$message[few$folds$fold == 2L])))
+  absent <- run(transform(degenerate, trait = ifelse(species %in% c("a", "b") & trait == "a", "d", trait)))
+  expect_true(all(is.na(absent$folds$log_score)))
+  expect_true(all(grepl("requires an exact count", absent$folds$message)))
+})
+
+test_that("censored Poisson tails use inclusive probabilities and observed derivatives", {
+  limit <- c(1, 5, 13, 2, 20)
+  eta <- log(c(0.05, 3, 0.035, 9, 20))
+  tail <- function(at) .lv_censored_poisson_tail(limit, at, exp(at))
+  value <- tail(eta)
+  expect_equal(value$log_survival, ppois(limit - 1, exp(eta), lower.tail = FALSE, log.p = TRUE),
+               tolerance = 1e-12)
+  step <- 1e-5
+  expect_equal(value$score, (tail(eta + step)$log_survival - tail(eta - step)$log_survival) / (2 * step),
+               tolerance = 1e-8)
+  expect_equal(value$curvature, (tail(eta - step)$score - tail(eta + step)$score) / (2 * step),
+               tolerance = 1e-8)
+  rare <- .lv_censored_poisson_tail(5, -1000, 0)
+  expect_equal(rare, list(log_survival = -5000 - lgamma(6), score = 5, curvature = 0))
+  expect_equal(.lv_censored_poisson_laplace(c(0, 5), c(0, 5), log(c(0.3, 3)), matrix(0, 2, 2)),
+               -0.3 + ppois(4, 3, lower.tail = FALSE, log.p = TRUE), tolerance = 1e-12)
+})
+
+test_that("censored Poisson blocked scores retain joint dependence at the fitted point", {
+  covariance <- 0.65 * (0.25 * diag(3) + 0.75 * 0.8^abs(outer(1:3, 1:3, "-")))
+  score <- function(y, limits, rates) {
+    training <- .lv_censored_poisson_laplace(y[1L], limits[1L], log(rates[1L]),
+                                             covariance[1L, 1L, drop = FALSE])
+    full <- .lv_censored_poisson_laplace(y, limits, log(rates), covariance)
+    c(training = training, held = full - training)
+  }
+  base <- score(c(0, 4, 6), c(0, 0, 6), c(0.9, 2.2, 1.8))
+  changed_limit <- score(c(0, 4, 9), c(0, 0, 9), c(0.9, 2.2, 1.8))
+  train_tail <- score(c(5, 0, 2), c(5, 0, 0), c(1.1, 0.3, 2.5))
+  rare_tail <- score(c(1, 13, 3), c(0, 13, 0), c(0.5, 0.035, 1.8))
+  expect_equal(base, c(training = -0.892547333749146, held = -4.90035832316088), tolerance = 1e-10)
+  expect_identical(base[["training"]], changed_limit[["training"]])
+  expect_equal(changed_limit[["held"]], -6.15661822398936, tolerance = 1e-10)
+  expect_equal(train_tail, c(training = -2.73562548836696, held = -2.67575697871908), tolerance = 1e-10)
+  expect_equal(rare_tail, c(training = -1.30566045245174, held = -33.9281832561996), tolerance = 1e-10)
+})
+
+test_that("censored Poisson blocked CV matches the native long training model and refits", {
+  set.seed(184L)
+  n <- 20L
+  index <- rep(seq_len(n), each = 2L)
+  labels <- paste0("s", seq_len(n))
+  traits <- c("b", "a", "c")
+  rate <- exp(1.5 + tcrossprod(rnorm(n, sd = 0.55), c(1, -0.7, 0.5)))
+  y <- rpois(length(index) * length(traits), as.vector(t(rate[index, ])))
+  d <- data.frame(species = rep(labels[index], each = length(traits)),
+                  taxon = rep(traits, length(index)),
+                  y = pmin(y, 7L), censored = y >= 7L)
+  d$species <- factor(d$species, levels = rev(labels))
+  d$taxon <- factor(d$taxon, levels = sort(traits))
+  d$y[1L] <- 0L
+  d$censored[1L] <- FALSE
+  folds <- rep(rep(1:2, each = length(index) / 2L), each = length(traits))
+  K <- 0.5^abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  f <- cbind(y, censored) ~ 0 + taxon +
+    phylo_latent(0 + taxon | species, vcv = K, unique = TRUE) +
+    latent(0 + taxon | species, unique = TRUE)
+  control <- gllvmTMBcontrol(se = FALSE)
+  cv <- suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", trait = "taxon",
+    ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv", folds = folds,
+    family = censored_poisson(), control = control
+  ))
+  expect_true(cv$complete, info = paste(cv$folds$message, collapse = " "))
+  expect_identical(cv$winner, 1L)
+  expect_true(all(is.finite(cv$folds$log_score)))
+  expect_equal(cv$table$blocked_cv, -sum(cv$folds$log_score))
+  fit <- cv$selected_fit
+  expect_equal(nobs(fit), nrow(d))
+  expect_equal(attr(logLik(fit), "df"), 9L)
+  expect_equal(fit$tmb_data$cens_limit, ifelse(d$censored, d$y, 0))
+  expect_equal(fit$tmb_data$y[1L], 0)
+  expect_true(all(fit$tmb_data$is_y_observed == 1L))
 })
 
 test_that("zero-truncated Poisson rank selection requires positive counts above the zero-rate limit", {

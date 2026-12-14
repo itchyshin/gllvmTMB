@@ -76,7 +76,7 @@
   grid[do.call(order, unname(as.list(grid))), , drop = FALSE]
 }
 
-.lv_rank_formula <- function(formula, terms, configuration, phy_kernel = NULL) {
+.lv_rank_formula <- function(formula, terms, configuration, phy_kernel = NULL, censored_cv = FALSE) {
   if (!is.null(phy_kernel)) terms$phy$matched[["vcv"]] <- phy_kernel
   formula[[3L]] <- .lv_map_terms(formula[[3L]], function(term) {
     for (name in names(configuration)) {
@@ -89,6 +89,12 @@
         return(as.call(candidate))
       }
       kind <- as.character(candidate[[1L]])
+      if (censored_cv && kind == "phylo_latent") {
+        # Use the native diagonal phylogenetic representation. The long
+        # phylo_indep sugar also checks for column slopes before lowering.
+        return(call("phylo_rr", candidate[["species"]][[3L]],
+                    .phylo_unique = TRUE, .indep = TRUE, vcv = candidate[["vcv"]]))
+      }
       candidate[[1L]] <- as.name(switch(kind, latent = "indep", phylo_latent = "phylo_indep",
                                       kernel_latent = "kernel_indep"))
       candidate[["d"]] <- NULL
@@ -237,7 +243,7 @@
   cells
 }
 
-.lv_censored_poisson_rank_data <- function(formula, data, unit, dots) {
+.lv_censored_poisson_rank_data <- function(formula, data, unit, dots, blocked = FALSE) {
   lhs <- formula[[2L]]
   if (!is.call(lhs) || !identical(.traits_call_name(lhs), "cbind") || length(lhs) != 3L ||
       !is.symbol(lhs[[2L]]) || !is.symbol(lhs[[3L]])) {
@@ -271,6 +277,10 @@
     stop("Censored Poisson responses require a numeric count and limit column.", call. = FALSE)
   }
   observed <- !is.na(y) & !is.na(flag)
+  if (blocked && !all(observed)) {
+    stop("Censored Poisson blocked CV requires complete counts, limits, and censoring indicators.",
+         call. = FALSE)
+  }
   counts <- y[observed]
   if (any(!is.finite(counts) | counts < 0 | counts != floor(counts) | counts > 2^53)) {
     stop("Censored Poisson counts and limits must be finite nonnegative integers at most 2^53.",
@@ -284,11 +294,11 @@
   if (!all(traits %in% trait[observed])) {
     stop("Censored Poisson rank selection requires observed responses for every trait.", call. = FALSE)
   }
-  if (!all(traits %in% trait[observed & flag == 0L])) {
+  if (!blocked && !all(traits %in% trait[observed & flag == 0L])) {
     stop("Censored Poisson rank selection requires an exact count for every trait. All-censored traits have no finite rate maximum.",
          call. = FALSE)
   }
-  if (!all(traits %in% trait[observed & y > 0])) {
+  if (!blocked && !all(traits %in% trait[observed & y > 0])) {
     stop("Censored Poisson rank selection requires a positive count or censoring limit for every trait.",
          call. = FALSE)
   }
@@ -551,6 +561,7 @@
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
+  censored_poisson_cv <- censored_poisson && criterion == "blocked_cv"
   truncated_poisson_cv <- truncated_poisson && criterion == "blocked_cv"
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
   gamma_cv <- gamma && criterion == "blocked_cv"
@@ -567,14 +578,11 @@
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
-  if (censored_poisson && criterion == "blocked_cv") {
-    stop("Censored Poisson rank selection supports only information criteria (aic, bic, bic_sites).",
-         call. = FALSE)
-  }
-  if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv &&
+  if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
       !gamma_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
-               "zero-truncated Poisson log, NB2 log, Gamma log, Bernoulli or grouped binomial logit,",
+               "right-censored Poisson log, zero-truncated Poisson log, NB2 log, Gamma log,",
+               "Bernoulli or grouped binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
@@ -626,7 +634,7 @@
   }
   binomial_trials <- binomial || beta_binomial
   if (censored_poisson) {
-    expected <- .lv_censored_poisson_rank_data(formula, data, unit, dots)
+    expected <- .lv_censored_poisson_rank_data(formula, data, unit, dots, blocked = censored_poisson_cv)
     ntraits <- length(expected$traits)
     cells <- length(expected$values)
     sites <- length(unique(expected$groups[expected$observed]))
@@ -749,7 +757,7 @@
     }
   }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL) {
-    rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel)
+    rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
     fit <- do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
       family = family, REML = FALSE, estimator = "ml", engine = "tmb"), dots))
     ll <- stats::logLik(fit)
@@ -816,7 +824,7 @@
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
     kernel <- if (mixed_cv) mixed_kernel else .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
-    if (lognormal || count_cv || binomial_cv || gamma_cv || mixed_cv) {
+    if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
       if (binomial_cv) {
         responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
@@ -844,11 +852,18 @@
                      "and a positive count for every Poisson trait."), call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        if ((binomial_cv || gamma_cv) && length(train_groups) < 2L) {
-          stop("Each ", if (gamma_cv) label else count_label,
+        if ((binomial_cv || gamma_cv || censored_poisson_cv) && length(train_groups) < 2L) {
+          stop("Each ", if (gamma_cv || censored_poisson_cv) label else count_label,
                " training fold requires at least two units.", call. = FALSE)
         }
-        if (binomial_cv) {
+        if (censored_poisson_cv) {
+          expected_train <- .lv_censored_poisson_rank_data(formula, train_data, unit, dots, blocked = TRUE)
+          if (!all(expected$traits %in% expected_train$trait[expected_train$censor_flags == 0L]) ||
+              !all(expected$traits %in% expected_train$trait[expected_train$values > 0])) {
+            stop(paste("Each Censored Poisson training fold requires an exact count and",
+                       "a positive count or censoring limit for every trait."), call. = FALSE)
+          }
+        } else if (binomial_cv) {
           expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing,
                                                    blocked = TRUE, training_fold = TRUE)
           index <- cbind(which(training)[expected_train$source_rows],
@@ -878,7 +893,9 @@
         result <- fit_candidate(configuration, train_data, expected_train, train_kernel)
         if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
         if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
-        if (binomial_cv) {
+        if (censored_poisson_cv) {
+          .lv_censored_poisson_blocked_log_score(result, expected, training, kernel)
+        } else if (binomial_cv) {
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
         } else if (count_cv) {
           count_responses <- data[responses]
@@ -895,14 +912,16 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((nbinom2_cv || binomial_cv || gamma_cv || mixed_cv || truncated_poisson_cv) &&
+        if ((nbinom2_cv || binomial_cv || gamma_cv || mixed_cv || truncated_poisson_cv || censored_poisson_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data ", if (gamma_cv || mixed_cv) label else count_label,
+          stop("Full-data ", if (gamma_cv || mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
         full
       }
+      # Each long row is one cell. Check trait support inside the fold audit.
+      if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups))
     }
     score <- function(configuration, training) {
@@ -924,12 +943,14 @@
   nbinom2 <- identical(family, "nbinom2")
   binomial <- identical(family, "binomial")
   gamma <- identical(family, "Gamma")
+  censored_poisson <- identical(family, "censored_poisson")
   truncated_poisson <- identical(family, "truncated_poisson")
-  replicated <- lognormal || nbinom2 || binomial || gamma || truncated_poisson
+  replicated <- lognormal || nbinom2 || binomial || gamma || truncated_poisson || censored_poisson
   reject <- function() {
     if (replicated) {
       label <- switch(family, binomial = "Binomial", nbinom2 = "NB2",
-                      Gamma = "Gamma", truncated_poisson = "Zero-truncated Poisson", "Lognormal")
+                      Gamma = "Gamma", censored_poisson = "Censored Poisson",
+                      truncated_poisson = "Zero-truncated Poisson", "Lognormal")
       stop(paste(label, "blocked CV currently requires trait intercepts,",
                  "a fixed phylogenetic kernel, and phylo_latent(vcv = ...) plus latent()",
                  "at the same unit grouping."), call. = FALSE)
@@ -943,24 +964,29 @@
                "positive observation SD, and phylo_latent(vcv = ...) plus latent()."),
          call. = FALSE)
   }
+  allowed <- c("cluster", "known_sigma_eps", "control", "missing", "silent")
+  if (censored_poisson) allowed <- c(allowed, "trait")
   if ((!replicated && anyDuplicated(data[[unit]])) || !identical(dots$cluster, unit) ||
-      !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent"))) reject()
+      !all(names(dots) %in% allowed)) reject()
   sigma <- dots$known_sigma_eps
   if (!replicated && !poisson &&
       (!is.numeric(sigma) || length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) reject()
   labels <- as.character(data[[unit]])
   if (replicated) labels <- unique(labels)
-  K <- .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, reject)
+  trait <- if (censored_poisson) dots[["trait"]] %||% "trait" else "trait"
+  K <- .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, reject, trait,
+                                 long = censored_poisson)
   if ((replicated || poisson) &&
       (!is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12))) reject()
   K
 }
 
-.lv_aligned_phy_tip_kernel <- function(formula, terms, unit, labels, reject) {
+.lv_aligned_phy_tip_kernel <- function(formula, terms, unit, labels, reject, trait = "trait",
+                                       long = FALSE) {
   if (!identical(sort(names(terms)), c("phy", "tip"))) reject()
   phy <- terms$phy$matched
   tip <- terms$tip$matched
-  group <- call("|", quote(0 + trait), as.name(unit))
+  group <- call("|", call("+", 0, as.name(trait)), as.name(unit))
   if (!identical(phy[["species"]], group) || !identical(tip[["formula"]], group) ||
       !all(names(phy)[-1L] %in% c("species", "d", "vcv", "unique")) ||
       !all(names(tip)[-1L] %in% c("formula", "d", "unique", "common"))) reject()
@@ -969,7 +995,11 @@
     rhs[[length(rhs) + 1L]] <<- term
     term
   })
-  if (length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1))) reject()
+  if (long) {
+    if (length(rhs) != 4L || !any(vapply(rhs, identical, logical(1L), 0)) ||
+        !any(vapply(rhs, identical, logical(1L), as.name(trait))) ||
+        !terms$phy$unique || !terms$tip$unique || terms$tip$common) reject()
+  } else if (length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1))) reject()
   K <- eval(phy[["vcv"]], environment(formula))
   if (!is.matrix(K) || !all(labels %in% rownames(K)) || !all(labels %in% colnames(K))) reject()
   K[labels, labels, drop = FALSE]
@@ -1035,6 +1065,20 @@
       !identical(fitted_groups[tmb$species_id[observed] + 1L], groups[training][source_rows])) {
     stop("Training groups did not match the intended fold.", call. = FALSE)
   }
+
+  values <- as.matrix(responses)
+  observed_cells <- which(!is.na(values), arr.ind = TRUE)
+  rows <- observed_cells[, 1L]
+  trait <- observed_cells[, 2L]
+  train_cells <- training[rows]
+  geometry <- .lv_blocked_group_geometry(fit, groups[rows], trait, colnames(responses), kernel)
+  list(y = values[observed_cells], mean = geometry$mean,
+       covariance = geometry$covariance, train_cells = train_cells, trait = trait)
+}
+
+.lv_blocked_group_geometry <- function(fit, group, trait, trait_names, kernel) {
+  tmb <- fit$tmb_data
+  fitted_groups <- levels(fit$data[[fit$species_col]])
   precision <- as.matrix(tmb$Ainv_phy_rr %||% numeric())
   train_kernel <- kernel[fitted_groups, fitted_groups, drop = FALSE]
   if (!identical(dim(precision), dim(train_kernel))) {
@@ -1049,13 +1093,7 @@
   }
   diag(kernel) <- diag(kernel) + ridge
 
-  values <- as.matrix(responses)
-  observed_cells <- which(!is.na(values), arr.ind = TRUE)
-  rows <- observed_cells[, 1L]
-  trait <- observed_cells[, 2L]
-  group <- groups[rows]
-  train_cells <- training[rows]
-  trait_names <- colnames(responses)
+  observed <- which(tmb$is_y_observed == 1L)
   fitted_traits <- match(levels(fit$data[[fit$trait_col]])[tmb$trait_id[observed] + 1L], trait_names)
   trait_means <- .lv_blocked_trait_means(fit, observed, fitted_traits, length(trait_names))
   source_cov <- function(level) {
@@ -1065,8 +1103,7 @@
   tip <- source_cov("unit")
   covariance <- kernel[group, group] * phy[trait, trait] +
     outer(group, group, "==") * tip[trait, trait]
-  list(y = values[observed_cells], mean = trait_means[trait],
-       covariance = covariance, train_cells = train_cells, trait = trait)
+  list(mean = trait_means[trait], covariance = covariance)
 }
 
 .lv_lognormal_blocked_log_score <- function(result, responses, training, groups, kernel) {
@@ -1167,6 +1204,65 @@
     list(loglik = ll, score = score, curvature = curvature)
   }
   .lv_joint_laplace(mean, covariance, label, log_kernel)
+}
+
+.lv_censored_poisson_tail <- function(limit, eta, rate) {
+  series <- rate <= limit / 2
+  log_survival <- score <- curvature <- numeric(length(limit))
+
+  # Sum the upper tail relative to the mass at the censoring limit. The
+  # conditional excess E[Y - limit | Y >= limit] avoids subtracting
+  # nearly equal quantities in the observed curvature at very small rates.
+  if (any(series)) {
+    c <- limit[series]
+    mu <- rate[series]
+    term <- rep(1, length(c))
+    correction <- excess <- numeric(length(c))
+    for (k in seq_len(64L)) {
+      term <- term * (mu / (c + k))
+      correction <- correction + term
+      excess <- excess + k * term
+    }
+    mass <- stats::dpois(c, mu, log = TRUE)
+    underflow <- mu < .Machine$double.xmin
+    mass[underflow] <- c[underflow] * eta[series][underflow] - mu[underflow] -
+      lgamma(c[underflow] + 1)
+    log_survival[series] <- mass + log1p(correction)
+    score[series] <- c / (1 + correction)
+    curvature[series] <- score[series] * (excess / (1 + correction))
+  }
+
+  # P(Y >= limit) is the lower-tail Gamma CDF evaluated at the Poisson rate.
+  c <- limit[!series]
+  mu <- rate[!series]
+  log_survival[!series] <- stats::pgamma(mu, shape = c, log.p = TRUE)
+  score[!series] <- exp(log(c) + stats::dpois(c, mu, log = TRUE) - log_survival[!series])
+  curvature[!series] <- score[!series] * pmax(0, score[!series] + mu - c)
+  list(log_survival = log_survival, score = score, curvature = curvature)
+}
+
+.lv_censored_poisson_laplace <- function(y, limits, mean, covariance) {
+  if (length(y) != length(mean) || length(limits) != length(y) ||
+      any(!is.finite(y) | y < 0 | y != floor(y) | y > 2^53) ||
+      any(!is.finite(limits) | (limits != 0 & limits != y))) {
+    stop("Invalid counts or limits for the joint censored Poisson score.", call. = FALSE)
+  }
+  right <- limits > 0
+  exact <- !right
+  normalizer <- lgamma(y[exact] + 1)
+  log_kernel <- function(eta) {
+    rate <- exp(eta)
+    if (any(!is.finite(eta) | !is.finite(rate))) return(list(loglik = -Inf))
+    tail <- .lv_censored_poisson_tail(limits[right], eta[right], rate[right])
+    score <- curvature <- numeric(length(y))
+    score[exact] <- y[exact] - rate[exact]
+    score[right] <- tail$score
+    curvature[exact] <- rate[exact]
+    curvature[right] <- tail$curvature
+    loglik <- sum(y[exact] * eta[exact] - rate[exact] - normalizer) + sum(tail$log_survival)
+    list(loglik = loglik, score = score, curvature = curvature)
+  }
+  .lv_joint_laplace(mean, covariance, "censored Poisson", log_kernel)
 }
 
 .lv_gamma_laplace <- function(y, mean, covariance, shape) {
@@ -1309,6 +1405,39 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   .lv_count_laplace(y, mean, covariance, size, trials, truncated) - train_ll
+}
+
+.lv_censored_poisson_blocked_log_score <- function(result, expected, training, kernel) {
+  fit <- result$fit
+  tmb <- fit$tmb_data
+  rows <- which(training)[fit$missing_data$original_row]
+  fitted_groups <- levels(fit$data[[fit$species_col]])
+  fitted_traits <- levels(fit$data[[fit$trait_col]])[tmb$trait_id + 1L]
+  if (!identical(rows, which(training)) || !all(tmb$is_y_observed == 1L) ||
+      !identical(fitted_groups[tmb$species_id + 1L], expected$groups[rows]) ||
+      !identical(fitted_traits, expected$trait[rows]) ||
+      !identical(as.numeric(tmb$y), expected$values[rows]) ||
+      !identical(as.numeric(tmb$cens_limit), expected$censor_limits[rows])) {
+    stop("Training rows did not match the intended counts, limits, traits, and groups.",
+         call. = FALSE)
+  }
+  if (!isTRUE(result$nobs == length(rows)) || !is.finite(result$loglik)) {
+    stop("Training fit did not return a comparable censored Poisson likelihood and observation count.",
+         call. = FALSE)
+  }
+  geometry <- .lv_blocked_group_geometry(fit, expected$groups, match(expected$trait, expected$traits),
+                                         expected$traits, kernel)
+  covariance <- geometry$covariance
+  train_ll <- .lv_censored_poisson_laplace(
+    expected$values[rows], expected$censor_limits[rows], geometry$mean[rows],
+    covariance[rows, rows, drop = FALSE]
+  )
+  if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different censored Poisson likelihoods.",
+         call. = FALSE)
+  }
+  .lv_censored_poisson_laplace(expected$values, expected$censor_limits, geometry$mean, covariance) -
+    train_ll
 }
 
 .lv_gamma_blocked_log_score <- function(result, responses, training, groups, kernel) {

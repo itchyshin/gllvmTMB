@@ -241,10 +241,10 @@
 #'   a diagonal trait covariance for a term with `unique = TRUE`.
 #' @param tie_atol Absolute score tolerance for ties with `ranks`. Ties
 #'   favor the lower total rank, then the ranks in model term order.
-#' @param folds One fold label per row of the wide data for structured
+#' @param folds One fold label per input row for structured
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
-#'   With lognormal, NB2, Bernoulli, grouped binomial, and mixed
-#'   Gaussian-Poisson responses, all rows of each
+#'   With lognormal, right-censored or zero-truncated Poisson, NB2, Gamma,
+#'   Bernoulli, grouped binomial, and mixed Gaussian-Poisson responses, all rows of each
 #'   unit group must share a fold label.
 #'
 #' @details
@@ -274,11 +274,11 @@
 #' a trait column (set `trait` for a custom name). Use `censored = 0` for an
 #' exact nonnegative integer count, including zero. Use `censored = 1` and
 #' a known positive integer limit `y` to record the event `Y >= y`.
-#' Each trait needs an exact count and a positive count or censoring limit.
-#' If either response column is missing in a row, both `miss_control(response = "drop")`
+#' For information criteria, each trait needs an exact count and a positive
+#' count or censoring limit. If either response column is missing in a row,
+#' both `miss_control(response = "drop")`
 #' and `miss_control(response = "include")` exclude that observation from
-#' its likelihood and BIC count. Censored Poisson estimates no separate
-#' dispersion and supports `"aic"`, `"bic"`, and `"bic_sites"`.
+#' its likelihood and BIC count. Censored Poisson estimates no separate dispersion.
 #' For Bernoulli responses, supply plain columns of zero and one or logical
 #' values with `binomial()`. Each trait needs both outcomes among the
 #' observed cells. Binomial candidates must pass the prevalence, loading
@@ -340,6 +340,19 @@
 #' The selector checks the training score against the native fit's likelihood
 #' and withholds selection if any candidate fold fails. Predictive calibration
 #' of the Poisson approximation remains unverified.
+#' Right-censored Poisson blocked CV requires complete long responses and
+#' trait intercepts with the same fixed phylogenetic and ordinary latent
+#' sources, both with `unique = TRUE`. Set `cluster` to the unit column.
+#' Give all rows from the same unit one fold label, including repeated
+#' measurements. Every training fold needs at least two units and an exact
+#' count and a positive count or limit for each trait. An invalid training
+#' fold is recorded in the fold table and prevents rank selection.
+#' The selector scores exact counts and events `Y >= y` jointly by subtracting
+#' the training Laplace log likelihood from the full-data Laplace log likelihood
+#' at the native training estimates. Each likelihood uses its own conditional
+#' mode and observed Hessian. The selector checks the training likelihood
+#' against the native fit and applies the fitted rate diagnostic to training
+#' fits and the full-data refit. Predictive calibration remains unverified.
 #' NB2 blocked CV uses the same two covariance sources and trait intercepts
 #' with complete nonnegative integer counts and whole-unit folds. Replicate
 #' rows within each unit share a fold label, and `cluster` names the unit

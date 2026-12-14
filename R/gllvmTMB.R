@@ -420,6 +420,13 @@
 #'   MSPL does not activate automatically after a separation warning and never
 #'   changes the default ML fit.
 #'
+#' @param rank_candidates Optional named list of candidate rank vectors for a
+#'   wide `traits()` formula. Use the source names documented in [select_lv()].
+#'   The full grid is compared and omitted sources keep their formula ranks.
+#' @param rank_criterion Required with `rank_candidates`. Choose `"aic"`,
+#'   `"bic"`, or `"bic_sites"`. The returned fit stores the comparison in
+#'   `fit$select_lv`. An unsuccessful grid raises an error with its comparison
+#'   in the `rank_selection` field.
 #' @return A `gllvmTMB` object. Every native fit, with or without
 #'   covariance-structure terms in the formula, has class
 #'   `c("gllvmTMB_multi", "gllvmTMB")`. `integration = "va"` returns class
@@ -480,6 +487,16 @@
 #' that paper does not validate those extensions.
 #'
 #' @details
+#' With a single ordinary [latent()] term, `d = "auto"` calls [select_lv()]
+#' to compare ranks from one to `min(5, p - 1)` for `p` traits. It uses
+#' BIC with the number of observed units and returns the selected fit.
+#' Inspect its comparison in `fit$select_lv`. Intervals are conditional
+#' on the selected rank. This workflow is exploratory.
+#' With `rank_candidates`, a wide `traits()` formula can compare several
+#' covariance ranks with one explicit information criterion. Give each
+#' `d = "auto"` term a candidate vector and set fixed ranks in the formula.
+#' For blocked cross-validation, call [select_lv()] with `folds` directly.
+#'
 #' `gllvmTMB()` parses the glmmTMB-style formula, converts wide
 #' [traits()] input to the same internal stacked-trait representation as
 #' explicit long data, and dispatches to the underlying TMB template.
@@ -814,7 +831,9 @@ gllvmTMB <- function(
   species = NULL,
   estimator = c("ml", "mspl"),
   column_data = NULL,
-  known_sigma_eps = NULL
+  known_sigma_eps = NULL,
+  rank_candidates = NULL,
+  rank_criterion = NULL
 ) {
   # deprecated alias for `cluster`
 
@@ -1063,6 +1082,40 @@ gllvmTMB <- function(
     ))
   }
 
+  # The named selector needs the user's wide formula and response columns.
+  if (!is.null(rank_candidates) || !is.null(rank_criterion)) {
+    if (is.null(rank_candidates) || !is.character(rank_criterion) ||
+        length(rank_criterion) != 1L || !rank_criterion %in% c("aic", "bic", "bic_sites")) {
+      cli::cli_abort(c(
+        "Supply {.arg rank_candidates} and choose {.arg rank_criterion} from {.val {c('aic', 'bic', 'bic_sites')}}.",
+        "i" = "For blocked cross-validation, call {.fn select_lv} with fold labels."
+      ), class = "gllvmTMB_rank_selection_bad_args")
+    }
+    if (!identical(engine, "tmb") || !identical(estimator, "ml") || isTRUE(REML) || !is.null(weights)) {
+      cli::cli_abort("{.arg rank_candidates} requires unweighted native TMB maximum likelihood.",
+                     class = "gllvmTMB_rank_selection_bad_args")
+    }
+    assertthat::assert_that(is.data.frame(data))
+    unit <- .gllvmTMB_resolve_unit_staged(.gllvmTMB_resolve_unit_alias(unit, site), data)
+    forwarded <- setdiff(names(as.list(match.call())[-1L]),
+                         c("formula", "data", "unit", "site", "family", "REML", "engine",
+                           "estimator", "weights", "rank_candidates", "rank_criterion"))
+    selector_args <- c(list(formula = formula, data = data, unit = unit, family = family,
+                            ranks = rank_candidates, criterion = rank_criterion),
+                       mget(forwarded, envir = environment(), inherits = FALSE))
+    selection <- do.call(select_lv, selector_args)
+    fit <- selection$selected_fit
+    selection$selected_fit <- NULL
+    if (is.null(fit)) {
+      cli::cli_abort(c(
+        "Rank selection returned no model fit.",
+        "i" = "Inspect the condition's {.field rank_selection} field for the candidate table and diagnostics."
+      ), class = "gllvmTMB_rank_selection_no_fit", rank_selection = selection)
+    }
+    fit$select_lv <- selection
+    return(fit)
+  }
+
   ## ---- Normalise lambda_constraint element names (B -> unit, W -> unit_obs).
   ## User-facing names match `level` argument naming; legacy `B`/`W` still
   ## accepted with a one-shot soft deprecation message. See
@@ -1210,23 +1263,7 @@ gllvmTMB <- function(
   ## framing makes `unit` the more natural name (rows index *units* —
   ## sites, individuals, species, papers); `site` is now a deprecated
   ## alias that emits a one-shot soft warning and is forwarded to `unit`.
-  if (!is.null(site)) {
-    if (!missing(unit) && !is.null(unit)) {
-      cli::cli_abort(
-        "Pass either {.arg unit} or {.arg site}, not both. {.arg site} is the deprecated alias."
-      )
-    }
-    cli::cli_inform(
-      c(
-        "!" = "{.arg site = ...} is a deprecated alias; use {.arg unit = ...} instead.",
-        "i" = "{.code gllvmTMB(unit = {.val {site}}, ...)}",
-        ">" = "Internally, both names map to the same between-unit grouping factor."
-      ),
-      .frequency = "once",
-      .frequency_id = "gllvmTMB-site-deprecation"
-    )
-    unit <- site
-  }
+  unit <- .gllvmTMB_resolve_unit_alias(unit, site)
   ## #1196: `unit` has no default -- every dataset has its own natural
   ## sampling-unit column (site, individual, paper, ...) and guessing one
   ## silently risks fitting the wrong grouping. Mirrors the `unit_obs` /
@@ -1273,6 +1310,62 @@ gllvmTMB <- function(
   ## in the parser / TMB template / extractors. User-facing argument is
   ## `cluster`.
   species <- cluster
+
+  # Route the ordinary automatic rank before building the engine formula.
+  # Wide input reaches this point through its normal long-format recursion.
+  auto <- .gllvmTMB_scan_auto_d(formula)
+  if (length(auto$invalid_latent_d)) {
+    cli::cli_abort(c(
+      "{.arg d} in {.fn latent} must be a whole number >= 1 or the string {.val auto}.",
+      "x" = "Found {.val {auto$invalid_latent_d}}."
+    ), class = "gllvmTMB_latent_d_invalid")
+  }
+  if (auto$latent_auto > 1L) {
+    cli::cli_abort("Only one ordinary {.fn latent} term can use {.code d = 'auto'}.",
+                   class = "gllvmTMB_auto_d_multiple")
+  }
+  if (length(auto$other_auto)) {
+    cli::cli_abort(c(
+      "{.code d = 'auto'} is only supported on the ordinary {.fn latent} term.",
+      "x" = "Found it on {.fn {unique(auto$other_auto)}}."
+    ), class = "gllvmTMB_auto_d_unsupported_term")
+  }
+  if (auto$latent_auto == 1L) {
+    if (auto$total_latent > 1L || length(auto$source_latent_found) || auto$temporal_found) {
+      cli::cli_abort("{.code d = 'auto'} needs exactly one {.fn latent} term and no structured latent or temporal terms.",
+                     class = "gllvmTMB_auto_d_unsupported_formula")
+    }
+    n_traits <- length(unique(stats::na.omit(data[[trait]])))
+    if (n_traits < 1L) {
+      cli::cli_abort("{.code d = 'auto'} needs a trait column with observed levels.",
+                     class = "gllvmTMB_auto_d_no_traits")
+    }
+    d_max <- min(5L, n_traits - 1L)
+    if (d_max < 1L) {
+      cli::cli_abort("{.code d = 'auto'} requires at least two traits.",
+                     class = "gllvmTMB_auto_d_dmax_too_small")
+    }
+    selector_args <- list(formula = formula, data = data, d_max = d_max, criterion = "bic_sites",
+                          trait = trait, unit = unit, cluster2 = cluster2, family = family,
+                          weights = weights, REML = REML, mesh = mesh, phylo_vcv = phylo_vcv,
+                          phylo_tree = phylo_tree, known_V = known_V, known_sigma_eps = known_sigma_eps,
+                          lambda_constraint = lambda_constraint, Xcoef_fixed = Xcoef_fixed,
+                          control = control, missing = missing, impute = impute, silent = silent,
+                          engine = engine, ci_method = ci_method, ci_level = ci_level,
+                          ci_nboot = ci_nboot, ci_seed = ci_seed, column_data = column_data)
+    if (unit_obs_supplied) selector_args$unit_obs <- unit_obs
+    if (cluster_supplied || species_alias_supplied) selector_args$cluster <- cluster
+    if (!estimator_missing) selector_args$estimator <- estimator
+    selection <- do.call(select_lv, selector_args)
+    fit <- selection$selected_fit
+    selection$selected_fit <- NULL
+    selection$fits <- NULL
+    fit$select_lv <- selection
+    cli::cli_inform(
+      "{.code latent(d = 'auto')}: chose d = {selection$selected_d} by {selection$criterion} over d = 1:{d_max}. Intervals are conditional on the chosen d. See {.code fit$select_lv}."
+    )
+    return(fit)
+  }
 
   ## #1752: a documented one-grouping kernel call names its own grouping
   ## (`kernel_indep(unit, K = K)`) and does not pass `cluster`. The dense
@@ -3555,6 +3648,23 @@ gllvmTMBcontrol <- function(
     control$prior_table_resolved <- NULL
   }
   control
+}
+
+.gllvmTMB_resolve_unit_alias <- function(unit, site) {
+  if (is.null(site)) return(unit)
+  if (!is.null(unit)) {
+    cli::cli_abort("Pass either {.arg unit} or {.arg site}, not both. {.arg site} is the deprecated alias.")
+  }
+  cli::cli_inform(
+    c(
+      "!" = "{.arg site = ...} is a deprecated alias; use {.arg unit = ...} instead.",
+      "i" = "{.code gllvmTMB(unit = {.val {site}}, ...)}",
+      ">" = "Internally, both names map to the same between-unit grouping factor."
+    ),
+    .frequency = "once",
+    .frequency_id = "gllvmTMB-site-deprecation"
+  )
+  site
 }
 
 ## #1196 staged-rollout resolver for `unit` (2026-09-02 full-suite

@@ -50,7 +50,7 @@ criterion among converged fits with an available score and no
 confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
 cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
-held-out log score for Gaussian or one-part lognormal responses).}
+  held-out log score for Gaussian, one-part lognormal, or Poisson log responses).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -156,6 +156,16 @@ response scale and includes the log transformation's Jacobian.
 Each training fit must converge and each fold must return a finite
 score. Evidence for the lognormal score is limited to this two-source
 structure. Predictive calibration remains unverified.
+Poisson blocked CV uses the same two covariance sources, trait intercepts,
+one complete response row per unit, and a fold label for each unit.
+Set \code{cluster} to the unit column. Each training fold needs at least two
+units and a positive count for every trait. The score approximates the
+joint held log probability by subtracting the training Laplace log
+likelihood from the full-data Laplace log likelihood. Both calculations
+use the training parameter estimates and their own conditional modes.
+The selector checks the training score against the native fit's likelihood
+and withholds selection if any candidate fold fails. Predictive calibration
+of the Poisson approximation remains unverified.
 }
 
 \examples{

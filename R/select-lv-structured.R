@@ -275,12 +275,14 @@
     identical(family$link, "log") && !isTRUE(family$delta)
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
     identical(family$link, "logit")
+  poisson_cv <- poisson && criterion == "blocked_cv"
   if (!gaussian && !poisson && !binomial && !nbinom2 && !gamma && !beta && !lognormal) {
     stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log, Beta logit and lognormal log.",
          call. = FALSE)
   }
-  if (criterion == "blocked_cv" && !gaussian && !lognormal) {
-    stop("Blocked CV currently requires Gaussian identity or lognormal log responses.", call. = FALSE)
+  if (criterion == "blocked_cv" && !gaussian && !lognormal && !poisson) {
+    stop("Blocked CV currently requires Gaussian identity, lognormal log, or Poisson log responses.",
+         call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
     stop("tie_atol must be finite and nonnegative.", call. = FALSE)
@@ -348,6 +350,9 @@
       }
     }
     measured <- !is.na(data[responses])
+    if (poisson_cv && !all(measured)) {
+      stop("Poisson blocked CV requires complete responses.", call. = FALSE)
+    }
     if (any(colSums(measured) == 0L)) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
     }
@@ -361,7 +366,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (nbinom2 || gamma || beta || lognormal) {
+    if (poisson_cv || nbinom2 || gamma || beta || lognormal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -393,7 +398,9 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (binomial || nbinom2 || gamma || beta || lognormal) .lv_check_rank_cells(fit, fit_expected)
+    if (poisson_cv || binomial || nbinom2 || gamma || beta || lognormal) {
+      .lv_check_rank_cells(fit, fit_expected)
+    }
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -417,12 +424,17 @@
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)
   }
   if (criterion == "blocked_cv") {
-    kernel <- .lv_blocked_kernel(formula, terms, data, unit, dots, lognormal)
-    if (lognormal) {
+    kernel <- .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
+    if (lognormal || poisson) {
       groups <- as.character(data[[unit]])
+      score_response <- if (poisson) .lv_poisson_blocked_log_score else .lv_lognormal_blocked_log_score
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
+        if (poisson && (length(train_groups) < 2L || any(colSums(train_data[responses]) == 0))) {
+          stop("Each Poisson training fold requires at least two units and a positive count for every trait.",
+               call. = FALSE)
+        }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
         rewrite <- rewrite_traits_lhs(formula, train_data, missing = dots$missing %||% miss_control())
         y <- rewrite$data_long$.y_wide_
@@ -430,7 +442,7 @@
         result <- fit_candidate(configuration, train_data, expected_train, train_kernel)
         if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
         if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
-        .lv_lognormal_blocked_log_score(result, data[responses], training, groups, kernel)
+        score_response(result, data[responses], training, groups, kernel)
       }
       refit <- function(configuration) fit_candidate(configuration, phy_kernel = kernel)
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups))
@@ -448,12 +460,19 @@
   .lv_select_rank_grid(grid, fit_candidate, cells, sites, criterion, tie_atol)
 }
 
-.lv_blocked_kernel <- function(formula, terms, data, unit, dots, lognormal = FALSE) {
+.lv_blocked_kernel <- function(formula, terms, data, unit, dots, family = "gaussian") {
+  lognormal <- identical(family, "lognormal")
+  poisson <- identical(family, "poisson")
   reject <- function() {
     if (lognormal) {
       stop(paste("Lognormal blocked CV currently requires trait intercepts,",
                  "a fixed phylogenetic kernel, and phylo_latent(vcv = ...) plus latent()",
                  "at the same unit grouping."), call. = FALSE)
+    }
+    if (poisson) {
+      stop(paste("Poisson blocked CV requires one row per unit, trait intercepts,",
+                 "and phylo_latent(vcv = ...) plus latent() at the same unit grouping."),
+           call. = FALSE)
     }
     stop(paste("Blocked CV currently requires one row per unit, trait intercepts, a fixed",
                "positive observation SD, and phylo_latent(vcv = ...) plus latent()."),
@@ -465,7 +484,8 @@
     stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
   }
   sigma <- dots$known_sigma_eps
-  if (!lognormal && (!is.numeric(sigma) || length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) reject()
+  if (!lognormal && !poisson &&
+      (!is.numeric(sigma) || length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) reject()
   if (!identical(sort(names(terms)), c("phy", "tip"))) reject()
   phy <- terms$phy$matched
   tip <- terms$tip$matched
@@ -484,7 +504,8 @@
   if (lognormal) labels <- unique(labels)
   if (!is.matrix(K) || !all(labels %in% rownames(K)) || !all(labels %in% colnames(K))) reject()
   K <- K[labels, labels, drop = FALSE]
-  if (lognormal && (!is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12))) reject()
+  if ((lognormal || poisson) &&
+      (!is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12))) reject()
   K
 }
 
@@ -539,8 +560,7 @@
   .lv_blocked_log_density(covariance, centered) - train_ll
 }
 
-.lv_lognormal_blocked_log_score <- function(result, responses, training, groups, kernel) {
-  fit <- result$fit
+.lv_blocked_group_distribution <- function(fit, responses, training, groups, kernel) {
   tmb <- fit$tmb_data
   observed <- which(tmb$is_y_observed == 1L)
   fitted_groups <- levels(fit$data[[fit$species_col]])
@@ -579,9 +599,17 @@
   tip <- source_cov("unit")
   covariance <- kernel[group, group] * phy[trait, trait] +
     outer(group, group, "==") * tip[trait, trait]
-  diag(covariance) <- diag(covariance) + as.numeric(fit$report$sigma_eps)^2
-  log_response <- log(values[observed_cells])
-  centered <- log_response - trait_means[trait]
+  list(y = values[observed_cells], mean = trait_means[trait],
+       covariance = covariance, train_cells = train_cells)
+}
+
+.lv_lognormal_blocked_log_score <- function(result, responses, training, groups, kernel) {
+  distribution <- .lv_blocked_group_distribution(result$fit, responses, training, groups, kernel)
+  covariance <- distribution$covariance
+  diag(covariance) <- diag(covariance) + as.numeric(result$fit$report$sigma_eps)^2
+  train_cells <- distribution$train_cells
+  log_response <- log(distribution$y)
+  centered <- log_response - distribution$mean
   train_ll <- .lv_blocked_log_density(covariance[train_cells, train_cells, drop = FALSE],
                                      centered[train_cells]) - sum(log_response[train_cells])
   if (!isTRUE(result$nobs == sum(train_cells)) || !is.finite(train_ll) ||
@@ -590,6 +618,82 @@
          call. = FALSE)
   }
   .lv_blocked_log_density(covariance, centered) - sum(log_response) - train_ll
+}
+
+.lv_poisson_laplace <- function(y, mean, covariance) {
+  n <- length(y)
+  if (!n || length(mean) != n || !identical(dim(covariance), c(n, n)) ||
+      any(!is.finite(y) | y < 0 | y != floor(y)) || any(!is.finite(mean)) ||
+      any(!is.finite(covariance)) || !isSymmetric(unname(covariance), tol = 1e-12)) {
+    stop("Invalid counts, means, or covariance for the joint Poisson score.", call. = FALSE)
+  }
+  basis <- eigen(covariance, symmetric = TRUE)
+  roundoff <- 64 * .Machine$double.eps * n * max(abs(basis$values))
+  if (any(basis$values < -roundoff)) {
+    stop("The joint Poisson score requires a positive semidefinite covariance.", call. = FALSE)
+  }
+  keep <- basis$values > 0
+  loading <- sweep(basis$vectors[, keep, drop = FALSE], 2L, sqrt(basis$values[keep]), "*")
+  z <- numeric(ncol(loading))
+  identity <- diag(length(z))
+  normalizer <- lgamma(y + 1)
+  evaluate <- function(z) {
+    eta <- mean + drop(loading %*% z)
+    rate <- exp(eta)
+    joint <- sum(y * eta - rate - normalizer) - sum(z^2) / 2
+    list(rate = rate, joint = joint)
+  }
+  at <- evaluate(z)
+  if (!length(z) && is.finite(at$joint)) return(at$joint)
+  for (iteration in seq_len(100L)) {
+    if (!is.finite(at$joint)) break
+    gradient <- drop(crossprod(loading, y - at$rate)) - z
+    factor <- chol(identity + crossprod(sqrt(at$rate) * loading))
+    if (max(abs(gradient)) <= 1e-10) return(at$joint - sum(log(diag(factor))))
+    step <- backsolve(factor, forwardsolve(t(factor), gradient))
+    increase <- sum(gradient * step)
+    objective_roundoff <- 8 * .Machine$double.eps * max(1, abs(at$joint))
+    accepted <- FALSE
+    for (fraction in 2^-(0:30)) {
+      proposal <- z + fraction * step
+      candidate <- evaluate(proposal)
+      if (is.finite(candidate$joint) &&
+          candidate$joint >= at$joint + 1e-4 * fraction * increase - objective_roundoff) {
+        z <- proposal
+        at <- candidate
+        accepted <- TRUE
+        break
+      }
+    }
+    if (!accepted) break
+  }
+  stop("The conditional mode for the joint Poisson score did not converge.", call. = FALSE)
+}
+
+.lv_poisson_blocked_log_score <- function(result, responses, training, groups, kernel) {
+  fit <- result$fit
+  tmb <- fit$tmb_data
+  units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
+  source_rows <- fit$traits_meta$source_row
+  if (!identical(as.integer(tmb$family_id_vec), rep.int(2L, length(units))) ||
+      !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(units))) ||
+      !identical(units, groups[training][source_rows])) {
+    stop("Training fit did not use the expected Poisson log model and unit groups.", call. = FALSE)
+  }
+  distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
+  train <- distribution$train_cells
+  if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
+    stop("Training fit did not return a comparable Poisson likelihood and observation count.", call. = FALSE)
+  }
+  y <- distribution$y
+  mean <- distribution$mean
+  covariance <- distribution$covariance
+  train_ll <- .lv_poisson_laplace(y[train], mean[train], covariance[train, train, drop = FALSE])
+  if (abs(train_ll - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different Poisson likelihoods.", call. = FALSE)
+  }
+  # Reintegrate the full data at the same fitted parameters with its own mode.
+  .lv_poisson_laplace(y, mean, covariance) - train_ll
 }
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL) {

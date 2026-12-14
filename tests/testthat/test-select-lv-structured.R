@@ -118,7 +118,7 @@ test_that("blocked selection refuses fit-derived starts", {
 })
 
 
-test_that("structured Poisson admission requires counts and information criteria", {
+test_that("structured Poisson admission requires counts and restricts blocked CV structure", {
   f <- traits(y1, y2) ~ latent(0 + trait | species)
   d <- data.frame(species = c("a", "b"), y1 = c(1, 2.5), y2 = c(3, 4))
   expect_error(
@@ -131,8 +131,9 @@ test_that("structured Poisson admission requires counts and information criteria
     "Every Poisson trait must have at least one observed positive count\\. Check y2"
   )
   expect_error(
-    .lv_select_structured(f, d, list(tip = 1L), "blocked_cv", "species", family = stats::poisson()),
-    "Blocked CV currently requires Gaussian"
+    .lv_select_structured(f, transform(d, y1 = c(1, 2)), list(tip = 0L), "blocked_cv", "species",
+                          family = stats::poisson()),
+    "Poisson blocked CV requires one row per unit"
   )
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species", family = stats::binomial()),
@@ -148,6 +149,79 @@ test_that("structured Poisson admission requires counts and information criteria
                           family = stats::poisson(), known_sigma_eps = 0.1),
     "cannot use known_sigma_eps"
   )
+})
+
+test_that("Poisson Laplace subtraction agrees with fixed-point and whole-block references", {
+  expected <- c(-2.32087870571960, -2.45513200718987, -2.31906565056090,
+                -2.45440603521998, -2.40681232646132, -2.40758150141884)
+  parameters <- expand.grid(held = c(0L, 5L), rho = c(0, 0.35, 0.8))
+  train <- .lv_poisson_laplace(3, log(3), matrix(0.42, 1L, 1L))
+  expect_equal(train, -1.90360500986582, tolerance = 1e-10)
+  for (i in seq_len(nrow(parameters))) {
+    rho <- parameters$rho[i]
+    covariance <- 0.42 * matrix(c(1, rho, rho, 1), 2L)
+    full <- .lv_poisson_laplace(c(3, parameters$held[i]), rep(log(3), 2L), covariance)
+    expect_equal(full - train, expected[i], tolerance = 1e-10)
+  }
+
+  y <- c(3, 0, 5)
+  covariance <- 0.42 * 0.8 ^ abs(outer(1:3, 1:3, "-"))
+  joint <- .lv_poisson_laplace(y, rep(log(3), 3L), covariance) - train
+  marginal_sum <- sum(vapply(2:3, function(i) {
+    pair <- c(1L, i)
+    .lv_poisson_laplace(y[pair], rep(log(3), 2L), covariance[pair, pair]) - train
+  }, numeric(1L)))
+  expect_equal(joint, -5.37055329775468, tolerance = 1e-10)
+  expect_equal(marginal_sum, -4.83709927437003, tolerance = 1e-10)
+  expect_lt(abs(joint - (-5.3685091728092)), 0.003)
+  expect_gt(abs(joint - marginal_sum), 0.5)
+  expect_equal(.lv_poisson_laplace(y, rep(log(3), 3L), matrix(0, 3L, 3L)),
+               sum(dpois(y, 3, log = TRUE)))
+  expect_true(is.finite(.lv_poisson_laplace(y, rep(log(3), 3L), matrix(0.42, 3L, 3L))))
+  expect_error(.lv_poisson_laplace(y, rep(log(3), 3L), -diag(3L)), "positive semidefinite")
+})
+
+test_that("Poisson blocked CV scores whole units and retains failures", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 40L
+  labels <- paste0("u", seq_len(n))
+  K <- 0.65 ^ abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  eta <- tcrossprod(drop(t(chol(K)) %*% rnorm(n)), c(0.6, -0.45, 0.35, 0.25, -0.2)) +
+    tcrossprod(rnorm(n), c(0.3, 0.4, -0.5, 0.2, -0.35))
+  counts <- matrix(rpois(length(eta), exp(1.7 + eta)), nrow = n)
+  colnames(counts) <- paste0("t", 1:5)
+  d <- data.frame(species = factor(labels, levels = labels), counts)
+  f <- traits(t1, t2, t3, t4, t5) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  folds <- rep(1:4, length.out = n)
+  run <- function(data = d, fold_ids = folds, ranks = list(phy = 0L, tip = 1L)) {
+    suppressMessages(select_lv(f, data, unit = "species", cluster = "species", ranks = ranks,
+                               criterion = "blocked_cv", folds = fold_ids, family = stats::poisson(),
+                               control = gllvmTMBcontrol(se = FALSE)))
+  }
+  expect_error(run(transform(d, t1 = replace(t1, 1L, NA_integer_))), "requires complete responses")
+  expect_error(run(d[c(1, 1, 2:40), ], folds[c(1, 1, 2:40)]), "requires one row per unit")
+  expect_error(run(fold_ids = folds[-1L]), "one nonmissing fold label per data row")
+  result <- run()
+  expect_true(result$complete, info = paste(result$folds$message, collapse = "; "))
+  expect_identical(result$folds$fold, 1:4)
+  expect_true(all(is.finite(result$folds$log_score)))
+  expect_equal(result$table$blocked_cv, -sum(result$folds$log_score))
+  expect_identical(result$selected_ranks, list(phy = 0L, tip = 1L))
+  expect_s3_class(result$selected_fit, "gllvmTMB_multi")
+
+  zero_train <- transform(d, t1 = as.integer(folds == 1L), t2 = as.integer(folds != 1L))
+  failed <- run(zero_train, ifelse(folds == 1L, 1L, 2L), ranks = list(phy = 0:1, tip = 1L))
+  expect_equal(nrow(failed$folds), 4L)
+  expect_true(all(is.na(failed$folds$log_score)))
+  expect_true(all(grepl("positive count for every trait", failed$folds$message, fixed = TRUE)))
+  expect_identical(failed$table$status, rep("incomplete", 2L))
+  expect_false(failed$complete)
+  expect_null(failed$winner)
+  expect_null(failed$selected_fit)
 })
 
 test_that("NB2 rank selection checks support and reports the Poisson limit", {

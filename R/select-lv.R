@@ -230,7 +230,7 @@
 #'   confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
 #'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (joint
-#'   held-out log score for Gaussian or one-part lognormal responses).
+#'   held-out log score for Gaussian, one-part lognormal, or Poisson log responses).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
@@ -289,6 +289,16 @@
 #' Each training fit must converge and each fold must return a finite
 #' score. Evidence for the lognormal score is limited to this two-source
 #' structure. Predictive calibration remains unverified.
+#' Poisson blocked CV uses the same two covariance sources, trait intercepts,
+#' one complete response row per unit, and a fold label for each unit.
+#' Set `cluster` to the unit column. Each training fold needs at least two
+#' units and a positive count for every trait. The score approximates the
+#' joint held log probability by subtracting the training Laplace log
+#' likelihood from the full-data Laplace log likelihood. Both calculations
+#' use the training parameter estimates and their own conditional modes.
+#' The selector checks the training score against the native fit's likelihood
+#' and withholds selection if any candidate fold fails. Predictive calibration
+#' of the Poisson approximation remains unverified.
 #'
 #' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{

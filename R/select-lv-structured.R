@@ -162,8 +162,37 @@
        source_rows = rewrite$source_row[observed], values = as.numeric(values[observed]))
 }
 
+.lv_bernoulli_rank_data <- function(formula, data, responses, column_data, missing) {
+  if (anyDuplicated(responses) || !all(responses %in% names(data)) ||
+      any(nzchar(names(responses)) & names(responses) != responses)) {
+    stop("Bernoulli rank selection requires distinct response columns without renaming in traits().",
+         call. = FALSE)
+  }
+  valid <- vapply(data[responses], function(y) {
+    (is.numeric(y) || is.logical(y)) && is.null(dim(y)) && all(y[!is.na(y)] %in% c(0, 1))
+  }, logical(1L))
+  if (!all(valid)) stop("Bernoulli responses must be numeric or logical values of zero or one.", call. = FALSE)
+
+  rewrite <- rewrite_traits_lhs(formula, data, column_data = column_data,
+                                missing = missing %||% miss_control())
+  y <- as.numeric(rewrite$data_long$.y_wide_)
+  observed <- !is.na(y)
+  outcomes <- table(rewrite$data_long$trait[observed], factor(y[observed], levels = c(0, 1)))
+  if (any(outcomes == 0L)) {
+    stop("Every Bernoulli trait must have both observed outcomes (0 and 1).", call. = FALSE)
+  }
+  cells <- .lv_rank_cells(rewrite, observed, y)
+  cells$trials <- rep.int(1, sum(observed))
+  cells$family_id <- 1L
+  cells
+}
+
 .lv_binomial_rank_data <- function(formula, data, column_data, missing, family = "binomial") {
   pairs <- as.list(formula[[2L]])[-1L]
+  if (identical(family, "binomial") && length(pairs) && all(vapply(pairs, is.symbol, logical(1L)))) {
+    responses <- vapply(pairs, as.character, character(1L))
+    return(.lv_bernoulli_rank_data(formula, data, responses, column_data, missing))
+  }
   paired <- function(expr) is.call(expr) && identical(.traits_call_name(expr), "cbind")
   if (!length(pairs) || !all(vapply(pairs, paired, logical(1L)))) {
     stop("Multi-trial ", family, " rank selection requires cbind(successes, failures) for every trait.",
@@ -351,7 +380,7 @@
   if (!gaussian && !poisson && !truncated_poisson && !binomial && !beta_binomial &&
       !negative_binomial && !gamma && !beta && !lognormal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
-               "zero-truncated Poisson log, multi-trial binomial logit, NB1 log, NB2 log,",
+               "zero-truncated Poisson log, Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
                "Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit."),
          call. = FALSE)
   }
@@ -394,8 +423,8 @@
       !is.null(settings$aghq) && !identical(settings$aghq, FALSE)) {
     stop("Structured rank selection requires Laplace integration.", call. = FALSE)
   }
-  grouped_trials <- binomial || beta_binomial
-  if (grouped_trials) {
+  binomial_trials <- binomial || beta_binomial
+  if (binomial_trials) {
     trial_family <- if (beta_binomial) "beta-binomial" else "binomial"
     expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family)
     ntraits <- length(expected$traits)
@@ -494,13 +523,14 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (poisson_cv || truncated_poisson || grouped_trials || negative_binomial || gamma || beta || lognormal) {
+    if (poisson_cv || truncated_poisson || binomial_trials || negative_binomial || gamma || beta || lognormal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
         diagnostic <- paste(c("Binomial prevalence, loading and saturation screen did not pass.",
+                              as.character(screen$message),
                               as.character(screen$value)), collapse = " ")
       }
     }

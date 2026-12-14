@@ -137,7 +137,7 @@ test_that("structured Poisson admission requires counts and restricts blocked CV
   )
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species", family = stats::binomial()),
-    "requires cbind"
+    "Bernoulli responses must be numeric or logical values of zero or one"
   )
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
@@ -509,6 +509,81 @@ test_that("lognormal blocked CV keeps repeated groups together and withholds an 
   expect_null(result$winner)
   expect_null(result$selected_ranks)
   expect_null(result$selected_fit)
+})
+
+test_that("Bernoulli rank data retain one trial and both observed outcomes per trait", {
+  skip_if_not_installed("tidyr")
+  d <- data.frame(species = letters[1:4], y1 = c(0, 1, 0, 1), y2 = c(NA, TRUE, FALSE, TRUE))
+  f <- traits(y1, y2) ~ latent(0 + trait | species, unique = TRUE)
+  dropped <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, NULL))
+  kept <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, miss_control(response = "include")))
+  expect_identical(dropped$source_rows, c(1L, 2L, 2L, 3L, 3L, 4L, 4L))
+  expect_equal(dropped$values, c(0, 1, 1, 0, 0, 1, 1))
+  expect_identical(dropped$family_id, 1L)
+  expect_identical(dropped$trials, rep(1, 7L))
+  expect_identical(kept$observed, c(TRUE, FALSE, rep(TRUE, 6L)))
+  expect_identical(kept$source_rows, dropped$source_rows)
+  expect_identical(kept$values, dropped$values)
+  expect_identical(kept$trials, dropped$trials)
+
+  run <- function(data = d, formula = f, family = stats::binomial(), criterion = "bic", ...) {
+    suppressMessages(select_lv(formula, data, unit = "species", ranks = list(tip = 0L),
+                               family = family, criterion = criterion, ...))
+  }
+  for (bad in c(-1, 0.5, 2, Inf)) {
+    expect_error(run(transform(d, y1 = replace(y1, 1L, bad))), "values of zero or one")
+  }
+  expect_error(run(transform(d, y2 = as.character(y2))), "numeric or logical values")
+  expect_error(run(transform(d, y2 = c(NA, TRUE, TRUE, TRUE))), "both observed outcomes")
+  expect_error(run(transform(d, y2 = c(NA, FALSE, FALSE, FALSE))), "both observed outcomes")
+  expect_error(run(weights = rep(1, 4L)), "unweighted TMB maximum likelihood")
+  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires")
+  expect_error(run(family = stats::binomial(link = "probit")), "Bernoulli and multi-trial binomial logit")
+  expect_error(run(family = betabinomial()), "requires cbind")
+  expect_error(run(formula = traits(cbind(y1, 1 - y1), y2) ~ latent(0 + trait | species)),
+               "requires cbind")
+  paired <- traits(cbind(y1, 1 - y1), cbind(y2, 1 - y2)) ~ latent(0 + trait | species)
+  expect_error(run(transform(d, y2 = as.numeric(y2)), paired), "at least two trials")
+})
+
+test_that("the public Bernoulli rank selector audits single trials and observation BIC", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  eta <- tcrossprod(rnorm(n), c(0.8, -0.7, 0.6))
+  probability <- plogis(0.2 + eta[group, , drop = FALSE])
+  response <- matrix(rbinom(length(probability), 1L, probability), ncol = 3L)
+  colnames(response) <- c("y1", "y2", "y3")
+  d <- data.frame(species = factor(group), response)
+  d$y1[2L] <- NA_integer_
+  d$y2[3L] <- NA_integer_
+  d$y3 <- as.logical(d$y3)
+  f <- traits(y1, y2, y3) ~ 1 + latent(0 + trait | species, unique = TRUE)
+  ranks <- list(tip = 0L)
+  dropped <- suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", ranks = ranks, criterion = "bic",
+    family = stats::binomial(), control = gllvmTMBcontrol(se = FALSE)
+  ))
+  missing <- miss_control(response = "include")
+  fit <- suppressMessages(gllvmTMB(
+    f, d, unit = "species", cluster = "species", rank_candidates = ranks, rank_criterion = "bic",
+    family = stats::binomial(), missing = missing, control = gllvmTMBcontrol(se = FALSE)
+  ))
+  included <- fit$select_lv
+  expect_true(dropped$complete)
+  expect_true(included$complete)
+  expect_equal(dropped$table$nobs, length(response) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(included$table$npar, 6L)
+  expect_equal(included$table$bic, -2 * included$table$loglik + log(length(response) - 2L) * 6)
+  expect_equal(included$table$bic_sites, -2 * included$table$loglik + log(n) * 6)
+  expect_identical(.gllvmTMB_binomial_prevalence_loading_row(fit)$status, "PASS")
+  expected <- .lv_binomial_rank_data(f, d, NULL, missing)
+  expect_null(.lv_check_rank_cells(fit, expected))
+  fit$tmb_data$n_trials[which(expected$observed)[1L]] <- 2
+  expect_error(.lv_check_rank_cells(fit, expected), "expected binomial trial counts")
 })
 
 test_that("binomial rank data retain grouped counts and the correct observation mask", {

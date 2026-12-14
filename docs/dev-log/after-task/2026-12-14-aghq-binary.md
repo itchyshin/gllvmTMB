@@ -45,7 +45,17 @@ had loading or boundary warnings and three more lacked two positive
 definite Hessians. The remaining 72 passed both screens. Both samples
 used 500 units, 32 binary traits and four nodes per dimension. The two
 samples used different seeds, so the difference in proportions is
-descriptive. No inference calibration claim follows.
+descriptive.
+
+In a separate calibration at order four, 19 of 800 full/reduced comparisons
+timed out. The diagnostic screens admitted 312 null comparisons and 307
+nonzero-effect comparisons. The 5% test rejected 17 of the 312 null
+comparisons. The 95% Wald intervals covered the true effect in 297 of 312
+null comparisons and 292 of 307 nonzero-effect comparisons. Counting
+every unscreened outcome first as a miss and then as a hit gives
+all-dataset coverage bounds of 74.25% to 96.25% under the null and
+73.00% to 96.25% under the alternative. These results describe a single
+focal slope in the simulated design.
 
 ## 5. Tests of the Tests
 
@@ -81,7 +91,9 @@ scope and inference. Codex ran the tests and inspected the output.
 ## 10. Known Limitations and Next Actions
 
 The fitted Hessian uses fixed nodes. A warning identifies that limitation.
-The simulation check targets one design and a nonzero treatment effect.
-Null size, interval coverage, the broad simulation study, full package
-check and three-platform CI remain open. This is a local development
-candidate pending coordination and independent release review.
+Calibration covers one design and one focal slope. The first
+three-platform CI run exposed a missing capability-ledger mapping and a
+spatial orientation test that had also failed in PR #2138. The corrected
+ledger and a private integration build with the spatial test fix passed
+the targeted checks. Three-platform CI on the integrated PR head
+remains pending.

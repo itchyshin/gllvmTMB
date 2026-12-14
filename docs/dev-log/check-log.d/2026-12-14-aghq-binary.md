@@ -20,6 +20,22 @@ required installing psych in an isolated library. No global installation.
 
 Source checks used `rg -n "Xcoef_fixed|fixed-effect" R/aghq-report.R`
 and `rg -n "aghq_grad_tol|frozen.*gradient" R/gllvmTMB.R`.
-The full suite, examples, article builds and three-platform CI remain
-outside this local candidate check. The full inference study requires
-separate approval.
+The full suite, examples and article builds were outside this local
+candidate check. The approved inference calibration ran on Totoro.
+See the after-task report for the screened outcomes and coverage bounds.
+
+## Integration checks
+
+Workflow run 49322009620 on `c0d9482bb` flagged an unmapped
+`AGHQ-BIN-02` entry on all three platforms. It also flagged a spatial
+orientation assertion on macOS. The same spatial test failed on the
+earlier percentage-cover candidate. PR #2138 carries the spatial test fix.
+
+`Rscript --vanilla dev/gapclose/build-capability-status.R --check` found
+zero unmapped entries after adding the AGHQ mapping. The
+`test-gapclose-parity-ledger.R` file passed 32 assertions on the
+standalone and combined ledgers. A private `R CMD INSTALL` of the
+combined candidate passed. With that build, `testthat::test_file()`
+passed 71 assertions in the AGHQ, spatial orientation and
+percentage-cover test files. The two original simulations matched the
+archived datasets and both full/reduced pairs converged at order four.

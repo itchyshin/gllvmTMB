@@ -874,7 +874,28 @@ Oracle: GLLVM.jl `src/model_selection.jl` / `src/boundary_inference.jl`.
 | --- | --- | --- | --- | --- |
 | MS-01 | `select_lv()` -- AIC/BIC/AICc rank sweep over a single ordinary `latent(...)` term | `partial` | `test-select-lv-anova.R` | Recovers the true rank on a well-separated 6-trait/2-factor Gaussian DGP under both BIC and AIC (measured; see `dev/gapclose/arcD/O5-report.md`); a WEAKER 4-trait/2-factor DGP at the same n was tried FIRST and failed to recover (d = 2 fits landed on a non-PD Hessian and were correctly excluded from selection) -- that negative result is retained as evidence, not discarded, and shows rank recovery is scale/signal-dependent, not automatic. `d_max` is guarded against the number of traits before any fit is attempted. A single non-converged/non-PD-Hessian `d` is excluded from selection (with a warning) rather than aborting the sweep or silently winning on a bad fit. Only the ordinary `latent()` term is swept; `phylo_latent()`/`spatial_latent()`/`kernel_latent()`/`animal_latent()` are rejected if present. `partial`: one DGP family (Gaussian, ordinary `latent()`, single source), no coverage/interval claim on the selected `d`, non-Gaussian families and structured sources untested. |
 | MS-02 | `anova.gllvmTMB_multi(test = "chibar"/"chisq"/"none")` -- nested likelihood-ratio comparison with a boundary-corrected rank test | `partial` | `test-select-lv-anova.R` | Comparability refusals (different data, REML, LA-MSPL, mismatched integration engine, loading ridge, mismatched family, non-nested fixed effects, non-`gllvmTMB_multi` arguments, duplicate parameter counts) are each covered by a dedicated test using deterministic mock fits (fast, not heavy-gated). The rank-step degrees-of-freedom difference (one new loading column, `p - d_prev` free parameters under `src/gllvmTMB.cpp`'s `gll_unpack_rr_loadings()` lower-triangular convention) is asserted against the hand-computed formula on a REAL fit pair, not only a mock. The chi-bar-square mixture's empirical size was measured by simulation at the null (`d_true = 1`, refit at `d = 1, 2`): the in-suite heavy-gated check (n_sim = 60) and a larger standalone run (`dev/gapclose/arcD/O5-empirical-size.R`, n_sim = 200) are both reported verbatim in `dev/gapclose/arcD/O5-report.md`, whatever the measured number is -- do not cite a rounder or more favourable figure than what that file records. A rank step of more than one new latent dimension, or a step that changes both fixed effects and rank together, is refused (per-row, table `test` column = `"refused"`) rather than approximated, naming the reason. `partial`: the chi-bar-square correction for a single-dimension rank step is a documented APPROXIMATION (Self & Liang 1987 assumes independent scalar boundary variances with regular Fisher information elsewhere; a newly added loading column is a vector whose direction is unidentified at the null, closer to the "testing the number of factors" literature) -- its calibration is measured, not proven exact; no coverage/interval claim; only Gaussian ordinary-`latent()` fits tested. |
-| MS-03 | `select_lv(ranks = ...)` for named covariance ranks | `partial` | `test-select-lv-public-structured.R`; `test-select-lv-structured.R`; the two installed structured-rank CSV fixtures; [after-task report](../dev-log/after-task/2026-12-14-structured-rank-preview.md) | Unweighted TMB Laplace information criteria admit Gaussian identity, grouped binomial logit, Poisson log and NB2 log on a wide `traits()` formula. BIC counts observed response cells (one per observed trial group for binomial), and `bic_sites` counts observed units. Fitted package evidence covers the four-row Gaussian and six-row grouped-binomial tutorial grids, grouped-binomial response masks and the six-row Poisson grid with phylogenetic and ordinary terms. Tests also cover a rank-zero diagonal, fixed ranks, ties, failed rows, the Poisson positive-count guard and NB2 admission and Poisson-limit diagnostics. Gaussian blocked CV requires one row per unit, trait intercepts, a fixed phylogenetic kernel, an ordinary latent term and a positive fixed observation SD. The fold tests verify accounting and refusal after a required fold failure. Named-kernel validation beyond these fixtures, mixed responses, non-Gaussian predictive scores, structured rank recovery and post-selection interval calibration remain open. |
+
+#### Named covariance ranks
+
+`select_lv(ranks = ...)` compares unweighted TMB Laplace information criteria
+for Gaussian identity, grouped binomial logit, Poisson log and NB2 log on a wide
+`traits()` formula. BIC counts observed response cells, one per observed trial
+group for binomial. `bic_sites` counts observed units.
+
+The installed fixtures cover four Gaussian rank pairs, six grouped-binomial
+rank pairs with a separate response-mask check, and six Poisson rank pairs.
+All three use phylogenetic and ordinary latent terms. The structured-selector
+tests cover trait-specific variance at rank zero, fixed ranks, ties, failed
+rows, the Poisson positive-count guard and NB2 Poisson-limit diagnostics.
+Gaussian blocked CV is checked with one row per unit, trait intercepts, a fixed
+phylogenetic kernel, an ordinary latent term and a positive fixed observation
+SD. The fold tests verify score accounting and withholding a winner after a
+required fold fails.
+
+Validation remains partial for named kernels beyond these fixtures, mixed
+responses, non-Gaussian predictive scores, structured rank recovery and
+post-selection interval calibration. See the
+[after-task report](../dev-log/after-task/2026-12-14-structured-rank-preview.md).
 
 ### Section 15 -- Variational integration route (`integration = "va"`)
 

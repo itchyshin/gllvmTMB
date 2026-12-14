@@ -1641,7 +1641,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (fid %in% c(22L, 23L)) {
       .validate_tab_delta(f$delta)
       if (!identical(f$link, "logit")) {
-        cli::cli_abort("Only the logit link is supported for {.fn tab}.")
+        cli::cli_abort(c(
+          "The cover families require the logit link.",
+          ">" = "Omit {.arg link} or set {.code link = \"logit\"}."
+        ))
       }
     }
     lid <- 0L
@@ -1821,7 +1824,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     family_input <- family    # M1.8: single-family path; family_input == family
   }
   if (any(family_id_vec %in% c(22L, 23L)) && !identical(estimator, "ml")) {
-    cli::cli_abort("{.fn tab} requires native maximum-likelihood fitting.")
+    cli::cli_abort(c(
+      "The cover families require native maximum-likelihood fitting.",
+      ">" = "Set {.code estimator = \"ml\"}."
+    ))
   }
   if (!is.null(known_sigma_eps) && any(family_id_vec != 0L)) {
     cli::cli_abort(c(
@@ -4513,7 +4519,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     rows <- tab_rows[trait_id[tab_rows] == t]
     delta <- unique(vapply(family_per_row[rows], function(f) f$delta, numeric(1)))
     if (length(delta) != 1L) {
-      cli::cli_abort("{.fn tab} requires one rounding threshold per trait.")
+      cli::cli_abort(c(
+        "The cover families require one rounding threshold per trait.",
+        ">" = "Supply the same cutoff for every row of a trait."
+      ))
     }
     tab_delta[t + 1L] <- delta
     yy <- y[rows[!masked_response[rows]]]
@@ -4522,7 +4531,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (!all(supported)) {
       cli::cli_abort(c(
         "{.fn tab} requires 0, 1, or values in [{delta}, {1 - delta}].",
-        "i" = "Check the recording threshold and recode rounded endpoints explicitly."
+        ">" = "Check the recording threshold and recode rounded endpoints explicitly."
       ), class = "gllvmTMB_response_support")
     }
   }

@@ -692,7 +692,10 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 ## itself so the guard runs (and fails fast) before any prediction work.
 .gllvmTMB_predict_se_guard <- function(object, newdata) {
   if (!is.null(object$tmb_data$tab_delta)) {
-    cli::cli_abort("Prediction standard errors are currently unavailable for {.fn tab} fits.")
+    cli::cli_abort(c(
+      "Prediction standard errors are currently unavailable for cover fits.",
+      ">" = "Use {.code se.fit = FALSE} to obtain point predictions."
+    ))
   }
   .gllvmTMB_mspl_assert_inference(object, "predict(se.fit = TRUE)")
   .gllvmTMB_require_unweighted_inference(object, "predict(se.fit = TRUE)")
@@ -1925,7 +1928,10 @@ simulate.gllvmTMB_multi <- function(
   }
   nsim <- as.integer(nsim_value)
   if (!is.null(newdata) && !is.null(object$tmb_data$tab_delta)) {
-    cli::cli_abort("Cover families support simulation at the fitted rows only.")
+    cli::cli_abort(c(
+      "Cover families support simulation at the fitted rows only.",
+      ">" = "Omit {.arg newdata}."
+    ))
   }
 
   if (!is.null(newdata) &&

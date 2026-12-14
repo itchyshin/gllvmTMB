@@ -869,7 +869,10 @@ gllvmTMB <- function(
       (!identical(engine, "tmb") || !identical(estimator, "ml") ||
        !identical(control$integration %||% "laplace", "laplace") ||
        !identical(control$aghq %||% FALSE, FALSE) || isTRUE(REML))) {
-    cli::cli_abort("The cover families require native TMB maximum likelihood with Laplace integration.")
+    cli::cli_abort(c(
+      "The cover families require native TMB maximum likelihood with Laplace integration.",
+      ">" = "Use {.code engine = \"tmb\"}, {.code estimator = \"ml\"}, and Laplace integration."
+    ))
   }
   if (!is.null(known_sigma_eps) &&
       (!is.numeric(known_sigma_eps) || length(known_sigma_eps) != 1L ||

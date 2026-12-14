@@ -46,7 +46,10 @@ zitab <- function(delta, link = "logit") {
 .validate_tab_delta <- function(delta) {
   if (!is.numeric(delta) || length(delta) != 1L || !is.finite(delta) ||
       delta <= 0 || delta >= 0.5) {
-    cli::cli_abort("{.arg delta} must be a finite number strictly between 0 and 0.5.")
+    cli::cli_abort(c(
+      "{.arg delta} must be a finite number strictly between 0 and 0.5.",
+      ">" = "Supply the rounding threshold in proportion units."
+    ))
   }
 }
 

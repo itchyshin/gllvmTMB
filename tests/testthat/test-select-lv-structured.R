@@ -141,7 +141,7 @@ test_that("structured Poisson admission requires counts and information criteria
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
                           family = stats::poisson(link = "identity")),
-    "Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log and Beta logit"
+    "Structured rank selection supports Gaussian identity, Poisson log"
   )
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
@@ -178,7 +178,7 @@ test_that("Gamma rank selection checks responses and shape boundaries", {
     expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
   }
   expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
-  expect_error(run(d, family = stats::Gamma(link = "identity")), "NB2 log, Gamma log and Beta logit")
+  expect_error(run(d, family = stats::Gamma(link = "identity")), "Gamma log")
   expect_error(run(d, known_sigma_eps = 0.1), "Gamma rank selection cannot use known_sigma_eps")
   expect_error(run(d), "Invalid candidate rank vector")
 
@@ -214,6 +214,32 @@ test_that("Beta rank selection checks the response range and precision floor", {
   expect_match(.lv_beta_rank_diagnostic(c(3, Inf), c("y1", "y2")), "finite positive precision")
   expect_match(.lv_beta_rank_diagnostic(c(3, 0), c("y1", "y2")), "finite positive precision")
   expect_match(.lv_beta_rank_diagnostic(3, c("y1", "y2")), "for every trait")
+})
+
+test_that("lognormal rank selection checks the response range and fitted residual SD", {
+  skip_if_not_installed("tidyr")
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b", "b"), y1 = c(1.5, 2, NA), y2 = c(3, 4, 1))
+  run <- function(data, criterion = "bic", family = lognormal(), ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 3L), criterion = criterion,
+              family = family, ...)
+  }
+  for (bad in c(0, -1, Inf, -Inf)) {
+    expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
+  }
+  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, family = lognormal(link = "identity")), "lognormal log")
+  expect_error(run(d, family = delta_lognormal()), "lognormal log")
+  expect_error(run(d, known_sigma_eps = 0.1), "Lognormal rank selection cannot use known_sigma_eps")
+  expect_error(run(d), "Invalid candidate rank vector")
+
+  expect_null(.lv_lognormal_rank_diagnostic(0.4, log(0.4)))
+  expect_match(.lv_lognormal_rank_diagnostic(0.4, numeric()), "requires one estimated residual SD")
+  expect_match(.lv_lognormal_rank_diagnostic(0.4, Inf), "requires one estimated residual SD")
+  expect_match(.lv_lognormal_rank_diagnostic(c(0.4, 0.6), log(0.4)), "did not report")
+  expect_match(.lv_lognormal_rank_diagnostic(NA_real_, log(0.4)), "did not report")
+  expect_match(.lv_lognormal_rank_diagnostic(0, log(0.4)), "did not report")
+  expect_match(.lv_lognormal_rank_diagnostic(0.6, log(0.4)), "matching the fitted value")
 })
 
 test_that("binomial rank data retain grouped counts and the correct observation mask", {

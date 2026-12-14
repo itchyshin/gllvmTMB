@@ -242,6 +242,17 @@
   NULL
 }
 
+.lv_lognormal_rank_diagnostic <- function(residual_sd, fitted_log_sd) {
+  if (length(fitted_log_sd) != 1L || !is.finite(fitted_log_sd)) {
+    return("Lognormal rank selection requires one estimated residual SD on the log scale.")
+  }
+  if (length(residual_sd) != 1L || !is.finite(residual_sd) || residual_sd <= 0 ||
+      !isTRUE(all.equal(as.numeric(residual_sd), exp(as.numeric(fitted_log_sd))))) {
+    return("Lognormal fit did not report a finite positive residual SD matching the fitted value.")
+  }
+  NULL
+}
+
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
@@ -255,10 +266,12 @@
     identical(family$link, "log")
   beta <- inherits(family, "family") && isTRUE(family$family %in% c("Beta", "beta")) &&
     identical(family$link, "logit")
+  lognormal <- inherits(family, "family") && identical(family$family, "lognormal") &&
+    identical(family$link, "log") && !isTRUE(family$delta)
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
     identical(family$link, "logit")
-  if (!gaussian && !poisson && !binomial && !nbinom2 && !gamma && !beta) {
-    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log and Beta logit.",
+  if (!gaussian && !poisson && !binomial && !nbinom2 && !gamma && !beta && !lognormal) {
+    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log, Beta logit and lognormal log.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian) {
@@ -275,8 +288,8 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
+  label <- if (gamma) "Gamma" else if (beta) "Beta" else if (lognormal) "Lognormal" else "Count-response"
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
-    label <- if (gamma) "Gamma" else if (beta) "Beta" else "Count-response"
     stop(label, " rank selection cannot use known_sigma_eps.", call. = FALSE)
   }
   protected <- c("formula", "data", "unit", "site", "family", "REML", "estimator",
@@ -318,15 +331,15 @@
       }, logical(1L))
       if (!all(valid)) stop("Responses must be finite nonnegative counts.", call. = FALSE)
     }
-    if (gamma || beta) {
+    if (gamma || beta || lognormal) {
       upper <- if (beta) 1 else Inf
       valid <- vapply(data[responses], function(y) {
         observed <- y[!is.na(y)]
         is.numeric(y) && all(is.finite(observed) & observed > 0 & observed < upper)
       }, logical(1L))
       if (!all(valid)) {
-        stop(if (beta) "Beta responses must be finite and strictly between zero and one."
-             else "Gamma responses must be finite and strictly positive.", call. = FALSE)
+        range_message <- if (beta) "finite and strictly between zero and one" else "finite and strictly positive"
+        stop(label, " responses must be ", range_message, ".", call. = FALSE)
       }
     }
     measured <- !is.na(data[responses])
@@ -343,7 +356,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (nbinom2 || gamma || beta) {
+    if (nbinom2 || gamma || beta || lognormal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -368,7 +381,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (binomial || nbinom2 || gamma || beta) .lv_check_rank_cells(fit, expected)
+    if (binomial || nbinom2 || gamma || beta || lognormal) .lv_check_rank_cells(fit, expected)
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -384,6 +397,9 @@
     } else if (beta) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_beta_rank_diagnostic(fit$report$phi_beta, fitted_traits)
+    } else if (lognormal) {
+      fitted_log_sd <- fit$opt$par[names(fit$opt$par) == "log_sigma_eps"]
+      diagnostic <- .lv_lognormal_rank_diagnostic(fit$report$sigma_eps, fitted_log_sd)
     }
     list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)

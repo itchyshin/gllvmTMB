@@ -189,15 +189,20 @@
 #' With `ranks`, pass the unit column name through `unit` in `...`.
 #' Supported structured information criteria use unweighted TMB Laplace
 #' likelihoods for Gaussian identity, Poisson log, multi-trial binomial
-#' logit, NB2 log, Gamma log, and Beta logit responses. Every Poisson or
-#' NB2 trait must have at least one observed positive count. Write grouped
-#' binomial responses as `traits(cbind(successes, failures), ...)`.
+#' logit, NB2 log, Gamma log, Beta logit, and one-part lognormal log
+#' responses. Every Poisson or NB2 trait must have at least one observed
+#' positive count. Write grouped binomial responses as
+#' `traits(cbind(successes, failures), ...)`.
 #' Observed Gamma responses must
 #' be finite and positive. Gamma candidates are ineligible if a fitted
 #' trait shape is at most `1e-6` or at least `1e5`. Observed Beta responses
 #' must be finite and strictly between zero and one. A Beta candidate is
 #' ineligible if any fitted trait precision is missing, nonfinite, or at
-#' most `1e-6`. A candidate is eligible for information-criterion selection
+#' most `1e-6`. Observed lognormal responses must be finite and positive.
+#' Lognormal candidates must estimate and report one finite positive
+#' shared residual SD on the log scale. Their likelihood includes the
+#' transformation from the log scale to the observed response scale.
+#' A candidate is eligible for information-criterion selection
 #' given a comparable likelihood and observation count, optimizer convergence,
 #' and passing family diagnostics where
 #' applicable. A positive-definite Hessian is not required. The table

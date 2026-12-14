@@ -152,10 +152,10 @@
        selected_ranks = if (is.null(winner)) NULL else as.list(grid[winner, , drop = FALSE]))
 }
 
-.lv_rank_cells <- function(rewrite, observed, successes) {
+.lv_rank_cells <- function(rewrite, observed, values) {
   list(traits = rewrite$trait_cols, rows = rewrite$source_row, observed = unname(observed),
        trait = as.character(rewrite$data_long$trait),
-       source_rows = rewrite$source_row[observed], successes = as.numeric(successes[observed]))
+       source_rows = rewrite$source_row[observed], values = as.numeric(values[observed]))
 }
 
 .lv_binomial_rank_data <- function(formula, data, column_data, missing) {
@@ -194,7 +194,7 @@
       !identical(fit$traits_meta$source_row, expected$rows) ||
       !identical(observed, expected$observed) ||
       !identical(trait, expected$trait) ||
-      !identical(as.numeric(tmb$y[observed]), expected$successes)) {
+      !identical(as.numeric(tmb$y[observed]), expected$values)) {
     stop("Fit did not use the expected observations.", call. = FALSE)
   }
   if (!is.null(expected$trials) &&
@@ -216,6 +216,20 @@
   NULL
 }
 
+.lv_gamma_rank_diagnostic <- function(shapes, traits) {
+  if (!identical(names(shapes), traits) || any(!is.finite(shapes) | shapes <= 0)) {
+    return("Gamma fit did not return a finite positive shape for every trait.")
+  }
+  floor <- 1e-6
+  ceiling <- 1e5
+  flagged <- shapes <= floor | shapes >= ceiling
+  if (any(flagged)) {
+    return(sprintf("Gamma shape reached the selector boundary (shape <= %g or shape >= %g) for %s.",
+                   floor, ceiling, paste(traits[flagged], collapse = ", ")))
+  }
+  NULL
+}
+
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
@@ -225,10 +239,12 @@
     identical(family$link, "log")
   nbinom2 <- inherits(family, "family") && identical(family$family, "nbinom2") &&
     identical(family$link, "log")
+  gamma <- inherits(family, "family") && identical(family$family, "Gamma") &&
+    identical(family$link, "log")
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
     identical(family$link, "logit")
-  if (!gaussian && !poisson && !binomial && !nbinom2) {
-    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit and NB2 log.",
+  if (!gaussian && !poisson && !binomial && !nbinom2 && !gamma) {
+    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log and Gamma log.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian) {
@@ -246,7 +262,8 @@
   }
   dots <- list(...)
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
-    stop("Count-response rank selection cannot use known_sigma_eps.", call. = FALSE)
+    stop(if (gamma) "Gamma" else "Count-response",
+         " rank selection cannot use known_sigma_eps.", call. = FALSE)
   }
   protected <- c("formula", "data", "unit", "site", "family", "REML", "estimator",
                  "weights", "engine")
@@ -287,6 +304,13 @@
       }, logical(1L))
       if (!all(valid)) stop("Responses must be finite nonnegative counts.", call. = FALSE)
     }
+    if (gamma) {
+      valid <- vapply(data[responses], function(y) {
+        observed <- y[!is.na(y)]
+        is.numeric(y) && all(is.finite(observed) & observed > 0)
+      }, logical(1L))
+      if (!all(valid)) stop("Gamma responses must be finite and strictly positive.", call. = FALSE)
+    }
     measured <- !is.na(data[responses])
     if (any(colSums(measured) == 0L)) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
@@ -301,12 +325,12 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (nbinom2) {
+    if (nbinom2 || gamma) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
       expected <- .lv_rank_cells(rewrite, !is.na(y), y)
-      if (any(table(rewrite$data_long$trait[!is.na(y) & y > 0]) == 0)) {
+      if (nbinom2 && any(table(rewrite$data_long$trait[!is.na(y) & y > 0]) == 0)) {
         stop("Every NB2 trait must have positive total count.", call. = FALSE)
       }
     }
@@ -326,7 +350,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (binomial || nbinom2) .lv_check_rank_cells(fit, expected)
+    if (binomial || nbinom2 || gamma) .lv_check_rank_cells(fit, expected)
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -337,6 +361,8 @@
     if (nbinom2) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_nb2_rank_diagnostic(fit$report$phi_nbinom2, fitted_traits)
+    } else if (gamma) {
+      diagnostic <- .lv_gamma_rank_diagnostic(.gllvmTMB_gamma_shapes(fit), expected$traits)
     }
     list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = nobs(fit),
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)

@@ -141,7 +141,7 @@ test_that("structured Poisson admission requires counts and information criteria
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
                           family = stats::poisson(link = "identity")),
-    "Gaussian identity, Poisson log, multi-trial binomial logit and NB2 log"
+    "Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log and Gamma log"
   )
   expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "bic", "species",
@@ -166,6 +166,29 @@ test_that("NB2 rank selection checks support and reports the Poisson limit", {
   expect_match(.lv_nb2_rank_diagnostic(c(1, Inf), c("y1", "y2")), "finite positive size")
 })
 
+test_that("Gamma rank selection checks responses and shape boundaries", {
+  skip_if_not_installed("tidyr")
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  d <- data.frame(species = c("a", "b", "b"), y1 = c(1.5, 2, NA), y2 = c(3, 4, 1))
+  run <- function(data, criterion = "bic", family = stats::Gamma(link = "log"), ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 3L), criterion = criterion,
+              family = family, ...)
+  }
+  for (bad in c(0, -1, Inf, -Inf)) {
+    expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
+  }
+  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, family = stats::Gamma(link = "identity")), "NB2 log and Gamma log")
+  expect_error(run(d, known_sigma_eps = 0.1), "Gamma rank selection cannot use known_sigma_eps")
+  expect_error(run(d), "Invalid candidate rank vector")
+
+  expect_null(.lv_gamma_rank_diagnostic(c(y1 = 3, y2 = 5), c("y1", "y2")))
+  expect_match(.lv_gamma_rank_diagnostic(c(y1 = 1e-6, y2 = 5), c("y1", "y2")), "boundary.*y1")
+  expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, y2 = 1e5), c("y1", "y2")), "boundary.*y2")
+  expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, y2 = Inf), c("y1", "y2")), "finite positive shape")
+  expect_match(.lv_gamma_rank_diagnostic(c(y1 = 3, other = 5), c("y1", "y2")), "for every trait")
+})
+
 test_that("binomial rank data retain grouped counts and the correct observation mask", {
   skip_if_not_installed("tidyr")
   d <- data.frame(species = letters[1:4], y1 = c(2, 1, 0, 3), n1 = c(5, 5, 0, 5),
@@ -174,7 +197,7 @@ test_that("binomial rank data retain grouped counts and the correct observation 
   checked <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, NULL))
   expect_identical(checked$traits, c("first", "y2"))
   expect_identical(checked$source_rows, c(1L, 2L, 2L, 3L, 4L, 4L))
-  expect_equal(checked$successes, c(2, 1, 1, 3, 3, 4))
+  expect_equal(checked$values, c(2, 1, 1, 3, 3, 4))
   expect_equal(checked$trials, c(5, 5, 6, 6, 5, 6))
   kept <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, miss_control(response = "include")))
   expect_identical(kept$rows, rep(1:4, each = 2))

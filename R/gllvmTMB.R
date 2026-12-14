@@ -480,6 +480,12 @@
 #' that paper does not validate those extensions.
 #'
 #' @details
+#' With a single ordinary [latent()] term, `d = "auto"` calls [select_lv()]
+#' to compare ranks from one to `min(5, p - 1)` for `p` traits. It uses
+#' BIC with the number of observed units and returns the selected fit.
+#' Inspect its comparison in `fit$select_lv`. Intervals are conditional
+#' on the selected rank. This workflow is exploratory.
+#'
 #' `gllvmTMB()` parses the glmmTMB-style formula, converts wide
 #' [traits()] input to the same internal stacked-trait representation as
 #' explicit long data, and dispatches to the underlying TMB template.
@@ -1273,6 +1279,62 @@ gllvmTMB <- function(
   ## in the parser / TMB template / extractors. User-facing argument is
   ## `cluster`.
   species <- cluster
+
+  # Route the ordinary automatic rank before building the engine formula.
+  # Wide input reaches this point through its normal long-format recursion.
+  auto <- .gllvmTMB_scan_auto_d(formula)
+  if (length(auto$invalid_latent_d)) {
+    cli::cli_abort(c(
+      "{.arg d} in {.fn latent} must be a whole number >= 1 or the string {.val auto}.",
+      "x" = "Found {.val {auto$invalid_latent_d}}."
+    ), class = "gllvmTMB_latent_d_invalid")
+  }
+  if (auto$latent_auto > 1L) {
+    cli::cli_abort("Only one ordinary {.fn latent} term can use {.code d = 'auto'}.",
+                   class = "gllvmTMB_auto_d_multiple")
+  }
+  if (length(auto$other_auto)) {
+    cli::cli_abort(c(
+      "{.code d = 'auto'} is only supported on the ordinary {.fn latent} term.",
+      "x" = "Found it on {.fn {unique(auto$other_auto)}}."
+    ), class = "gllvmTMB_auto_d_unsupported_term")
+  }
+  if (auto$latent_auto == 1L) {
+    if (auto$total_latent > 1L || length(auto$source_latent_found) || auto$temporal_found) {
+      cli::cli_abort("{.code d = 'auto'} needs exactly one {.fn latent} term and no structured latent or temporal terms.",
+                     class = "gllvmTMB_auto_d_unsupported_formula")
+    }
+    n_traits <- length(unique(stats::na.omit(data[[trait]])))
+    if (n_traits < 1L) {
+      cli::cli_abort("{.code d = 'auto'} needs a trait column with observed levels.",
+                     class = "gllvmTMB_auto_d_no_traits")
+    }
+    d_max <- min(5L, n_traits - 1L)
+    if (d_max < 1L) {
+      cli::cli_abort("{.code d = 'auto'} requires at least two traits.",
+                     class = "gllvmTMB_auto_d_dmax_too_small")
+    }
+    selector_args <- list(formula = formula, data = data, d_max = d_max, criterion = "bic_sites",
+                          trait = trait, unit = unit, cluster2 = cluster2, family = family,
+                          weights = weights, REML = REML, mesh = mesh, phylo_vcv = phylo_vcv,
+                          phylo_tree = phylo_tree, known_V = known_V, known_sigma_eps = known_sigma_eps,
+                          lambda_constraint = lambda_constraint, Xcoef_fixed = Xcoef_fixed,
+                          control = control, missing = missing, impute = impute, silent = silent,
+                          engine = engine, ci_method = ci_method, ci_level = ci_level,
+                          ci_nboot = ci_nboot, ci_seed = ci_seed, column_data = column_data)
+    if (unit_obs_supplied) selector_args$unit_obs <- unit_obs
+    if (cluster_supplied || species_alias_supplied) selector_args$cluster <- cluster
+    if (!estimator_missing) selector_args$estimator <- estimator
+    selection <- do.call(select_lv, selector_args)
+    fit <- selection$selected_fit
+    selection$selected_fit <- NULL
+    selection$fits <- NULL
+    fit$select_lv <- selection
+    cli::cli_inform(
+      "{.code latent(d = 'auto')}: chose d = {selection$selected_d} by {selection$criterion} over d = 1:{d_max}. Intervals are conditional on the chosen d. See {.code fit$select_lv}."
+    )
+    return(fit)
+  }
 
   ## #1752: a documented one-grouping kernel call names its own grouping
   ## (`kernel_indep(unit, K = K)`) and does not pass `cluster`. The dense

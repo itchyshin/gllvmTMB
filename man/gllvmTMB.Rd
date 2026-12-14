@@ -517,6 +517,12 @@ mesh with \code{rho = 1}. All five support Gaussian point models in long and
 \code{traits(...)} wide form. Non-Gaussian coefficient models, spatial IID
 mixtures, and interval inference remain unavailable.
 
+With a single ordinary \code{\link[=latent]{latent()}} term, \code{d = "auto"} calls \code{\link[=select_lv]{select_lv()}}
+to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses
+BIC with the number of observed units and returns the selected fit.
+Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
+on the selected rank. This workflow is exploratory.
+
 \code{gllvmTMB()} parses the glmmTMB-style formula, converts wide
 \code{\link[=traits]{traits()}} input to the same internal stacked-trait representation as
 explicit long data, and dispatches to the underlying TMB template.

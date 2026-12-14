@@ -43,9 +43,11 @@ only identifiable up to the number of traits \code{p} (a \code{p}-row loading
 matrix cannot have rank greater than \code{p}); \code{d_max} greater than \code{p} is
 rejected before any fitting is attempted, naming \code{p}.}
 
-\item{criterion}{With \code{d_max}, choose \code{"aic"}, \code{"bic"} (default), or
-\code{"aicc"}. The sweep minimizes the criterion among converged fits with
-an available score and no confirmed non-positive-definite Hessian.
+\item{criterion}{With \code{d_max}, choose \code{"aic"}, \code{"bic"} (default),
+\code{"aicc"}, or \code{"bic_sites"}. The last option uses the number of units
+with observed responses in the BIC penalty. The sweep minimizes the
+criterion among converged fits with an available score and no
+confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
 cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (Gaussian
 joint held-out log score).}
@@ -69,7 +71,9 @@ With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \item{table}{A \code{data.frame} with one row per attempted \code{d}: \code{d},
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
 convergence flag), \code{pd_hessian}, \code{seconds}, and \code{error} (the error
-message when a fit failed, else \code{NA}).}
+message when a fit failed, else \code{NA}). With \code{criterion = "bic_sites"},
+the table also includes \code{n_sites} and \code{bic_sites}. Eligible fits must
+agree on the observed unit count.}
 \item{selected_d}{The chosen rank under \code{criterion}.}
 \item{criterion}{The criterion used for selection.}
 \item{fits}{A named list (names = \code{d}) of the fitted \code{\link[=gllvmTMB]{gllvmTMB()}}

@@ -29,6 +29,55 @@
   n
 }
 
+.gllvmTMB_scan_auto_d <- function(formula) {
+  sources <- c("phylo_latent", "spatial_latent", "kernel_latent", "animal_latent")
+  keywords <- c("latent", sources, "phylo", "phylo_rr", "spatial", "temporal_latent", "rr")
+  latent_auto <- 0L
+  total_latent <- 0L
+  other_auto <- character()
+  invalid_latent_d <- character()
+  source_latent_found <- character()
+  temporal_found <- FALSE
+
+  walk <- function(term) {
+    if (!is.call(term)) return(invisible(NULL))
+    head <- term[[1L]]
+    name <- if (is.symbol(head)) as.character(head) else ""
+    if (name %in% c("temporal_indep", "temporal_dep", "temporal_latent")) temporal_found <<- TRUE
+    if (name %in% sources) source_latent_found <<- c(source_latent_found, name)
+    if (identical(name, "latent")) total_latent <<- total_latent + 1L
+    if (name %in% keywords) {
+      rank <- term[["d"]]
+      if (is.null(rank)) {
+        signature <- get0(if (name == "rr") "latent" else name, mode = "function")
+        if (!is.null(signature)) {
+          matched <- tryCatch(match.call(signature, term), error = function(e) NULL)
+          rank <- matched[["d"]]
+        }
+      }
+      if (!is.null(rank)) {
+        value <- tryCatch(eval(rank, environment(formula)), error = function(e) rank)
+        if (identical(value, "auto")) {
+          if (name == "latent") latent_auto <<- latent_auto + 1L else other_auto <<- c(other_auto, name)
+        } else if (name == "latent" && !is.null(value) &&
+                   !isTRUE(is.numeric(value) && length(value) == 1L && is.finite(value) &&
+                           value >= 1L && value <= .Machine$integer.max && value == round(value))) {
+          invalid_latent_d <<- c(invalid_latent_d, format(value))
+        }
+      }
+    }
+    # Skip the call head and missing arguments such as an empty subscript.
+    for (idx in seq_along(term)[-1L]) {
+      if (!identical(term[[idx]], quote(expr = ))) walk(term[[idx]])
+    }
+    invisible(NULL)
+  }
+  walk(formula)
+  list(latent_auto = latent_auto, total_latent = total_latent, other_auto = other_auto,
+       invalid_latent_d = invalid_latent_d, source_latent_found = source_latent_found,
+       temporal_found = temporal_found)
+}
+
 ## Return a copy of `formula` with the (single) `latent(...)` call's `d`
 ## argument set to `k` (added if absent, replaced if present -- both are
 ## ordinary call-object `$<-` semantics). Assumes exactly one `latent(...)`
@@ -40,6 +89,9 @@
       return(expr)
     }
     if (identical(deparse(expr[[1L]]), "latent")) {
+      if (is.null(expr[["d"]])) {
+        expr <- tryCatch(match.call(latent, expr), error = function(e) expr)
+      }
       expr$d <- k
       return(expr)
     }
@@ -56,6 +108,17 @@
 .select_lv_aicc <- function(aic, npar, nobs) {
   denom <- nobs - npar - 1
   ifelse(is.finite(denom) & denom > 0, aic + (2 * npar * (npar + 1)) / denom, NA_real_)
+}
+
+.select_lv_observed_units <- function(fit) {
+  unit_ids <- fit$tmb_data$site_id
+  mask <- fit$tmb_data$is_y_observed
+  if (is.null(unit_ids) || length(unit_ids) != length(mask) || anyNA(mask) || !all(mask %in% 0:1)) {
+    return(NA_integer_)
+  }
+  observed <- unit_ids[mask == 1L]
+  if (!length(observed) || anyNA(observed) || any(observed < 0L)) return(NA_integer_)
+  length(unique(observed))
 }
 
 ## Resolve one family constructor (mirrors the string shortcut in fit-multi.R).
@@ -160,9 +223,11 @@
 #'   only identifiable up to the number of traits `p` (a `p`-row loading
 #'   matrix cannot have rank greater than `p`); `d_max` greater than `p` is
 #'   rejected before any fitting is attempted, naming `p`.
-#' @param criterion With `d_max`, choose `"aic"`, `"bic"` (default), or
-#'   `"aicc"`. The sweep minimizes the criterion among converged fits with
-#'   an available score and no confirmed non-positive-definite Hessian.
+#' @param criterion With `d_max`, choose `"aic"`, `"bic"` (default),
+#'   `"aicc"`, or `"bic_sites"`. The last option uses the number of units
+#'   with observed responses in the BIC penalty. The sweep minimizes the
+#'   criterion among converged fits with an available score and no
+#'   confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
 #'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (Gaussian
 #'   joint held-out log score).
@@ -209,7 +274,9 @@
 #'   \item{table}{A `data.frame` with one row per attempted `d`: `d`,
 #'     `npar`, `logLik`, `aic`, `bic`, `aicc`, `converged` (optimizer
 #'     convergence flag), `pd_hessian`, `seconds`, and `error` (the error
-#'     message when a fit failed, else `NA`).}
+#'     message when a fit failed, else `NA`). With `criterion = "bic_sites"`,
+#'     the table also includes `n_sites` and `bic_sites`. Eligible fits must
+#'     agree on the observed unit count.}
 #'   \item{selected_d}{The chosen rank under `criterion`.}
 #'   \item{criterion}{The criterion used for selection.}
 #'   \item{fits}{A named list (names = `d`) of the fitted [gllvmTMB()]
@@ -279,7 +346,8 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     cli::cli_abort("{.arg tie_atol} and {.arg folds} apply to selection with {.arg ranks}.",
                    class = "gllvmTMB_select_lv_bad_args")
   }
-  criterion <- match.arg(criterion)
+  if (!identical(criterion, "bic_sites")) criterion <- match.arg(criterion)
+  use_bic_sites <- identical(criterion, "bic_sites")
   dots <- list(...)
 
   if (grepl("temporal_(indep|dep|latent)",
@@ -360,6 +428,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   fits <- vector("list", d_max)
   names(fits) <- as.character(ks)
   failed <- character(0L)
+  if (use_bic_sites) n_sites <- rep(NA_integer_, d_max)
 
   for (k in ks) {
     f_k <- .select_lv_set_d(formula, k)
@@ -409,6 +478,9 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     npar_k <- attr(ll, "df")
     n_k <- attr(ll, "nobs")
     ll_k <- as.numeric(ll)
+    if (use_bic_sites && isTRUE(attr(ll, "at_maximum"))) {
+      n_sites[k] <- .select_lv_observed_units(fit_k)
+    }
     aic_k <- -2 * ll_k + 2 * npar_k
     bic_k <- -2 * ll_k + npar_k * log(n_k)
     rows[[k]] <- data.frame(
@@ -434,6 +506,16 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       "No {.code d} in 1:{d_max} produced a converged, positive-definite-Hessian fit.",
       "i" = paste(failed, collapse = "; ")
     ), class = "gllvmTMB_select_lv_no_eligible_fit")
+  }
+  if (use_bic_sites) {
+    if (anyNA(n_sites[eligible]) || length(unique(n_sites[eligible])) != 1L) {
+      cli::cli_abort(c(
+        "{.code bic_sites} requires a common observed unit count from eligible maximum-likelihood fits.",
+        "i" = "The fitted response mask and unit identifiers must both be available."
+      ), class = "gllvmTMB_select_lv_bic_sites_no_units")
+    }
+    table$n_sites <- n_sites
+    table$bic_sites <- -2 * table$logLik + table$npar * log(n_sites)
   }
   if (length(failed) > 0L) {
     cli::cli_warn(c(
@@ -498,6 +580,7 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     check.names = FALSE
   )
   names(show)[1] <- ""
+  if ("bic_sites" %in% names(tab)) show$BIC_sites <- round(tab$bic_sites, 3)
   print(show, row.names = FALSE)
   if (any(!is.na(tab$error))) {
     cat("\nFailed fits:\n")

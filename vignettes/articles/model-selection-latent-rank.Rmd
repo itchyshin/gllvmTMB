@@ -481,6 +481,11 @@ kernel, an ordinary latent term, and a fixed observation SD.
 Poisson routes. The Poisson score approximates the joint held-block
 log density at the training estimates.
 
+For Bernoulli logit responses, supply each trait as a plain 0/1 column
+in `traits()`. Both outcomes must occur among the observed cells
+of each trait. The selector keeps the scores of fits flagged by
+the prevalence and loading diagnostic so you can inspect them.
+
 When traits can covary at both a phylogenetic and a nonphylogenetic level,
 the two ranks answer different questions. This synthetic example has five
 traits measured on 24 units. We use a fixed phylogenetic kernel and an

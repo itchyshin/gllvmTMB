@@ -52,7 +52,8 @@ confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
 cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
 held-out log score for Gaussian, one-part lognormal, Poisson log, NB2
-log, or grouped binomial logit responses).}
+log, Bernoulli or grouped binomial logit, or mixed Gaussian-Poisson
+responses).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -65,7 +66,8 @@ favor the lower total rank, then the ranks in model term order.}
 
 \item{folds}{One fold label per row of the wide data for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
-With lognormal, NB2, and grouped binomial responses, all rows of each
+With lognormal, NB2, Bernoulli, grouped binomial, and mixed
+Gaussian-Poisson responses, all rows of each
 unit group must share a fold label.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
@@ -216,17 +218,22 @@ estimates and their own conditional modes and observed Hessians. The
 selector checks the training likelihood against the native fit before
 scoring the held responses jointly. Predictive calibration of this
 approximation remains unverified.
-Grouped binomial blocked CV uses the same two covariance sources and trait
-intercepts, with \code{cluster} set to the unit column. Supply complete
+Bernoulli and grouped binomial blocked CV use the same two covariance
+sources and trait intercepts, with \code{cluster} set to the unit column.
+For Bernoulli responses, supply complete zero/one or logical columns
+in \code{traits()}. For grouped binomial responses, supply complete
 \code{traits(cbind(successes, failures), ...)} responses with at least two
-trials per cell. Trial totals may vary across rows and traits. Every
-training fold needs at least two units and both successes and failures
-for each trait. The selector compares training and full-data Laplace log
-likelihoods at the training estimates, using each cell's trial total and
-the observed logistic Hessian. It verifies the training likelihood against
-the native fit. The returned fold table retains training or scoring
-failures and selection requires a finite score for every candidate and
-fold. Predictive calibration of the approximation remains unverified.
+trials per cell. Grouped trial totals may vary across rows and traits.
+Every training fold needs at least two units and both outcomes for each
+Bernoulli trait or both successes and failures for each grouped trait.
+Each training fit and the full-data refit must pass the binomial
+prevalence, loading, and fitted-probability saturation screen. The
+selector compares full-data and training Laplace log likelihoods at
+the training estimates, using each cell's trial total and the observed
+logistic Hessian. It verifies the training likelihood against the native
+fit. The fold table retains training or scoring failures, and selection
+requires a finite score for every candidate and fold. Predictive
+calibration of the approximation remains unverified.
 
 Mixed Gaussian-Poisson blocked CV uses the same two covariance sources
 and trait intercepts. Supply complete responses and assign every row

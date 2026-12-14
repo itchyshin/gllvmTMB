@@ -162,7 +162,8 @@
        source_rows = rewrite$source_row[observed], values = as.numeric(values[observed]))
 }
 
-.lv_bernoulli_rank_data <- function(formula, data, responses, column_data, missing) {
+.lv_bernoulli_rank_data <- function(formula, data, responses, column_data, missing,
+                                    blocked, check_outcomes) {
   if (anyDuplicated(responses) || !all(responses %in% names(data)) ||
       any(nzchar(names(responses)) & names(responses) != responses)) {
     stop("Bernoulli rank selection requires distinct response columns without renaming in traits().",
@@ -172,14 +173,19 @@
     (is.numeric(y) || is.logical(y)) && is.null(dim(y)) && all(y[!is.na(y)] %in% c(0, 1))
   }, logical(1L))
   if (!all(valid)) stop("Bernoulli responses must be numeric or logical values of zero or one.", call. = FALSE)
+  if (blocked && anyNA(data[responses])) {
+    stop("Bernoulli blocked CV requires complete responses.", call. = FALSE)
+  }
 
   rewrite <- rewrite_traits_lhs(formula, data, column_data = column_data,
                                 missing = missing %||% miss_control())
   y <- as.numeric(rewrite$data_long$.y_wide_)
   observed <- !is.na(y)
-  outcomes <- table(rewrite$data_long$trait[observed], factor(y[observed], levels = c(0, 1)))
-  if (any(outcomes == 0L)) {
-    stop("Every Bernoulli trait must have both observed outcomes (0 and 1).", call. = FALSE)
+  if (check_outcomes) {
+    outcomes <- table(rewrite$data_long$trait[observed], factor(y[observed], levels = c(0, 1)))
+    if (any(outcomes == 0L)) {
+      stop("Every Bernoulli trait must have both observed outcomes (0 and 1).", call. = FALSE)
+    }
   }
   cells <- .lv_rank_cells(rewrite, observed, y)
   cells$trials <- rep.int(1, sum(observed))
@@ -188,17 +194,19 @@
 }
 
 .lv_binomial_rank_data <- function(formula, data, column_data, missing, family = "binomial",
-                                   blocked = FALSE) {
+                                   blocked = FALSE, training_fold = FALSE) {
   pairs <- as.list(formula[[2L]])[-1L]
-  if (!blocked && identical(family, "binomial") && length(pairs) &&
+  if (identical(family, "binomial") && length(pairs) &&
       all(vapply(pairs, is.symbol, logical(1L)))) {
     responses <- vapply(pairs, as.character, character(1L))
-    return(.lv_bernoulli_rank_data(formula, data, responses, column_data, missing))
+    return(.lv_bernoulli_rank_data(formula, data, responses, column_data, missing,
+                                   blocked, check_outcomes = !blocked || training_fold))
   }
   paired <- function(expr) is.call(expr) && identical(.traits_call_name(expr), "cbind")
   if (!length(pairs) || !all(vapply(pairs, paired, logical(1L)))) {
     if (blocked) {
-      stop("Binomial blocked CV requires cbind(successes, failures) for every trait.", call. = FALSE)
+      stop(paste("Binomial blocked CV requires either plain zero/one columns or",
+                 "cbind(successes, failures) for every trait."), call. = FALSE)
     }
     stop("Multi-trial ", family, " rank selection requires cbind(successes, failures) for every trait.",
          call. = FALSE)
@@ -555,7 +563,7 @@
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
-               "NB2 log, grouped binomial logit, or mixed Gaussian identity and Poisson log responses."),
+               "NB2 log, Bernoulli or grouped binomial logit, or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
@@ -813,7 +821,7 @@
             stop("Each Binomial training fold requires at least two units.", call. = FALSE)
           }
           expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing,
-                                                   blocked = TRUE)
+                                                   blocked = TRUE, training_fold = TRUE)
           index <- cbind(which(training)[expected_train$source_rows],
                          match(expected_train$trait, expected$traits))
           if (!identical(responses[index], expected_train$values) ||
@@ -1052,8 +1060,9 @@
   if (nbinom2 && (length(size) != n || any(!is.finite(size) | size <= 0))) {
     stop("The joint NB2 score requires a finite positive size for every cell.", call. = FALSE)
   }
+  # The response parser distinguishes one-trial columns from grouped trial pairs.
   if (binomial && (nbinom2 || length(trials) != n ||
-      any(!is.finite(trials) | trials < 2 | trials > 2^53 | trials != floor(trials) | y > trials))) {
+      any(!is.finite(trials) | trials < 1 | trials > 2^53 | trials != floor(trials) | y > trials))) {
     stop("The joint Binomial score requires valid success and trial counts for every cell.", call. = FALSE)
   }
   if (binomial) {

@@ -448,6 +448,25 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   same_d <- isTRUE(identical(d_prev, d_curr))
   rank_step <- !is.na(d_prev) && !is.na(d_curr) && (d_curr - d_prev) >= 1L
 
+  # Xcoef_fixed pins structural zeros without removing design columns.
+  # Only a strict release of pins on an otherwise identical model is nested.
+  pinned <- prev$Xcoef_fixed$terms
+  retained <- curr$Xcoef_fixed$terms
+  if (!same_xfix && (length(pinned) || length(retained))) return(list(kind = "compound"))
+  if (same_xfix && !setequal(pinned, retained)) {
+    if (!all(retained %in% pinned)) return(list(kind = "not_nested"))
+    left <- prev$tmb_map
+    right <- curr$tmb_map
+    left$b_fix <- right$b_fix <- NULL
+    if (same_use && same_d && identical(prev$tmb_data, curr$tmb_data) &&
+        is.null(prev$lambda_constraint) && is.null(curr$lambda_constraint) &&
+        !length(prev$control$optArgs) && !length(curr$control$optArgs) &&
+        identical(left, right) && !is.null(prev$tmb_data$X_fix) &&
+        length(curr$opt$par) - length(prev$opt$par) == length(pinned) - length(retained)) {
+      return(list(kind = "released"))
+    }
+    return(list(kind = "compound"))
+  }
   if (!xfix_nested) {
     return(list(kind = "not_nested"))
   }
@@ -494,6 +513,15 @@ BIC.gllvmTMB_multi <- function(object, ...) {
 #' pair that changes more than the latent rank `d` by more than one
 #' dimension, or that changes both the fixed effects and the rank in the
 #' same step -- compare those in separate steps instead.
+#'
+#' # Releasing a fixed zero
+#' A reduced model can set a slope to zero with `Xcoef_fixed`. Fit the
+#' larger model with the same design, data, rank and integration settings,
+#' releasing only the fixed zeros of interest. This comparison requires
+#' default optimiser arguments and unconstrained loadings. Check that the
+#' larger model attains at least the reduced log likelihood. A failed fit,
+#' boundary flag or non-positive-definite Hessian can prevent calculation
+#' of the chi-square p-value. Inspect the note and compare alternative starts.
 #'
 #' # The rank-step chi-bar-square is an approximation
 #' The Self & Liang (1987) chi-bar-square mixture ([chibar2_pvalue()]) is
@@ -562,6 +590,28 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
         "i" = "Model {i - 1}'s fixed effects are not a subset of model {i}'s.",
         ">" = "Compare only fits whose fixed-effect formulas nest."
       ), class = "gllvmTMB_anova_not_comparable")
+    } else if (identical(step$kind, "released")) {
+      pair <- objs[c(i - 1L, i)]
+      reliable <- vapply(pair, function(f) {
+        if (isTRUE(f$aghq$used)) isTRUE(f$aghq$converged) else isTRUE(f$opt$convergence == 0)
+      }, logical(1))
+      boundary <- vapply(pair, function(f) {
+        isFALSE(f$sd_report$pdHess) || isFALSE(f$fit_health$pd_hessian) ||
+          NROW(f$fit_health$boundary_params) > 0L
+      }, logical(1))
+      if (!all(reliable) || !is.finite(lrt_v[i]) || lrt_v[i] < 0) {
+        method_v[i] <- "refused"
+        note_v[i] <- "Check convergence and refit from alternative starts. The larger model must attain at least the reduced likelihood."
+      } else if (test == "none") {
+        method_v[i] <- "none"
+      } else if (any(boundary)) {
+        method_v[i] <- "refused"
+        note_v[i] <- "A boundary estimate or a non-positive-definite Hessian makes the chi-square reference unreliable. Inspect fit_health before interpreting this statistic."
+      } else {
+        method_v[i] <- "chisq"
+        pvalue_v[i] <- stats::pchisq(lrt_v[i], df_diff[i], lower.tail = FALSE)
+        note_v[i] <- "Released fixed-effect zeros. The asymptotic chi-square reference requires regular estimates. Check loading warnings."
+      }
     } else if (identical(step$kind, "compound")) {
       method_v[i] <- "refused"
       note_v[i] <- paste(

@@ -57,6 +57,16 @@ dimension, or that changes both the fixed effects and the rank in the
 same step -- compare those in separate steps instead.
 }
 
+\section{Releasing a fixed zero}{
+A reduced model can set a slope to zero with \code{Xcoef_fixed}. Fit the
+larger model with the same design, data, rank and integration settings,
+releasing only the fixed zeros of interest. This comparison requires
+default optimiser arguments and unconstrained loadings. Check that the
+larger model attains at least the reduced log likelihood. A failed fit,
+boundary flag or non-positive-definite Hessian can prevent calculation
+of the chi-square p-value. Inspect the note and compare alternative starts.
+}
+
 \section{The rank-step chi-bar-square is an approximation}{
 The Self & Liang (1987) chi-bar-square mixture (\code{\link[=chibar2_pvalue]{chibar2_pvalue()}}) is
 derived for \code{q} INDEPENDENT scalar boundary variance components with

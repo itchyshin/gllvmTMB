@@ -512,10 +512,15 @@ each unit to the same fold. Each trait needs both outcomes in every
 training fold. Check `grid$folds` for failed fits and `grid$refit_message`
 if the comparison finishes but the selected fit is unavailable.
 
-For right-censored Poisson information criteria, use long data with
+For right-censored Poisson responses, use long data with
 `cbind(y, censored)` and `family = censored_poisson()`. Record an exact
 count, including zero, with `censored = 0`. Record the smallest possible
-count with `censored = 1`.
+count with `censored = 1`. For blocked CV, use complete count and
+indicator columns. Pass the grouping column to both `unit` and
+`cluster` and assign all observations in a group to the same fold.
+Each training trait needs an exact count and a positive count or
+censoring limit. The joint held score uses the exact count mass or
+the probability of a count at or above the recorded limit.
 
 When traits can covary at both a phylogenetic and a nonphylogenetic level,
 the two ranks answer different questions. This synthetic example has five

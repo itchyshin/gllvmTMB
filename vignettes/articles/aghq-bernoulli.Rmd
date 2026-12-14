@@ -1,0 +1,193 @@
+---
+title: "Compare Bernoulli models with adaptive quadrature"
+description: "Fit and check matched rank-two models for species presence and absence."
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Compare Bernoulli models with adaptive quadrature}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Does water level help explain whether species `a` is present? We
+compare two models for six species surveyed at the same 100 sites.
+Both models use two latent variables, which capture associations
+among species within a site after accounting for water level. The
+reduced model fixes the water effect for species `a` to zero.
+
+```{r setup}
+library(gllvmTMB)
+library(ggplot2)
+
+set.seed(341)
+n <- 100
+species_names <- letters[1:6]
+water <- rep(0:1, each = n / 2)
+loading <- cbind(c(1, .4, .8, -.7, .8, .4), c(0, 1, .7, .6, -.6, .7))
+eta <- tcrossprod(matrix(rnorm(2 * n), n), loading) + 0.2 * water
+y <- matrix(rbinom(length(eta), 1, plogis(eta)), nrow = n,
+            dimnames = list(NULL, species_names))
+sites <- factor(seq_len(n))
+wide <- data.frame(site = sites, water = water, y)
+long <- expand.grid(site = sites, trait = factor(species_names))
+long$water <- rep(water, length(species_names))
+long$presence <- as.vector(y)
+```
+
+```{r fit-long}
+fit_long <- function(nodes = 4L, fixed = NULL) {
+  gllvmTMB(
+    presence ~ 0 + trait + (0 + trait):water +
+      latent(0 + trait | site, d = 2, unique = FALSE),
+    data = long, family = binomial("logit"), unit = "site", trait = "trait",
+    Xcoef_fixed = fixed,
+    control = gllvmTMBcontrol(aghq = nodes, aghq_ridge = Inf)
+  )
+}
+
+pin <- c("traita:water" = 0)
+full <- fit_long()
+reduced <- fit_long(fixed = pin)
+```
+
+## What the data show
+
+The presence fractions summarise the observations in each water
+group. Species `a` appears at about half the sites in both groups.
+The model estimates species-specific water effects while accounting
+for associations among species surveyed at the same site.
+
+```{r observed-presence, fig.width=6, fig.height=3.5, fig.alt="Connected pairs of low-water and high-water presence fractions for six simulated species. Species a has similar fractions in the two groups.", fig.cap="Observed presence fractions from 50 sites in each water group. Lines connect groups for the same species."}
+presence_fraction <- aggregate(presence ~ trait + water, long, mean)
+presence_fraction$water_group <- factor(
+  presence_fraction$water, levels = c(0, 1),
+  labels = c("Low water", "High water")
+)
+ggplot(presence_fraction, aes(presence, trait)) +
+  geom_line(aes(group = trait), orientation = "y", colour = "#9AABB4", linewidth = 1) +
+  geom_point(aes(colour = water_group, shape = water_group), size = 3.2) +
+  scale_colour_manual(values = c("#006C78", "#AD481B")) +
+  scale_shape_manual(values = c(16, 17)) +
+  scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, .25),
+                     labels = function(x) paste0(x * 100, "%")) +
+  scale_y_discrete(limits = rev(species_names)) +
+  labs(x = "Sites with the species present", y = "Species",
+       colour = NULL, shape = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        panel.grid.major.y = element_blank())
+```
+
+## Fit the same pair from wide data
+
+The long data have one row per site and species. The wide data
+have one row per site and one column per species. Use either form
+for your data. Both model calls use the same two latent variables
+per site and share the same settings for model comparisons.
+
+```{r fit-wide}
+fit_wide <- function(nodes = 4L, fixed = NULL) {
+  gllvmTMB(
+    traits(a, b, c, d, e, f) ~ 1 + water +
+      latent(1 | site, d = 2, unique = FALSE),
+    data = wide, family = binomial("logit"), unit = "site",
+    Xcoef_fixed = fixed,
+    control = gllvmTMBcontrol(aghq = nodes, aghq_ridge = Inf)
+  )
+}
+
+full_wide <- fit_wide()
+reduced_wide <- fit_wide(fixed = pin)
+```
+
+Adaptive Gauss–Hermite quadrature (AGHQ) approximates the marginal
+likelihood by evaluating the integrand near the fitted latent scores
+for each site. At rank two, four nodes per dimension gives 16
+points per site. We set `aghq_ridge = Inf` in both models to fit
+without a loading penalty. If you instead leave the AGHQ ridge at
+its default, the objective includes a loading penalty. Use that
+setting for a separate sensitivity analysis of the estimates.
+
+## Check the fits before reading the comparison
+
+Each model should report `used = TRUE` and `converged = TRUE`.
+An ineligible AGHQ request can fall back to Laplace, so check both
+fits before comparing them.
+
+```{r comparison}
+full$aghq[c("used", "converged", "stop_reason")]
+reduced$aghq[c("used", "converged", "stop_reason")]
+
+comparison4 <- anova(reduced, full)
+comparison_wide <- anova(reduced_wide, full_wide)
+comparison4
+comparison_wide
+c(estimated = unname(coef(full)["traita:water"]), simulated = 0.2)
+```
+
+The likelihood-ratio statistic compares the increase in fitted
+log likelihood when the water effect is free for species `a`.
+Here the two data layouts give the same statistic. The simulated
+conditional slope is 0.2 on the logit scale. This example gives
+only a small likelihood gain for estimating it.
+
+## Check sensitivity to the quadrature grid
+
+Repeat both fits at nine nodes per dimension. Keep the data,
+formula, coefficient constraint and ridge setting matched within
+each comparison.
+
+```{r compare-nodes}
+full9 <- fit_long(nodes = 9L)
+reduced9 <- fit_long(nodes = 9L, fixed = pin)
+full9$aghq[c("used", "converged", "stop_reason")]
+reduced9$aghq[c("used", "converged", "stop_reason")]
+comparison9 <- anova(reduced9, full9)
+comparison9
+```
+
+```{r likelihood-ratios, fig.width=6, fig.height=2.7, fig.alt="The likelihood-ratio statistic is about 0.16 at both node counts. The four-node fit provides an approximate p-value. Diagnostics withhold it at nine nodes.", fig.cap="The test statistic is similar at both node counts. The p-value depends on the fit diagnostics at each count."}
+node_comparison <- data.frame(
+  nodes = factor(c("4 nodes", "9 nodes"), levels = c("9 nodes", "4 nodes")),
+  statistic = c(comparison4$LRT[2], comparison9$LRT[2]),
+  reference = ifelse(
+    is.finite(c(comparison4$p.value[2], comparison9$p.value[2])),
+    "Approximate p-value", "P-value withheld"
+  )
+)
+ggplot(node_comparison, aes(statistic, nodes)) +
+  geom_segment(aes(x = 0, xend = statistic, yend = nodes),
+               colour = "#ACB9BF", linewidth = 1.1) +
+  geom_point(aes(shape = reference, colour = reference), size = 3.5) +
+  geom_text(aes(label = sprintf("%.4f", statistic)), hjust = -0.4, size = 3.7) +
+  scale_x_continuous(limits = c(0, .22), breaks = seq(0, .20, .05)) +
+  scale_colour_manual(values = c("#006C78", "#AD481B")) +
+  scale_shape_manual(values = c(16, 17)) +
+  labs(x = "Likelihood-ratio statistic", y = "Per dimension",
+       colour = NULL, shape = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        panel.grid.major.y = element_blank())
+```
+
+In this example the statistic is about 0.16 at both node counts.
+At nine nodes the fit produces a warning while calculating standard
+errors, and the comparison withholds the p-value. When
+`anova()` reports an unavailable p-value, read its note and inspect
+`fit_health` on both fits. Agreement in the statistic checks the
+sensitivity of the fitted likelihood comparison to the grid.
+The reference p-value also depends on the fitted model being
+regular.
+
+The unpenalised solver used here has been tested on complete
+rank-two Bernoulli logit panels with ordinary between-site latent
+loadings. Standard errors use a Hessian that holds the adapted
+nodes fixed. General interval coverage remains open.
+
+| If you want to… | Read |
+|---|---|
+| Check the quadrature and loading-penalty options | [Control parameters](../reference/gllvmTMBcontrol.html) |
+| Inspect warnings or convergence | [Can I trust this fit?](fit-diagnostics.html) |
+| Compare models with a coefficient fixed at zero | [Response-specific predictor effects](fixed-effect-zero-constraints.html) |
+| Check where estimates and intervals have been evaluated | [Current limitations and boundaries](current-limits.html) |

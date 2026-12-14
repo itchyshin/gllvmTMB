@@ -130,6 +130,8 @@ navbar:
         href: articles/fixed-effect-zero-constraints.html
       - text: Screen binary traits before fitting
         href: articles/pre-fit-response-screening.html
+      - text: Compare Bernoulli models with adaptive quadrature
+        href: articles/aghq-bernoulli.html
       - text: Two normal priors for binary models
         href: articles/binary-priors.html
       - text: Can I trust this fit?
@@ -187,6 +189,7 @@ articles:
     - articles/gbif-joint-intensity
     - articles/joint-sdm
     - articles/rare-species-jsdm
+    - articles/aghq-bernoulli
     - articles/binary-priors
     - articles/integrated-two-source-example
     - articles/integrated-repeated-visits

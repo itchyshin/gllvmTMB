@@ -43,13 +43,12 @@ only identifiable up to the number of traits \code{p} (a \code{p}-row loading
 matrix cannot have rank greater than \code{p}); \code{d_max} greater than \code{p} is
 rejected before any fitting is attempted, naming \code{p}.}
 
-\item{criterion}{One of \code{"aic"}, \code{"bic"} (default), or \code{"aicc"}. Selects
-the row that minimises this criterion among fits that converged with a
-positive-definite Hessian; a fit that did not is excluded from selection
-(and reported with a warning) even though its row still appears in the
-table. With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed
-response cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"}
-(Gaussian joint held-out log score).}
+\item{criterion}{With \code{d_max}, choose \code{"aic"}, \code{"bic"} (default), or
+\code{"aicc"}. The sweep minimizes the criterion among converged fits with
+an available score and no confirmed non-positive-definite Hessian.
+With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
+cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (Gaussian
+joint held-out log score).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -81,7 +80,10 @@ With \code{ranks}, the result contains the full candidate \code{table}, the
 \code{selected_ranks}, \code{selected_fit}, tie indices, and completeness flags.
 For information criteria, an eligible choice from an incomplete grid
 is marked \code{provisional}. A required fold failure withholds the
-blocked CV choice. The selected fit is conditional on the selected ranks.
+blocked CV choice. If the full-data refit fails after blocked CV,
+\code{selected_ranks} remains available and \code{refit_message} explains the
+missing fit. Intervals from a selected fit are conditional on the
+selected ranks.
 }
 \description{
 Fits the same model at latent rank (number of ordination axes) \verb{d = 1, ..., d_max} by sweeping the \code{d} argument of the formula's single ordinary
@@ -89,6 +91,11 @@ Fits the same model at latent rank (number of ordination axes) \verb{d = 1, ...,
 fit at the \code{criterion}-minimising rank is reported as \code{selected_d}.
 To compare ranks across several covariance sources, supply \code{ranks}
 and an explicit \code{criterion}. This workflow returns \code{selected_ranks}.
+Structured rank selection is experimental. It compares candidates for
+specific response families under a common likelihood or Gaussian
+predictive score, as described below. The scores measure relative model
+support on the candidate grid. Recovery of the generating rank and
+post-selection interval coverage remain unverified for structured models.
 
 \code{select_lv()} is a \strong{model-selection tool}, not a
 hypothesis test: it says nothing about statistical significance and
@@ -98,21 +105,32 @@ an explicit refusal when that correction is not justified), see
 \code{\link[=anova.gllvmTMB_multi]{anova.gllvmTMB_multi()}}.
 }
 \section{Scope}{
-Every fit in the sweep uses ordinary maximum likelihood (\code{REML = TRUE} is
-rejected — AIC/BIC comparisons across different random-effect structures
-under REML are not meaningful when the induced conditioning changes with
-\code{d}, and gllvmTMB's REML route is Gaussian-only regardless). A single
-failing \code{k} (an error from \code{\link[=gllvmTMB]{gllvmTMB()}}, non-convergence, or a non-PD
-Hessian) does not abort the sweep; it is recorded in the table with \code{NA}
-criteria and excluded from selection, with a warning naming which \code{d}
-failed and why.
-With \code{ranks}, supply the unit column name through \code{unit} in \code{...}.
+The \code{d_max} sweep uses ordinary maximum likelihood and rejects
+\code{REML = TRUE}. When a selection is possible, the sweep warns about
+failed fits and retains their rows. Criteria appear as \code{NA} where the
+fit or likelihood is unavailable. A nonconverged fit or one with a
+confirmed non-positive-definite Hessian can retain computed scores
+but is ineligible. If standard errors were disabled, Hessian status
+is \code{NA} and eligibility depends on the other checks. The sweep errors
+when no fit is eligible or all eligible scores are unavailable.
+
+With \code{ranks}, pass the unit column name through \code{unit} in \code{...}.
 Supported structured information criteria use unweighted TMB Laplace
 likelihoods for Gaussian identity, Poisson log, multi-trial binomial
-logit, and NB2 log responses. Write grouped binomial responses as
-\code{traits(cbind(successes, failures), ...)}. The Gaussian blocked score
-uses the phylogenetic and ordinary latent terms, fixed kernels, trait
-intercepts, and a positive fixed observation SD.
+logit, and NB2 log responses. Every Poisson or NB2 trait must have at
+least one observed positive count. Write grouped binomial responses as
+\code{traits(cbind(successes, failures), ...)}. A candidate is eligible for
+information-criterion selection given a comparable likelihood and observation
+count, optimizer convergence, and passing family diagnostics where
+applicable. A positive-definite Hessian is not required. The table
+keeps available scores even when convergence or family diagnostics
+fail. Use \code{status} to determine eligibility and \code{message} for available
+diagnostic details.
+
+The Gaussian blocked score uses one row per unit, phylogenetic and
+ordinary latent terms, a fixed phylogenetic kernel, trait intercepts,
+and a positive fixed observation SD. Each training fit must converge
+and each fold must return a finite joint held-out log score.
 }
 
 \examples{

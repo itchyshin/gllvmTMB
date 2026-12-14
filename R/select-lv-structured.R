@@ -291,6 +291,13 @@
     if (any(colSums(measured) == 0L)) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
     }
+    if (poisson) {
+      positive <- vapply(data[responses], function(y) any(y > 0, na.rm = TRUE), logical(1L))
+      if (!all(positive)) {
+        stop("Every Poisson trait must have at least one observed positive count. Check ",
+             paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
+      }
+    }
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))

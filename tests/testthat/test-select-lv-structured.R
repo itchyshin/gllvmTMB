@@ -126,6 +126,11 @@ test_that("structured Poisson admission requires counts and information criteria
     "finite nonnegative counts"
   )
   expect_error(
+    select_lv(f, transform(d, y1 = c(1, 2), y2 = c(0, NA_real_)), unit = "species",
+              ranks = list(tip = 1L), criterion = "bic", family = stats::poisson()),
+    "Every Poisson trait must have at least one observed positive count\\. Check y2"
+  )
+  expect_error(
     .lv_select_structured(f, d, list(tip = 1L), "blocked_cv", "species", family = stats::poisson()),
     "Blocked CV currently requires Gaussian"
   )

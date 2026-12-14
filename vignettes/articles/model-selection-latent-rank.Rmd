@@ -470,6 +470,14 @@ indicative rather than a calibrated decision rule.
 
 ## Compare two covariance ranks
 
+Named-rank selection is experimental. For the shared model below, the
+candidate scores compare different ranks on the same observations. The
+examples verify parts of the selection workflow for Gaussian and grouped
+binomial responses. Recovery of a generating rank and interval coverage
+after selection remain unverified. Predictive selection is limited to a
+Gaussian model with one row per unit, trait intercepts, a fixed
+phylogenetic kernel, an ordinary latent term, and a fixed observation SD.
+
 When traits can covary at both a phylogenetic and a nonphylogenetic level,
 the two ranks answer different questions. This synthetic example has five
 traits measured on 24 units. We use a fixed phylogenetic kernel and an
@@ -500,7 +508,11 @@ The grid compares all four combinations on 120 observed cells. To vary
 one rank while holding the other fixed, give the fixed source an
 explicit `d` in the formula and omit its name from `ranks`. Check the
 score differences and candidate statuses before interpreting the chosen
-covariance.
+covariance. For `ranks`, only rows with `status == "ok"` are eligible.
+A row can report a finite information criterion after the optimiser or
+a family diagnostic fails. The structured selector considers those
+checks and likelihood comparability. Assess the fit's Hessian separately
+before using standard errors.
 
 ```{r structured-rank-diagnostics}
 eligible <- subset(grid$table, status == "ok")

@@ -127,6 +127,11 @@
 #' fit at the `criterion`-minimising rank is reported as `selected_d`.
 #' To compare ranks across several covariance sources, supply `ranks`
 #' and an explicit `criterion`. This workflow returns `selected_ranks`.
+#' Structured rank selection is experimental. It compares candidates for
+#' specific response families under a common likelihood or Gaussian
+#' predictive score, as described below. The scores measure relative model
+#' support on the candidate grid. Recovery of the generating rank and
+#' post-selection interval coverage remain unverified for structured models.
 #'
 #' `select_lv()` is a **model-selection tool**, not a
 #' hypothesis test: it says nothing about statistical significance and
@@ -155,13 +160,12 @@
 #'   only identifiable up to the number of traits `p` (a `p`-row loading
 #'   matrix cannot have rank greater than `p`); `d_max` greater than `p` is
 #'   rejected before any fitting is attempted, naming `p`.
-#' @param criterion One of `"aic"`, `"bic"` (default), or `"aicc"`. Selects
-#'   the row that minimises this criterion among fits that converged with a
-#'   positive-definite Hessian; a fit that did not is excluded from selection
-#'   (and reported with a warning) even though its row still appears in the
-#'   table. With `ranks`, explicitly choose `"aic"`, `"bic"` (observed
-#'   response cells), `"bic_sites"` (observed units), or `"blocked_cv"`
-#'   (Gaussian joint held-out log score).
+#' @param criterion With `d_max`, choose `"aic"`, `"bic"` (default), or
+#'   `"aicc"`. The sweep minimizes the criterion among converged fits with
+#'   an available score and no confirmed non-positive-definite Hessian.
+#'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
+#'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (Gaussian
+#'   joint held-out log score).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Rank zero
@@ -173,21 +177,32 @@
 #'
 #' @details
 #' # Scope
-#' Every fit in the sweep uses ordinary maximum likelihood (`REML = TRUE` is
-#' rejected — AIC/BIC comparisons across different random-effect structures
-#' under REML are not meaningful when the induced conditioning changes with
-#' `d`, and gllvmTMB's REML route is Gaussian-only regardless). A single
-#' failing `k` (an error from [gllvmTMB()], non-convergence, or a non-PD
-#' Hessian) does not abort the sweep; it is recorded in the table with `NA`
-#' criteria and excluded from selection, with a warning naming which `d`
-#' failed and why.
-#' With `ranks`, supply the unit column name through `unit` in `...`.
+#' The `d_max` sweep uses ordinary maximum likelihood and rejects
+#' `REML = TRUE`. When a selection is possible, the sweep warns about
+#' failed fits and retains their rows. Criteria appear as `NA` where the
+#' fit or likelihood is unavailable. A nonconverged fit or one with a
+#' confirmed non-positive-definite Hessian can retain computed scores
+#' but is ineligible. If standard errors were disabled, Hessian status
+#' is `NA` and eligibility depends on the other checks. The sweep errors
+#' when no fit is eligible or all eligible scores are unavailable.
+#'
+#' With `ranks`, pass the unit column name through `unit` in `...`.
 #' Supported structured information criteria use unweighted TMB Laplace
 #' likelihoods for Gaussian identity, Poisson log, multi-trial binomial
-#' logit, and NB2 log responses. Write grouped binomial responses as
-#' `traits(cbind(successes, failures), ...)`. The Gaussian blocked score
-#' uses the phylogenetic and ordinary latent terms, fixed kernels, trait
-#' intercepts, and a positive fixed observation SD.
+#' logit, and NB2 log responses. Every Poisson or NB2 trait must have at
+#' least one observed positive count. Write grouped binomial responses as
+#' `traits(cbind(successes, failures), ...)`. A candidate is eligible for
+#' information-criterion selection given a comparable likelihood and observation
+#' count, optimizer convergence, and passing family diagnostics where
+#' applicable. A positive-definite Hessian is not required. The table
+#' keeps available scores even when convergence or family diagnostics
+#' fail. Use `status` to determine eligibility and `message` for available
+#' diagnostic details.
+#'
+#' The Gaussian blocked score uses one row per unit, phylogenetic and
+#' ordinary latent terms, a fixed phylogenetic kernel, trait intercepts,
+#' and a positive fixed observation SD. Each training fit must converge
+#' and each fold must return a finite joint held-out log score.
 #'
 #' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{
@@ -205,7 +220,10 @@
 #' `selected_ranks`, `selected_fit`, tie indices, and completeness flags.
 #' For information criteria, an eligible choice from an incomplete grid
 #' is marked `provisional`. A required fold failure withholds the
-#' blocked CV choice. The selected fit is conditional on the selected ranks.
+#' blocked CV choice. If the full-data refit fails after blocked CV,
+#' `selected_ranks` remains available and `refit_message` explains the
+#' missing fit. Intervals from a selected fit are conditional on the
+#' selected ranks.
 #'
 #' @seealso [anova.gllvmTMB_multi()], [AIC.gllvmTMB_multi()],
 #'   [BIC.gllvmTMB_multi()]

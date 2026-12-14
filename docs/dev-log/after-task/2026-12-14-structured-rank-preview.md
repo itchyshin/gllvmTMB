@@ -13,6 +13,10 @@ executable examples shared with the Julia preview.
 holds omitted ranks fixed, retains failed candidates, and reports ties
 and selection status. The tutorial walks through Gaussian and grouped
 binomial grids, including a deliberately incomplete Gaussian grid.
+The Poisson path now rejects a trait with no observed positive count
+before fitting. The help and tutorial describe the distinct eligibility
+checks for the legacy and structured selectors. Validation register
+MS-03 records the bounded structured evidence.
 
 ## 3a. Decisions and Rejected Alternatives
 
@@ -27,6 +31,8 @@ reference. Its saturation and print changes are under separate review.
   `tests/testthat/test-select-lv-structured.R`
 - `vignettes/articles/model-selection-latent-rank.Rmd` and the
   `inst/extdata/examples/structured-rank-*.csv` fixtures
+- `docs/design/35-validation-debt-register.md` and
+  `docs/dev-log/check-log.d/2026-12-14-structured-rank-preview.md`
 - This report
 
 ## 5. Checks Run
@@ -35,14 +41,15 @@ reference. Its saturation and print changes are under separate review.
 dedicated library. `src/` and `DESCRIPTION` matched the pinned main
 revision, and `cmp` verified the compiled library copied from that build.
 The test process loaded the installed package through `library(gllvmTMB)`.
-The five focused selector files passed 194 assertions with three heavy
+The five focused selector files passed 195 assertions with three heavy
 legacy checks skipped. A separate two-rank legacy Gaussian run on both
 revisions returned identical scores, diagnostics, fields, printed
 output, and selected rank (`d = 2`). Elapsed fit times varied.
 
-`rmarkdown::render()` built the tutorial. All six grouped-binomial rows
-were eligible, and BIC selected phylogenetic and ordinary rank one. The
-short Gaussian run kept all four failed rows and returned `NULL` ranks.
+`rmarkdown::render()` built the tutorial. All four full Gaussian rows
+and all six grouped-binomial rows were eligible. Grouped-binomial BIC
+selected phylogenetic and ordinary rank one. The short Gaussian run
+kept all four failed rows and returned `NULL` ranks.
 `pkgdown::check_pkgdown()` found no problems.
 
 ## 6. Tests of the Tests
@@ -51,6 +58,9 @@ Public tests require an explicit criterion and reject calls that combine
 `ranks` and `d_max`. The restricted-optimizer example exercises the case
 where every candidate fails. The blocked-score tests exercise a required
 fold failure and verify that it cancels selection.
+The Poisson regression supplies a trait whose observed count is zero and
+whose remaining response is missing. The public route refuses that trait
+before fitting instead of selecting on its boundary likelihood.
 
 ## 7. Roadmap Tick
 

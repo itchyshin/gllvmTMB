@@ -187,14 +187,19 @@
   cells
 }
 
-.lv_binomial_rank_data <- function(formula, data, column_data, missing, family = "binomial") {
+.lv_binomial_rank_data <- function(formula, data, column_data, missing, family = "binomial",
+                                   blocked = FALSE) {
   pairs <- as.list(formula[[2L]])[-1L]
-  if (identical(family, "binomial") && length(pairs) && all(vapply(pairs, is.symbol, logical(1L)))) {
+  if (!blocked && identical(family, "binomial") && length(pairs) &&
+      all(vapply(pairs, is.symbol, logical(1L)))) {
     responses <- vapply(pairs, as.character, character(1L))
     return(.lv_bernoulli_rank_data(formula, data, responses, column_data, missing))
   }
   paired <- function(expr) is.call(expr) && identical(.traits_call_name(expr), "cbind")
   if (!length(pairs) || !all(vapply(pairs, paired, logical(1L)))) {
+    if (blocked) {
+      stop("Binomial blocked CV requires cbind(successes, failures) for every trait.", call. = FALSE)
+    }
     stop("Multi-trial ", family, " rank selection requires cbind(successes, failures) for every trait.",
          call. = FALSE)
   }
@@ -203,6 +208,10 @@
   long <- rewrite$data_long
   counts <- as.matrix(long[c(".succ_wide_", ".fail_wide_")])
   observed <- unname(stats::complete.cases(counts))
+  if (blocked && (!all(observed) || sum(observed) != nrow(data) * length(rewrite$trait_cols))) {
+    stop("Binomial blocked CV requires complete successes and failures with positive trial counts.",
+         call. = FALSE)
+  }
   counts <- counts[observed, , drop = FALSE]
   trials <- rowSums(counts)
   if (any(!is.finite(counts)) || any(counts != floor(counts)) || any(trials < 2) ||
@@ -216,6 +225,7 @@
   }
   cells <- .lv_rank_cells(rewrite, observed, long$.succ_wide_)
   cells$trials <- unname(trials)
+  if (blocked) cells$family_id <- 1L
   cells
 }
 
@@ -468,8 +478,9 @@
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
+  binomial_cv <- binomial && criterion == "blocked_cv"
   count_cv <- poisson_cv || nbinom2_cv
-  count_label <- if (nbinom2_cv) "NB2" else "Poisson"
+  count_label <- if (binomial_cv) "Binomial" else if (nbinom2_cv) "NB2" else "Poisson"
   if (!gaussian && !poisson && !censored_poisson && !truncated_poisson && !binomial && !beta_binomial &&
       !negative_binomial && !gamma && !beta && !lognormal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
@@ -481,8 +492,9 @@
     stop("Censored Poisson rank selection supports only information criteria (aic, bic, bic_sites).",
          call. = FALSE)
   }
-  if (criterion == "blocked_cv" && !gaussian && !lognormal && !poisson && !nbinom2) {
-    stop("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log, or NB2 log responses.",
+  if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv) {
+    stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
+               "NB2 log, or grouped binomial logit responses."),
          call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
@@ -535,7 +547,8 @@
     sites <- length(unique(expected$groups[expected$observed]))
   } else if (binomial_trials) {
     trial_family <- if (beta_binomial) "beta-binomial" else "binomial"
-    expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family)
+    expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family,
+                                       blocked = binomial_cv)
     ntraits <- length(expected$traits)
     cells <- length(expected$trials)
     sites <- length(unique(data[[unit]][expected$source_rows]))
@@ -681,8 +694,16 @@
   }
   if (criterion == "blocked_cv") {
     kernel <- .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
-    if (lognormal || count_cv) {
+    if (lognormal || count_cv || binomial_cv) {
       groups <- as.character(data[[unit]])
+      if (binomial_cv) {
+        responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
+        trials <- responses
+        index <- cbind(expected$source_rows, match(expected$trait, expected$traits))
+        responses[index] <- expected$values
+        trials[index] <- expected$trials
+        measured <- !is.na(responses)
+      }
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
@@ -691,14 +712,31 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        rewrite <- rewrite_traits_lhs(formula, train_data, missing = dots$missing %||% miss_control())
-        y <- rewrite$data_long$.y_wide_
-        expected_train <- .lv_rank_cells(rewrite, !is.na(y), y)
-        if (nbinom2_cv) expected_train$family_id <- 5L
+        if (binomial_cv) {
+          if (length(train_groups) < 2L) {
+            stop("Each Binomial training fold requires at least two units.", call. = FALSE)
+          }
+          expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing,
+                                                   blocked = TRUE)
+          index <- cbind(which(training)[expected_train$source_rows],
+                         match(expected_train$trait, expected$traits))
+          if (!identical(responses[index], expected_train$values) ||
+              !identical(trials[index], expected_train$trials)) {
+            stop("Binomial successes or trial counts changed when subsetting the training rows.",
+                 call. = FALSE)
+          }
+        } else {
+          rewrite <- rewrite_traits_lhs(formula, train_data, missing = dots$missing %||% miss_control())
+          y <- rewrite$data_long$.y_wide_
+          expected_train <- .lv_rank_cells(rewrite, !is.na(y), y)
+          if (nbinom2_cv) expected_train$family_id <- 5L
+        }
         result <- fit_candidate(configuration, train_data, expected_train, train_kernel)
         if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
         if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
-        if (count_cv) {
+        if (binomial_cv) {
+          .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
+        } else if (count_cv) {
           .lv_count_blocked_log_score(result, data[responses], training, groups, kernel, count_label)
         } else {
           .lv_lognormal_blocked_log_score(result, data[responses], training, groups, kernel)
@@ -706,8 +744,8 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if (nbinom2_cv && (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data NB2 refit did not return a comparable likelihood and observation count.",
+        if ((nbinom2_cv || binomial_cv) && (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
+          stop("Full-data ", count_label, " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
         full
@@ -731,10 +769,11 @@
   lognormal <- identical(family, "lognormal")
   poisson <- identical(family, "poisson")
   nbinom2 <- identical(family, "nbinom2")
-  replicated <- lognormal || nbinom2
+  binomial <- identical(family, "binomial")
+  replicated <- lognormal || nbinom2 || binomial
   reject <- function() {
     if (replicated) {
-      label <- if (nbinom2) "NB2" else "Lognormal"
+      label <- if (binomial) "Binomial" else if (nbinom2) "NB2" else "Lognormal"
       stop(paste(label, "blocked CV currently requires trait intercepts,",
                  "a fixed phylogenetic kernel, and phylo_latent(vcv = ...) plus latent()",
                  "at the same unit grouping."), call. = FALSE)
@@ -859,7 +898,7 @@
   trait <- observed_cells[, 2L]
   group <- groups[rows]
   train_cells <- training[rows]
-  trait_names <- names(responses)
+  trait_names <- colnames(responses)
   fitted_traits <- match(levels(fit$data[[fit$trait_col]])[tmb$trait_id[observed] + 1L], trait_names)
   trait_means <- .lv_blocked_trait_means(fit, observed, fitted_traits, length(trait_names))
   source_cov <- function(level) {
@@ -894,10 +933,11 @@
   .lv_count_laplace(y, mean, covariance)
 }
 
-.lv_count_laplace <- function(y, mean, covariance, size = NULL) {
+.lv_count_laplace <- function(y, mean, covariance, size = NULL, trials = NULL) {
   n <- length(y)
   nbinom2 <- !is.null(size)
-  label <- if (nbinom2) "NB2" else "Poisson"
+  binomial <- !is.null(trials)
+  label <- if (binomial) "Binomial" else if (nbinom2) "NB2" else "Poisson"
   if (!n || length(mean) != n || !identical(dim(covariance), c(n, n)) ||
       any(!is.finite(y) | y < 0 | y != floor(y)) || any(!is.finite(mean)) ||
       any(!is.finite(covariance)) || !isSymmetric(unname(covariance), tol = 1e-12)) {
@@ -905,6 +945,10 @@
   }
   if (nbinom2 && (length(size) != n || any(!is.finite(size) | size <= 0))) {
     stop("The joint NB2 score requires a finite positive size for every cell.", call. = FALSE)
+  }
+  if (binomial && (nbinom2 || length(trials) != n ||
+      any(!is.finite(trials) | trials < 2 | trials > 2^53 | trials != floor(trials) | y > trials))) {
+    stop("The joint Binomial score requires valid success and trial counts for every cell.", call. = FALSE)
   }
   basis <- eigen(covariance, symmetric = TRUE)
   roundoff <- 64 * .Machine$double.eps * n * max(abs(basis$values))
@@ -915,11 +959,27 @@
   loading <- sweep(basis$vectors[, keep, drop = FALSE], 2L, sqrt(basis$values[keep]), "*")
   z <- numeric(ncol(loading))
   identity <- diag(length(z))
-  if (nbinom2) log_size <- log(size) else normalizer <- lgamma(y + 1)
+  if (binomial) {
+    failures <- trials - y
+    normalizer <- lchoose(trials, y)
+  } else if (nbinom2) {
+    log_size <- log(size)
+  } else {
+    normalizer <- lgamma(y + 1)
+  }
   evaluate <- function(z) {
     eta <- mean + drop(loading %*% z)
-    rate <- exp(eta)
-    if (nbinom2) {
+    if (binomial) {
+      if (any(!is.finite(eta))) return(list(joint = -Inf))
+      log_p <- stats::plogis(eta, log.p = TRUE)
+      log_q <- stats::plogis(-eta, log.p = TRUE)
+      p <- exp(log_p)
+      q <- exp(log_q)
+      ll <- sum(normalizer + y * log_p + failures * log_q)
+      score <- y * q - failures * p
+      curvature <- trials * p * q
+    } else if (nbinom2) {
+      rate <- exp(eta)
       if (any(!is.finite(rate))) return(list(joint = -Inf))
       p <- stats::plogis(eta - log_size)
       q <- stats::plogis(log_size - eta)
@@ -928,6 +988,7 @@
       score <- y * q - size * p
       curvature <- (y + size) * p * q
     } else {
+      rate <- exp(eta)
       ll <- sum(y * eta - rate - normalizer)
       score <- y - rate
       curvature <- rate
@@ -961,17 +1022,20 @@
   stop("The conditional mode for the joint ", label, " score did not converge.", call. = FALSE)
 }
 
-.lv_count_blocked_log_score <- function(result, responses, training, groups, kernel, label) {
+.lv_count_blocked_log_score <- function(result, responses, training, groups, kernel, label,
+                                        trials = NULL) {
   fit <- result$fit
   tmb <- fit$tmb_data
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
   source_rows <- fit$traits_meta$source_row
   nbinom2 <- identical(label, "NB2")
-  family_id <- if (nbinom2) 5L else 2L
+  family_id <- switch(label, Binomial = 1L, NB2 = 5L, Poisson = 2L)
   if (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(units))) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(units))) ||
       !identical(units, groups[training][source_rows])) {
-    stop("Training fit did not use the expected ", label, " log model and unit groups.", call. = FALSE)
+    link <- if (identical(label, "Binomial")) "logit" else "log"
+    stop("Training fit did not use the expected ", label, " ", link, " model and unit groups.",
+         call. = FALSE)
   }
   distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
   train <- distribution$train_cells
@@ -986,12 +1050,15 @@
     fitted_traits <- levels(fit$data[[fit$trait_col]])
     size <- fit$report$phi_nbinom2[match(names(responses), fitted_traits)][distribution$trait]
   }
-  train_ll <- .lv_count_laplace(y[train], mean[train], covariance[train, train, drop = FALSE], size[train])
-  if (abs(train_ll - result$loglik) > 1e-6) {
+  # The distribution extracts observed cells in column order.
+  trials <- trials[!is.na(as.matrix(responses))]
+  train_ll <- .lv_count_laplace(y[train], mean[train], covariance[train, train, drop = FALSE],
+                               size[train], trials[train])
+  if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
     stop("Training fit and joint predictive model have different ", label, " likelihoods.", call. = FALSE)
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
-  .lv_count_laplace(y, mean, covariance, size) - train_ll
+  .lv_count_laplace(y, mean, covariance, size, trials) - train_ll
 }
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL) {

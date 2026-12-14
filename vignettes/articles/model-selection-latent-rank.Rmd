@@ -474,9 +474,12 @@ Named-rank selection is experimental. For the shared model below, the
 candidate scores compare different ranks on the same observations. The
 examples verify parts of the selection workflow for Gaussian and grouped
 binomial responses. Recovery of a generating rank and interval coverage
-after selection remain unverified. Predictive selection is limited to a
-Gaussian model with one row per unit, trait intercepts, a fixed
-phylogenetic kernel, an ordinary latent term, and a fixed observation SD.
+after selection remain unverified. The Gaussian blocked selection
+workflow uses one row per unit, trait intercepts, a fixed phylogenetic
+kernel, an ordinary latent term, and a fixed observation SD.
+`select_lv()` also documents the replicated Lognormal and whole-unit
+Poisson routes. The Poisson score approximates the joint held-block
+log density at the training estimates.
 
 When traits can covary at both a phylogenetic and a nonphylogenetic level,
 the two ranks answer different questions. This synthetic example has five

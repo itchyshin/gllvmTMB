@@ -4,17 +4,20 @@
 #' beta distribution. Supply the cutoff on the proportion scale. Use this
 #' family with native TMB Laplace fits.
 #'
-#' @param delta Fixed rounding threshold strictly between zero and 0.5.
+#' @param delta Fixed recording cutoff strictly between zero and 0.5.
 #'   Recode tail observations to zero or one as specified by the recording
 #'   protocol before fitting. Interior values must be in
 #'   \code{[delta, 1 - delta]}.
 #' @param link Link for the underlying beta mean. The supported link is
 #'   \code{"logit"}.
 #'
-#' @details \code{zitab()} adds a separate probability of zero, estimated
+#' @details \code{zi_tab()} adds a separate probability of zero, estimated
 #'   per trait and constant across observations. With many rounded zeros,
 #'   the data may estimate the total zero probability more precisely than
-#'   its extra-zero component. Beta precision is bounded above by 10,000
+#'   its extra-zero component. \code{zitab()} is a compatibility alias
+#'   for \code{zi_tab()}.
+#'
+#'   Beta precision is bounded above by 10,000
 #'   for numerical stability. Inspect estimates close to that limit.
 #'   Simulation is available for the fitted rows. To extract covariance
 #'   of the random effects alone, use \code{link_residual = "none"} in
@@ -25,7 +28,7 @@
 #'
 #' @examples
 #' tab(delta = 0.025)
-#' zitab(delta = 0.025)
+#' zi_tab(delta = 0.025)
 #' @export
 tab <- function(delta, link = "logit") {
   .validate_tab_delta(delta)
@@ -36,12 +39,16 @@ tab <- function(delta, link = "logit") {
 
 #' @rdname tab
 #' @export
-zitab <- function(delta, link = "logit") {
+zi_tab <- function(delta, link = "logit") {
   .validate_tab_delta(delta)
   family <- .gllvm_family("zitab", substitute(link), link, "logit", full = FALSE)
   family$delta <- delta
   family
 }
+
+#' @rdname tab
+#' @export
+zitab <- zi_tab
 
 .validate_tab_delta <- function(delta) {
   if (!is.numeric(delta) || length(delta) != 1L || !is.finite(delta) ||

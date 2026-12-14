@@ -158,11 +158,11 @@
        source_rows = rewrite$source_row[observed], values = as.numeric(values[observed]))
 }
 
-.lv_binomial_rank_data <- function(formula, data, column_data, missing) {
+.lv_binomial_rank_data <- function(formula, data, column_data, missing, family = "binomial") {
   pairs <- as.list(formula[[2L]])[-1L]
   paired <- function(expr) is.call(expr) && identical(.traits_call_name(expr), "cbind")
   if (!length(pairs) || !all(vapply(pairs, paired, logical(1L)))) {
-    stop("Multi-trial binomial rank selection requires cbind(successes, failures) for every trait.",
+    stop("Multi-trial ", family, " rank selection requires cbind(successes, failures) for every trait.",
          call. = FALSE)
   }
   rewrite <- rewrite_traits_lhs(formula, data, column_data = column_data,
@@ -179,7 +179,7 @@
   }
   if (any(table(long$trait[observed & long$.succ_wide_ > 0]) == 0) ||
       any(table(long$trait[observed & long$.fail_wide_ > 0]) == 0)) {
-    stop("Every binomial trait must have both successes and failures.", call. = FALSE)
+    stop("Every ", family, " trait must have both successes and failures.", call. = FALSE)
   }
   cells <- .lv_rank_cells(rewrite, observed, long$.succ_wide_)
   cells$trials <- unname(trials)
@@ -211,6 +211,23 @@
   flagged <- sizes >= cutoff
   if (any(flagged)) {
     return(paste0("NB2 size reached the Poisson-limit diagnostic (size >= ", cutoff,
+                  ") for ", paste(traits[flagged], collapse = ", "), "."))
+  }
+  NULL
+}
+
+.lv_betabinomial_rank_diagnostic <- function(precisions, fitted_log_precisions, traits) {
+  if (length(fitted_log_precisions) != length(traits) || any(!is.finite(fitted_log_precisions))) {
+    return("Beta-binomial rank selection requires one estimated precision per trait.")
+  }
+  if (length(precisions) != length(traits) || any(!is.finite(precisions) | precisions <= 0) ||
+      !isTRUE(all.equal(as.numeric(precisions), exp(as.numeric(fitted_log_precisions))))) {
+    return("Beta-binomial fit did not report a finite positive precision matching the fitted value for every trait.")
+  }
+  cutoff <- formals(check_gllvmTMB)$phi_betabinom_ceiling_thresh
+  flagged <- precisions >= cutoff
+  if (any(flagged)) {
+    return(paste0("Beta-binomial precision reached the binomial-limit diagnostic (precision >= ", cutoff,
                   ") for ", paste(traits[flagged], collapse = ", "), "."))
   }
   NULL
@@ -270,8 +287,10 @@
     identical(family$link, "log") && !isTRUE(family$delta)
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
     identical(family$link, "logit")
-  if (!gaussian && !poisson && !binomial && !nbinom2 && !gamma && !beta && !lognormal) {
-    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log, Beta logit and lognormal log.",
+  beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
+    identical(family$link, "logit")
+  if (!gaussian && !poisson && !binomial && !beta_binomial && !nbinom2 && !gamma && !beta && !lognormal) {
+    stop("Structured rank selection supports Gaussian identity, Poisson log, multi-trial binomial logit, NB2 log, Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian) {
@@ -288,7 +307,8 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
-  label <- if (gamma) "Gamma" else if (beta) "Beta" else if (lognormal) "Lognormal" else "Count-response"
+  label <- switch(family$family, betabinomial = "Beta-binomial", Gamma = "Gamma", Beta = "Beta",
+                  beta = "Beta", lognormal = "Lognormal", "Count-response")
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
     stop(label, " rank selection cannot use known_sigma_eps.", call. = FALSE)
   }
@@ -310,8 +330,10 @@
       !is.null(settings$aghq) && !identical(settings$aghq, FALSE)) {
     stop("Structured rank selection requires Laplace integration.", call. = FALSE)
   }
-  if (binomial) {
-    expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing)
+  grouped_trials <- binomial || beta_binomial
+  if (grouped_trials) {
+    trial_family <- if (beta_binomial) "beta-binomial" else "binomial"
+    expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family)
     ntraits <- length(expected$traits)
     cells <- length(expected$trials)
     sites <- length(unique(data[[unit]][expected$source_rows]))
@@ -381,7 +403,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (binomial || nbinom2 || gamma || beta || lognormal) .lv_check_rank_cells(fit, expected)
+    if (grouped_trials || nbinom2 || gamma || beta || lognormal) .lv_check_rank_cells(fit, expected)
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -392,6 +414,11 @@
     if (nbinom2) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_nb2_rank_diagnostic(fit$report$phi_nbinom2, fitted_traits)
+    } else if (beta_binomial) {
+      fitted_traits <- levels(fit$data[[fit$trait_col]])
+      fitted_log_precisions <- fit$opt$par[names(fit$opt$par) == "log_phi_betabinom"]
+      diagnostic <- .lv_betabinomial_rank_diagnostic(fit$report$phi_betabinom, fitted_log_precisions,
+                                                    fitted_traits)
     } else if (gamma) {
       diagnostic <- .lv_gamma_rank_diagnostic(.gllvmTMB_gamma_shapes(fit), expected$traits)
     } else if (beta) {

@@ -117,10 +117,14 @@ when no fit is eligible or all eligible scores are unavailable.
 With \code{ranks}, pass the unit column name through \code{unit} in \code{...}.
 Supported structured information criteria use unweighted TMB Laplace
 likelihoods for Gaussian identity, Poisson log, multi-trial binomial
-logit, NB2 log, Gamma log, Beta logit, and one-part lognormal log
-responses. Every Poisson or NB2 trait must have at least one observed
-positive count. Write grouped binomial responses as
-\code{traits(cbind(successes, failures), ...)}.
+logit, multi-trial beta-binomial logit, NB2 log, Gamma log, Beta logit,
+and one-part lognormal log responses. Every Poisson or NB2 trait must
+have at least one observed positive count. Write grouped binomial and
+beta-binomial responses as \code{traits(cbind(successes, failures), ...)}
+with at least two trials per observed cell. Beta-binomial candidates
+must estimate one finite positive precision per trait. A precision
+of at least \code{1e4} flags the binomial limit and excludes the candidate
+from selection.
 Observed Gamma responses must
 be finite and positive. Gamma candidates are ineligible if a fitted
 trait shape is at most \code{1e-6} or at least \code{1e5}. Observed Beta responses

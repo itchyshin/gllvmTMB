@@ -305,10 +305,21 @@ point, and the change in objective. Defaults \code{1e-4}, \code{1e-4}, \code{1e-
 likelihood summed over many observations grows with the sample, so the
 absolute \code{aghq_grad_tol} on its own becomes unreachable at scale. The two are
 combined with \code{OR}, so this can only ever admit more fits as converged, never
-fewer; set it to \code{0} to test the absolute tolerance only. Read
-\code{fit$aghq$converged} for the verdict — \strong{not} \code{fit$opt$convergence}, which
-on the quadrature path records the optimiser's per-pass iteration cap and so
-reports a limit even on a healthy fit.}
+fewer. Set it to \code{0} to test the absolute tolerance only. Check
+\code{fit$aghq$converged} and \code{fit$aghq$stop_reason}. A capped inner
+optimiser can report an iteration limit even after the outer loop converges.
+For complete Bernoulli logit panels with two latent dimensions, unit
+weights, unconstrained loadings, no priors, \code{aghq_ridge = Inf} and at
+least four nodes per dimension, the default multistart schedule can
+optimise the adaptive likelihood directly. The solver tries \code{nlminb}
+and can restart with BFGS. When a starting loading exceeds eight in
+absolute value, the direct solver rescales the starting loadings to a
+maximum absolute value of one and clips starting coefficients to
+\verb{[-4, 4]}. The fitted values remain unrestricted.
+A stop reason containing "fully adapted"
+means \code{fit$aghq$grad_max} includes node movement. The reporting tape
+holds nodes fixed, so its derivatives can differ. Check loading warnings
+and compare quadrature orders before interpreting rare-species effects.}
 
 \item{aghq_multistart}{If \code{TRUE} (default), the quadrature is run from two
 starting points — the Laplace optimum and a data-driven alternative that uses

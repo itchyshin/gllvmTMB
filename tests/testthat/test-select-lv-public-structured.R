@@ -93,6 +93,11 @@ test_that("the fit shortcut requires a criterion and candidates for automatic so
                class = "gllvmTMB_rank_selection_bad_args")
   expect_error(gllvmTMB(f, data, unit = "unit", rank_candidates = list(tip = 1L),
                         rank_criterion = "blocked_cv"), class = "gllvmTMB_rank_selection_bad_args")
+  expect_error(gllvmTMB(f, data, unit = "unit", rank_candidates = list(tip = 1L),
+                        rank_criterion = "bic", rank_folds = c(1, 1, 2, 2)),
+               class = "gllvmTMB_rank_selection_bad_args")
+  expect_error(gllvmTMB(f, data, unit = "unit", rank_folds = c(1, 1, 2, 2)),
+               class = "gllvmTMB_rank_selection_bad_args")
 
   K <- diag(4L)
   dimnames(K) <- list(data$unit, data$unit)
@@ -100,6 +105,47 @@ test_that("the fit shortcut requires a criterion and candidates for automatic so
     phylo_latent(0 + trait | unit, vcv = K, d = 1L, unique = TRUE)
   expect_error(gllvmTMB(mixed, data, unit = "unit", rank_candidates = list(phy = 0L), rank_criterion = "bic"),
                "Supply candidate ranks for the d = 'auto' source tip")
+})
+
+test_that("the fit shortcut delegates blocked scores and failure diagnostics", {
+  skip_if_not_installed("tidyr")
+  y <- read.csv(system.file("extdata", "examples", "structured-rank-gaussian.csv", package = "gllvmTMB"))
+  units <- paste0("u", seq_len(nrow(y)))
+  d <- data.frame(unit = factor(units, levels = units), y)
+  K <- 0.82 ^ abs(outer(seq_along(units), seq_along(units), "-"))
+  dimnames(K) <- list(units, units)
+  f <- traits(t1, t2, t3, t4, t5) ~ 1 +
+    phylo_latent(0 + trait | unit, vcv = K, d = "auto", unique = TRUE) +
+    latent(0 + trait | unit, d = 1L, unique = TRUE)
+  ranks <- list(phy = 0:1)
+  folds <- rep(1:3, each = 8L)
+  fit <- function(control, shortcut = FALSE) {
+    set.seed(181L)
+    if (shortcut) {
+      return(suppressMessages(gllvmTMB(f, d, unit = "unit", cluster = "unit",
+        rank_candidates = ranks, rank_criterion = "blocked_cv", rank_folds = folds,
+        known_sigma_eps = 0.1, control = control)))
+    }
+    suppressMessages(select_lv(f, d, unit = "unit", cluster = "unit", ranks = ranks,
+      criterion = "blocked_cv", folds = folds, known_sigma_eps = 0.1, control = control))
+  }
+  direct <- fit(gllvmTMBcontrol(se = FALSE))
+  expect_true(direct$complete)
+  auto <- fit(gllvmTMBcontrol(se = FALSE), shortcut = TRUE)
+  expect_identical(auto$select_lv$table, direct$table)
+  expect_identical(auto$select_lv$folds, direct$folds)
+  expect_identical(auto$select_lv$selected_ranks, direct$selected_ranks)
+  expect_identical(auto$opt$par, direct$selected_fit$opt$par)
+
+  limit <- gllvmTMBcontrol(se = FALSE, optimizer = "nlminb",
+                           optArgs = list(control = list(iter.max = 1L, eval.max = 5L)))
+  incomplete <- fit(limit)
+  failed <- tryCatch(fit(limit, shortcut = TRUE), error = identity)
+  expect_s3_class(failed, "gllvmTMB_rank_selection_no_fit")
+  expect_false(failed$rank_selection$complete)
+  expect_null(failed$rank_selection$winner)
+  expect_identical(failed$rank_selection$table, incomplete$table)
+  expect_identical(failed$rank_selection$folds, incomplete$folds)
 })
 
 test_that("the fit shortcut normalizes aliases and forwards supplied fit arguments", {

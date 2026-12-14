@@ -573,6 +573,9 @@ fit$select_lv$selected_ranks
 If that grid has no eligible fit, the error contains a `rank_selection`
 field with the candidate table. Use `select_lv(..., criterion = "blocked_cv",
 folds = ...)` to inspect every fold score from predictive selection.
+To return the selected full-data fit, pass `rank_criterion = "blocked_cv"`
+and the same labels as `rank_folds` to `gllvmTMB()`. The comparison in
+`fit$select_lv$folds` records the scores and messages for each fold.
 For a single ordinary latent term, `latent(d = "auto")` searches positive
 ranks using site-based BIC and also stores the comparison in `fit$select_lv`.
 

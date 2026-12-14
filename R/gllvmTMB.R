@@ -424,9 +424,12 @@
 #'   wide `traits()` formula. Use the source names documented in [select_lv()].
 #'   The full grid is compared and omitted sources keep their formula ranks.
 #' @param rank_criterion Required with `rank_candidates`. Choose `"aic"`,
-#'   `"bic"`, or `"bic_sites"`. The returned fit stores the comparison in
+#'   `"bic"`, `"bic_sites"`, or `"blocked_cv"`. The returned fit stores the comparison in
 #'   `fit$select_lv`. An unsuccessful grid raises an error with its comparison
 #'   in the `rank_selection` field.
+#' @param rank_folds Required with `rank_criterion = "blocked_cv"`. Supply one
+#'   fold label per input row, with all measurements of a group in one fold.
+#'   See [select_lv()] for supported models and the held-block score.
 #' @return A `gllvmTMB` object. Every native fit, with or without
 #'   covariance-structure terms in the formula, has class
 #'   `c("gllvmTMB_multi", "gllvmTMB")`. `integration = "va"` returns class
@@ -493,9 +496,10 @@
 #' Inspect its comparison in `fit$select_lv`. Intervals are conditional
 #' on the selected rank. This workflow is exploratory.
 #' With `rank_candidates`, a wide `traits()` formula can compare several
-#' covariance ranks with one explicit information criterion. Give each
+#' covariance ranks with an explicit criterion. Give each
 #' `d = "auto"` term a candidate vector and set fixed ranks in the formula.
-#' For blocked cross-validation, call [select_lv()] with `folds` directly.
+#' For blocked cross-validation, pass `rank_criterion = "blocked_cv"` and
+#' `rank_folds`. The comparison in `fit$select_lv` includes the fold scores.
 #'
 #' `gllvmTMB()` parses the glmmTMB-style formula, converts wide
 #' [traits()] input to the same internal stacked-trait representation as
@@ -833,7 +837,8 @@ gllvmTMB <- function(
   column_data = NULL,
   known_sigma_eps = NULL,
   rank_candidates = NULL,
-  rank_criterion = NULL
+  rank_criterion = NULL,
+  rank_folds = NULL
 ) {
   # deprecated alias for `cluster`
 
@@ -1083,13 +1088,17 @@ gllvmTMB <- function(
   }
 
   # The named selector needs the user's wide formula and response columns.
-  if (!is.null(rank_candidates) || !is.null(rank_criterion)) {
+  if (!is.null(rank_candidates) || !is.null(rank_criterion) || !is.null(rank_folds)) {
     if (is.null(rank_candidates) || !is.character(rank_criterion) ||
-        length(rank_criterion) != 1L || !rank_criterion %in% c("aic", "bic", "bic_sites")) {
-      cli::cli_abort(c(
-        "Supply {.arg rank_candidates} and choose {.arg rank_criterion} from {.val {c('aic', 'bic', 'bic_sites')}}.",
-        "i" = "For blocked cross-validation, call {.fn select_lv} with fold labels."
-      ), class = "gllvmTMB_rank_selection_bad_args")
+        length(rank_criterion) != 1L || !rank_criterion %in% c("aic", "bic", "bic_sites", "blocked_cv")) {
+      cli::cli_abort(
+        "Supply {.arg rank_candidates} and choose {.arg rank_criterion} from {.val {c('aic', 'bic', 'bic_sites', 'blocked_cv')}}.",
+        class = "gllvmTMB_rank_selection_bad_args"
+      )
+    }
+    if (xor(rank_criterion == "blocked_cv", !is.null(rank_folds))) {
+      cli::cli_abort("{.arg rank_folds} is required with {.val blocked_cv} and unavailable for information criteria.",
+                     class = "gllvmTMB_rank_selection_bad_args")
     }
     if (!identical(engine, "tmb") || !identical(estimator, "ml") || isTRUE(REML) || !is.null(weights)) {
       cli::cli_abort("{.arg rank_candidates} requires unweighted native TMB maximum likelihood.",
@@ -1099,9 +1108,9 @@ gllvmTMB <- function(
     unit <- .gllvmTMB_resolve_unit_staged(.gllvmTMB_resolve_unit_alias(unit, site), data)
     forwarded <- setdiff(names(as.list(match.call())[-1L]),
                          c("formula", "data", "unit", "site", "family", "REML", "engine",
-                           "estimator", "weights", "rank_candidates", "rank_criterion"))
+                           "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds"))
     selector_args <- c(list(formula = formula, data = data, unit = unit, family = family,
-                            ranks = rank_candidates, criterion = rank_criterion),
+                            ranks = rank_candidates, criterion = rank_criterion, folds = rank_folds),
                        mget(forwarded, envir = environment(), inherits = FALSE))
     selection <- do.call(select_lv, selector_args)
     fit <- selection$selected_fit

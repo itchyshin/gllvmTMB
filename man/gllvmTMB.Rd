@@ -36,7 +36,8 @@ gllvmTMB(
   column_data = NULL,
   known_sigma_eps = NULL,
   rank_candidates = NULL,
-  rank_criterion = NULL
+  rank_criterion = NULL,
+  rank_folds = NULL
 )
 }
 \arguments{
@@ -429,9 +430,13 @@ wide \code{traits()} formula. Use the source names documented in \code{\link[=se
 The full grid is compared and omitted sources keep their formula ranks.}
 
 \item{rank_criterion}{Required with \code{rank_candidates}. Choose \code{"aic"},
-\code{"bic"}, or \code{"bic_sites"}. The returned fit stores the comparison in
+\code{"bic"}, \code{"bic_sites"}, or \code{"blocked_cv"}. The returned fit stores the comparison in
 \code{fit$select_lv}. An unsuccessful grid raises an error with its comparison
 in the \code{rank_selection} field.}
+
+\item{rank_folds}{Required with \code{rank_criterion = "blocked_cv"}. Supply one
+fold label per input row, with all measurements of a group in one fold.
+See \code{\link[=select_lv]{select_lv()}} for supported models and the held-block score.}
 }
 \value{
 A \code{gllvmTMB} object. Every native fit, with or without
@@ -534,9 +539,10 @@ BIC with the number of observed units and returns the selected fit.
 Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
 on the selected rank. This workflow is exploratory.
 With \code{rank_candidates}, a wide \code{traits()} formula can compare several
-covariance ranks with one explicit information criterion. Give each
+covariance ranks with an explicit criterion. Give each
 \code{d = "auto"} term a candidate vector and set fixed ranks in the formula.
-For blocked cross-validation, call \code{\link[=select_lv]{select_lv()}} with \code{folds} directly.
+For blocked cross-validation, pass \code{rank_criterion = "blocked_cv"} and
+\code{rank_folds}. The comparison in \code{fit$select_lv} includes the fold scores.
 
 \code{gllvmTMB()} parses the glmmTMB-style formula, converts wide
 \code{\link[=traits]{traits()}} input to the same internal stacked-trait representation as

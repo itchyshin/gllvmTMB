@@ -171,6 +171,7 @@ articles:
     - articles/lambda-constraint-suggest
     - articles/cross-family-correlations
     - articles/response-families
+    - articles/percentage-cover
     - articles/multinomial
     - articles/spatial-models
     - articles/missing-data
@@ -304,6 +305,7 @@ reference:
     - student
     - tweedie
     - censored_poisson
+    - tab
     - delta_gamma
     - delta_gamma_mix
     - delta_gengamma

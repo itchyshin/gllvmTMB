@@ -50,7 +50,7 @@ Returns row-wise residual diagnostics for a fitted \code{gllvmTMB_multi}
 model. \code{type = "randomized_quantile"} uses exact family CDFs for
 Gaussian, binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial,
 Student-t, zero-truncated Poisson, zero-truncated NB2, NB1, and
-ordinal-probit rows. \code{type = "simulation_rank"} uses fitted-model
+ordinal-probit, TAB, and ZITAB rows. \code{type = "simulation_rank"} uses fitted-model
 simulations and is available as a fallback for checking the same row
 contract when exact family-CDF plumbing is not implemented for a family;
 its own family coverage (what \code{\link[=simulate.gllvmTMB_multi]{simulate.gllvmTMB_multi()}} can draw from)
@@ -62,7 +62,7 @@ Rows are retained even when a residual cannot be computed. Inspect the
 
 Scope: exact family-CDF randomized-quantile residuals for Gaussian,
 binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial, Student-t,
-zero-truncated Poisson, zero-truncated NB2, NB1, and ordinal-probit rows,
+zero-truncated Poisson, zero-truncated NB2, NB1, ordinal-probit, TAB, and ZITAB rows,
 plus simulation-rank residuals from fitted-model draws. Tweedie, the
 delta/hurdle families (\code{delta_lognormal}, \code{delta_gamma}), and
 multinomial are deliberately not implemented: tweedie has no closed-form

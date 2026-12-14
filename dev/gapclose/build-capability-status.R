@@ -199,6 +199,10 @@ REGISTER_MAP <- list(
   # ordinal_logit branch (PR #1250, merges first) was found to
   # independently claim both -- now FAM-25 / runtime id 21.
   ROW("censored_poisson", "Response families", "FAM-25"),
+  ROW("tab", "Response families", "FAM-COVER-TAB",
+      note = "R-native recorded cover with explicitly rounded beta tails."),
+  ROW("zitab", "Response families", "FAM-COVER-ZITAB",
+      note = "R-native recorded cover with an additional zero probability per trait."),
   ROW("delta_gamma", "Response families", "FAM-17"),
   ROW("delta_lognormal", "Response families", "FAM-17"),
   # GLLVM.jl's ledger combines all three into ONE row named exactly

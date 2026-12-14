@@ -893,7 +893,9 @@
   }
   fitted_prob <- rep(NA_real_, n)
   if (length(eta) == n) {
-    fitted_prob <- .apply_linkinv_per_row(eta, family_id, link_id)
+    fitted_prob[binomial_rows] <- .apply_linkinv_per_row(
+      eta[binomial_rows], family_id[binomial_rows], link_id[binomial_rows]
+    )
   }
 
   trait_names <- .gllvmTMB_trait_names(object)
@@ -2426,7 +2428,7 @@ check_gllvmTMB <- function(
   fid_zi <- as.integer(object$tmb_data$family_id_vec %||% integer(0L))
   tid_zi <- as.integer(object$tmb_data$trait_id %||% integer(0L))
   zi_traits <- if (length(fid_zi) && length(tid_zi) == length(fid_zi)) {
-    sort(unique(tid_zi[fid_zi %in% c(17L, 18L, 19L)]))
+    sort(unique(tid_zi[fid_zi %in% c(17L, 18L, 19L, 23L)]))
   } else {
     integer(0L)
   }
@@ -2451,7 +2453,7 @@ check_gllvmTMB <- function(
           if (!is.finite(zi_t)) {
             "zi (structural-zero probability) is not finite"
           } else if (zi_t < 0.01) {
-            "zi has collapsed toward 0: the fit is indistinguishable from the ordinary (non-inflated) count family"
+            "zi has collapsed toward 0: the fit is indistinguishable from the underlying family without the extra-zero component"
           } else if (zi_t > 0.95) {
             "zi has run toward 1: almost every observation is being explained as a structural zero"
           } else {

@@ -154,6 +154,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
       "14" = "probit", # ordinal_probit
       "15" = "log", # nbinom1
       "20" = "logit", # ordinal_logit
+      "22" = "logit", # tab
+      "23" = "logit", # zitab
       NA_character_
     )
   }
@@ -553,7 +555,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 }
 
 .apply_linkinv_per_row <- function(eta, family_id, link_id, sigma_eps = NULL,
-                                   zi = NULL) {
+                                   zi = NULL, tab_delta = NULL,
+                                   tab_phi = NULL) {
   n <- length(eta)
   out <- eta
   sigma_eps <- as.numeric(sigma_eps %||% 0)
@@ -584,6 +587,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
       } else {
         stats::plogis(e)           # logit (default)
       }
+    } else if (fid %in% c(22L, 23L)) {
+      out[i] <- .tab_recorded_mean(e, tab_phi[i], tab_delta[i])
+      if (fid == 23L) out[i] <- (1 - zi_row[i]) * out[i]
     } else if (fid == 14L) {
       ## ordinal_probit carries no single-row response mean; keep the latent
       ## (probit) scale rather than fabricate one.
@@ -685,6 +691,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 ## function can currently answer. Kept separate from the SE computation
 ## itself so the guard runs (and fails fast) before any prediction work.
 .gllvmTMB_predict_se_guard <- function(object, newdata) {
+  if (!is.null(object$tmb_data$tab_delta)) {
+    cli::cli_abort("Prediction standard errors are currently unavailable for {.fn tab} fits.")
+  }
   .gllvmTMB_mspl_assert_inference(object, "predict(se.fit = TRUE)")
   .gllvmTMB_require_unweighted_inference(object, "predict(se.fit = TRUE)")
   if (!is.null(newdata)) {
@@ -1915,6 +1924,9 @@ simulate.gllvmTMB_multi <- function(
     cli::cli_abort("{.arg nsim} must be a single positive integer.")
   }
   nsim <- as.integer(nsim_value)
+  if (!is.null(newdata) && !is.null(object$tmb_data$tab_delta)) {
+    cli::cli_abort("Cover families support simulation at the fitted rows only.")
+  }
 
   if (!is.null(newdata) &&
       isTRUE((object$tmb_data$n_kernel_tiers %||% 0L) > 0L)) {
@@ -2211,7 +2223,7 @@ simulate.gllvmTMB_multi <- function(
   ## group, not per contrast row); the per-row loop leaves those rows at 0.
   supported <- c(
     0L, 1L, 2L, 3L, 4L, 5L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L, 16L,
-    17L, 18L, 19L, 20L, 21L
+    17L, 18L, 19L, 20L, 21L, 22L, 23L
   )
   unsupp <- setdiff(uniq_fids, supported)
   if (length(unsupp) > 0L) {
@@ -2269,6 +2281,16 @@ simulate.gllvmTMB_multi <- function(
       mu <- exp(eta_i)
       size <- if (is.null(phi_nbinom2)) 1 else phi_nbinom2[tid_1]
       y[i] <- stats::rnbinom(1L, mu = mu, size = size)
+    } else if (fid %in% c(22L, 23L)) {
+      if (fid == 23L && stats::runif(1L) < fit$report$zi[tid_1]) {
+        y[i] <- 0
+        next
+      }
+      delta <- fit$tmb_data$tab_delta[tid_1]
+      phi <- phi_beta[tid_1]
+      draw <- stats::rbeta(1L, stats::plogis(eta_i) * phi,
+                           stats::plogis(-eta_i) * phi)
+      y[i] <- if (draw < delta) 0 else if (draw > 1 - delta) 1 else draw
     } else if (fid == 7L) {
       ## Beta, logit link, mean-precision parametrisation (src/gllvmTMB.cpp
       ## fid == 7): mu = plogis(eta), shape1 = mu*phi, shape2 = (1-mu)*phi.
@@ -4135,7 +4157,9 @@ predict.gllvmTMB_multi <- function(
           fid_vec,
           lid_vec,
           sigma_eps = object$report$sigma_eps,
-          zi = zi_row
+          zi = zi_row,
+          tab_delta = object$tmb_data$tab_delta[tids_row + 1L],
+          tab_phi = object$report$phi_beta[tids_row + 1L]
         )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)
@@ -4169,12 +4193,16 @@ predict.gllvmTMB_multi <- function(
         } else {
           NULL
         }
+        tr_tab <- match(as.character(out[[object$trait_col]]),
+                        levels(object$data[[object$trait_col]]))
         out$est <- .apply_linkinv_per_row(
           out$est,
           per_row$fid,
           per_row$lid,
           sigma_eps = object$report$sigma_eps,
-          zi = zi_row_nd
+          zi = zi_row_nd,
+          tab_delta = object$tmb_data$tab_delta[tr_tab],
+          tab_phi = object$report$phi_beta[tr_tab]
         )
       } else if (!is.null(fid_vec) && !is.null(tids_train) &&
             object$trait_col %in% names(out)) {
@@ -4216,7 +4244,9 @@ predict.gllvmTMB_multi <- function(
           fid_by_trait[tr_out],
           lid_by_trait[tr_out],
           sigma_eps = object$report$sigma_eps,
-          zi = zi_by_trait[tr_out]
+          zi = zi_by_trait[tr_out],
+          tab_delta = object$tmb_data$tab_delta[tr_out],
+          tab_phi = object$report$phi_beta[tr_out]
         )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)

@@ -1,5 +1,11 @@
 # gllvmTMB 0.9.2
 
+* Fit recorded cover proportions with `tab(delta)` or `zitab(delta)` in
+  native TMB Laplace models. Both accept recorded zeros and ones and provide
+  analytic conditional quantile residuals. `zitab()` estimates an extra-zero
+  probability for each trait. That probability can be weakly identified when
+  many zeros are expected under rounding alone.
+
 * `confint()` now offers parametric bootstrap percentile limits for direct Psi variances on complete-data exact-zero paired Gaussian fits. It preserves zero draws and reports failed refits. Coverage remains unverified.
 
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the

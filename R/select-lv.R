@@ -191,7 +191,7 @@
 #' To compare ranks across several covariance sources, supply `ranks`
 #' and an explicit `criterion`. This workflow returns `selected_ranks`.
 #' Structured rank selection is experimental. It compares candidates for
-#' specific response families under a common likelihood or Gaussian
+#' specific response families under a common likelihood or held-out
 #' predictive score, as described below. The scores measure relative model
 #' support on the candidate grid. Recovery of the generating rank and
 #' post-selection interval coverage remain unverified for structured models.
@@ -231,7 +231,8 @@
 #'   confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
 #'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (joint
-#'   held-out log score for Gaussian, one-part lognormal, or Poisson log responses).
+#'   held-out log score for Gaussian, one-part lognormal, Poisson log, or NB2
+#'   log responses).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
@@ -241,7 +242,7 @@
 #'   favor the lower total rank, then the ranks in model term order.
 #' @param folds One fold label per row of the wide data for structured
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
-#'   With lognormal responses, all rows of each unit group must share a
+#'   With lognormal and NB2 responses, all rows of each unit group must share a
 #'   fold label.
 #'
 #' @details
@@ -328,6 +329,17 @@
 #' The selector checks the training score against the native fit's likelihood
 #' and withholds selection if any candidate fold fails. Predictive calibration
 #' of the Poisson approximation remains unverified.
+#' NB2 blocked CV uses the same two covariance sources and trait intercepts
+#' with complete nonnegative integer counts and whole-unit folds. Replicate
+#' rows within each unit share a fold label, and `cluster` names the unit
+#' column. Each training fold needs at least two units and a positive count
+#' for each trait. Each fitted trait size must be greater than `1e-6` and
+#' below the native Poisson-limit diagnostic threshold (`1e4` by default).
+#' The full and training Laplace calculations use the native training
+#' estimates and their own conditional modes and observed Hessians. The
+#' selector checks the training likelihood against the native fit before
+#' scoring the held responses jointly. Predictive calibration of this
+#' approximation remains unverified.
 #'
 #' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{

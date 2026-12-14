@@ -319,10 +319,66 @@
        !identical(as.integer(tmb$cens_limit > 0), expected$censor_flags))) {
     stop("Fit did not use the expected right-censoring indicators and limits.", call. = FALSE)
   }
-  if (!is.null(expected$family_id) &&
-      (!identical(as.integer(tmb$family_id_vec), rep.int(expected$family_id, length(observed))) ||
+  family_id <- expected[["family_id"]]
+  if (!is.null(family_id) &&
+      (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(observed))) ||
        !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(observed))))) {
     stop("Fit did not use the expected response family and link.", call. = FALSE)
+  }
+}
+
+.lv_mixed_rank_families <- function(family, responses) {
+  mapping <- attr(family, "family_var", exact = TRUE)
+  if ((!is.null(mapping) && !identical(mapping, "trait")) ||
+      anyDuplicated(names(family)) || !setequal(names(family), responses)) {
+    stop(paste("Mixed rank selection requires a family list named by every response trait.",
+               "If supplied, family_var must be 'trait'."), call. = FALSE)
+  }
+  ids <- vapply(family[responses], function(spec) {
+    if (!inherits(spec, "family") || isTRUE(spec$delta)) return(NA_integer_)
+    if (identical(spec$family, "gaussian") && identical(spec$link, "identity")) return(0L)
+    if (identical(spec$family, "poisson") && identical(spec$link, "log")) return(2L)
+    NA_integer_
+  }, integer(1L))
+  if (!setequal(ids, c(0L, 2L))) {
+    stop("Mixed rank selection requires both Gaussian identity and Poisson log responses.",
+         call. = FALSE)
+  }
+  ids
+}
+
+.lv_check_mixed_rank_design <- function(formula, terms, data, unit, dots, expected) {
+  gaussian <- expected$observed & expected$family_ids == 0L
+  # A within-unit difference for one Gaussian trait cancels both projected
+  # group fields but leaves observation error. Check the actual response rows
+  # before aggregating units, where this contrast would disappear.
+  gaussian_cells <- data.frame(unit = expected$groups[gaussian], trait = expected$trait[gaussian])
+  if (!anyDuplicated(gaussian_cells)) {
+    stop("Mixed rank selection requires repeated observed responses for a Gaussian trait within a unit to identify the residual SD.",
+         call. = FALSE)
+  }
+  reject <- function() {
+    stop(paste("Mixed rank selection requires trait intercepts, a fixed phylogenetic kernel,",
+               "and phylo_latent(vcv = ...) plus latent() at the same unit grouping.",
+               "Set cluster to that grouping column."), call. = FALSE)
+  }
+  if (!identical(dots$cluster, unit) ||
+      !all(names(dots) %in% c("cluster", "control", "missing", "silent"))) reject()
+  kernel <- .lv_aligned_phy_tip_kernel(formula, terms, unit, unique(as.character(data[[unit]])), reject)
+  if (!is.numeric(kernel) || any(!is.finite(kernel)) ||
+      !isSymmetric(unname(kernel), tol = 1e-12)) reject()
+}
+
+.lv_check_mixed_rank_fit <- function(fit, expected) {
+  tmb <- fit$tmb_data
+  if (!identical(as.integer(tmb$family_id_vec), expected$family_ids) ||
+      !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(expected$family_ids)))) {
+    stop("Fit did not use the expected Gaussian and Poisson responses and links.", call. = FALSE)
+  }
+  units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
+  clusters <- levels(fit$data[[fit$cluster_col]])[tmb$species_id + 1L]
+  if (!identical(units, expected$groups) || !identical(clusters, expected$groups)) {
+    stop("Fit did not use the expected unit grouping for both covariance sources.", call. = FALSE)
   }
 }
 
@@ -438,13 +494,16 @@
   NULL
 }
 
-.lv_lognormal_rank_diagnostic <- function(residual_sd, fitted_log_sd) {
+.lv_residual_rank_diagnostic <- function(residual_sd, fitted_log_sd, family) {
+  sd_label <- if (identical(family, "Lognormal")) "residual SD" else "Gaussian residual SD"
+  estimate_label <- if (identical(family, "Lognormal")) paste(sd_label, "on the log scale") else sd_label
   if (length(fitted_log_sd) != 1L || !is.finite(fitted_log_sd)) {
-    return("Lognormal rank selection requires one estimated residual SD on the log scale.")
+    return(paste0(family, " rank selection requires one estimated ", estimate_label, "."))
   }
   if (length(residual_sd) != 1L || !is.finite(residual_sd) || residual_sd <= 0 ||
       !isTRUE(all.equal(as.numeric(residual_sd), exp(as.numeric(fitted_log_sd))))) {
-    return("Lognormal fit did not report a finite positive residual SD matching the fitted value.")
+    return(paste0(family, " fit did not report a finite positive ", sd_label,
+                  " matching the fitted value."))
   }
   NULL
 }
@@ -453,6 +512,7 @@
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
+  mixed <- is.list(family) && !inherits(family, "family")
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
@@ -481,12 +541,16 @@
   binomial_cv <- binomial && criterion == "blocked_cv"
   count_cv <- poisson_cv || nbinom2_cv
   count_label <- if (binomial_cv) "Binomial" else if (nbinom2_cv) "NB2" else "Poisson"
-  if (!gaussian && !poisson && !censored_poisson && !truncated_poisson && !binomial && !beta_binomial &&
-      !negative_binomial && !gamma && !beta && !lognormal) {
+  if (!mixed && !gaussian && !poisson && !censored_poisson && !truncated_poisson &&
+      !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
                "censored Poisson log, zero-truncated Poisson log, Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
-               "Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit."),
+               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit,",
+               "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
+  }
+  if (mixed && criterion == "blocked_cv") {
+    stop("Mixed rank selection supports only information criteria (aic, bic, bic_sites).", call. = FALSE)
   }
   if (censored_poisson && criterion == "blocked_cv") {
     stop("Censored Poisson rank selection supports only information criteria (aic, bic, bic_sites).",
@@ -514,10 +578,14 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
-  label <- switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
-                  censored_poisson = "Censored Poisson",
-                  truncated_poisson = "Zero-truncated Poisson", Gamma = "Gamma", Beta = "Beta",
-                  beta = "Beta", lognormal = "Lognormal", "Count-response")
+  label <- if (mixed) {
+    "Mixed Gaussian-Poisson"
+  } else {
+    switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
+           censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
+           Gamma = "Gamma", Beta = "Beta", beta = "Beta", lognormal = "Lognormal",
+           "Count-response")
+  }
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
     stop(label, " rank selection cannot use known_sigma_eps.", call. = FALSE)
   }
@@ -561,9 +629,21 @@
     if (anyDuplicated(responses) || !all(responses %in% names(data))) {
       stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
     }
-    if (poisson || truncated_poisson || negative_binomial) {
-      minimum <- if (truncated_poisson) 1L else 0L
+    count_traits <- if (poisson || truncated_poisson || negative_binomial) responses else character()
+    if (mixed) {
+      if (any(nzchar(names(responses)) & names(responses) != responses)) {
+        stop("Mixed rank selection requires response columns without renaming in traits().", call. = FALSE)
+      }
+      family_ids <- .lv_mixed_rank_families(family, responses)
+      count_traits <- responses[family_ids == 2L]
       valid <- vapply(data[responses], function(y) {
+        is.numeric(y) && is.null(dim(y)) && all(is.finite(y[!is.na(y)]))
+      }, logical(1L))
+      if (!all(valid)) stop("Mixed responses must be numeric with finite observed values.", call. = FALSE)
+    }
+    if (length(count_traits)) {
+      minimum <- if (truncated_poisson) 1L else 0L
+      valid <- vapply(data[count_traits], function(y) {
         observed <- y[!is.na(y)]
         is.numeric(y) && all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
@@ -592,8 +672,8 @@
     if (any(colSums(measured) == 0L)) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
     }
-    if (poisson) {
-      positive <- vapply(data[responses], function(y) any(y > 0, na.rm = TRUE), logical(1L))
+    if (poisson || mixed) {
+      positive <- vapply(data[count_traits], function(y) any(y > 0, na.rm = TRUE), logical(1L))
       if (!all(positive)) {
         stop("Every Poisson trait must have at least one observed positive count. Check ",
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
@@ -610,11 +690,15 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (poisson_cv || truncated_poisson || negative_binomial || gamma || beta || lognormal) {
+    if (mixed || poisson_cv || truncated_poisson || negative_binomial || gamma || beta || lognormal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
       expected <- .lv_rank_cells(rewrite, !is.na(y), y)
+      if (mixed) {
+        expected$family_ids <- unname(family_ids[expected$trait])
+        expected$groups <- as.character(data[[unit]][expected$rows])
+      }
       if (negative_binomial && any(table(rewrite$data_long$trait[!is.na(y) & y > 0]) == 0)) {
         name <- if (nbinom1) "NB1" else "NB2"
         stop("Every ", name, " trait must have positive total count.", call. = FALSE)
@@ -628,6 +712,7 @@
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
   terms <- .lv_rank_terms(formula, ntraits)
+  if (mixed) .lv_check_mixed_rank_design(formula, terms, data, unit, dots, expected)
   grid <- .lv_rank_grid(ranks, terms, ntraits)
   for (name in setdiff(names(terms), names(grid))) {
     rank_expr <- terms[[name]]$matched[["d"]]
@@ -646,10 +731,11 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (poisson_cv || censored_poisson || truncated_poisson || binomial_trials ||
+    if (mixed || poisson_cv || censored_poisson || truncated_poisson || binomial_trials ||
         negative_binomial || gamma || beta || lognormal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
+    if (mixed) .lv_check_mixed_rank_fit(fit, fit_expected)
     if (binomial) {
       screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
       if (!identical(as.character(screen$status), "PASS")) {
@@ -685,9 +771,9 @@
     } else if (beta) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_beta_rank_diagnostic(fit$report$phi_beta, fitted_traits)
-    } else if (lognormal) {
+    } else if (lognormal || mixed) {
       fitted_log_sd <- fit$opt$par[names(fit$opt$par) == "log_sigma_eps"]
-      diagnostic <- .lv_lognormal_rank_diagnostic(fit$report$sigma_eps, fitted_log_sd)
+      diagnostic <- .lv_residual_rank_diagnostic(fit$report$sigma_eps, fitted_log_sd, label)
     }
     list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)
@@ -795,6 +881,15 @@
   sigma <- dots$known_sigma_eps
   if (!replicated && !poisson &&
       (!is.numeric(sigma) || length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) reject()
+  labels <- as.character(data[[unit]])
+  if (replicated) labels <- unique(labels)
+  K <- .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, reject)
+  if ((replicated || poisson) &&
+      (!is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12))) reject()
+  K
+}
+
+.lv_aligned_phy_tip_kernel <- function(formula, terms, unit, labels, reject) {
   if (!identical(sort(names(terms)), c("phy", "tip"))) reject()
   phy <- terms$phy$matched
   tip <- terms$tip$matched
@@ -809,13 +904,8 @@
   })
   if (length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1))) reject()
   K <- eval(phy[["vcv"]], environment(formula))
-  labels <- as.character(data[[unit]])
-  if (replicated) labels <- unique(labels)
   if (!is.matrix(K) || !all(labels %in% rownames(K)) || !all(labels %in% colnames(K))) reject()
-  K <- K[labels, labels, drop = FALSE]
-  if ((replicated || poisson) &&
-      (!is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12))) reject()
-  K
+  K[labels, labels, drop = FALSE]
 }
 
 .lv_blocked_log_density <- function(covariance, y) {

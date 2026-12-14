@@ -656,13 +656,137 @@ test_that("lognormal rank selection checks the response range and fitted residua
   expect_error(run(d, known_sigma_eps = 0.1), "Lognormal rank selection cannot use known_sigma_eps")
   expect_error(run(d), "Invalid candidate rank vector")
 
-  expect_null(.lv_lognormal_rank_diagnostic(0.4, log(0.4)))
-  expect_match(.lv_lognormal_rank_diagnostic(0.4, numeric()), "requires one estimated residual SD")
-  expect_match(.lv_lognormal_rank_diagnostic(0.4, Inf), "requires one estimated residual SD")
-  expect_match(.lv_lognormal_rank_diagnostic(c(0.4, 0.6), log(0.4)), "did not report")
-  expect_match(.lv_lognormal_rank_diagnostic(NA_real_, log(0.4)), "did not report")
-  expect_match(.lv_lognormal_rank_diagnostic(0, log(0.4)), "did not report")
-  expect_match(.lv_lognormal_rank_diagnostic(0.6, log(0.4)), "matching the fitted value")
+  check <- function(sd, fitted) .lv_residual_rank_diagnostic(sd, fitted, "Lognormal")
+  expect_null(check(0.4, log(0.4)))
+  expect_match(check(0.4, numeric()), "requires one estimated residual SD")
+  expect_match(check(0.4, Inf), "requires one estimated residual SD")
+  expect_match(check(c(0.4, 0.6), log(0.4)), "did not report")
+  expect_match(check(NA_real_, log(0.4)), "did not report")
+  expect_match(check(0, log(0.4)), "did not report")
+  expect_match(check(0.6, log(0.4)), "matching the fitted value")
+})
+
+test_that("mixed rank selection requires Gaussian replication in observation space", {
+  skip_if_not_installed("tidyr")
+  d <- data.frame(unit = rep(letters[1:3], each = 2L), g = c(-1, 2, 0, 1, -1, 0),
+                  p = c(0, 1, 2, 3, 1, 4), q = c(1, 2, 0, 1, 3, 1))
+  K <- matrix(0.4, 3, 3, dimnames = list(letters[1:3], letters[1:3]))
+  diag(K) <- 1
+  f <- traits(g, p, q) ~ 1 + phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
+    latent(0 + trait | unit, unique = TRUE)
+  fam <- list(q = poisson(), g = gaussian(), p = poisson())
+  attr(fam, "family_var") <- "trait"
+  run <- function(data = d, formula = f, family = fam, criterion = "bic",
+                  ranks = list(phy = 0L, tip = 1L), cluster = "unit", ...) {
+    suppressMessages(select_lv(formula, data, unit = "unit", cluster = cluster, family = family,
+                               criterion = criterion, ranks = ranks, ...))
+  }
+  expect_error(run(family = unname(fam)), "family list named by every response trait")
+  non_trait <- fam
+  attr(non_trait, "family_var") <- "law"
+  expect_error(run(family = non_trait), "family_var must be 'trait'")
+  removed_trait <- fam
+  removed_trait$p <- NULL
+  expect_error(run(family = removed_trait), "named by every response trait")
+  wrong_link <- fam
+  wrong_link$q <- poisson(link = "identity")
+  expect_error(run(family = wrong_link), "Gaussian identity and Poisson log")
+  expect_error(run(family = list(g = gaussian(), p = gaussian(), q = gaussian())),
+               "requires both Gaussian identity and Poisson log")
+  expect_error(run(criterion = "blocked_cv"), "only information criteria")
+  expect_error(gllvmTMB(f, d, unit = "unit", cluster = "unit", family = fam,
+                        rank_candidates = list(phy = 0L, tip = 1L),
+                        rank_criterion = "blocked_cv", rank_folds = rep(1:3, each = 2L)),
+               "only information criteria")
+  expect_error(run(known_sigma_eps = 0.1), "cannot use known_sigma_eps")
+  expect_error(run(transform(d, g = Inf)), "finite observed values")
+  expect_error(run(transform(d, p = p + 0.5)), "finite nonnegative counts")
+  expect_error(run(transform(d, q = 0)), "positive count.*q")
+  expect_error(run(formula = update(f, traits(continuous = g, p, q) ~ .)), "without renaming")
+  gaussian_unreplicated <- transform(d, g = replace(g, c(2, 4, 6), NA_real_))
+  expect_error(run(gaussian_unreplicated), "repeated observed responses for a Gaussian trait")
+  expect_error(run(gaussian_unreplicated, missing = miss_control(response = "include")),
+               "repeated observed responses for a Gaussian trait")
+  expect_error(run(cluster = "different"), "same unit grouping")
+  expect_error(run(formula = update(f, . ~ . + offset(p))), "same unit grouping")
+
+  # Neither kernel is diagonal, yet they span observation identity at one row per unit.
+  A <- 0.1 * (K - diag(3L))
+  plus <- diag(3L) + A
+  minus <- diag(3L) - A
+  expect_equal(unname(plus + minus), 2 * diag(3L))
+  aliased <- traits(g, p, q) ~ 1 + kernel_latent(unit, plus, name = "plus", unique = TRUE) +
+    kernel_latent(unit, minus, name = "minus", unique = TRUE)
+  expect_error(run(d[c(1, 3, 5), ], aliased, ranks = list(plus = 0L, minus = 0L)),
+               "repeated observed responses for a Gaussian trait")
+
+  check <- function(sd, fitted) .lv_residual_rank_diagnostic(sd, fitted, "Mixed Gaussian-Poisson")
+  expect_null(check(0.4, log(0.4)))
+  expect_match(check(0.4, numeric()), "one estimated Gaussian residual SD")
+  expect_match(check(0, log(0.4)), "finite positive Gaussian residual SD")
+  expect_match(check(0.7, log(0.4)), "matching the fitted value")
+})
+
+test_that("mixed public rank fits verify the observation mask, families and shared SD", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  labels <- paste0("u", seq_len(n))
+  K <- 0.65 ^ abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  eta <- tcrossprod(drop(t(chol(K)) %*% rnorm(n)), c(0.6, -0.45, 0.35, 0.25, -0.2)) +
+    tcrossprod(rnorm(n), c(0.3, 0.4, -0.5, 0.2, -0.35))
+  eta <- eta[group, ]
+  d <- data.frame(unit = factor(labels[group], levels = labels),
+                  g1 = eta[, 1L] + rnorm(length(group), sd = 0.35),
+                  g2 = eta[, 2L] + rnorm(length(group), sd = 0.35),
+                  p1 = rpois(length(group), exp(1.4 + eta[, 3L])),
+                  p2 = rpois(length(group), exp(1.4 + eta[, 4L])),
+                  p3 = rpois(length(group), exp(1.4 + eta[, 5L])))
+  d$g1[2L] <- d$p3[3L] <- NA_real_
+  f <- traits(g1, g2, p1, p2, p3) ~ 1 +
+    phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) + latent(0 + trait | unit, unique = TRUE)
+  fam <- list(p2 = poisson(), g1 = gaussian(), p1 = poisson(), p3 = poisson(), g2 = gaussian())
+  attr(fam, "family_var") <- "trait"
+  ranks <- list(phy = 0L, tip = 1L)
+  dropped <- suppressMessages(select_lv(
+    f, d, unit = "unit", cluster = "unit", family = fam, ranks = ranks, criterion = "bic",
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  attr(fam, "family_var") <- NULL
+  fit <- suppressMessages(gllvmTMB(
+    f, d, unit = "unit", cluster = "unit", family = fam, rank_candidates = ranks,
+    rank_criterion = "bic_sites", missing = miss_control(response = "include"),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  included <- fit$select_lv
+  expect_true(dropped$complete)
+  expect_true(included$complete)
+  expect_equal(dropped$table$nobs, 5L * length(group) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(included$table$npar, 21L)
+  expect_equal(included$table$aic, -2 * included$table$loglik + 2 * included$table$npar)
+  expect_equal(included$table$bic_sites, -2 * included$table$loglik + log(n) * included$table$npar)
+  expect_true(is.finite(fit$report$sigma_eps) && fit$report$sigma_eps > 0)
+  expect_equal(sum(names(fit$opt$par) == "log_sigma_eps"), 1L)
+  tmb <- fit$tmb_data
+  observed <- as.logical(tmb$is_y_observed)
+  expect_equal(sum(tmb$family_id_vec[observed] == 0L), 2L * length(group) - 1L)
+  expect_equal(sum(tmb$family_id_vec[observed] == 2L), 3L * length(group) - 1L)
+  expected <- list(
+    family_ids = unname(ifelse(fit$data$trait %in% c("g1", "g2"), 0L, 2L)),
+    groups = as.character(d$unit[fit$traits_meta$source_row])
+  )
+  fit$tmb_data$family_id_vec[which(expected$family_ids == 0L)[1L]] <- 2L
+  expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected Gaussian and Poisson")
+  fit$tmb_data$family_id_vec <- tmb$family_id_vec
+  fit$tmb_data$link_id_vec[1L] <- 1L
+  expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected Gaussian and Poisson")
+  fit$tmb_data$link_id_vec <- tmb$link_id_vec
+  fit$tmb_data$site_id[1L] <- tmb$n_sites - 1L
+  expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected unit grouping")
 })
 
 test_that("lognormal blocked CV keeps repeated groups together and withholds an incomplete winner", {

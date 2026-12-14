@@ -300,6 +300,16 @@
 #' Lognormal candidates must estimate and report one finite positive
 #' shared residual SD on the log scale. Their likelihood includes the
 #' transformation from the log scale to the observed response scale.
+#' For a mixture of Gaussian identity and Poisson log responses, supply a
+#' `family` list named by all response columns in `traits()`. If you set
+#' the list's `family_var` attribute, use `"trait"`. Mixed selection uses
+#' trait intercepts, a fixed phylogenetic kernel in `phylo_latent(vcv = ...)`,
+#' and `latent()` at the same grouping column.
+#' Set `cluster` to that column. Include repeated observations of a
+#' Gaussian trait within at least one unit to distinguish the shared
+#' Gaussian residual SD from the group covariance. Each Poisson trait
+#' needs at least one observed positive count. Mixed fits support AIC
+#' and both BIC criteria.
 #' A candidate is eligible for information-criterion selection
 #' given a comparable likelihood and observation count, optimizer convergence,
 #' and passing family diagnostics where

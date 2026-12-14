@@ -344,7 +344,7 @@
     rewritten <- .lv_rank_formula(formula, terms, configuration)
     fit <- do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
       family = family, REML = FALSE, estimator = "ml", engine = "tmb"), dots))
-    ll <- logLik(fit)
+    ll <- stats::logLik(fit)
     if (!isTRUE(attr(ll, "at_maximum")) || !identical(tolower(attr(ll, "estimator")), "ml") ||
         !identical(attr(ll, "engine"), "Laplace")) {
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
@@ -364,7 +364,7 @@
     } else if (gamma) {
       diagnostic <- .lv_gamma_rank_diagnostic(.gllvmTMB_gamma_shapes(fit), expected$traits)
     }
-    list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = nobs(fit),
+    list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)
   }
   if (criterion == "blocked_cv") {

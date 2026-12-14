@@ -607,6 +607,23 @@ grid$table[c("phy", "tip", "nobs", "status", "bic")]
 grid$selected_ranks
 ```
 
+To compare predictive scores, use one fold assignment for every
+candidate. Here we hold out ten units at a time. Keep all measurements
+from a unit in one fold. The score approximates the joint log density
+of the held counts at the training estimates. Lower `blocked_cv` values
+indicate higher total log density. If a required fold fails, inspect
+its message in `blocked$folds`.
+
+```{r structured-binomial-blocked-ranks}
+folds <- rep(1:4, each = nrow(dat) %/% 4L)
+set.seed(18101L)
+blocked <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                     ranks = list(phy = 0:1, tip = 1:2), criterion = "blocked_cv",
+                     folds = folds, family = binomial(), control = gllvmTMBcontrol(se = FALSE))
+blocked$table
+blocked$folds
+```
+
 ## What To Report
 
 Report the candidate set and the checks that constrained it.

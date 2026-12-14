@@ -1,7 +1,7 @@
 ## 1. Goal
 
-Compare two covariance ranks for complete zero-truncated Poisson log
-responses by scoring whole-group holdouts.
+Compare two covariance ranks by scoring whole-group holdouts for
+complete positive counts with a zero-truncated Poisson family and log link.
 
 ## 2. Implemented
 
@@ -55,9 +55,9 @@ The development check log records the source revision and scope.
 ## 8. Consistency Audit
 
 The independent predictor-space reference and Julia evaluator
-reproduced the scores at 16 native R training points within
+reproduced the held scores at 16 frozen R training points within
 `1.82e-12`. On the twelve small quadrature cases, the largest
-observed Laplace approximation error was 0.020648. At the unit-count
+observed Laplace approximation error was 0.0206473. At the unit-count
 limit the paired fixed-point score was about `-1.9875e-9`, with a
 quadrature reference of about `-2.0760e-9`.
 Astra 6.3 High independently recomputed the twelve reference points

@@ -345,7 +345,7 @@ single-response GLMM, `sdmTMB` for a single-response spatial model, and
 ## Citation and acknowledgements
 
 If you use gllvmTMB, please cite the package and its TMB engine.
-Run `citation("gllvmTMB")` for formatted entries:
+Run `citation("gllvmTMB")` for the package citation and `citation("TMB")` for the engine citation.
 
 - **gllvmTMB**: Nakagawa S (2026). *gllvmTMB: Generalised Linear
   Latent Variable Models.* Use the version reported by `citation("gllvmTMB")`.

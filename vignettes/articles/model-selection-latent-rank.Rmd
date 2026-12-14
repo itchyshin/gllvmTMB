@@ -494,6 +494,11 @@ in `traits()`. Both outcomes must occur among the observed cells
 of each trait. The selector keeps the scores of fits flagged by
 the prevalence and loading diagnostic so you can inspect them.
 
+For blocked CV, use complete 0/1 columns and assign all observations of
+each unit to the same fold. Each trait needs both outcomes in every
+training fold. Check `grid$folds` for failed fits and `grid$refit_message`
+if the comparison finishes but the selected fit is unavailable.
+
 For right-censored Poisson information criteria, use long data with
 `cbind(y, censored)` and `family = censored_poisson()`. Record an exact
 count, including zero, with `censored = 0`. Record the smallest possible

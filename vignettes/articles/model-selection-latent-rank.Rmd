@@ -624,6 +624,19 @@ blocked$table
 blocked$folds
 ```
 
+## Compare ranks for Gaussian and Poisson traits together
+
+Pass a family list named by all response columns in `traits()`. Give the
+continuous traits `gaussian()` and the count traits `poisson()`. Use trait
+intercepts, a fixed phylogenetic kernel, and an ordinary latent term at
+the same grouping column. Set `unit` and `cluster` to that column.
+Repeated Gaussian measurements within units distinguish the observation
+SD from the unit covariance. The Gaussian traits share that SD.
+
+Use `"aic"`, `"bic"`, or `"bic_sites"` for this comparison. Check `status`
+and `message` before comparing scores. The row count for cell BIC counts
+measured responses across both families.
+
 ## What To Report
 
 Report the candidate set and the checks that constrained it.

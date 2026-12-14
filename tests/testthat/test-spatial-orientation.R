@@ -122,8 +122,12 @@ test_that("Both orientations of spatial_latent() give byte-identical fits", {
   fit_old <- suppressMessages(suppressWarnings(gllvmTMB::gllvmTMB(
     value ~ 0 + trait + spatial_latent(coords | trait, d = 2),
     data = fix$df, mesh = fix$mesh, silent = TRUE)))
-  expect_equal(fit_new$opt$convergence, 0L)
-  expect_equal(fit_old$opt$convergence, 0L)
+  # The parser paths must give the same stationary fit. PORT can return
+  # singular convergence on both paths when an optimizer direction is flat.
+  expect_true(isTRUE(fit_new$fit_health$stationary_by_scaled_gradient))
+  expect_true(isTRUE(fit_old$fit_health$stationary_by_scaled_gradient))
+  expect_identical(fit_new$opt$convergence, fit_old$opt$convergence)
+  expect_identical(fit_new$opt$par, fit_old$opt$par)
   expect_equal(fit_new$opt$objective, fit_old$opt$objective,
                tolerance = 1e-10)
 })

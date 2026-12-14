@@ -233,8 +233,9 @@
 #'   joint held-out log score).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
-#'   `kernel_latent()`. Omitted terms keep their specified ranks. Rank zero
-#'   retains a diagonal trait covariance for a term with `unique = TRUE`.
+#'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
+#'   term using `d = "auto"` needs a candidate vector. Rank zero retains
+#'   a diagonal trait covariance for a term with `unique = TRUE`.
 #' @param tie_atol Absolute score tolerance for ties with `ranks`. Ties
 #'   favor the lower total rank, then the ranks in model term order.
 #' @param folds One fold label per row of the wide data for structured

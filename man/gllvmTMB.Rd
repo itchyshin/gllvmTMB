@@ -34,7 +34,9 @@ gllvmTMB(
   species = NULL,
   estimator = c("ml", "mspl"),
   column_data = NULL,
-  known_sigma_eps = NULL
+  known_sigma_eps = NULL,
+  rank_candidates = NULL,
+  rank_criterion = NULL
 )
 }
 \arguments{
@@ -421,6 +423,15 @@ components can be estimated precisely; initial known-truth fits show
 substantial component error. Recovery remains incomplete and intervals
 have not been calibrated. Mixed-family models are not supported with this
 argument.}
+
+\item{rank_candidates}{Optional named list of candidate rank vectors for a
+wide \code{traits()} formula. Use the source names documented in \code{\link[=select_lv]{select_lv()}}.
+The full grid is compared and omitted sources keep their formula ranks.}
+
+\item{rank_criterion}{Required with \code{rank_candidates}. Choose \code{"aic"},
+\code{"bic"}, or \code{"bic_sites"}. The returned fit stores the comparison in
+\code{fit$select_lv}. An unsuccessful grid raises an error with its comparison
+in the \code{rank_selection} field.}
 }
 \value{
 A \code{gllvmTMB} object. Every native fit, with or without
@@ -522,6 +533,10 @@ to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses
 BIC with the number of observed units and returns the selected fit.
 Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
 on the selected rank. This workflow is exploratory.
+With \code{rank_candidates}, a wide \code{traits()} formula can compare several
+covariance ranks with one explicit information criterion. Give each
+\code{d = "auto"} term a candidate vector and set fixed ranks in the formula.
+For blocked cross-validation, call \code{\link[=select_lv]{select_lv()}} with \code{folds} directly.
 
 \code{gllvmTMB()} parses the glmmTMB-style formula, converts wide
 \code{\link[=traits]{traits()}} input to the same internal stacked-trait representation as

@@ -54,8 +54,9 @@ joint held-out log score).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
-\code{kernel_latent()}. Omitted terms keep their specified ranks. Rank zero
-retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
+\code{kernel_latent()}. Omitted terms keep their specified ranks. Each
+term using \code{d = "auto"} needs a candidate vector. Rank zero retains
+a diagonal trait covariance for a term with \code{unique = TRUE}.}
 
 \item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
 favor the lower total rank, then the ranks in model term order.}

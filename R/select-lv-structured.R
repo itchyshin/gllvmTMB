@@ -219,6 +219,7 @@
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
+  family <- .gllvmTMB_resolve_family_constructors(family)
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
@@ -249,7 +250,7 @@
     stop("Count-response rank selection cannot use known_sigma_eps.", call. = FALSE)
   }
   protected <- c("formula", "data", "unit", "site", "family", "REML", "estimator",
-                 "weights", "engine")
+                 "weights", "engine", "rank_candidates", "rank_criterion")
   legal <- setdiff(names(formals(gllvmTMB)), protected)
   if (length(dots) && (is.null(names(dots)) || anyDuplicated(names(dots)) ||
                       !all(names(dots) %in% legal))) {
@@ -316,6 +317,13 @@
   }
   terms <- .lv_rank_terms(formula, ntraits)
   grid <- .lv_rank_grid(ranks, terms, ntraits)
+  for (name in setdiff(names(terms), names(grid))) {
+    rank_expr <- terms[[name]]$matched[["d"]]
+    rank <- tryCatch(eval(rank_expr, environment(formula)), error = function(e) rank_expr)
+    if (identical(rank, "auto")) {
+      stop("Supply candidate ranks for the d = 'auto' source ", name, ".", call. = FALSE)
+    }
+  }
   fit_candidate <- function(configuration, fit_data = data) {
     rewritten <- .lv_rank_formula(formula, terms, configuration)
     fit <- do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,

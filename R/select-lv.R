@@ -231,8 +231,8 @@
 #'   confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
 #'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (joint
-#'   held-out log score for Gaussian, one-part lognormal, Poisson log, or NB2
-#'   log responses).
+#'   held-out log score for Gaussian, one-part lognormal, Poisson log, NB2
+#'   log, or grouped binomial logit responses).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
@@ -242,8 +242,8 @@
 #'   favor the lower total rank, then the ranks in model term order.
 #' @param folds One fold label per row of the wide data for structured
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
-#'   With lognormal and NB2 responses, all rows of each unit group must share a
-#'   fold label.
+#'   With lognormal, NB2, and grouped binomial responses, all rows of each
+#'   unit group must share a fold label.
 #'
 #' @details
 #' # Scope
@@ -340,6 +340,17 @@
 #' selector checks the training likelihood against the native fit before
 #' scoring the held responses jointly. Predictive calibration of this
 #' approximation remains unverified.
+#' Grouped binomial blocked CV uses the same two covariance sources and trait
+#' intercepts, with `cluster` set to the unit column. Supply complete
+#' `traits(cbind(successes, failures), ...)` responses with at least two
+#' trials per cell. Trial totals may vary across rows and traits. Every
+#' training fold needs at least two units and both successes and failures
+#' for each trait. The selector compares training and full-data Laplace log
+#' likelihoods at the training estimates, using each cell's trial total and
+#' the observed logistic Hessian. It verifies the training likelihood against
+#' the native fit. The returned fold table retains training or scoring
+#' failures and selection requires a finite score for every candidate and
+#' fold. Predictive calibration of the approximation remains unverified.
 #'
 #' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{

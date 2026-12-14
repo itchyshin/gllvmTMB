@@ -51,8 +51,8 @@ criterion among converged fits with an available score and no
 confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
 cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
-  held-out log score for Gaussian, one-part lognormal, Poisson log, or NB2
-  log responses).}
+held-out log score for Gaussian, one-part lognormal, Poisson log, NB2
+log, or grouped binomial logit responses).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -65,8 +65,8 @@ favor the lower total rank, then the ranks in model term order.}
 
 \item{folds}{One fold label per row of the wide data for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
-With lognormal and NB2 responses, all rows of each unit group must share a
-fold label.}
+With lognormal, NB2, and grouped binomial responses, all rows of each
+unit group must share a fold label.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }
@@ -207,6 +207,17 @@ estimates and their own conditional modes and observed Hessians. The
 selector checks the training likelihood against the native fit before
 scoring the held responses jointly. Predictive calibration of this
 approximation remains unverified.
+Grouped binomial blocked CV uses the same two covariance sources and trait
+intercepts, with \code{cluster} set to the unit column. Supply complete
+\code{traits(cbind(successes, failures), ...)} responses with at least two
+trials per cell. Trial totals may vary across rows and traits. Every
+training fold needs at least two units and both successes and failures
+for each trait. The selector compares training and full-data Laplace log
+likelihoods at the training estimates, using each cell's trial total and
+the observed logistic Hessian. It verifies the training likelihood against
+the native fit. The returned fold table retains training or scoring
+failures and selection requires a finite score for every candidate and
+fold. Predictive calibration of the approximation remains unverified.
 }
 
 \examples{

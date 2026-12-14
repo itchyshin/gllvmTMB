@@ -724,7 +724,7 @@ test_that("Bernoulli rank data retain one trial and both observed outcomes per t
   expect_error(run(transform(d, y2 = c(NA, TRUE, TRUE, TRUE))), "both observed outcomes")
   expect_error(run(transform(d, y2 = c(NA, FALSE, FALSE, FALSE))), "both observed outcomes")
   expect_error(run(weights = rep(1, 4L)), "unweighted TMB maximum likelihood")
-  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires")
+  expect_error(run(criterion = "blocked_cv"), "Binomial blocked CV requires cbind")
   expect_error(run(family = stats::binomial(link = "probit")), "Bernoulli and multi-trial binomial logit")
   expect_error(run(family = betabinomial()), "requires cbind")
   expect_error(run(formula = traits(cbind(y1, 1 - y1), y2) ~ latent(0 + trait | species)),
@@ -793,7 +793,7 @@ test_that("binomial rank data retain grouped counts and the correct observation 
     .lv_select_structured(f, data, list(tip = 1L), criterion, "species",
                           family = stats::binomial(), ...)
   }
-  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(suppressMessages(run(d, "blocked_cv")), "Binomial blocked CV requires complete")
   expect_error(run(d, known_sigma_eps = 0.1), "cannot use known_sigma_eps")
   expect_error(suppressMessages(run(transform(d, n1 = c(5, 1, 0, 5)))),
                "at least two trials")
@@ -805,6 +805,107 @@ test_that("binomial rank data retain grouped counts and the correct observation 
   pair <- traits(cbind(y1, failures), cbind(y2, n2 - y2)) ~ latent(0 + trait | species)
   expect_error(suppressMessages(.lv_binomial_rank_data(pair, excessive, NULL, NULL)),
                "at most 2\\^53")
+})
+
+test_that("grouped binomial held log scores include denominators and joint curvature", {
+  y <- c(4, 0, 8)
+  trials <- c(11, 7, 8)
+  mean <- c(-0.3, -0.1, 0.15)
+  covariance <- 0.65 * (0.75 * 0.8^abs(outer(1:3, 1:3, "-")) + 0.25 * diag(3))
+  score <- function(cells, y, trials, covariance) {
+    .lv_count_laplace(y[cells], mean[cells], covariance[cells, cells, drop = FALSE],
+                      trials = trials[cells])
+  }
+  held <- function(y, trials) score(1:3, y, trials, covariance) - score(1L, y, trials, covariance)
+  # Independent predictor-space Laplace reference with unequal trial counts.
+  expect_equal(held(y, trials), -7.85599141907772, tolerance = 1e-10)
+  expect_equal(held(c(4, 3, 6), c(11, 7, 9)), -3.41774722880913, tolerance = 1e-10)
+  expect_equal(held(c(4, 3, 6), c(11, 9, 10)), -3.68694726552522, tolerance = 1e-10)
+  separate <- score(1:2, y, trials, covariance) + score(c(1, 3), y, trials, covariance) -
+    2 * score(1L, y, trials, covariance)
+  expect_gt(abs(separate - held(y, trials)), 0.1)
+  expect_equal(score(1:3, y, trials, matrix(0, 3, 3)),
+               sum(dbinom(y, size = trials, prob = plogis(mean), log = TRUE)))
+  expect_error(held(y, c(11, 7, 7)), "valid success and trial counts")
+})
+
+test_that("binomial blocked folds preserve native training counts and hold out whole groups", {
+  skip_if_not_installed("tidyr")
+  set.seed(1214)
+  labels <- paste0("u", seq_len(20L))
+  groups <- rep(seq_along(labels), each = 2L)
+  K <- 0.65^abs(outer(seq_along(labels), seq_along(labels), "-"))
+  dimnames(K) <- list(labels, labels)
+  predictor <- tcrossprod(drop(t(chol(K)) %*% rnorm(length(labels))), c(0.6, -0.4, 0.5)) +
+    tcrossprod(rnorm(length(labels)), c(0.3, 0.5, -0.4))
+  trials <- matrix(sample(5:17, 3L * length(groups), replace = TRUE), ncol = 3L)
+  successes <- matrix(rbinom(length(trials), trials, plogis(predictor[groups, ])), ncol = 3L)
+  colnames(successes) <- c("y1", "y2", "y3")
+  colnames(trials) <- c("n1", "n2", "n3")
+  data <- data.frame(species = factor(labels[groups], levels = labels), successes, trials)
+  folds <- ifelse(groups <= 10L, 1L, 2L)
+  formula <- traits(first = cbind(y1, n1 - y1), second = cbind(y2, n2 - y2),
+                    third = cbind(y3, n3 - y3)) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(data, fold_labels = folds, model = formula, family = stats::binomial()) {
+    set.seed(121401)
+    suppressMessages(select_lv(model, data, unit = "species", cluster = "species",
+                               ranks = list(phy = 0L, tip = 1L), criterion = "blocked_cv",
+                               folds = fold_labels, family = family,
+                               control = gllvmTMBcontrol(se = FALSE)))
+  }
+  expect_error(run(data, fold_labels = replace(folds, 1L, 2L)), "every row of a unit group")
+  expect_error(run(transform(data, y1 = replace(y1, 1L, NA_integer_))),
+               "Binomial blocked CV requires complete")
+  bernoulli <- formula
+  bernoulli[[2L]] <- quote(traits(y1, y2, y3))
+  expect_error(run(data, model = bernoulli), "requires cbind")
+  expect_error(run(data, family = stats::binomial("probit")), "binomial logit")
+
+  training_fits <- list()
+  native_score <- .lv_count_blocked_log_score
+  testthat::local_mocked_bindings(
+    .lv_count_blocked_log_score = function(result, responses, training, groups, kernel, label, trials) {
+      if (!training[1L]) {
+        native <- result$fit$tmb_data
+        training_fits[[length(training_fits) + 1L]] <<- list(
+          nobs = result$nobs, loglik = result$loglik, coefficients = result$fit$opt$par,
+          y = native$y, trials = native$n_trials
+        )
+      }
+      native_score(result, responses, training, groups, kernel, label, trials)
+    }, .package = "gllvmTMB"
+  )
+  result <- run(data)
+  expect_true(result$complete, info = paste(result$folds$message, collapse = "; "))
+  expect_equal(result$table$blocked_cv, -sum(result$folds$log_score))
+  expect_identical(result$selected_ranks, list(phy = 0L, tip = 1L))
+  expect_s3_class(result$selected_fit, "gllvmTMB_multi")
+  expect_equal(training_fits[[1L]]$nobs, sum(folds == 2L) * ncol(trials))
+  expect_equal(training_fits[[1L]]$y, as.vector(t(successes[folds == 2L, ])))
+  expect_equal(training_fits[[1L]]$trials, as.vector(t(trials[folds == 2L, ])))
+
+  altered_successes <- run(transform(data, y1 = ifelse(folds == 1L, n1 - y1, y1)))
+  altered_trials <- run(transform(data, n1 = n1 + ifelse(folds == 1L, 4L, 0L)))
+  expect_identical(training_fits[[1L]], training_fits[[2L]])
+  expect_identical(training_fits[[1L]], training_fits[[3L]])
+  expect_gt(abs(result$folds$log_score[1L] - altered_successes$folds$log_score[1L]), 0.01)
+  expect_gt(abs(result$folds$log_score[1L] - altered_trials$folds$log_score[1L]), 0.01)
+
+  invalid <- run(transform(data, y1 = ifelse(folds == 2L, 0L, y1)))
+  expect_identical(invalid$folds$fold, 1:2)
+  expect_match(invalid$folds$message[1L], "both successes and failures")
+  expect_true(is.finite(invalid$folds$log_score[2L]))
+  expect_false(invalid$complete)
+  expect_null(invalid$winner)
+  expect_null(invalid$selected_fit)
+
+  nonlocal_trials <- formula
+  nonlocal_trials[[2L]][[2L]] <- quote(cbind(y1, n1 - y1 + length(y1)))
+  inconsistent <- run(data, model = nonlocal_trials)
+  expect_true(all(grepl("trial counts changed when subsetting", inconsistent$folds$message)))
+  expect_null(inconsistent$winner)
 })
 
 test_that("beta-binomial rank selection validates trial pairs and precision", {

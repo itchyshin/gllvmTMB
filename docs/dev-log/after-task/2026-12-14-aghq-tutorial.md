@@ -9,10 +9,12 @@ the comparison when the statistic and p-value diagnostics differ.
 ## Changes and review
 
 `vignettes/articles/aghq-bernoulli.Rmd` uses a generated survey and
-shows equivalent long and wide formulas. Two figures show the
+shows equivalent long and wide formulas, with annotated model code
+and optional expandable blocks. The first two figures show the
 observed presence fractions and the five-count comparison of
 elapsed time, likelihood-ratio statistics, and the estimated
-water effect. Both figures have alt text.
+water effect. A third figure compares the likelihood-ratio
+statistics for three nulls across the five node counts. All figures have alt text.
 We inspected the plotted values, legends, axes and labels at
 article width. Colour and shape both identify the groups.
 

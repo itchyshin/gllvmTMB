@@ -27,3 +27,10 @@ for placement and `rg -ni "AGHQ|adaptive (Gauss|quadrature)"` on the
 navigation and existing articles to check the current teaching paths.
 The prose passed `slop_check.py`. This documentation phase adds no
 estimator and runs no new simulation campaign.
+
+The expanded article uses annotated model code and collapsible
+simulation and sweep code. All 15 matched comparisons of three
+null models at five node counts completed. At four nodes the
+likelihood-ratio statistics were 0.1600, 2.0536 and 15.3983 for
+one, two and six fixed slopes. The rendered table records both
+log likelihoods, degrees of freedom and p-value availability.

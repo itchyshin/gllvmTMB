@@ -12,24 +12,35 @@ vignette: >
 
 Does water level help explain whether species `a` is present? We
 generate a simulated survey of six species at 100 sites using
-the code below. Both models use two latent variables, which capture associations
-among species within a site after accounting for water level. The
-reduced model fixes the water effect for species `a` to zero. We
-fit the same pair at several quadrature node counts to see how
-the fit time, estimated effect and comparison change.
+the code below. We start with a model that estimates a water
+effect for every species. Each null model sets one or more of
+those effects to zero. We compare the nulls and see what changes
+as the number of quadrature nodes increases.
+
+Jump to the [node-count comparison](#compare-node-counts)
+or the [three null models](#compare-three-null-models).
 
 ```{r setup}
 library(gllvmTMB)
 library(ggplot2)
+```
 
+<details>
+<summary>Generate the example data</summary>
+
+```{r simulate}
+# Divide the 100 sites equally between low and high water.
 set.seed(341)
 n <- 100
 species_names <- letters[1:6]
 water <- rep(0:1, each = n / 2)
+# Two shared site effects give species correlated responses.
 loading <- cbind(c(1, .4, .8, -.7, .8, .4), c(0, 1, .7, .6, -.6, .7))
+# Set the true water effect to 0.2 on the logit scale.
 eta <- tcrossprod(matrix(rnorm(2 * n), n), loading) + 0.2 * water
 y <- matrix(rbinom(length(eta), 1, plogis(eta)), nrow = n,
             dimnames = list(NULL, species_names))
+# Keep both one-row-per-site and one-row-per-species-per-site data.
 sites <- factor(seq_len(n))
 wide <- data.frame(site = sites, water = water, y)
 long <- expand.grid(site = sites, species = factor(species_names))
@@ -37,33 +48,32 @@ long$water <- rep(water, length(species_names))
 long$presence <- as.vector(y)
 ```
 
+</details>
+
+## Fit the full model and a first null
+
+The formula gives each species its own intercept and water slope.
+The two shared latent effects account for associations among the
+species recorded at the same site. The argument `trait = "species"`
+tells gllvmTMB which column identifies the response.
+
 ```{r fit-long}
 fit_long <- function(nodes = 4L, fixed = NULL) {
+  # A named zero in fixed removes that water slope from the fit.
   gllvmTMB(
     presence ~ 0 + species + (0 + species):water +
       latent(0 + species | site, d = 2, unique = FALSE),
-    data = long, family = binomial("logit"), unit = "site", trait = "species",
+    data = long, family = binomial("logit"),
+    unit = "site", trait = "species",
     Xcoef_fixed = fixed,
     control = gllvmTMBcontrol(aghq = nodes, loading_ridge = Inf)
   )
 }
 
+full <- fit_long()                              # All six slopes are free.
 pin <- c("speciesa:water" = 0)
-fit_pair <- function(nodes) {
-  elapsed <- system.time({
-    set.seed(341)
-    full <- fit_long(nodes)
-    set.seed(341)
-    reduced <- fit_long(nodes, fixed = pin)
-  })[["elapsed"]]
-  list(full = full, reduced = reduced, seconds = elapsed)
-}
-
-pair4 <- fit_pair(4L)
-full <- pair4$full
-reduced <- pair4$reduced
+reduced <- fit_long(fixed = pin)                 # Species a slope is zero.
 ```
-
 
 ### Why spell out `unique = FALSE`?
 
@@ -93,7 +103,7 @@ group. Species `a` appears at about half the sites in both groups.
 The model estimates species-specific water effects while accounting
 for associations among species surveyed at the same site.
 
-```{r observed-presence, fig.width=6, fig.height=3.5, fig.alt="Connected pairs of low-water and high-water presence fractions for six simulated species. Species a has similar fractions in the two groups.", fig.cap="Observed presence fractions from 50 sites in each water group. Lines connect groups for the same species."}
+```{r observed-presence, echo=FALSE, fig.width=6, fig.height=3.5, fig.alt="Connected pairs of low-water and high-water presence fractions for six simulated species. Species a has similar fractions in the two groups.", fig.cap="Observed presence fractions from 50 sites in each water group. Lines connect groups for the same species."}
 presence_fraction <- aggregate(presence ~ species + water, long, mean)
 presence_fraction$water_group <- factor(
   presence_fraction$water, levels = c(0, 1),
@@ -123,6 +133,9 @@ per species. Use either form
 for your data. Both model calls use the same two latent variables
 per site and share the same settings for model comparisons.
 
+<details>
+<summary>Run the same models with wide data</summary>
+
 ```{r fit-wide}
 fit_wide <- function(nodes = 4L, fixed = NULL) {
   gllvmTMB(
@@ -142,6 +155,12 @@ reduced_wide <- fit_wide(fixed = pin_wide)
 The wide formula assigns the internal coefficient name
 `traita:water` to the same effect named `speciesa:water` in the
 long formula.
+
+```{r comparison-wide}
+anova(reduced_wide, full_wide)
+```
+
+</details>
 
 ## Quadrature and the loading prior
 
@@ -180,17 +199,18 @@ full$aghq[c("used", "converged", "stop_reason")]
 reduced$aghq[c("used", "converged", "stop_reason")]
 
 comparison4 <- anova(reduced, full)
-comparison_wide <- anova(reduced_wide, full_wide)
 comparison4
-comparison_wide
+
+# Compare the fitted water effect for species a to the simulation input.
 c(estimated = unname(coef(full)["speciesa:water"]), simulated = 0.2)
 ```
 
 The likelihood-ratio statistic compares the increase in fitted
 log likelihood when the water effect is free for species `a`.
-Here the two data layouts give the same statistic. The simulated
-conditional slope is 0.2 on the logit scale. This example gives
-only a small likelihood gain for estimating it.
+The `logLik` column shows the fitted log likelihood for each
+model. The test statistic is twice the gain in log likelihood
+when we free the slope. Here the gain is small. The two data
+layouts give the same statistic.
 
 ## Compare node counts
 
@@ -200,15 +220,34 @@ at four nodes to 169 at thirteen. Wall-clock time also depends on
 how many steps the optimiser needs, so measure it for each pair
 on the same machine.
 
+We compare the same full model and species-a null at every
+node count. The table records whether the fit diagnostics allow
+the approximate chi-square reference.
+
+<details>
+<summary>Run and time the five matched pairs</summary>
+
 ```{r compare-nodes, warning=FALSE}
 orders <- c(4L, 5L, 7L, 9L, 13L)
-pairs <- c(list(pair4), lapply(orders[-1L], fit_pair))
+
+fit_pair <- function(nodes) {
+  # Use the same starts at every count and time both fit calls together.
+  elapsed <- system.time({
+    set.seed(341)
+    full <- fit_long(nodes)
+    set.seed(341)
+    reduced <- fit_long(nodes, fixed = pin)
+  })[["elapsed"]]
+  list(full = full, reduced = reduced, seconds = elapsed)
+}
+pairs <- lapply(orders, fit_pair)
 
 summarise_pair <- function(pair, nodes) {
   full <- pair$full
   reduced <- pair$reduced
   used <- isTRUE(full$aghq$used) && isTRUE(reduced$aghq$used)
   converged <- isTRUE(full$aghq$converged) && isTRUE(reduced$aghq$converged)
+  # Only compare likelihoods when both models used AGHQ and converged.
   comparison <- if (used && converged) anova(reduced, full) else NULL
   data.frame(
     nodes = nodes,
@@ -224,6 +263,11 @@ summarise_pair <- function(pair, nodes) {
 }
 
 node_results <- do.call(rbind, Map(summarise_pair, pairs, orders))
+```
+
+</details>
+
+```{r node-results, echo=FALSE}
 knitr::kable(
   node_results, digits = 4,
   col.names = c("Nodes per dimension", "Points per site", "Seconds",
@@ -236,7 +280,7 @@ and excludes the calls to `anova()`. These are single timings for
 this example on the machine that built the article. You can rerun
 the code to measure the same choices on your own data.
 
-```{r node-performance, fig.width=7, fig.height=5, fig.alt="Three panels compare elapsed time, the likelihood-ratio statistic, and the estimated water effect at five quadrature node counts. Marker shapes indicate whether the model comparison reports an approximate p-value.", fig.cap="Timing is for the fitted pair. The dashed line in the water-effect panel marks the simulated coefficient. The other panels have no known reference value."}
+```{r node-performance, echo=FALSE, fig.width=7, fig.height=5, fig.alt="Three panels compare elapsed time, the likelihood-ratio statistic, and the estimated water effect at five quadrature node counts. Marker shapes indicate whether the model comparison reports an approximate p-value.", fig.cap="Timing is for the fitted pair. The dashed line in the water-effect panel marks the simulated coefficient. The other panels have no known reference value."}
 performance <- rbind(
   transform(node_results, metric = "Elapsed time (seconds)", value = seconds),
   transform(node_results, metric = "Likelihood-ratio statistic", value = statistic),
@@ -286,6 +330,116 @@ pair9$full$aghq[c("used", "converged", "stop_reason")]
 pair9$reduced$aghq[c("used", "converged", "stop_reason")]
 anova(pair9$reduced, pair9$full)
 ```
+
+## Compare three null models
+
+Ask a different question by changing the slopes fixed at zero.
+The full model, dataset, latent structure, quadrature settings,
+and absence of a loading penalty stay the same.
+
+| Null | Slopes fixed at zero | Question |
+|---|---|---|
+| Species a | 1 | Does species a show a water effect after allowing effects for all other species? |
+| Species a and b | 2 | Do species a and b jointly show water effects? |
+| All species | 6 | Is there evidence of a water effect anywhere in the six-species community? |
+
+```{r define-nulls}
+nulls <- list(
+  "Species a" = c("speciesa:water" = 0),
+  "Species a and b" = c("speciesa:water" = 0, "speciesb:water" = 0),
+  "All species" = setNames(rep(0, length(species_names)),
+                           paste0("species", species_names, ":water"))
+)
+```
+
+<details>
+<summary>Fit the extra nulls and collect the log likelihoods</summary>
+
+```{r fit-nulls, warning=FALSE}
+compare_nulls <- function(nodes, pair) {
+  # Reuse this node count's full fit and its species-a null.
+  fits <- list("Species a" = pair$reduced)
+  for (name in names(nulls)[-1]) {
+    set.seed(341)
+    fits[[name]] <- fit_long(nodes, fixed = nulls[[name]])
+  }
+
+  do.call(rbind, lapply(names(fits), function(name) {
+    reduced <- fits[[name]]
+    full <- pair$full
+    # Use only matched fits that ran AGHQ and converged.
+    ok <- isTRUE(reduced$aghq$used) && isTRUE(reduced$aghq$converged) &&
+      isTRUE(full$aghq$used) && isTRUE(full$aghq$converged)
+    result <- if (ok) anova(reduced, full) else NULL
+    data.frame(
+      nodes = nodes, null = name,
+      null_logLik = if (ok) as.numeric(logLik(reduced)) else NA_real_,
+      full_logLik = if (ok) as.numeric(logLik(full)) else NA_real_,
+      df = if (ok) result$df[2] else NA_integer_,
+      statistic = if (ok) result$LRT[2] else NA_real_,
+      p_value = if (ok) result$p.value[2] else NA_real_,
+      diagnostic = if (!ok) "AGHQ fit unavailable"
+        else if (is.na(result$p.value[2])) "P-value withheld"
+        else "Approximate p-value"
+    )
+  }))
+}
+null_results <- do.call(rbind, Map(compare_nulls, orders, pairs))
+```
+
+</details>
+
+```{r null-table, echo=FALSE}
+display_columns <- c("null", "null_logLik", "full_logLik", "df",
+                     "statistic", "p_value", "diagnostic")
+knitr::kable(
+  null_results[null_results$nodes == 4, display_columns],
+  col.names = c("Null", "Null logLik", "Full logLik", "df",
+                "LR statistic", "P-value", "Diagnostic"),
+  digits = 4,
+  caption = "Each null compared with the same full fit at four nodes per dimension."
+)
+```
+
+The full log likelihood repeats in the table because each null uses
+the same reference fit. A larger gain means the fixed slopes cost
+more in fitted log likelihood. The degrees of freedom equal the
+number of slopes released. Where the diagnostics withhold a p-value,
+you can still report the observed likelihood difference and the
+diagnostic.
+
+At four nodes, fixing the slope for species `a` costs about
+0.08 log-likelihood units. Fixing all six slopes costs about
+7.70 units. Doubling those differences gives LR statistics of
+0.16 and 15.40. The all-species test answers the community-wide
+question. The individual fits and contrasts tell you which species
+may contribute to the difference.
+
+```{r null-sensitivity, echo=FALSE, fig.width=7, fig.height=4.1, fig.alt="Likelihood-ratio statistics plotted against node count for three separate null models. Each panel has its own vertical scale. Marker shapes show whether the approximate p-value is available.", fig.cap="Null comparisons across quadrature node counts. Each panel shows a different hypothesis. Read changes from the panel's own vertical scale."}
+null_results$null <- factor(null_results$null, levels = names(nulls))
+ggplot(null_results[is.finite(null_results$statistic), ],
+       aes(nodes, statistic)) +
+  geom_line(colour = "#9AABB4", linewidth = 0.8) +
+  geom_point(aes(shape = diagnostic, colour = diagnostic), size = 3.2) +
+  facet_wrap(vars(null), ncol = 1, scales = "free_y") +
+  scale_x_continuous(breaks = orders) +
+  scale_y_continuous(breaks = function(x) pretty(x, n = 3),
+                     expand = expansion(mult = c(0.17, 0.18))) +
+  scale_colour_manual(values = c("Approximate p-value" = "#006C78",
+                                 "P-value withheld" = "#AD481B")) +
+  scale_shape_manual(values = c("Approximate p-value" = 16,
+                                "P-value withheld" = 17)) +
+  labs(x = "Quadrature nodes per dimension", y = "Likelihood-ratio statistic",
+       colour = NULL, shape = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top", strip.text = element_text(face = "bold", hjust = 0),
+        panel.grid.minor = element_blank(), panel.spacing.y = grid::unit(0.7, "lines"))
+```
+
+The LR statistic for the all-species null shifts by about 0.2
+across these counts, while the species-a statistic shifts by
+less than 0.001. With seven or more nodes in this example,
+fit diagnostics withhold the reference p-values.
 
 The unpenalised solver used here has been tested on complete
 rank-two Bernoulli logit panels with ordinary between-site latent

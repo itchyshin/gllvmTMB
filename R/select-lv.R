@@ -308,8 +308,7 @@
 #' Set `cluster` to that column. Include repeated observations of a
 #' Gaussian trait within at least one unit to distinguish the shared
 #' Gaussian residual SD from the group covariance. Each Poisson trait
-#' needs at least one observed positive count. Mixed fits support AIC
-#' and both BIC criteria.
+#' needs at least one observed positive count.
 #' A candidate is eligible for information-criterion selection
 #' given a comparable likelihood and observation count, optimizer convergence,
 #' and passing family diagnostics where
@@ -361,6 +360,20 @@
 #' the native fit. The returned fold table retains training or scoring
 #' failures and selection requires a finite score for every candidate and
 #' fold. Predictive calibration of the approximation remains unverified.
+#'
+#' Mixed Gaussian-Poisson blocked CV uses the same two covariance sources
+#' and trait intercepts. Supply complete responses and assign every row
+#' of a unit to the same fold. Each training fold needs at least two
+#' units, repeated observations of a Gaussian trait within at least one
+#' unit, and a positive count for every Poisson trait. Each fold estimates
+#' one shared Gaussian residual SD from its training rows. The selector
+#' scores all held Gaussian and Poisson responses jointly by taking the
+#' difference of the full and training Laplace log likelihoods at the
+#' native training estimates. Each calculation uses its own conditional
+#' mode and observed Hessian. The selector checks the training likelihood
+#' and observation count against the native fit, retains fold failures,
+#' and selects ranks only when every candidate and fold has a finite
+#' score. Predictive calibration of the approximation remains unverified.
 #'
 #' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{

@@ -347,16 +347,14 @@
   ids
 }
 
-.lv_check_mixed_rank_design <- function(formula, terms, data, unit, dots, expected) {
+.lv_mixed_gaussian_replicated <- function(expected) {
   gaussian <- expected$observed & expected$family_ids == 0L
-  # A within-unit difference for one Gaussian trait cancels both projected
-  # group fields but leaves observation error. Check the actual response rows
-  # before aggregating units, where this contrast would disappear.
-  gaussian_cells <- data.frame(unit = expected$groups[gaussian], trait = expected$trait[gaussian])
-  if (!anyDuplicated(gaussian_cells)) {
-    stop("Mixed rank selection requires repeated observed responses for a Gaussian trait within a unit to identify the residual SD.",
-         call. = FALSE)
-  }
+  # Within-unit contrasts remove both group fields but retain observation error.
+  cells <- data.frame(unit = expected$groups[gaussian], trait = expected$trait[gaussian])
+  anyDuplicated(cells) > 0L
+}
+
+.lv_mixed_rank_kernel <- function(formula, terms, data, unit, dots) {
   reject <- function() {
     stop(paste("Mixed rank selection requires trait intercepts, a fixed phylogenetic kernel,",
                "and phylo_latent(vcv = ...) plus latent() at the same unit grouping.",
@@ -367,6 +365,7 @@
   kernel <- .lv_aligned_phy_tip_kernel(formula, terms, unit, unique(as.character(data[[unit]])), reject)
   if (!is.numeric(kernel) || any(!is.finite(kernel)) ||
       !isSymmetric(unname(kernel), tol = 1e-12)) reject()
+  kernel
 }
 
 .lv_check_mixed_rank_fit <- function(fit, expected) {
@@ -513,6 +512,7 @@
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
   mixed <- is.list(family) && !inherits(family, "family")
+  mixed_cv <- mixed && criterion == "blocked_cv"
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
@@ -549,16 +549,13 @@
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
-  if (mixed && criterion == "blocked_cv") {
-    stop("Mixed rank selection supports only information criteria (aic, bic, bic_sites).", call. = FALSE)
-  }
   if (censored_poisson && criterion == "blocked_cv") {
     stop("Censored Poisson rank selection supports only information criteria (aic, bic, bic_sites).",
          call. = FALSE)
   }
-  if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv) {
+  if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !binomial_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
-               "NB2 log, or grouped binomial logit responses."),
+               "NB2 log, grouped binomial logit, or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
@@ -666,13 +663,13 @@
       }
     }
     measured <- !is.na(data[responses])
-    if (count_cv && !all(measured)) {
-      stop(count_label, " blocked CV requires complete responses.", call. = FALSE)
+    if ((count_cv || mixed_cv) && !all(measured)) {
+      stop(if (mixed_cv) label else count_label, " blocked CV requires complete responses.", call. = FALSE)
     }
     if (any(colSums(measured) == 0L)) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
     }
-    if (poisson || mixed) {
+    if (poisson || (mixed && !mixed_cv)) {
       positive <- vapply(data[count_traits], function(y) any(y > 0, na.rm = TRUE), logical(1L))
       if (!all(positive)) {
         stop("Every Poisson trait must have at least one observed positive count. Check ",
@@ -712,7 +709,13 @@
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
   terms <- .lv_rank_terms(formula, ntraits)
-  if (mixed) .lv_check_mixed_rank_design(formula, terms, data, unit, dots, expected)
+  if (mixed) {
+    if (!mixed_cv && !.lv_mixed_gaussian_replicated(expected)) {
+      stop(paste("Mixed rank selection requires repeated observed responses for a Gaussian trait",
+                 "within a unit to identify the residual SD."), call. = FALSE)
+    }
+    mixed_kernel <- .lv_mixed_rank_kernel(formula, terms, data, unit, dots)
+  }
   grid <- .lv_rank_grid(ranks, terms, ntraits)
   for (name in setdiff(names(terms), names(grid))) {
     rank_expr <- terms[[name]]$matched[["d"]]
@@ -779,8 +782,11 @@
          converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)
   }
   if (criterion == "blocked_cv") {
-    kernel <- .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
-    if (lognormal || count_cv || binomial_cv) {
+    if (!is.null(settings$start_from)) {
+      stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
+    }
+    kernel <- if (mixed_cv) mixed_kernel else .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
+    if (lognormal || count_cv || binomial_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
       if (binomial_cv) {
         responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
@@ -796,6 +802,10 @@
         if (count_cv && (length(train_groups) < 2L || any(colSums(train_data[responses]) == 0))) {
           stop("Each ", count_label, " training fold requires at least two units and a positive count for every trait.",
                call. = FALSE)
+        }
+        if (mixed_cv && (length(train_groups) < 2L || any(colSums(train_data[count_traits]) == 0))) {
+          stop(paste("Each mixed Gaussian-Poisson training fold requires at least two units",
+                     "and a positive count for every Poisson trait."), call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
         if (binomial_cv) {
@@ -816,6 +826,15 @@
           y <- rewrite$data_long$.y_wide_
           expected_train <- .lv_rank_cells(rewrite, !is.na(y), y)
           if (nbinom2_cv) expected_train$family_id <- 5L
+          if (mixed_cv) {
+            expected_train$family_ids <- unname(family_ids[expected_train$trait])
+            expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
+            if (!.lv_mixed_gaussian_replicated(expected_train)) {
+              stop(paste("Each mixed Gaussian-Poisson training fold requires repeated observed",
+                         "responses for a Gaussian trait within a unit to identify the residual SD."),
+                   call. = FALSE)
+            }
+          }
         }
         result <- fit_candidate(configuration, train_data, expected_train, train_kernel)
         if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
@@ -824,14 +843,16 @@
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
         } else if (count_cv) {
           .lv_count_blocked_log_score(result, data[responses], training, groups, kernel, count_label)
+        } else if (mixed_cv) {
+          .lv_mixed_blocked_log_score(result, data[responses], training, groups, kernel, family_ids == 0L)
         } else {
           .lv_lognormal_blocked_log_score(result, data[responses], training, groups, kernel)
         }
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((nbinom2_cv || binomial_cv) && (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data ", count_label, " refit did not return a comparable likelihood and observation count.",
+        if ((nbinom2_cv || binomial_cv || mixed_cv) && (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
+          stop("Full-data ", if (mixed_cv) label else count_label, " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
         full
@@ -875,9 +896,6 @@
   }
   if ((!replicated && anyDuplicated(data[[unit]])) || !identical(dots$cluster, unit) ||
       !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent"))) reject()
-  if (!is.null(dots$control$start_from)) {
-    stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
-  }
   sigma <- dots$known_sigma_eps
   if (!replicated && !poisson &&
       (!is.numeric(sigma) || length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) reject()
@@ -1028,10 +1046,8 @@
   nbinom2 <- !is.null(size)
   binomial <- !is.null(trials)
   label <- if (binomial) "Binomial" else if (nbinom2) "NB2" else "Poisson"
-  if (!n || length(mean) != n || !identical(dim(covariance), c(n, n)) ||
-      any(!is.finite(y) | y < 0 | y != floor(y)) || any(!is.finite(mean)) ||
-      any(!is.finite(covariance)) || !isSymmetric(unname(covariance), tol = 1e-12)) {
-    stop("Invalid counts, means, or covariance for the joint ", label, " score.", call. = FALSE)
+  if (length(mean) != n || any(!is.finite(y) | y < 0 | y != floor(y))) {
+    stop("Invalid counts or means for the joint ", label, " score.", call. = FALSE)
   }
   if (nbinom2 && (length(size) != n || any(!is.finite(size) | size <= 0))) {
     stop("The joint NB2 score requires a finite positive size for every cell.", call. = FALSE)
@@ -1040,15 +1056,6 @@
       any(!is.finite(trials) | trials < 2 | trials > 2^53 | trials != floor(trials) | y > trials))) {
     stop("The joint Binomial score requires valid success and trial counts for every cell.", call. = FALSE)
   }
-  basis <- eigen(covariance, symmetric = TRUE)
-  roundoff <- 64 * .Machine$double.eps * n * max(abs(basis$values))
-  if (any(basis$values < -roundoff)) {
-    stop("The joint ", label, " score requires a positive semidefinite covariance.", call. = FALSE)
-  }
-  keep <- basis$values > 0
-  loading <- sweep(basis$vectors[, keep, drop = FALSE], 2L, sqrt(basis$values[keep]), "*")
-  z <- numeric(ncol(loading))
-  identity <- diag(length(z))
   if (binomial) {
     failures <- trials - y
     normalizer <- lchoose(trials, y)
@@ -1057,10 +1064,9 @@
   } else {
     normalizer <- lgamma(y + 1)
   }
-  evaluate <- function(z) {
-    eta <- mean + drop(loading %*% z)
+  log_kernel <- function(eta) {
     if (binomial) {
-      if (any(!is.finite(eta))) return(list(joint = -Inf))
+      if (any(!is.finite(eta))) return(list(loglik = -Inf))
       log_p <- stats::plogis(eta, log.p = TRUE)
       log_q <- stats::plogis(-eta, log.p = TRUE)
       p <- exp(log_p)
@@ -1070,7 +1076,7 @@
       curvature <- trials * p * q
     } else if (nbinom2) {
       rate <- exp(eta)
-      if (any(!is.finite(rate))) return(list(joint = -Inf))
+      if (any(!is.finite(rate))) return(list(loglik = -Inf))
       p <- stats::plogis(eta - log_size)
       q <- stats::plogis(log_size - eta)
       ll <- sum(stats::dnbinom(y, size = size, mu = rate, log = TRUE))
@@ -1083,7 +1089,63 @@
       score <- y - rate
       curvature <- rate
     }
-    list(joint = ll - sum(z^2) / 2, score = score, curvature = curvature)
+    list(loglik = ll, score = score, curvature = curvature)
+  }
+  .lv_joint_laplace(mean, covariance, label, log_kernel)
+}
+
+.lv_mixed_laplace <- function(y, mean, covariance, gaussian, sigma) {
+  label <- "mixed Gaussian-Poisson"
+  if (!is.logical(gaussian) || length(gaussian) != length(y) || anyNA(gaussian) ||
+      length(mean) != length(y) || any(!is.finite(y))) {
+    stop("Invalid responses, families, or means for the joint ", label, " score.", call. = FALSE)
+  }
+  counts <- y[!gaussian]
+  if (any(counts < 0 | counts != floor(counts))) {
+    stop("The joint ", label, " score requires nonnegative integer Poisson counts.", call. = FALSE)
+  }
+  if (length(sigma) != 1L || !is.finite(sigma) || sigma <= 0) {
+    stop("The joint ", label, " score requires one finite positive Gaussian residual SD.",
+         call. = FALSE)
+  }
+  precision <- 1 / sigma^2
+  normalizer <- lgamma(counts + 1)
+  log_kernel <- function(eta) {
+    if (any(!is.finite(eta))) return(list(loglik = -Inf))
+    log_rate <- eta[!gaussian]
+    rate <- exp(log_rate)
+    residual <- y[gaussian] - eta[gaussian]
+    ll <- sum(stats::dnorm(residual, sd = sigma, log = TRUE)) +
+      sum(counts * log_rate - rate - normalizer)
+    score <- curvature <- numeric(length(y))
+    score[gaussian] <- residual * precision
+    curvature[gaussian] <- precision
+    score[!gaussian] <- counts - rate
+    curvature[!gaussian] <- rate
+    list(loglik = ll, score = score, curvature = curvature)
+  }
+  .lv_joint_laplace(mean, covariance, label, log_kernel)
+}
+
+.lv_joint_laplace <- function(mean, covariance, label, log_kernel) {
+  n <- length(mean)
+  if (!n || any(!is.finite(mean)) || !identical(dim(covariance), c(n, n)) ||
+      any(!is.finite(covariance)) || !isSymmetric(unname(covariance), tol = 1e-12)) {
+    stop("Invalid means or covariance for the joint ", label, " score.", call. = FALSE)
+  }
+  basis <- eigen(covariance, symmetric = TRUE)
+  roundoff <- 64 * .Machine$double.eps * n * max(abs(basis$values))
+  if (any(basis$values < -roundoff)) {
+    stop("The joint ", label, " score requires a positive semidefinite covariance.", call. = FALSE)
+  }
+  keep <- basis$values > 0
+  loading <- sweep(basis$vectors[, keep, drop = FALSE], 2L, sqrt(basis$values[keep]), "*")
+  z <- numeric(ncol(loading))
+  identity <- diag(length(z))
+  evaluate <- function(z) {
+    at <- log_kernel(mean + drop(loading %*% z))
+    at$joint <- at$loglik - sum(z^2) / 2
+    at
   }
   at <- evaluate(z)
   if (!length(z) && is.finite(at$joint)) return(at$joint)
@@ -1149,6 +1211,28 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   .lv_count_laplace(y, mean, covariance, size, trials) - train_ll
+}
+
+.lv_mixed_blocked_log_score <- function(result, responses, training, groups, kernel, gaussian) {
+  fit <- result$fit
+  distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
+  train <- distribution$train_cells
+  if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
+    stop("Training fit did not return a comparable mixed Gaussian-Poisson likelihood and observation count.",
+         call. = FALSE)
+  }
+  y <- distribution$y
+  mean <- distribution$mean
+  covariance <- distribution$covariance
+  gaussian <- gaussian[distribution$trait]
+  sigma <- as.numeric(fit$report$sigma_eps)
+  train_ll <- .lv_mixed_laplace(y[train], mean[train], covariance[train, train, drop = FALSE],
+                               gaussian[train], sigma)
+  if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different mixed Gaussian-Poisson likelihoods.",
+         call. = FALSE)
+  }
+  .lv_mixed_laplace(y, mean, covariance, gaussian, sigma) - train_ll
 }
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL) {

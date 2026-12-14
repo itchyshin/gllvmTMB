@@ -693,11 +693,6 @@ test_that("mixed rank selection requires Gaussian replication in observation spa
   expect_error(run(family = wrong_link), "Gaussian identity and Poisson log")
   expect_error(run(family = list(g = gaussian(), p = gaussian(), q = gaussian())),
                "requires both Gaussian identity and Poisson log")
-  expect_error(run(criterion = "blocked_cv"), "only information criteria")
-  expect_error(gllvmTMB(f, d, unit = "unit", cluster = "unit", family = fam,
-                        rank_candidates = list(phy = 0L, tip = 1L),
-                        rank_criterion = "blocked_cv", rank_folds = rep(1:3, each = 2L)),
-               "only information criteria")
   expect_error(run(known_sigma_eps = 0.1), "cannot use known_sigma_eps")
   expect_error(run(transform(d, g = Inf)), "finite observed values")
   expect_error(run(transform(d, p = p + 0.5)), "finite nonnegative counts")
@@ -727,6 +722,63 @@ test_that("mixed rank selection requires Gaussian replication in observation spa
   expect_match(check(0.7, log(0.4)), "matching the fitted value")
 })
 
+test_that("mixed blocked CV requires complete responses and retains invalid training folds", {
+  skip_if_not_installed("tidyr")
+  d <- data.frame(unit = c("a", "a", "b", "c"), g = c(-1, 2, 0, 1),
+                  p = c(0, 1, 2, 3), q = c(1, 2, 0, 1))
+  K <- 0.5 ^ abs(outer(1:3, 1:3, "-"))
+  dimnames(K) <- list(letters[1:3], letters[1:3])
+  f <- traits(g, p, q) ~ 1 + phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
+    latent(0 + trait | unit, unique = TRUE)
+  fam <- list(q = poisson(), g = gaussian(), p = poisson())
+  folds <- c(1L, 1L, 2L, 2L)
+  run <- function(data = d, labels = folds, ...) {
+    select_lv(f, data, unit = "unit", cluster = "unit", family = fam,
+              criterion = "blocked_cv", folds = labels, ranks = list(phy = 0L, tip = 1L), ...)
+  }
+  expect_error(run(transform(d, g = replace(g, 1L, NA_real_)),
+                   missing = miss_control(response = "include")), "requires complete responses")
+  expect_error(run(labels = c(1L, 2L, 2L, 2L)), "same fold")
+  cv <- run()
+  expect_equal(cv$table$status, "incomplete")
+  expect_false(cv$complete)
+  expect_false(cv$provisional)
+  expect_null(cv$selected_ranks)
+  expect_null(cv$selected_fit)
+  expect_identical(cv$folds$fold, 1:2)
+  expect_true(all(is.na(cv$folds$log_score)))
+  expect_match(cv$folds$message[1L], "repeated observed responses for a Gaussian trait")
+  expect_match(cv$folds$message[2L], "at least two units")
+  zero_count <- run(transform(d, q = c(1, 2, 0, 0)))
+  expect_match(zero_count$folds$message[1L], "positive count for every Poisson trait")
+})
+
+test_that("mixed blocked prediction uses joint observed curvature at the fixed training point", {
+  gaussian <- c(TRUE, FALSE, TRUE, FALSE)
+  mu <- rep(c(-0.15, log(2.6)), 2L)
+  covariance <- 0.55 * kronecker(matrix(c(1, 0.75, 0.75, 1), 2L),
+                                 matrix(c(1, 0.55, 0.55, 1), 2L))
+  observed <- c(0.3, 2, -0.65, 5)
+  train <- 1:2
+  density <- function(values, cells = seq_along(mu)) {
+    .lv_mixed_laplace(values[cells], mu[cells], covariance[cells, cells, drop = FALSE],
+                      gaussian[cells], 0.6)
+  }
+  training <- density(observed, train)
+  # Direct latent-space integration with an independently optimized mode and Hessian.
+  expect_equal(training, -2.75467616060213, tolerance = 1e-10)
+  expect_equal(density(observed) - training, -3.87624951260333, tolerance = 1e-10)
+  changed_gaussian <- replace(observed, 3L, 0.45)
+  changed_poisson <- replace(observed, 4L, 8)
+  expect_equal(density(changed_gaussian, train), training)
+  expect_equal(density(changed_poisson, train), training)
+  expect_equal(density(changed_gaussian) - training, -3.40404499078897, tolerance = 1e-10)
+  expect_equal(density(changed_poisson) - training, -5.48624928235838, tolerance = 1e-10)
+  expect_equal(.lv_mixed_laplace(observed, mu, matrix(0, 4L, 4L), gaussian, 0.6),
+               sum(dnorm(observed[gaussian], mu[gaussian], 0.6, log = TRUE)) +
+                 sum(dpois(observed[!gaussian], exp(mu[!gaussian]), log = TRUE)))
+})
+
 test_that("mixed public rank fits verify the observation mask, families and shared SD", {
   skip_if_not_installed("tidyr")
   set.seed(181)
@@ -744,6 +796,7 @@ test_that("mixed public rank fits verify the observation mask, families and shar
                   p1 = rpois(length(group), exp(1.4 + eta[, 3L])),
                   p2 = rpois(length(group), exp(1.4 + eta[, 4L])),
                   p3 = rpois(length(group), exp(1.4 + eta[, 5L])))
+  complete_data <- d
   d$g1[2L] <- d$p3[3L] <- NA_real_
   f <- traits(g1, g2, p1, p2, p3) ~ 1 +
     phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) + latent(0 + trait | unit, unique = TRUE)
@@ -787,6 +840,20 @@ test_that("mixed public rank fits verify the observation mask, families and shar
   fit$tmb_data$link_id_vec <- tmb$link_id_vec
   fit$tmb_data$site_id[1L] <- tmb$n_sites - 1L
   expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected unit grouping")
+
+  folds <- rep(1:3, each = length(group) / 3L)
+  fit_cv <- suppressMessages(gllvmTMB(
+    f, complete_data, unit = "unit", cluster = "unit", family = fam,
+    rank_candidates = list(phy = 0L, tip = 0L), rank_criterion = "blocked_cv", rank_folds = folds,
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  cv <- fit_cv$select_lv
+  expect_true(cv$complete)
+  expect_identical(cv$folds$fold, 1:3)
+  expect_true(all(is.finite(cv$folds$log_score)))
+  expect_equal(cv$table$blocked_cv, -sum(cv$folds$log_score))
+  expect_equal(nobs(fit_cv), 5L * length(group))
+  expect_equal(sum(names(fit_cv$opt$par) == "log_sigma_eps"), 1L)
 })
 
 test_that("lognormal blocked CV keeps repeated groups together and withholds an incomplete winner", {

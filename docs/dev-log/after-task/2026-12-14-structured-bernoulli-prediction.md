@@ -31,9 +31,10 @@ checks.
 ## 5. Checks Run
 
 R `bfba078cf` passed 623 focused assertions with three heavy legacy
-skips. Julia `9795967d7` passed 250 focused assertions. Both scored all
-16 folds with 300 training cells and 100 held cells per fold. Both
-refit ranks (1,2) using 400 cells and 29 free parameters. The fitting
+skips. Julia `9795967d7` passed 250 focused assertions. Both scored
+four rank pairs across four whole-group folds, with 300 training and
+100 held cells per fold. Both refit ranks (1,2) using 400 cells and
+29 free parameters. The fitting
 shortcuts reproduced the full grid and the selected fit in each package.
 
 ## 6. Tests of the Tests
@@ -76,6 +77,10 @@ loading and convergence checks. The maximum gap from quadrature was
 Inspect the fold comparison and the selected full-data fit separately.
 A complete grid can support a rank choice even when the final refit
 fails a diagnostic.
+
+Memory receipt: the canonical operating contract and the rank-selection
+check log supplied the ownership, compute limits and fixture baseline.
+Golden Set: outside this numerical checkpoint's scope.
 
 ## 12. Cross-Product Coverage
 

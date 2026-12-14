@@ -495,6 +495,13 @@ at least two units for training. Each training fit estimates a shape per
 trait. The joint held score uses those shapes and the fitted covariance
 at the training estimates. Inspect `grid$folds` and `grid$refit_message`.
 
+For complete zero-truncated Poisson responses, use
+`family = truncated_poisson()` and `criterion = "blocked_cv"`. Set
+`unit` and `cluster` to the grouping column and give all rows in a
+group the same fold. Every training set needs a count above one for
+each trait. The score compares joint held masses conditional on
+positive counts.
+
 For Bernoulli logit responses, supply each trait as a plain 0/1 column
 in `traits()`. Both outcomes must occur among the observed cells
 of each trait. The selector keeps the scores of fits flagged by

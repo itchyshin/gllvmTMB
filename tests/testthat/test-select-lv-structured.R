@@ -224,6 +224,105 @@ test_that("Poisson blocked CV scores whole units and retains failures", {
   expect_null(failed$selected_fit)
 })
 
+test_that("right-censored Poisson rank selection checks the long response and scoring scope", {
+  f <- cbind(y, censored) ~ 0 + trait + latent(0 + trait | species, unique = TRUE)
+  d <- data.frame(species = rep(c("a", "b"), each = 2L), trait = rep(c("y1", "y2"), 2L),
+                  y = c(0, 1, 3, 2), censored = c(0L, 0L, 1L, 0L))
+  run <- function(data = d, formula = f, family = censored_poisson(), criterion = "bic", ...) {
+    select_lv(formula, data, unit = "species", ranks = list(tip = 0L),
+              family = family, criterion = criterion, ...)
+  }
+  expect_error(run(formula = traits(cbind(y, censored)) ~ 1), "long-format cbind")
+  expect_error(run(formula = y ~ 1), "two response column names")
+  expect_error(run(formula = cbind(y + 1, censored) ~ 1), "two response column names")
+  expect_error(run(family = stats::poisson()), "wide traits")
+  wrong_link <- censored_poisson()
+  wrong_link$link <- "identity"
+  expect_error(run(family = wrong_link), "censored Poisson log")
+  expect_error(run(criterion = "blocked_cv"), "Censored Poisson.*only information criteria")
+  expect_error(run(folds = 1:4), "Fold assignments require")
+  expect_error(run(known_sigma_eps = 0.2), "Censored Poisson.*cannot use known_sigma_eps")
+  expect_error(run(weights = rep(1, 4)), "unweighted TMB maximum likelihood")
+  expect_error(run(missing = miss_control(predictor = "model")), "no predictor imputation")
+  expect_error(run(transform(d, trait = replace(trait, 1L, NA))), "nonmissing trait labels")
+  for (bad_limit in c(-1, 1.5, Inf, 2^54)) {
+    expect_error(run(transform(d, y = replace(y, 3L, bad_limit))), "finite nonnegative integers")
+  }
+  expect_error(run(transform(d, y = replace(y, 3L, 0))), "limits must be positive integers")
+  for (bad_flag in c(-1, 2, 1.5, Inf)) {
+    expect_error(run(transform(d, censored = replace(censored, 3L, bad_flag))), "indicators must be 0")
+  }
+  expect_error(run(transform(d, y = ifelse(trait == "y1", NA, y))), "observed responses for every trait")
+  expect_error(run(transform(d, y = replace(y, 1L, NA))), "All-censored traits")
+  expect_error(run(transform(d, y = c(0, 1, 0, 2), censored = 0)), "positive count or censoring limit")
+})
+
+test_that("censored Poisson rank selection audits exact zeros, limits and missing cells", {
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  rates <- exp(1.7 + tcrossprod(rnorm(n), c(0.6, -0.45, 0.35))[group, ])
+  y <- rpois(length(rates), as.vector(t(rates)))
+  limit <- 7L + seq_along(y) %% 4L
+  censored <- y >= limit
+  d <- data.frame(species = factor(rep(group, each = ncol(rates))),
+                  taxon = factor(rep(c("y1", "y2", "y3"), times = nrow(rates))),
+                  y = pmin(y, limit), censored = censored)
+  d$y[1L] <- 0L
+  d$censored[1L] <- FALSE
+  missed <- c(which(!d$censored)[2L], which(d$censored)[1L])
+  d$y[missed[1L]] <- NA_integer_
+  d$censored[missed[2L]] <- NA
+  f <- cbind(y, censored) ~ 0 + taxon + latent(0 + taxon | species, unique = TRUE)
+  ranks <- list(tip = 0L)
+  control <- gllvmTMBcontrol(se = FALSE)
+  dropped <- suppressMessages(select_lv(
+    f, d, trait = "taxon", unit = "species", cluster = "species", ranks = ranks,
+    criterion = "bic", family = censored_poisson(), control = control
+  ))
+  missing <- miss_control(response = "include")
+  fit <- suppressMessages(gllvmTMB(
+    f, d, trait = "taxon", unit = "species", cluster = "species", rank_candidates = ranks,
+    rank_criterion = "bic_sites", family = censored_poisson(), missing = missing, control = control
+  ))
+  included <- fit$select_lv
+  expect_true(dropped$complete)
+  expect_true(included$complete)
+  expect_equal(included$table$nobs, nrow(d) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$npar, 6L)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(included$table$bic, -2 * included$table$loglik + 6 * log(nrow(d) - 2L))
+  expect_equal(included$table$bic_sites, -2 * included$table$loglik + 6 * log(n))
+  expect_true(as.logical(fit$tmb_data$is_y_observed[1L]))
+  expect_equal(fit$tmb_data$y[1L], 0)
+  expect_equal(which(fit$tmb_data$is_y_observed == 0), sort(missed))
+  expected <- .lv_censored_poisson_rank_data(f, d, "species", list(trait = "taxon", missing = missing))
+  expect_null(.lv_check_rank_cells(fit, expected))
+  fit$tmb_data$cens_limit[1L] <- 1
+  expect_error(.lv_check_rank_cells(fit, expected), "expected right-censoring indicators and limits")
+  fit$missing_data$original_row[1:2] <- rev(fit$missing_data$original_row[1:2])
+  expect_error(.lv_check_rank_cells(fit, expected), "expected observations")
+
+  audit <- .lv_check_rank_cells
+  testthat::local_mocked_bindings(.lv_check_rank_cells = function(fit, expected) {
+    if (fit$tmb_data$use_rr_B == 1L) {
+      fit$tmb_data$cens_limit[1L] <- 1
+    }
+    audit(fit, expected)
+  }, .package = "gllvmTMB")
+  partial <- suppressMessages(select_lv(
+    f, d, trait = "taxon", unit = "species", cluster = "species", ranks = list(tip = 0:1),
+    criterion = "bic", family = censored_poisson(), missing = missing, control = control
+  ))
+  expect_identical(partial$table$status, c("ok", "error"))
+  expect_match(partial$table$message[2L], "expected right-censoring indicators and limits")
+  expect_true(is.na(partial$table$bic[2L]))
+  expect_false(partial$complete)
+  expect_true(partial$provisional)
+  expect_identical(partial$selected_ranks, list(tip = 0L))
+})
+
 test_that("zero-truncated Poisson rank selection requires positive counts above the zero-rate limit", {
   f <- traits(y1, y2) ~ latent(0 + trait | species, unique = TRUE)
   d <- data.frame(species = c("a", "a", "b"), y1 = c(1, 2, 3), y2 = c(1, NA, 2))
@@ -245,7 +344,7 @@ test_that("zero-truncated Poisson rank selection requires positive counts above 
 
 test_that("truncated Poisson rates use observed cells and retain rejected scores", {
   check <- function(log_rates, parameters = "b_fix") {
-    .lv_truncated_poisson_rank_diagnostic(log_rates, c(TRUE, FALSE), parameters)
+    .lv_poisson_rate_rank_diagnostic(log_rates, c(TRUE, FALSE), parameters, "Zero-truncated Poisson")
   }
   expect_null(check(c(-700, -Inf)))
   expect_match(check(c(0, 1), "log_phi_truncnb2"), "without a fitted dispersion")
@@ -302,8 +401,8 @@ test_that("public truncated Poisson rank selection uses the exact mask without a
   expected <- .lv_rank_cells(rewrite, !is.na(y), y)
   expected$family_id <- 10L
   expect_null(.lv_check_rank_cells(fit, expected))
-  expect_null(.lv_truncated_poisson_rank_diagnostic(
-    fit$report$eta, expected$observed, names(fit$opt$par)
+  expect_null(.lv_poisson_rate_rank_diagnostic(
+    fit$report$eta, expected$observed, names(fit$opt$par), "Zero-truncated Poisson"
   ))
   fit$tmb_data$family_id_vec[1L] <- 2L
   expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")

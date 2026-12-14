@@ -27,9 +27,10 @@ or with any placeholder value, since it will be replaced. Structured
 source-specific terms (\code{phylo_latent()}, \code{spatial_latent()},
 \code{kernel_latent()}, \code{animal_latent()}) are not swept and are rejected if
 present, because their own \code{d} is a different rank than the one this
-workflow selects. For \code{ranks}, use a wide \code{traits()} formula with the
-ordinary \code{latent()}, \code{phylo_latent()}, or named \code{kernel_latent()} terms
-you want to vary.}
+workflow selects. For \code{ranks}, specify the ordinary \code{latent()},
+\code{phylo_latent()}, or named \code{kernel_latent()} terms you want to vary.
+Use a wide \code{traits()} formula for uncensored families and a long
+\code{cbind(y, censored)} formula with \code{censored_poisson()}.}
 
 \item{data}{A data frame, as passed to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
 
@@ -123,15 +124,25 @@ when no fit is eligible or all eligible scores are unavailable.
 
 With \code{ranks}, pass the unit column name through \code{unit} in \code{...}.
 Supported structured information criteria use unweighted TMB Laplace
-likelihoods for Gaussian identity, Poisson log, zero-truncated Poisson
-log, Bernoulli logit, multi-trial binomial logit, multi-trial beta-binomial logit, NB1 log,
-NB2 log, Gamma log, Beta logit, and one-part lognormal log responses.
+likelihoods for Gaussian identity, Poisson log, right-censored Poisson log,
+zero-truncated Poisson log, Bernoulli logit, multi-trial binomial logit,
+multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
+and one-part lognormal log responses.
 Every Poisson, NB1, or NB2 trait must have at least one observed positive
 count. Zero-truncated Poisson requires positive integer counts and at
 least one observed count above one per trait to distinguish the
 zero-rate limit. It estimates no separate dispersion. Candidates with
 a zero or nonfinite underlying Poisson rate at an observed cell are
 ineligible.
+For right-censored Poisson, supply long-format \code{cbind(y, censored)} with
+a trait column (set \code{trait} for a custom name). Use \code{censored = 0} for an
+exact nonnegative integer count, including zero. Use \code{censored = 1} and
+a known positive integer limit \code{y} to record the event \code{Y >= y}.
+Each trait needs an exact count and a positive count or censoring limit.
+If either response column is missing in a row, both \code{miss_control(response = "drop")}
+and \code{miss_control(response = "include")} exclude that observation from
+its likelihood and BIC count. Censored Poisson estimates no separate
+dispersion and supports \code{"aic"}, \code{"bic"}, and \code{"bic_sites"}.
 For Bernoulli responses, supply plain columns of zero and one or logical
 values with \code{binomial()}. Each trait needs both outcomes among the
 observed cells. Binomial candidates must pass the prevalence, loading

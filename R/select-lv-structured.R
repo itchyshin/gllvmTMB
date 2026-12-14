@@ -219,13 +219,83 @@
   cells
 }
 
+.lv_censored_poisson_rank_data <- function(formula, data, unit, dots) {
+  lhs <- formula[[2L]]
+  if (!is.call(lhs) || !identical(.traits_call_name(lhs), "cbind") || length(lhs) != 3L ||
+      !is.symbol(lhs[[2L]]) || !is.symbol(lhs[[3L]])) {
+    stop("Censored Poisson rank selection requires long-format cbind(y, censored) with two response column names.",
+         call. = FALSE)
+  }
+  value_col <- as.character(lhs[[2L]])
+  flag_col <- as.character(lhs[[3L]])
+  trait_col <- if ("trait" %in% names(dots)) dots$trait else "trait"
+  if (!is.character(trait_col) || length(trait_col) != 1L || is.na(trait_col) ||
+      anyDuplicated(c(value_col, flag_col, trait_col, unit)) ||
+      !all(c(value_col, flag_col, trait_col) %in% names(data)) || anyNA(data[[trait_col]])) {
+    stop("Censored Poisson rank selection requires distinct count, censoring, unit, and trait columns and nonmissing trait labels.",
+         call. = FALSE)
+  }
+  missing <- if ("missing" %in% names(dots)) dots$missing else miss_control()
+  if (!is.list(missing) || !isTRUE(missing$response %in% c("drop", "include")) ||
+      !identical(missing$predictor, "fail") || !identical(missing$engine, "laplace") ||
+      !is.null(dots$impute)) {
+    stop("Censored Poisson rank selection supports missing response policies 'drop' or 'include' with the Laplace engine and no predictor imputation.",
+         call. = FALSE)
+  }
+  y <- unname(data[[value_col]])
+  flag <- unname(data[[flag_col]])
+  if ((!is.numeric(flag) && !is.logical(flag)) || !is.null(dim(flag)) ||
+      any(!flag[!is.na(flag)] %in% c(0, 1))) {
+    stop("Censored Poisson indicators must be 0 for exact counts or 1 for right-censored counts.",
+         call. = FALSE)
+  }
+  if (!is.numeric(y) || !is.null(dim(y))) {
+    stop("Censored Poisson responses require a numeric count and limit column.", call. = FALSE)
+  }
+  observed <- !is.na(y) & !is.na(flag)
+  counts <- y[observed]
+  if (any(!is.finite(counts) | counts < 0 | counts != floor(counts) | counts > 2^53)) {
+    stop("Censored Poisson counts and limits must be finite nonnegative integers at most 2^53.",
+         call. = FALSE)
+  }
+  if (any(counts[flag[observed] == 1L] == 0L)) {
+    stop("Censored Poisson right-censoring limits must be positive integers.", call. = FALSE)
+  }
+  trait <- as.character(data[[trait_col]])
+  traits <- unique(trait)
+  if (!all(traits %in% trait[observed])) {
+    stop("Censored Poisson rank selection requires observed responses for every trait.", call. = FALSE)
+  }
+  if (!all(traits %in% trait[observed & flag == 0L])) {
+    stop("Censored Poisson rank selection requires an exact count for every trait. All-censored traits have no finite rate maximum.",
+         call. = FALSE)
+  }
+  if (!all(traits %in% trait[observed & y > 0])) {
+    stop("Censored Poisson rank selection requires a positive count or censoring limit for every trait.",
+         call. = FALSE)
+  }
+  rows <- if (identical(missing$response, "drop")) which(observed) else seq_len(nrow(data))
+  censored <- observed[rows] & flag[rows] == 1L
+  list(traits = traits, rows = rows, observed = observed[rows], trait = trait[rows],
+       groups = as.character(data[[unit]][rows]), values = as.numeric(counts),
+       censor_flags = as.integer(censored), censor_limits = ifelse(censored, as.numeric(y[rows]), 0),
+       family_id = 21L)
+}
+
 .lv_check_rank_cells <- function(fit, expected) {
   tmb <- fit$tmb_data
   observed <- as.logical(tmb$is_y_observed)
   trait <- levels(fit$data[[fit$trait_col]])[tmb$trait_id + 1L]
-  if (!identical(fit$traits_meta$trait_cols, expected$traits) ||
-      !identical(fit$traits_meta$source_row, expected$rows) ||
-      !identical(observed, expected$observed) ||
+  long <- !is.null(expected$censor_limits)
+  if (long) {
+    units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
+    same_rows <- identical(fit$missing_data$original_row, expected$rows) &&
+      identical(units, expected$groups)
+  } else {
+    same_rows <- identical(fit$traits_meta$trait_cols, expected$traits) &&
+      identical(fit$traits_meta$source_row, expected$rows)
+  }
+  if (!same_rows || !identical(observed, expected$observed) ||
       !identical(trait, expected$trait) ||
       !identical(as.numeric(tmb$y[observed]), expected$values)) {
     stop("Fit did not use the expected observations.", call. = FALSE)
@@ -234,6 +304,11 @@
       !identical(as.numeric(tmb$n_trials[observed]), expected$trials)) {
     stop("Fit did not use the expected binomial trial counts.", call. = FALSE)
   }
+  if (long &&
+      (!identical(as.numeric(tmb$cens_limit), expected$censor_limits) ||
+       !identical(as.integer(tmb$cens_limit > 0), expected$censor_flags))) {
+    stop("Fit did not use the expected right-censoring indicators and limits.", call. = FALSE)
+  }
   if (!is.null(expected$family_id) &&
       (!identical(as.integer(tmb$family_id_vec), rep.int(expected$family_id, length(observed))) ||
        !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(observed))))) {
@@ -241,16 +316,16 @@
   }
 }
 
-.lv_truncated_poisson_rank_diagnostic <- function(log_rates, observed, parameter_names) {
+.lv_poisson_rate_rank_diagnostic <- function(log_rates, observed, parameter_names, label) {
   if ("log_sigma_eps" %in% parameter_names || any(grepl("^log_phi_", parameter_names))) {
-    return("Zero-truncated Poisson rank selection requires the model without a fitted dispersion.")
+    return(paste(label, "rank selection requires the model without a fitted dispersion."))
   }
   if (length(log_rates) != length(observed)) {
-    return("Zero-truncated Poisson fit did not report a rate for each fitted cell.")
+    return(paste(label, "fit did not report a rate for each fitted cell."))
   }
   rates <- exp(log_rates[observed])
   if (any(!is.finite(rates) | rates <= 0)) {
-    return("Zero-truncated Poisson fit reached a zero or nonfinite rate for an observed cell.")
+    return(paste(label, "fit reached a zero or nonfinite rate for an observed cell."))
   }
   NULL
 }
@@ -359,6 +434,8 @@
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
     identical(family$link, "log")
+  censored_poisson <- inherits(family, "family") && identical(family$family, "censored_poisson") &&
+    identical(family$link, "log") && !isTRUE(family$delta)
   truncated_poisson <- inherits(family, "family") && identical(family$family, "truncated_poisson") &&
     identical(family$link, "log") && !isTRUE(family$delta)
   nbinom1 <- inherits(family, "family") && identical(family$family, "nbinom1") &&
@@ -377,11 +454,15 @@
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
-  if (!gaussian && !poisson && !truncated_poisson && !binomial && !beta_binomial &&
+  if (!gaussian && !poisson && !censored_poisson && !truncated_poisson && !binomial && !beta_binomial &&
       !negative_binomial && !gamma && !beta && !lognormal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
-               "zero-truncated Poisson log, Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
+               "censored Poisson log, zero-truncated Poisson log, Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
                "Gamma log, Beta logit, lognormal log, and multi-trial beta-binomial logit."),
+         call. = FALSE)
+  }
+  if (censored_poisson && criterion == "blocked_cv") {
+    stop("Censored Poisson rank selection supports only information criteria (aic, bic, bic_sites).",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !poisson) {
@@ -391,8 +472,14 @@
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
     stop("tie_atol must be finite and nonnegative.", call. = FALSE)
   }
-  if (!inherits(formula, "formula") || length(formula) != 3L ||
-      !is.call(formula[[2L]]) || !identical(formula[[2L]][[1L]], quote(traits))) {
+  wide <- inherits(formula, "formula") && length(formula) == 3L &&
+    is.call(formula[[2L]]) && identical(formula[[2L]][[1L]], quote(traits))
+  if (censored_poisson) {
+    if (!inherits(formula, "formula") || length(formula) != 3L || wide) {
+      stop("Censored Poisson rank selection requires a long-format cbind(y, censored) formula.",
+           call. = FALSE)
+    }
+  } else if (!wide) {
     stop("Structured rank selection requires a wide traits() formula.", call. = FALSE)
   }
   if (!is.character(unit) || length(unit) != 1L || !unit %in% names(data) || anyNA(data[[unit]])) {
@@ -400,6 +487,7 @@
   }
   dots <- list(...)
   label <- switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
+                  censored_poisson = "Censored Poisson",
                   truncated_poisson = "Zero-truncated Poisson", Gamma = "Gamma", Beta = "Beta",
                   beta = "Beta", lognormal = "Lognormal", "Count-response")
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
@@ -424,7 +512,12 @@
     stop("Structured rank selection requires Laplace integration.", call. = FALSE)
   }
   binomial_trials <- binomial || beta_binomial
-  if (binomial_trials) {
+  if (censored_poisson) {
+    expected <- .lv_censored_poisson_rank_data(formula, data, unit, dots)
+    ntraits <- length(expected$traits)
+    cells <- length(expected$values)
+    sites <- length(unique(expected$groups[expected$observed]))
+  } else if (binomial_trials) {
     trial_family <- if (beta_binomial) "beta-binomial" else "binomial"
     expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family)
     ntraits <- length(expected$traits)
@@ -523,7 +616,8 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (poisson_cv || truncated_poisson || binomial_trials || negative_binomial || gamma || beta || lognormal) {
+    if (poisson_cv || censored_poisson || truncated_poisson || binomial_trials ||
+        negative_binomial || gamma || beta || lognormal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
     if (binomial) {
@@ -534,9 +628,9 @@
                               as.character(screen$value)), collapse = " ")
       }
     }
-    if (truncated_poisson) {
-      diagnostic <- .lv_truncated_poisson_rank_diagnostic(
-        fit$report$eta, fit_expected$observed, names(fit$opt$par)
+    if (censored_poisson || truncated_poisson) {
+      diagnostic <- .lv_poisson_rate_rank_diagnostic(
+        fit$report$eta, fit_expected$observed, names(fit$opt$par), label
       )
     } else if (nbinom1) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])

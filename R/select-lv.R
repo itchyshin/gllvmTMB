@@ -211,9 +211,10 @@
 #'   source-specific terms (`phylo_latent()`, `spatial_latent()`,
 #'   `kernel_latent()`, `animal_latent()`) are not swept and are rejected if
 #'   present, because their own `d` is a different rank than the one this
-#'   workflow selects. For `ranks`, use a wide `traits()` formula with the
-#'   ordinary `latent()`, `phylo_latent()`, or named `kernel_latent()` terms
-#'   you want to vary.
+#'   workflow selects. For `ranks`, specify the ordinary `latent()`,
+#'   `phylo_latent()`, or named `kernel_latent()` terms you want to vary.
+#'   Use a wide `traits()` formula for uncensored families and a long
+#'   `cbind(y, censored)` formula with `censored_poisson()`.
 #' @param data A data frame, as passed to [gllvmTMB()].
 #' @param ... Further arguments forwarded to [gllvmTMB()] for every fit in
 #'   the sweep (`trait =`, `unit =`, `family =`, `control =`, etc.). Must not
@@ -256,15 +257,25 @@
 #'
 #' With `ranks`, pass the unit column name through `unit` in `...`.
 #' Supported structured information criteria use unweighted TMB Laplace
-#' likelihoods for Gaussian identity, Poisson log, zero-truncated Poisson
-#' log, Bernoulli logit, multi-trial binomial logit, multi-trial beta-binomial logit, NB1 log,
-#' NB2 log, Gamma log, Beta logit, and one-part lognormal log responses.
+#' likelihoods for Gaussian identity, Poisson log, right-censored Poisson log,
+#' zero-truncated Poisson log, Bernoulli logit, multi-trial binomial logit,
+#' multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
+#' and one-part lognormal log responses.
 #' Every Poisson, NB1, or NB2 trait must have at least one observed positive
 #' count. Zero-truncated Poisson requires positive integer counts and at
 #' least one observed count above one per trait to distinguish the
 #' zero-rate limit. It estimates no separate dispersion. Candidates with
 #' a zero or nonfinite underlying Poisson rate at an observed cell are
 #' ineligible.
+#' For right-censored Poisson, supply long-format `cbind(y, censored)` with
+#' a trait column (set `trait` for a custom name). Use `censored = 0` for an
+#' exact nonnegative integer count, including zero. Use `censored = 1` and
+#' a known positive integer limit `y` to record the event `Y >= y`.
+#' Each trait needs an exact count and a positive count or censoring limit.
+#' If either response column is missing in a row, both `miss_control(response = "drop")`
+#' and `miss_control(response = "include")` exclude that observation from
+#' its likelihood and BIC count. Censored Poisson estimates no separate
+#' dispersion and supports `"aic"`, `"bic"`, and `"bic_sites"`.
 #' For Bernoulli responses, supply plain columns of zero and one or logical
 #' values with `binomial()`. Each trait needs both outcomes among the
 #' observed cells. Binomial candidates must pass the prevalence, loading

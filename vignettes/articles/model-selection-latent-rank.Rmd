@@ -1176,7 +1176,8 @@ zib_measured_bic <- select_lv(
   ranks = zib_ranks, criterion = "bic", family = zi_binomial(),
   control = zib_control
 )
-zib_measured_bic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status")]
+zib_measured_bic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status", "message")]
+zib_measured_bic$selected_ranks
 
 set.seed(121479)
 zib_measured_cv <- select_lv(

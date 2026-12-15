@@ -38,7 +38,7 @@ test_that("structured ordinal ranks use the native ordered threshold map", {
     cutpoints <- suppressMessages(extract_cutpoints(fit, quiet = TRUE))
     expect_equal(nrow(cutpoints), 3L)
     expect_true(all(cutpoints$tau_estimate > 0))
-    expect_error(run(family, "blocked_cv"), "Ordinal.*Blocked CV is unavailable")
+    expect_error(run(family, "blocked_cv"), "Supply one nonmissing fold label")
   }
 })
 
@@ -67,4 +67,32 @@ test_that("structured ordinal ranks retain both requested covariance diagonals",
   ordinary <- suppressMessages(gllvmTMB(f, data, unit = "species", cluster = "species",
     family = ordinal_probit(), control = gllvmTMBcontrol(se = FALSE)))
   expect_equal(attr(logLik(ordinary), "df"), 13L)
+
+  folds <- ifelse(group <= n / 2, 1L, 2L)
+  data$c <- ordered(ifelse(folds == 2L & data$c == 3L, 2L, data$c), levels = 1:3)
+  blocked <- suppressMessages(select_lv(f, data, unit = "species", cluster = "species",
+    ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv", folds = folds,
+    family = ordinal_probit(), control = gllvmTMBcontrol(se = FALSE)))
+  expect_false(blocked$complete)
+  expect_null(blocked$selected_fit)
+  missing <- blocked$folds$fold == 1L
+  expect_true(all(is.na(blocked$folds$log_score[missing])))
+  expect_match(blocked$folds$message[missing], "Ordinal training fold does not contain every required category for c")
+})
+
+test_that("ordinal held scores use the signed joint and training Laplace modes", {
+  beta <- 0.35
+  cuts <- c(-Inf, 0, 0.9, Inf)
+  values <- c(1L, 2L, 2L, 3L, 3L, 3L, 1L)
+  group <- rep(1:2, c(4L, 3L))
+  cross <- 0.55 * sqrt(0.78 * 1.05)
+  covariance <- matrix(c(0.78, cross, cross, 1.05), 2L)[group, group]
+  expected <- c(logit = -2.99950607126398, probit = -3.70228011086260)
+  for (link in names(expected)) {
+    density <- function(i) .lv_ordinal_laplace(
+      rep(beta, length(i)), covariance[i, i, drop = FALSE],
+      cuts[values[i]], cuts[values[i] + 1L], probit = link == "probit"
+    )
+    expect_equal(density(seq_along(values)) - density(1:4), expected[[link]], tolerance = 1e-9)
+  }
 })

@@ -525,6 +525,19 @@
   y
 }
 
+.lv_ordinal_training_categories <- function(data, declared) {
+  counts <- vapply(data, function(y) as.integer(max(y)), integer(1L))
+  for (trait in names(data)) {
+    count <- counts[[trait]]
+    if (count < 2L || length(unique(data[[trait]])) != count ||
+        (declared[[trait]] > 0L && count != declared[[trait]])) {
+      stop("Ordinal training fold does not contain every required category for ", trait, ".",
+           call. = FALSE)
+    }
+  }
+  counts
+}
+
 .lv_ordinal_rank_diagnostic <- function(fit, expected) {
   tmb <- fit$tmb_data
   traits <- levels(fit$data[[fit$trait_col]])
@@ -737,6 +750,7 @@
   gamma_cv <- gamma && criterion == "blocked_cv"
   beta_cv <- beta && criterion == "blocked_cv"
   student_cv <- student && criterion == "blocked_cv"
+  ordinal_cv <- ordinal && criterion == "blocked_cv"
   binomial_cv <- (binomial || beta_binomial) && criterion == "blocked_cv"
   count_cv <- poisson_cv || nbinom1_cv || nbinom2_cv || truncated_cv
   count_label <- if (truncated_cv) {
@@ -762,15 +776,11 @@
     stop("For fixed Student-t degrees of freedom, supply one finite number greater than 1 with student(df = ...).",
          call. = FALSE)
   }
-  if (ordinal && criterion == "blocked_cv") {
-    stop("Ordinal structured rank selection currently supports information criteria. Blocked CV is unavailable.",
-         call. = FALSE)
-  }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
-      !gamma_cv && !beta_cv && !student_cv && !mixed_cv) {
+      !gamma_cv && !beta_cv && !student_cv && !ordinal_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
                "right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
-               "NB1 log, NB2 log, Gamma log, Student-t identity,",
+               "NB1 log, NB2 log, Gamma log, Student-t identity, ordinal probit or logit,",
                "Beta logit, Bernoulli or grouped binomial logit, grouped beta-binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
@@ -850,6 +860,10 @@
       stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
     }
     if (ordinal) {
+      if (ordinal_cv) {
+        ordinal_declared <- vapply(data[responses], function(y) if (is.ordered(y)) nlevels(y) else 0L,
+                                   integer(1L))
+      }
       for (response in responses) {
         data[[response]] <- .lv_ordinal_rank_codes(data[[response]], response)
       }
@@ -1090,7 +1104,8 @@
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
     kernel <- if (mixed_cv) mixed_kernel else .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
-    if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv || student_cv || mixed_cv) {
+    if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv ||
+        student_cv || ordinal_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
       if (binomial_cv) {
         responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
@@ -1125,6 +1140,9 @@
                        "and a nonconstant response for every trait."), call. = FALSE)
           }
         }
+        if (ordinal_cv && length(train_groups) < 2L) {
+          stop("Each ordinal training fold requires at least two units.", call. = FALSE)
+        }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(train_groups) < 2L) {
           stop("Each ", if (gamma_cv || beta_cv || censored_poisson_cv) label else count_label,
@@ -1158,6 +1176,12 @@
           if (truncated_poisson_cv) expected_train$family_id <- 10L
           if (truncated_nb2_cv) expected_train$family_id <- 11L
           if (student_cv) expected_train$family_id <- 9L
+          if (ordinal_cv) {
+            expected_train$family_id <- expected$family_id
+            expected_train$categories <- stats::setNames(
+              .lv_ordinal_training_categories(train_data[responses], ordinal_declared), expected_train$traits
+            )
+          }
           if (mixed_cv) {
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
@@ -1188,6 +1212,10 @@
         } else if (student_cv) {
           .lv_student_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                         training, groups, kernel)
+        } else if (ordinal_cv) {
+          .lv_ordinal_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
+                                        training, groups, kernel, expected_train$categories,
+                                        probit = ordinal_probit)
         } else if (mixed_cv) {
           .lv_mixed_blocked_log_score(result, data[responses], training, groups, kernel, family_ids == 0L)
         } else {
@@ -1196,10 +1224,10 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((negative_binomial || binomial_cv || gamma_cv || beta_cv || mixed_cv ||
+        if ((negative_binomial || binomial_cv || gamma_cv || beta_cv || ordinal_cv || mixed_cv ||
              truncated_cv || censored_poisson_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data ", if (gamma_cv || beta_cv || mixed_cv || censored_poisson_cv) label else count_label,
+          stop("Full-data ", if (gamma_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
@@ -1230,16 +1258,17 @@
   gamma <- identical(family, "Gamma")
   beta <- family %in% c("Beta", "beta")
   student <- identical(family, "student")
+  ordinal <- family %in% c("ordinal_probit", "ordinal_logit")
   censored_poisson <- identical(family, "censored_poisson")
   truncated_poisson <- identical(family, "truncated_poisson")
-  replicated <- lognormal || negative_binomial || binomial || gamma || beta || student ||
+  replicated <- lognormal || negative_binomial || binomial || gamma || beta || student || ordinal ||
     truncated_poisson || censored_poisson
   reject <- function() {
     if (replicated) {
       label <- switch(family, binomial = "Binomial", betabinomial = "Beta-binomial",
                       nbinom1 = "NB1", nbinom2 = "NB2", truncated_nbinom2 = "Zero-truncated NB2",
                       Gamma = "Gamma", Beta = "Beta", beta = "Beta",
-                      student = "Student-t",
+                      student = "Student-t", ordinal_probit = "Ordinal probit", ordinal_logit = "Ordinal logit",
                       censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
                       "Lognormal")
       stop(paste(label, "blocked CV currently requires trait intercepts,",
@@ -1926,6 +1955,95 @@
     stop("Training fit and joint predictive model have different Student-t likelihoods.", call. = FALSE)
   }
   density(seq_along(distribution$y)) - training_score
+}
+
+.lv_ordinal_laplace <- function(mean, covariance, lower, upper, probit) {
+  log_floor <- -690.7755278982137
+  log_ceiling <- -1.2e-16
+  kernel <- function(eta) {
+    lo <- lower - eta
+    hi <- upper - eta
+    if (any(!is.finite(eta) | lo >= hi)) return(list(loglik = -Inf))
+    if (!probit) {
+      log_prob <- stats::plogis(hi, log.p = TRUE) + stats::plogis(lo, lower.tail = FALSE, log.p = TRUE) +
+        log(-expm1(pmin(lo - hi, log_ceiling)))
+      active <- log_prob >= log_floor
+      score <- stats::plogis(lo) - stats::plogis(hi, lower.tail = FALSE)
+      weight <- stats::dlogis(lo) + stats::dlogis(hi)
+      return(list(loglik = sum(pmax(log_prob, log_floor)), score = score * active,
+                  curvature = weight * active))
+    }
+
+    right <- lo > -hi
+    leading <- stats::pnorm(ifelse(right, -lo, hi), log.p = TRUE)
+    other <- stats::pnorm(ifelse(right, -hi, lo), log.p = TRUE)
+    difference <- other - leading
+    difference[!is.finite(leading)] <- -Inf
+    clipped <- difference > log_ceiling
+    log_prob <- leading + log(-expm1(pmin(difference, log_ceiling)))
+    active <- log_prob >= log_floor
+    denominator <- ifelse(clipped, leading, log_prob)
+    lo[clipped & !right] <- -Inf
+    hi[clipped & right] <- Inf
+    a <- b <- first_difference <- numeric(length(eta))
+    finite_lower <- active & is.finite(lo)
+    finite_upper <- active & is.finite(hi)
+    a[finite_lower] <- exp(stats::dnorm(lo[finite_lower], log = TRUE) - denominator[finite_lower])
+    b[finite_upper] <- exp(stats::dnorm(hi[finite_upper], log = TRUE) - denominator[finite_upper])
+    score <- a - b
+    first_difference[finite_lower] <- -lo[finite_lower] * a[finite_lower]
+    first_difference[finite_upper] <- first_difference[finite_upper] + hi[finite_upper] * b[finite_upper]
+
+    # Factor the density difference for narrow finite intervals.
+    finite <- which(finite_lower & finite_upper)
+    width <- hi[finite] - lo[finite]
+    log_ratio <- -width * (hi[finite] + lo[finite]) / 2
+    left_larger <- log_ratio <= 0
+    score[finite[left_larger]] <- -a[finite[left_larger]] * expm1(log_ratio[left_larger])
+    score[finite[!left_larger]] <- b[finite[!left_larger]] * expm1(-log_ratio[!left_larger])
+    first_difference[finite] <- -lo[finite] * score[finite] + width * b[finite]
+    list(loglik = sum(pmax(log_prob, log_floor)), score = score,
+         curvature = score^2 + first_difference)
+  }
+  .lv_joint_laplace(mean, covariance, "ordinal", kernel, signed_curvature = TRUE)
+}
+
+.lv_ordinal_blocked_log_score <- function(result, responses, training, groups, kernel, categories, probit) {
+  fit <- result$fit
+  tmb <- fit$tmb_data
+  observed <- which(tmb$is_y_observed == 1L)
+  units <- levels(fit$data[[fit$unit_col]])[tmb$site_id[observed] + 1L]
+  if (!identical(units, groups[training][fit$traits_meta$source_row[observed]])) {
+    stop("Training fit did not use the expected ordinal unit groups.", call. = FALSE)
+  }
+  distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
+  trait_names <- colnames(responses)
+  fitted_traits <- match(trait_names, levels(fit$data[[fit$trait_col]]))
+  if (any(distribution$y > categories[trait_names][distribution$trait])) {
+    stop("Held ordinal category is outside the training category map.", call. = FALSE)
+  }
+  cuts <- lapply(fitted_traits, function(trait) {
+    indices <- tmb$ordinal_offset_per_trait[trait] + seq_len(tmb$n_ordinal_cuts_per_trait[trait])
+    c(-Inf, 0, fit$report$ordinal_cutpoints[indices], Inf)
+  })
+  bounds <- vapply(seq_along(distribution$y), function(i) {
+    cuts[[distribution$trait[i]]][distribution$y[i] + 0:1]
+  }, numeric(2L))
+  density <- function(i) {
+    .lv_ordinal_laplace(distribution$mean[i], distribution$covariance[i, i, drop = FALSE],
+                        bounds[1L, i], bounds[2L, i], probit)
+  }
+  training_cells <- which(distribution$train_cells)
+  training_score <- density(training_cells)
+  if (!isTRUE(result$nobs == length(training_cells)) || !is.finite(result$loglik) ||
+      !is.finite(training_score) || abs(training_score - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different ordinal likelihoods.", call. = FALSE)
+  }
+  score <- density(seq_along(distribution$y)) - training_score
+  if (!is.finite(score) || score > 0) {
+    stop("Ordinal held-group log probability is nonfinite or positive.", call. = FALSE)
+  }
+  score
 }
 
 .lv_count_blocked_log_score <- function(result, responses, training, groups, kernel, label,

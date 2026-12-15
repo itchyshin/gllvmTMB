@@ -924,7 +924,7 @@
 }
 
 .lv_tweedie_amounts_vary <- function(y) {
-  length(unique(y[y > 0])) >= 2L
+  length(unique(y[!is.na(y) & y > 0])) >= 2L
 }
 
 .lv_distinct_group_kernels <- function(kernel) {
@@ -1327,11 +1327,12 @@
     }
     if (tweedie) {
       valid <- vapply(data[responses], function(y) {
-        is.numeric(y) && is.null(dim(y)) && all(is.finite(y) & y >= 0) &&
+        observed <- y[!is.na(y)]
+        is.numeric(y) && is.null(dim(y)) && all(is.finite(observed) & observed >= 0) &&
           .lv_tweedie_amounts_vary(y)
       }, logical(1L))
       if (!all(valid)) {
-        stop("Tweedie rank selection needs complete nonnegative responses and at least two distinct positive amounts per trait.",
+        stop("Tweedie rank selection needs nonnegative measured responses and at least two distinct positive amounts per trait.",
              call. = FALSE)
       }
     }
@@ -1419,16 +1420,16 @@
   masked_zib <- zib && !all(measured)
   masked_truncated <- truncated_count && !all(measured)
   masked_zi_count <- zi_count && !all(measured)
-  masked_delta <- delta && !all(measured)
+  masked_amounts <- (delta || tweedie) && !all(measured)
   masked_censored <- censored_poisson_cv && cells < nrow(data)
   masked_counts <- masked_binomial || masked_beta_binomial || masked_zib ||
-    masked_truncated || masked_zi_count || masked_delta ||
+    masked_truncated || masked_zi_count ||
     ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count || masked_delta) {
+  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count || masked_amounts) {
     label
   } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
@@ -1436,7 +1437,7 @@
                            masked_truncated || masked_zi_count) {
     dots$species %||% dots$cluster %||% unit
   } else dots$cluster
-  free_diagonals <- (masked_counts || gamma || beta || mixed) &&
+  free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
@@ -1460,7 +1461,7 @@
   diagonal_ic_kernel <- if (free_diagonals && criterion != "blocked_cv") {
     if (mixed) {
       mixed_kernel
-    } else if (masked_delta) {
+    } else if (masked_amounts) {
       replicated_kernel
     } else if (identical(diagonal_cluster, unit) && (!poisson || !anyDuplicated(data[[unit]]))) {
       labels <- unique(as.character(data[[unit]]))
@@ -1729,10 +1730,13 @@
                  call. = FALSE)
           }
         }
-        if (tweedie_cv && (length(train_groups) < 2L ||
-            !all(vapply(train_data[responses], .lv_tweedie_amounts_vary, logical(1L))))) {
-          stop("Each Tweedie training fold requires at least two units and two distinct positive amounts per trait.",
-               call. = FALSE)
+        if (tweedie_cv) {
+          observed_groups <- unique(groups[training & rowSums(measured) > 0L])
+          if (length(observed_groups) < 2L ||
+              !all(vapply(train_data[responses], .lv_tweedie_amounts_vary, logical(1L)))) {
+            stop("Each Tweedie training fold requires at least two observed units and two distinct positive amounts per trait.",
+                 call. = FALSE)
+          }
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
@@ -1878,10 +1882,10 @@
       fold_measurements <- if (censored_poisson_cv) matrix(rowSums(measured) > 0L, ncol = 1L) else measured
       return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
                                      audit_support = masked_censored || masked_counts || masked_gamma || masked_beta ||
-                                       masked_lognormal || masked_mixed,
+                                       masked_lognormal || masked_mixed || masked_amounts,
                                      cell_counts = if (masked_binomial || masked_beta_binomial || masked_zib) {
                                        list(trials = trials, successes = responses)
-                                     } else if (masked_delta) {
+                                     } else if (masked_amounts) {
                                        list(zeros = as.matrix(data[responses]) == 0)
                                      }))
     }

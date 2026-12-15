@@ -1333,6 +1333,31 @@ is estimated, each fold learns it from the training groups. A positive
 amount contributes a density, so its log density can be positive.
 A missing required fold score withholds the winner.
 
+### Missing amounts in the Tweedie model
+
+Set unmeasured amounts to `NA`. Measured zeros still contribute
+their probability mass to the score. The measured fold table counts
+both the observed cells and the zeros among them.
+
+```{r measured-tweedie-ranks, eval=FALSE}
+tweedie_measured <- tweedie_data
+for (fold in sort(unique(tweedie_data$fold))) {
+  rows <- which(tweedie_data$fold == fold)
+  tweedie_measured$t1[rows[1L]] <- NA_real_
+  tweedie_measured$t3[rows[2L]] <- NA_real_
+}
+tweedie_measured_cv <- select_lv(
+  tweedie_formula, tweedie_measured, unit = "group", cluster = "group",
+  family = tweedie(p = 1.5), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "blocked_cv", folds = tweedie_data$fold,
+  control = gllvmTMBcontrol(se = FALSE)
+)
+tweedie_measured_cv$table
+tweedie_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held",
+                              "zeros_train", "zeros_held", "log_score", "message")]
+tweedie_measured_cv$selected_ranks
+```
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

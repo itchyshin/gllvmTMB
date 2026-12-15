@@ -51,16 +51,16 @@ test_that("structured Tweedie compares fixed and trait-specific free powers", {
   }
 
   bad <- data
-  bad$t1[1L] <- NA_real_
-  expect_error(compare(bad, tweedie()), "complete nonnegative responses")
+  bad$t1[1L] <- -1
+  expect_error(compare(bad, tweedie()), "nonnegative measured responses")
   expect_error(compare(transform(data, t2 = 1), tweedie()), "two distinct positive amounts")
   expect_error(compare(data, tweedie(p = 1.000001)), "inside the native power interval")
   expect_error(compare(data, tweedie(link = "identity")), "requires the log link")
   folds <- (unit - 1L) %% 4L + 1L
-  blocked <- function(data, labels = folds) {
+  blocked <- function(data, labels = folds, family = tweedie()) {
     suppressMessages(select_lv(model, data, ranks = list(phy = 0L, tip = 0L),
                                criterion = "blocked_cv", folds = labels, unit = "group",
-                               cluster = "group", family = tweedie(), control = control))
+                               cluster = "group", family = family, control = control))
   }
   trained <- NULL
   score_fold <- .lv_tweedie_blocked_log_score
@@ -92,6 +92,47 @@ test_that("structured Tweedie compares fixed and trait-specific free powers", {
   expect_null(incomplete$selected_fit)
   expect_match(incomplete$folds$message[1L], "two distinct positive amounts")
   expect_error(blocked(data, replace(folds, 1L, 2L)), "same fold")
+
+  measured <- data
+  for (fold in seq_len(4L)) {
+    rows <- which(folds == fold)
+    measured$t1[rows[1L]] <- NA_real_
+    measured$t3[rows[2L]] <- NA_real_
+  }
+  for (family in list(tweedie(p = 1.5), tweedie())) {
+    observed <- blocked(measured, family = family)
+    expect_true(observed$complete, info = paste(observed$folds$message, collapse = "\n"))
+    expect_equal(observed$folds$n_train, rep(318L, 4L))
+    expect_equal(observed$folds$n_held, rep(106L, 4L))
+    held_zeros <- vapply(seq_len(4L), function(fold) {
+      sum(measured[folds == fold, c("t1", "t2", "t3")] == 0, na.rm = TRUE)
+    }, integer(1L))
+    expect_equal(observed$folds$zeros_held, held_zeros)
+    expect_equal(trained$cells, 318L)
+    expect_equal(nobs(observed$selected_fit), 424L)
+    shortcut <- suppressMessages(gllvmTMB(model, measured, unit = "group", cluster = "group",
+      family = family, control = control, rank_candidates = list(phy = 0L, tip = 0L),
+      rank_criterion = "blocked_cv", rank_folds = folds))
+    expect_identical(shortcut$select_lv$folds, observed$folds)
+    expect_identical(shortcut$opt$par, observed$selected_fit$opt$par)
+  }
+  baseline <- blocked(measured)
+  training <- trained
+  changed <- measured
+  position <- which(folds == 1L & !is.na(changed$t1) & changed$t1 > 0)[1L]
+  changed$t1[position] <- 3 * changed$t1[position]
+  perturbation <- blocked(changed)
+  expect_identical(trained, training)
+  expect_gt(abs(perturbation$folds$log_score[1L] - baseline$folds$log_score[1L]), 1e-3)
+
+  insufficient <- measured
+  positive_training <- which(folds != 1L & !is.na(insufficient$t1) & insufficient$t1 > 0)
+  insufficient$t1[positive_training[-1L]] <- NA_real_
+  incomplete <- blocked(insufficient)
+  expect_false(incomplete$complete)
+  expect_null(incomplete$selected_fit)
+  expect_match(incomplete$folds$message[1L], "two distinct positive amounts")
+  expect_equal(incomplete$folds$n_held[1L], 106L)
 })
 
 test_that("Tweedie held score distinguishes mass from positive density", {

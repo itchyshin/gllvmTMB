@@ -135,7 +135,7 @@ zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli and
 multi-trial binomial with logit, probit or complementary log-log links,
 multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
 one-part lognormal log, shared-predictor delta lognormal and delta Gamma,
-Student-t identity, and complete ordinal logit
+Tweedie log, Student-t identity, and complete ordinal logit
 or probit responses. For ordinal responses, supply consecutive codes
 starting at one or ordered factors with every declared level observed.
 Replicate measurements within units to estimate the trait-specific
@@ -258,6 +258,12 @@ unit column. Each training response needs measured zeros and at least
 two distinct positive amounts. The fold table reports measured counts
 and groups. Both likelihoods in the held score use the training
 parameters and the original amount scale.
+For Tweedie log models, use repeated measurements within units and
+\code{NA} for unmeasured amounts. Each measured zero contributes its
+probability mass. Each training response for blocked CV needs at
+least two distinct positive amounts. Set \code{cluster} to the unit
+column. Use \code{tweedie(p = 1.5)} for fixed power or \code{tweedie()} to
+estimate a power per response in each training fit.
 Poisson blocked CV uses the same two covariance sources, trait intercepts,
 one response row per unit, and a fold label for each unit.
 Set \code{cluster} to the unit column. Missing response cells are excluded.

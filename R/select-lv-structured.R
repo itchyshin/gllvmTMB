@@ -508,6 +508,50 @@
   NULL
 }
 
+.lv_ordinal_rank_codes <- function(y, trait) {
+  declared <- if (is.ordered(y)) nlevels(y)
+  if (!is.null(declared)) y <- as.integer(y)
+  if (!is.numeric(y) || !is.null(dim(y)) || any(!is.finite(y))) {
+    stop("Structured ordinal rank selection requires complete numeric codes or an ordered factor for ", trait,
+         ".", call. = FALSE)
+  }
+  observed <- sort(unique(y))
+  if (length(observed) < 2L || !all(observed == seq_along(observed)) ||
+      (!is.null(declared) && length(observed) != declared)) {
+    stop("Ordinal trait ", trait,
+         " must have at least two consecutive categories coded from one, with every category observed.",
+         call. = FALSE)
+  }
+  y
+}
+
+.lv_ordinal_rank_diagnostic <- function(fit, expected) {
+  tmb <- fit$tmb_data
+  traits <- levels(fit$data[[fit$trait_col]])
+  categories <- unname(expected$categories[traits])
+  free <- categories - 2L
+  offsets <- cumsum(c(0L, head(free, -1L)))
+  if (!identical(as.integer(tmb$n_ordinal_cuts_per_trait), free) ||
+      !identical(as.integer(tmb$ordinal_offset_per_trait), offsets)) {
+    return("Ordinal fit changed the category counts or per-trait cutpoint parameter map.")
+  }
+  log_spacings <- fit$opt$par[names(fit$opt$par) == "ordinal_log_increments"]
+  spacings <- exp(as.numeric(log_spacings))
+  cutpoints <- as.numeric(fit$report$ordinal_cutpoints)
+  if (length(spacings) != sum(free) || any(!is.finite(spacings) | spacings <= 0)) {
+    return("Ordinal fit did not return all finite positive cutpoint spacings.")
+  }
+  rebuilt <- lapply(seq_along(free), function(i) cumsum(spacings[offsets[i] + seq_len(free[i])]))
+  if (any(vapply(rebuilt, function(cuts) any(!is.finite(cuts)) || any(diff(c(0, cuts)) <= 0), logical(1L))) ||
+      !isTRUE(all.equal(cutpoints, as.numeric(unlist(rebuilt)), tolerance = 1e-12))) {
+    return("Ordinal fit did not return strictly ordered cutpoints above the anchored first cutpoint.")
+  }
+  if (any(tmb$diag_B_skip != 0L) || any(tmb$diag_W_skip != 0L)) {
+    return("Ordinal fit could not estimate a requested trait diagonal. Use repeated measurements within units.")
+  }
+  NULL
+}
+
 .lv_truncnb2_size_diagnostic <- function(sizes, fitted_log, traits) {
   diagnostic <- .lv_estimated_dispersion_diagnostic(sizes, fitted_log, traits, "Zero-truncated NB2", "size")
   if (!is.null(diagnostic)) return(diagnostic)
@@ -674,6 +718,11 @@
     identical(family$link, "log") && !isTRUE(family$delta)
   student <- inherits(family, "family") && identical(family$family, "student") &&
     identical(family$link, "identity")
+  ordinal_probit <- inherits(family, "family") && identical(family$family, "ordinal_probit") &&
+    identical(family$link, "probit")
+  ordinal_logit <- inherits(family, "family") && identical(family$family, "ordinal_logit") &&
+    identical(family$link, "logit")
+  ordinal <- ordinal_probit || ordinal_logit
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
     identical(family$link, "logit")
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
@@ -698,11 +747,11 @@
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
   if (!mixed && !gaussian && !poisson && !censored_poisson && !truncated_count &&
-      !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal && !student) {
+      !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal && !student && !ordinal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
                "censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
-               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, Student-t identity,",
+               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, Student-t identity, ordinal probit and logit,",
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
@@ -711,6 +760,10 @@
       (!is.numeric(fixed_df) || length(fixed_df) != 1L || !is.null(dim(fixed_df)) ||
        !is.finite(fixed_df) || fixed_df <= 1)) {
     stop("For fixed Student-t degrees of freedom, supply one finite number greater than 1 with student(df = ...).",
+         call. = FALSE)
+  }
+  if (ordinal && criterion == "blocked_cv") {
+    stop("Ordinal structured rank selection currently supports information criteria. Blocked CV is unavailable.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
@@ -746,6 +799,7 @@
            censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
            truncated_nbinom2 = "Zero-truncated NB2",
            Gamma = "Gamma", Beta = "Beta", beta = "Beta", lognormal = "Lognormal", student = "Student-t",
+           ordinal_probit = "Ordinal probit", ordinal_logit = "Ordinal logit",
            "Count-response")
   }
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
@@ -790,6 +844,11 @@
     responses <- vapply(responses, as.character, character(1L))
     if (anyDuplicated(responses) || !all(responses %in% names(data))) {
       stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
+    }
+    if (ordinal) {
+      for (response in responses) {
+        data[[response]] <- .lv_ordinal_rank_codes(data[[response]], response)
+      }
     }
     count_traits <- if (poisson || truncated_count || negative_binomial) responses else character()
     if (mixed) {
@@ -865,7 +924,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (mixed || poisson_cv || truncated_count || negative_binomial || gamma || beta || lognormal || student) {
+    if (mixed || poisson_cv || truncated_count || negative_binomial || gamma || beta || lognormal || student || ordinal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -886,6 +945,13 @@
       if (truncated_poisson) expected$family_id <- 10L
       if (truncated_nb2) expected$family_id <- 11L
       if (student) expected$family_id <- 9L
+      if (ordinal) {
+        expected$family_id <- if (ordinal_probit) 14L else 20L
+        expected$categories <- stats::setNames(
+          vapply(expected$traits, function(trait) as.integer(max(expected$values[expected$trait == trait])),
+                 integer(1L)), expected$traits
+        )
+      }
     }
   }
   if (sites < 2L) {
@@ -918,7 +984,7 @@
     }
     diagnostic <- NULL
     if (mixed || poisson_cv || censored_poisson || truncated_count || binomial_trials ||
-        negative_binomial || gamma || beta || lognormal || student) {
+        negative_binomial || gamma || beta || lognormal || student || ordinal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
     if (mixed) .lv_check_mixed_rank_fit(fit, fit_expected)
@@ -972,6 +1038,11 @@
       fitted_log_precisions <- fit$opt$par[names(fit$opt$par) == "log_phi_betabinom"]
       diagnostic <- .lv_betabinomial_rank_diagnostic(fit$report$phi_betabinom, fitted_log_precisions,
                                                     fitted_traits)
+    } else if (ordinal) {
+      diagnostic <- .lv_ordinal_rank_diagnostic(fit, fit_expected)
+      if (is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
+        diagnostic <- .lv_native_laplace_rank_diagnostic(fit, label)
+      }
     } else if (student) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_student_rank_diagnostic(fit$report, fit$opt$par, fitted_traits, fixed_df)

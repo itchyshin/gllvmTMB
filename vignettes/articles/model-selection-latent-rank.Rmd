@@ -791,6 +791,34 @@ zinb2_grid$selected_ranks
 Read the candidate messages alongside the scores. Each rank pair
 re-estimates the structural-zero probabilities and NB2 sizes.
 
+To compare held-group prediction on the same data, assign all
+measurements from a group to one fold.
+
+```{r structured-zinb2-blocked, eval=FALSE}
+zinb2_folds <- (match(zinb2_data$group, units) - 1L) %/% 6L + 1L
+zinb2_cv <- select_lv(zinb2_model, zinb2_data, unit = "group", cluster = "group",
+                     ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                     folds = zinb2_folds, family = zi_nbinom2(),
+                     control = gllvmTMBcontrol(se = FALSE))
+zinb2_cv$table
+zinb2_cv$folds[is.na(zinb2_cv$folds$log_score), ]
+zinb2_cv$selected_ranks
+```
+
+Each training trait needs zeros and positive counts. The held score
+uses that fold's training estimates of the count mean, NB2 size,
+structural-zero probability and covariance. It is the difference
+between the joint and training Laplace log likelihoods at those
+estimates. A required fold failure leaves the comparison without a
+winner. Intervals from the full-data refit are conditional on the
+selected ranks.
+
+On this example, the native R fitter can warn about unscaled
+curvature for `(phy = 0, tip = 1)` in fold four. In the checked
+run the prior-scaled precision remained positive and the held
+score agreed with Julia at the same fitted parameters. Check
+warnings alongside the fold table on your own data.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

@@ -67,7 +67,8 @@ favor the lower total rank, then the ranks in model term order.}
 
 \item{folds}{One fold label per input row for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
-With lognormal, right-censored or zero-truncated Poisson, NB1, NB2, Gamma,
+With lognormal, zero-inflated Poisson or NB2, right-censored or
+zero-truncated Poisson, NB1, NB2, Gamma,
 Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed Gaussian-Poisson
 responses, all rows of each unit group must share a fold label.}
 
@@ -157,11 +158,10 @@ counts for each trait. The joint and training likelihoods use the
 training fit's count parameters and structural-zero logits. The
 selector requires finite nonpositive held scores for every fold
 and candidate.
-For \code{zi_nbinom2()} information criteria, supply complete counts
-with zeros and positive counts for each trait. The count predictor
-has one estimated NB2 size per trait in addition to the structural-zero
-intercepts. A size at or below \code{1e-6} or at or above \code{1e4} makes
-the candidate ineligible.
+The same information criteria and whole-group blocked workflow apply
+to complete \code{zi_nbinom2()} counts. Each training fit also estimates
+one NB2 size per trait and uses those sizes to score the held block.
+A size at or below \code{1e-6} or at or above \code{1e4} makes the fit ineligible.
 For information criteria, zero-truncated Poisson and NB2 require
 positive integer counts and at least one observed count above one per trait
 to distinguish the zero-rate limit. A zero or nonfinite underlying rate

@@ -510,7 +510,7 @@ test_that("zero-truncated Poisson rank selection requires positive counts above 
   wrong_link <- truncated_poisson()
   wrong_link$link <- "identity"
   expect_error(run(family = wrong_link), "zero-truncated Poisson log")
-  expect_error(run(criterion = "blocked_cv"), "Zero-truncated Poisson blocked CV requires complete responses")
+  expect_error(run(criterion = "blocked_cv"), "Zero-truncated Poisson blocked CV.*trait intercepts")
   expect_error(run(known_sigma_eps = 0.1), "Zero-truncated Poisson rank selection cannot use known_sigma_eps")
 })
 
@@ -597,7 +597,6 @@ test_that("zero-truncated Poisson blocked CV validates support and retains inval
   for (bad in c(0, -1, 1.5, Inf)) {
     expect_error(run(transform(d, y1 = replace(y1, 1L, bad))), "finite positive integer counts")
   }
-  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_integer_))), "requires complete responses")
   expect_error(run(folds = rep(1:2, 4L)), "every row of a unit group")
   expect_error(run(control = list(start_from = list())), "cannot use start_from")
   expect_error(run(control = gllvmTMBcontrol(loading_ridge = 1)), "requires unpenalized fits")
@@ -606,9 +605,12 @@ test_that("zero-truncated Poisson blocked CV validates support and retains inval
   expect_error(run(formula = with_predictor), "Zero-truncated Poisson blocked CV.*trait intercepts")
 
   all_one <- run()
+  masked_ones <- run(transform(d, y1 = replace(y1, 1L, NA_integer_)))
+  expect_equal(masked_ones$folds$n_held, rep(c(11L, 12L), 2L))
+  expect_equal(masked_ones$folds$n_train, rep(c(12L, 11L), 2L))
   # One retained unit fails even when every trait has counts above one.
   one_unit <- run(transform(d[1:4, ], y1 = y2), folds = rep(1:2, each = 2L))
-  for (failed in list(all_one, one_unit)) {
+  for (failed in list(all_one, masked_ones, one_unit)) {
     expect_identical(failed$folds$fold, rep(1:2, 2L))
     expect_identical(failed$table$status, rep("incomplete", 2L))
     expect_true(all(is.na(failed$folds$log_score)))
@@ -657,11 +659,12 @@ test_that("zero-truncated Poisson blocked CV uses native rates and checks the fu
   d <- data.frame(species = factor(labels[groups], levels = labels), y1 = counts[, 1L], y2 = counts[, 2L])
   f <- traits(y2, y1) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
     latent(0 + trait | species, unique = TRUE)
-  run <- function() {
+  run <- function(data = d, response = "drop") {
     set.seed(805L)
     suppressMessages(select_lv(
-      f, d, ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
+      f, data, ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
       folds = rep(1:2, each = n), family = truncated_poisson(), unit = "species", cluster = "species",
+      missing = miss_control(response = response),
       control = gllvmTMBcontrol(se = FALSE)
     ))
   }
@@ -674,6 +677,25 @@ test_that("zero-truncated Poisson blocked CV uses native rates and checks the fu
   expect_equal(attr(logLik(fit), "df"), 6L)
   expect_true(all(fit$tmb_data$family_id_vec == 10L & fit$tmb_data$link_id_vec == 0L))
   expect_false(any(grepl("^log_phi_|^log_sigma_eps$", names(fit$opt$par))))
+
+  masked <- transform(d, y1 = replace(y1, 1L, NA_integer_),
+                      y2 = replace(y2, nrow(d), NA_integer_))
+  measured <- !is.na(as.matrix(masked[c("y2", "y1")]))
+  kept_scores <- lapply(c("drop", "include"), function(response) {
+    selected <- run(masked, response)
+    expect_true(selected$complete, info = paste(selected$folds$message, collapse = " | "))
+    expect_equal(selected$folds$n_train, rep(47L, 2L))
+    expect_equal(selected$folds$n_held, rep(47L, 2L))
+    expect_equal(selected$folds$groups_train, rep(12L, 2L))
+    expect_equal(selected$folds$groups_held, rep(12L, 2L))
+    expect_true(all(is.finite(selected$folds$log_score) & selected$folds$log_score <= 0))
+    masked_fit <- selected$selected_fit
+    expect_equal(nobs(masked_fit), sum(measured))
+    observed <- as.logical(masked_fit$tmb_data$is_y_observed)
+    expect_equal(masked_fit$tmb_data$y[observed], as.vector(t(as.matrix(masked[c("y2", "y1")])))[as.vector(t(measured))])
+    selected$folds$log_score
+  })
+  expect_equal(kept_scores[[1L]], kept_scores[[2L]], tolerance = 1e-7)
 
   check_rate <- .lv_poisson_rate_rank_diagnostic
   testthat::local_mocked_bindings(.lv_poisson_rate_rank_diagnostic = function(log_rates, observed,
@@ -698,7 +720,7 @@ test_that("zero-truncated NB2 rank selection checks support, rate and size limit
   expect_error(run(transform(d, y1 = c(0, 2, 3))), "finite positive integer counts")
   expect_error(run(transform(d, y1 = c(1.5, 2, 3))), "finite positive integer counts")
   expect_error(run(transform(d, y2 = c(1, NA, 1))), "zero-truncated NB2 trait.*zero-rate limit.*y2")
-  expect_error(run(criterion = "blocked_cv"), "Zero-truncated NB2 blocked CV requires complete responses")
+  expect_error(run(criterion = "blocked_cv"), "Zero-truncated NB2 blocked CV.*trait intercepts")
   expect_error(run(known_sigma_eps = 0.1), "Zero-truncated NB2 rank selection cannot use known_sigma_eps")
   wrong_link <- truncated_nbinom2()
   wrong_link$link <- "identity"
@@ -827,6 +849,17 @@ test_that("zero-truncated NB2 withholds selection for unsupported training folds
   expect_equal(nrow(result$folds), 4L)
   expect_true(all(is.na(result$folds$log_score)))
   expect_true(all(grepl("zero-truncated NB2 training fold.*count above one", result$folds$message)))
+
+  data$y1[2:4] <- NA_integer_
+  observed <- suppressMessages(select_lv(
+    formula, data, unit = "species", cluster = "species", family = truncated_nbinom2(),
+    ranks = list(phy = 0L, tip = 0:1), criterion = "blocked_cv", folds = rep(1:2, each = 4L)
+  ))
+  expect_equal(observed$folds$n_train, rep(c(12L, 9L), 2L))
+  expect_equal(observed$folds$n_held, rep(c(9L, 12L), 2L))
+  expect_match(observed$folds$message, "count above one for every trait", all = TRUE)
+  expect_false(observed$complete)
+  expect_null(observed$winner)
 })
 
 test_that("NB1 rank selection checks response support and both dispersion boundaries", {

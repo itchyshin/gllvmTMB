@@ -58667,3 +58667,14 @@ passed. On the replicated two-source fixture, all four models
 qualified on 392 measured cells. AIC and the blocked score chose
 (0,2), and both BIC conventions chose (0,1). All 16 held scores
 matched the grouped reference at the fitted parameters.
+
+## 2026-12-15 Masked zero-truncated count ranks
+
+The selector keeps measured counts of one and checks training support
+after omitting missing cells. Nonpositive held log masses and the
+native conditional diagnostics remain part of eligibility. The
+11 focused blocks passed 141 assertions. The masked Poisson and NB2
+fixtures each qualify all four information-criterion fits and all
+16 blocked folds on 392 measured observations. Both blocked grids
+select (0,2). All held scores agree with the grouped reference at
+their fitted parameters.

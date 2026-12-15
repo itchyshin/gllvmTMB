@@ -1337,10 +1337,8 @@
              call. = FALSE)
       }
     }
-    if (((count_cv && !poisson_cv && !negative_binomial) || student_cv) &&
-        !all(measured)) {
-      stop(if (student_cv) label else count_label,
-           " blocked CV requires complete responses.", call. = FALSE)
+    if (student_cv && !all(measured)) {
+      stop(label, " blocked CV requires complete responses.", call. = FALSE)
     }
     if (beta_cv && !all(.lv_beta_score_support(as.matrix(data[responses])[measured]))) {
       stop("Beta blocked CV requires responses between 1e-12 and 1 - 1e-12, inclusive.",
@@ -1414,15 +1412,18 @@
   terms <- .lv_rank_terms(formula, ntraits)
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_beta_binomial <- beta_binomial && !all(measured)
+  masked_truncated <- truncated_count && !all(measured)
   masked_counts <- masked_binomial || masked_beta_binomial ||
-    ((poisson || negative_binomial) && !all(measured))
+    masked_truncated || ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || gamma || beta) label else if (masked_binomial) "Binomial" else count_label
+  diagonal_label <- if (mixed || gamma || beta || masked_truncated) {
+    label
+  } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
-  diagonal_cluster <- if (gamma || beta || masked_beta_binomial) {
+  diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_truncated) {
     dots$species %||% dots$cluster %||% unit
   } else dots$cluster
   free_diagonals <- (masked_counts || gamma || beta || mixed) &&
@@ -1453,7 +1454,7 @@
       labels <- unique(as.character(data[[unit]]))
       tryCatch(
         .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout"),
-                                  intercepts_only = !(gamma || beta || masked_beta_binomial)),
+                                  intercepts_only = !(gamma || beta || masked_beta_binomial || masked_truncated)),
         error = function(err) NULL
       )
     }
@@ -1664,8 +1665,9 @@
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
         if (truncated_cv) {
-          above_one <- vapply(train_data[responses], function(y) any(y > 1L), logical(1L))
-          if (length(train_groups) < 2L || !all(above_one)) {
+          observed_groups <- unique(groups[training & rowSums(measured) > 0L])
+          above_one <- vapply(train_data[responses], function(y) any(y > 1L, na.rm = TRUE), logical(1L))
+          if (length(observed_groups) < 2L || !all(above_one)) {
             family_name <- if (truncated_nb2) "zero-truncated NB2" else "zero-truncated Poisson"
             stop("Each ", family_name,
                  " training fold requires at least two units and a count above one for every trait.", call. = FALSE)
@@ -2910,7 +2912,8 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  masked_counts <- label %in% c("Poisson", "Binomial", "Beta-binomial", "NB1", "NB2") && anyNA(responses)
+  masked_counts <- (label %in% c("Poisson", "Binomial", "Beta-binomial", "NB1", "NB2") ||
+                      truncated || truncated_nb2) && anyNA(responses)
   if ((zero_inflated || link_id != 0L || masked_counts) && (!is.finite(score) || score > 0)) {
     stop(if (zero_inflated || masked_counts) label else "Binomial",
          " held-group log probability is nonfinite or positive.", call. = FALSE)

@@ -518,12 +518,13 @@ shape per response. The joint held score uses those shapes and the
 fitted covariance. Inspect `grid$folds` for measured counts and
 failed folds, and `grid$refit_message` for the final fit diagnostic.
 
-For complete zero-truncated Poisson responses, use
+For zero-truncated Poisson responses, use
 `family = truncated_poisson()` and `criterion = "blocked_cv"`. Set
 `unit` and `cluster` to the grouping column and give all rows in a
-group the same fold. Every training set needs a count above one for
-each trait. The score compares joint held masses conditional on
-positive counts.
+group the same fold. Use `NA` for missing values and keep measured
+counts of one. Every training set needs a measured count above one
+for each trait. The score compares joint held masses conditional
+on positive counts.
 
 Use `family = truncated_nbinom2()` to estimate a separate NB2 size for
 each trait while conditioning on positive counts. The same whole-group

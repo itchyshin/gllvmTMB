@@ -301,9 +301,12 @@ calibration of the approximation remains unverified.
 Zero-truncated Poisson blocked CV uses trait intercepts with the same
 fixed phylogenetic and ordinary latent covariance sources. Set \code{cluster}
 to the unit column and give all rows of each unit the same fold label.
-Supply complete positive integer counts. Every training fold needs at
-least two units and a count above one for each trait. An invalid training
-fold is recorded in the fold table and prevents rank selection. At the
+Supply positive integer counts and mark unmeasured cells with \code{NA}.
+A measured count of one stays in the likelihood. Every training fold
+needs at least two observed units and a count above one for each trait.
+Each held fold needs at least one measured count. For masked inputs
+the fold table reports measured counts and units. An invalid required
+fold prevents rank selection and stays visible in the fold table. At the
 native training estimates, the score subtracts the training Laplace log
 likelihood from the full-data Laplace log likelihood using the count
 distribution conditional on a positive count. Each calculation uses its

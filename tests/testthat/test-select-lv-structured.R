@@ -1562,7 +1562,7 @@ test_that("Bernoulli rank data retain one trial and both observed outcomes per t
   expect_error(run(transform(d, y2 = c(NA, FALSE, FALSE, FALSE))), "both observed outcomes")
   expect_error(run(weights = rep(1, 4L)), "unweighted TMB maximum likelihood")
   expect_error(run(criterion = "blocked_cv"), "Bernoulli blocked CV requires complete")
-  expect_error(run(family = stats::binomial(link = "probit")), "Bernoulli and multi-trial binomial logit")
+  expect_error(run(family = stats::binomial(link = "cauchit")), "Bernoulli and multi-trial binomial")
   expect_error(run(family = betabinomial()), "requires cbind")
   expect_error(run(formula = traits(cbind(y1, 1 - y1), y2) ~ latent(0 + trait | species)),
                "requires cbind")
@@ -1762,7 +1762,7 @@ test_that("binomial blocked folds preserve native training counts and hold out w
   bernoulli <- formula
   bernoulli[[2L]] <- quote(traits(y1, y2, y3))
   expect_error(run(data, model = bernoulli), "values of zero or one")
-  expect_error(run(data, family = stats::binomial("probit")), "binomial logit")
+  expect_error(run(data, family = stats::binomial("probit")), "Blocked CV is unavailable for these links")
 
   training_fits <- list()
   native_score <- .lv_count_blocked_log_score

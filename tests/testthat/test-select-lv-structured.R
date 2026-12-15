@@ -202,7 +202,6 @@ test_that("Poisson blocked CV scores whole units and retains failures", {
                                criterion = "blocked_cv", folds = fold_ids, family = stats::poisson(),
                                control = gllvmTMBcontrol(se = FALSE)))
   }
-  expect_error(run(transform(d, t1 = replace(t1, 1L, NA_integer_))), "requires complete responses")
   expect_error(run(d[c(1, 1, 2:40), ], folds[c(1, 1, 2:40)]), "requires one row per unit")
   expect_error(run(fold_ids = folds[-1L]), "one nonmissing fold label per data row")
   result <- run()
@@ -212,6 +211,49 @@ test_that("Poisson blocked CV scores whole units and retains failures", {
   expect_equal(result$table$blocked_cv, -sum(result$folds$log_score))
   expect_identical(result$selected_ranks, list(phy = 0L, tip = 1L))
   expect_s3_class(result$selected_fit, "gllvmTMB_multi")
+  expect_false("n_held" %in% names(result$folds))
+
+  masked <- d
+  masked[1L, paste0("t", 1:5)] <- NA_integer_
+  masked$t2[2L] <- NA_integer_
+  trained <- NULL
+  native_score <- .lv_count_blocked_log_score
+  local_mocked_bindings(.lv_count_blocked_log_score = function(result, responses, training, groups, kernel,
+                                                              label, trials = NULL, binomial_link = "logit") {
+    if (identical(training, folds != 1L)) trained <<- result$fit$opt$par
+    native_score(result, responses, training, groups, kernel, label, trials, binomial_link)
+  })
+  masked_cv <- run(masked)
+  expect_true(masked_cv$complete, info = paste(masked_cv$folds$message, collapse = "; "))
+  expect_equal(nobs(masked_cv$selected_fit), 194L)
+  expect_equal(masked_cv$folds$n_train, c(149L, 145L, 144L, 144L))
+  expect_equal(masked_cv$folds$n_held, c(45L, 49L, 50L, 50L))
+  expect_equal(masked_cv$folds$groups_train, c(30L, 29L, 29L, 29L))
+  expect_equal(masked_cv$folds$groups_held, c(9L, 10L, 10L, 10L))
+  unaffected <- trained
+  changed <- masked
+  changed$t1[5L] <- changed$t1[5L] + 1L
+  changed_cv <- run(changed)
+  expect_identical(trained, unaffected)
+  expect_false(isTRUE(all.equal(masked_cv$folds$log_score[1L], changed_cv$folds$log_score[1L])))
+
+  no_held <- d
+  no_held[folds == 1L, paste0("t", 1:5)] <- NA_integer_
+  absent <- run(no_held, ifelse(folds == 1L, 1L, 2L))
+  expect_equal(absent$folds$n_held, c(0L, 150L))
+  expect_equal(absent$folds$groups_held, c(0L, 30L))
+  expect_true(all(grepl("retain every training trait", absent$folds$message, fixed = TRUE)))
+  expect_false(absent$complete)
+  expect_null(absent$selected_fit)
+
+  confounded <- d
+  confounded$t1 <- NA_integer_
+  confounded$t1[1:2] <- c(2L, 3L)
+  separated <- run(confounded, ifelse(folds == 1L, 1L, 2L))
+  expect_true(all(grepl("distinct phylogenetic and ordinary kernels for trait t1",
+                       separated$folds$message, fixed = TRUE)))
+  expect_false(separated$complete)
+  expect_null(separated$selected_fit)
 
   zero_train <- transform(d, t1 = as.integer(folds == 1L), t2 = as.integer(folds != 1L))
   failed <- run(zero_train, ifelse(folds == 1L, 1L, 2L), ranks = list(phy = 0:1, tip = 1L))

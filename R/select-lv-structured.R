@@ -1309,7 +1309,7 @@
              call. = FALSE)
       }
     }
-    if ((count_cv || gamma_cv || beta_cv || student_cv || mixed_cv) && !all(measured)) {
+    if (((count_cv && !poisson_cv) || gamma_cv || beta_cv || student_cv || mixed_cv) && !all(measured)) {
       stop(if (gamma_cv || beta_cv || student_cv || mixed_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
     }
@@ -1339,7 +1339,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (mixed || poisson_cv || zi_count || truncated_count || negative_binomial || gamma || delta || tweedie ||
+    if (mixed || poisson || zi_count || truncated_count || negative_binomial || gamma || delta || tweedie ||
         beta || lognormal || student || ordinal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
@@ -1354,6 +1354,7 @@
         name <- if (nbinom1) "NB1" else "NB2"
         stop("Every ", name, " trait must have positive total count.", call. = FALSE)
       }
+      if (poisson) expected$family_id <- 2L
       if (nbinom1) expected$family_id <- 15L
       if (zi_count) {
         expected$family_id <- if (zinb2) 18L else 17L
@@ -1440,7 +1441,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (mixed || poisson_cv || zi_count || censored_poisson || truncated_count || binomial_trials ||
+    if (mixed || poisson || zi_count || censored_poisson || truncated_count || binomial_trials ||
         negative_binomial || gamma || delta || tweedie || beta || lognormal || student || ordinal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
@@ -1596,6 +1597,7 @@
         trials[index] <- expected$trials
         measured <- !is.na(responses)
       }
+      masked_poisson_cv <- poisson_cv && !all(measured)
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
@@ -1612,9 +1614,13 @@
             stop("Each ", family_name, " training fold requires at least two units",
                  " and zeros and positive counts for every trait.", call. = FALSE)
           }
-        } else if (count_cv && (length(train_groups) < 2L || any(colSums(train_data[responses]) == 0))) {
-          stop("Each ", count_label, " training fold requires at least two units and a positive count for every trait.",
-               call. = FALSE)
+        } else if (count_cv) {
+          observed_groups <- unique(groups[training & rowSums(measured) > 0L])
+          positive <- colSums(train_data[responses], na.rm = TRUE) > 0
+          if (length(observed_groups) < 2L || !all(positive)) {
+            stop("Each ", count_label, " training fold requires at least two units and a positive count for every trait.",
+                 call. = FALSE)
+          }
         }
         if (mixed_cv && (length(train_groups) < 2L || any(colSums(train_data[count_traits]) == 0))) {
           stop(paste("Each mixed Gaussian-Poisson training fold requires at least two units",
@@ -1641,6 +1647,21 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
+        if (masked_poisson_cv && terms$phy$unique && terms$tip$unique) {
+          distinct <- vapply(train_data[responses], function(y) {
+            observed_units <- as.character(train_data[[unit]][!is.na(y)])
+            length(observed_units) >= 2L &&
+              .lv_distinct_group_kernels(train_kernel[observed_units, observed_units, drop = FALSE])
+          }, logical(1L))
+          if (terms$tip$common && !any(distinct)) {
+            stop("Poisson training fold cannot distinguish the common ordinary variance from the phylogenetic variances.",
+                 call. = FALSE)
+          }
+          if (!terms$tip$common && !all(distinct)) {
+            stop("Poisson training fold needs distinct phylogenetic and ordinary kernels for trait ",
+                 paste(names(distinct)[!distinct], collapse = ", "), " on its observed units.", call. = FALSE)
+          }
+        }
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
@@ -1675,6 +1696,7 @@
             expected_train$family_id <- expected$family_id
             expected_train$link_id <- expected$link_id
           }
+          if (poisson_cv) expected_train$family_id <- 2L
           if (nbinom1_cv) expected_train$family_id <- 15L
           if (nbinom2_cv) expected_train$family_id <- 5L
           if (gamma_cv) expected_train$family_id <- 4L
@@ -1752,7 +1774,7 @@
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
         if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || tweedie_cv || beta_cv || ordinal_cv || mixed_cv ||
-             truncated_cv || censored_poisson_cv || zi_count_cv) &&
+             truncated_cv || censored_poisson_cv || zi_count_cv || poisson_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
           stop("Full-data ", if (gamma_cv || delta_cv || tweedie_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
@@ -1762,7 +1784,8 @@
       }
       # Each long row is one cell. Check trait support inside the fold audit.
       if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
-      return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups))
+      return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
+                                     audit_support = masked_poisson_cv))
     }
     score <- function(configuration, training) {
       train_data <- data
@@ -2800,7 +2823,8 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  if ((zero_inflated || link_id != 0L) && (!is.finite(score) || score > 0)) {
+  masked_poisson <- identical(label, "Poisson") && anyNA(responses)
+  if ((zero_inflated || link_id != 0L || masked_poisson) && (!is.finite(score) || score > 0)) {
     stop(if (zero_inflated) label else "Binomial", " held-group log probability is nonfinite or positive.", call. = FALSE)
   }
   score
@@ -3035,7 +3059,8 @@
   .lv_mixed_laplace(y, mean, covariance, gaussian, sigma) - train_ll
 }
 
-.lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL) {
+.lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL,
+                                   audit_support = FALSE) {
   if (length(folds) != nrow(measured) || anyNA(folds) || length(unique(folds)) < 2L) {
     label_for <- if (is.null(groups)) "unit" else "data row"
     stop("Supply one nonmissing fold label per ", label_for, " and at least two folds.", call. = FALSE)
@@ -3045,21 +3070,33 @@
   }
   labels <- unique(folds)
   training <- lapply(labels, function(label) folds != label)
-  for (train in training) {
-    if (any(colSums(measured[train, , drop = FALSE]) == 0L) || !any(measured[!train, ])) {
-      stop("Each fold must retain every training trait and hold out observed responses.", call. = FALSE)
-    }
+  supported <- vapply(training, function(train) {
+    all(colSums(measured[train, , drop = FALSE]) > 0L) && any(measured[!train, ])
+  }, logical(1L))
+  support_message <- "Each fold must retain every training trait and hold out observed responses."
+  if (!audit_support && !all(supported)) stop(support_message, call. = FALSE)
+  if (audit_support) {
+    observed_unit <- rowSums(measured) > 0L
+    group_labels <- groups %||% seq_len(nrow(measured))
+    fold_sizes <- lapply(training, function(train) {
+      data.frame(n_train = sum(measured[train, , drop = FALSE]),
+                 n_held = sum(measured[!train, , drop = FALSE]),
+                 groups_train = length(unique(group_labels[train & observed_unit])),
+                 groups_held = length(unique(group_labels[!train & observed_unit])))
+    })
   }
   audit <- lapply(seq_len(nrow(grid)), function(i) {
     configuration <- as.list(grid[i, , drop = FALSE])
     rows <- lapply(seq_along(training), function(j) {
-      tryCatch({
+      row <- tryCatch({
+        if (!supported[j]) stop(support_message, call. = FALSE)
         value <- score(configuration, training[[j]])
         if (!is.finite(value)) stop("Prediction score was not finite.", call. = FALSE)
         data.frame(fold = labels[j], log_score = value, message = NA_character_)
       }, error = function(err) {
         data.frame(fold = labels[j], log_score = NA_real_, message = conditionMessage(err))
       })
+      if (audit_support) cbind(row, fold_sizes[[j]]) else row
     })
     cbind(grid[rep(i, length(training)), , drop = FALSE], do.call(rbind, rows))
   })

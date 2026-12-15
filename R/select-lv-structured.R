@@ -1415,16 +1415,8 @@
   masked_counts <- masked_binomial || ((poisson || negative_binomial) && !all(measured))
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  masked_label <- if (masked_binomial) "Binomial" else count_label
-  free_diagonals <- masked_counts && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
-  masked_ic_kernel <- if (free_diagonals && criterion != "blocked_cv" && identical(dots$cluster, unit) &&
-                          (!poisson || !anyDuplicated(data[[unit]]))) {
-    labels <- unique(as.character(data[[unit]]))
-    tryCatch(
-      .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout")),
-      error = function(err) NULL
-    )
-  }
+  diagonal_label <- if (mixed) label else if (masked_binomial) "Binomial" else count_label
+  free_diagonals <- (masked_counts || mixed) && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
   }
@@ -1444,6 +1436,17 @@
     }
     mixed_kernel <- .lv_mixed_rank_kernel(formula, terms, data, unit, dots)
   }
+  diagonal_ic_kernel <- if (free_diagonals && criterion != "blocked_cv") {
+    if (mixed) {
+      mixed_kernel
+    } else if (identical(dots$cluster, unit) && (!poisson || !anyDuplicated(data[[unit]]))) {
+      labels <- unique(as.character(data[[unit]]))
+      tryCatch(
+        .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout")),
+        error = function(err) NULL
+      )
+    }
+  }
   grid <- .lv_rank_grid(ranks, terms, ntraits)
   for (name in setdiff(names(terms), names(grid))) {
     rank_expr <- terms[[name]]$matched[["d"]]
@@ -1454,12 +1457,12 @@
   }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots) {
-    if (!is.null(masked_ic_kernel)) {
-      .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), masked_ic_kernel,
-                                       terms$tip$common, paste(masked_label, "rank comparison"))
+    if (!is.null(diagonal_ic_kernel)) {
+      .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), diagonal_ic_kernel,
+                                       terms$tip$common, paste(diagonal_label, "rank comparison"))
     }
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
-    if (masked_binomial && (binomial_cv || !is.null(masked_ic_kernel)) &&
+    if (masked_binomial && (binomial_cv || !is.null(diagonal_ic_kernel)) &&
         isTRUE(configuration$phy == 0L) && isTRUE(configuration$tip == 0L)) {
       # The native warning compares sizes as loadings. This paired rank-zero
       # model has only trait SDs, which the selector checks on the link scale.
@@ -1698,9 +1701,9 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        if (free_diagonals) {
+        if (free_diagonals && !mixed_cv) {
           .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
-                                           train_kernel, terms$tip$common, paste(masked_label, "training fold"))
+                                           train_kernel, terms$tip$common, paste(diagonal_label, "training fold"))
         }
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
@@ -1763,6 +1766,10 @@
               stop(paste("Each mixed Gaussian-Poisson training fold requires repeated observed",
                          "responses for a Gaussian trait within a unit to identify the residual SD."),
                    call. = FALSE)
+            }
+            if (free_diagonals) {
+              .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
+                                               train_kernel, terms$tip$common, paste(label, "training fold"))
             }
           }
         }

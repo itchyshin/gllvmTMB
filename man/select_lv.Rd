@@ -411,7 +411,9 @@ observations of a Gaussian trait within at least one unit, and a positive
 observed count for every Poisson trait. Each fold estimates one shared
 Gaussian residual SD from its measured training responses. For data
 with missing responses, the fold table reports observed cell and unit
-counts. The selector scores the measured held responses jointly by taking the
+counts. When both sources estimate a separate variance per trait, each
+trait's training units must distinguish the two kernels.
+The selector scores the measured held responses jointly by taking the
 difference of the full and training Laplace log likelihoods at the
 native training estimates. Each calculation uses its own conditional
 mode and observed Hessian. The selector checks the training likelihood

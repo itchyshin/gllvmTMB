@@ -1488,6 +1488,48 @@ test_that("mixed blocked CV retains invalid training folds and audits measured r
   expect_match(zero_count$folds$message[1L], "positive count for every Poisson trait")
 })
 
+test_that("mixed rank comparisons reject indistinguishable source variances", {
+  skip_if_not_installed("tidyr")
+  labels <- letters[1:6]
+  d <- data.frame(unit = rep(labels, each = 2L), g = seq_len(12L),
+                  p = rep(1:3, 4L), q = NA_real_)
+  d$q[c(1L, 2L, 7L, 8L)] <- c(1, 2, 0, 3)
+  kernel <- 0.5 ^ abs(outer(seq_along(labels), seq_along(labels), "-"))
+  dimnames(kernel) <- list(labels, labels)
+  make_formula <- function(K, common = FALSE) {
+    traits(g, p, q) ~ 1 + phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
+      latent(0 + trait | unit, unique = TRUE, common = common)
+  }
+  before_fit <- gllvmTMB
+  body(before_fit) <- quote(stop("Reached the optimizer"))
+  local_mocked_bindings(gllvmTMB = before_fit, .package = "gllvmTMB")
+  run <- function(data = d, formula = make_formula(kernel), criterion = "bic") {
+    folds <- if (criterion == "blocked_cv") rep(1:2, each = 6L) else NULL
+    select_lv(formula, data, unit = "unit", cluster = "unit",
+              family = list(g = gaussian(), p = poisson(), q = poisson()),
+              criterion = criterion, folds = folds, ranks = list(phy = 0L, tip = 0L))
+  }
+  validation <- "needs distinct phylogenetic and ordinary kernels for trait q"
+  blocked <- run(criterion = "blocked_cv")
+  expect_match(blocked$folds$message, validation, all = TRUE)
+  expect_equal(blocked$folds$n_train, c(14L, 14L))
+  expect_null(blocked$selected_ranks)
+  sparse <- transform(d, q = replace(q, 7:8, NA_real_))
+  expect_match(run(sparse)$table$message, validation)
+  expect_match(run(sparse, make_formula(kernel, common = TRUE))$table$message,
+               "Reached the optimizer")
+  tied <- run(formula = make_formula(kernel, common = TRUE), criterion = "blocked_cv")
+  expect_match(tied$folds$message, "Reached the optimizer", all = TRUE)
+
+  proportional <- diag(length(labels))
+  dimnames(proportional) <- dimnames(kernel)
+  complete <- transform(d, q = p)
+  expect_match(run(complete, make_formula(proportional))$table$message,
+               "needs distinct phylogenetic and ordinary kernels")
+  expect_match(run(complete, make_formula(proportional, common = TRUE))$table$message,
+               "cannot distinguish the common ordinary variance")
+})
+
 test_that("mixed blocked prediction uses joint observed curvature at the fixed training point", {
   gaussian <- c(TRUE, FALSE, TRUE, FALSE)
   mu <- rep(c(-0.15, log(2.6)), 2L)

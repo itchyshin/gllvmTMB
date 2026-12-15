@@ -1031,7 +1031,6 @@ test_that("NB2 blocked CV uses only training data and holds out whole replicated
                                criterion = "blocked_cv", folds = fold_labels, family = nbinom2(),
                                control = gllvmTMBcontrol(se = FALSE)))
   }
-  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_integer_))), "NB2 blocked CV requires complete responses")
   expect_error(run(fold_labels = replace(folds, 1L, folds[1L] + 1L)), "every row of a unit group")
 
   training_fits <- list()
@@ -1056,6 +1055,27 @@ test_that("NB2 blocked CV uses only training data and holds out whole replicated
   expect_equal(training_fits[[1L]]$nobs, 60L)
   expect_identical(training_fits[[1L]], training_fits[[2L]])
   expect_gt(abs(result$folds$log_score[1L] - altered$folds$log_score[1L]), 0.01)
+
+  masked <- transform(d, y1 = replace(y1, 1L, NA_integer_), y2 = replace(y2, 21L, NA_integer_))
+  observed <- run(masked)
+  changed <- masked
+  changed$y1[2L] <- changed$y1[2L] + 2L
+  altered_masked <- run(changed)
+  expect_true(observed$complete, info = paste(observed$folds$message, collapse = "; "))
+  expect_true(all(is.finite(observed$folds$log_score)))
+  expect_equal(observed$folds$n_train, c(59L, 59L))
+  expect_equal(observed$folds$n_held, c(59L, 59L))
+  expect_equal(observed$folds$groups_held, c(10L, 10L))
+  expect_equal(nobs(observed$selected_fit), 118L)
+  expect_identical(training_fits[[3L]], training_fits[[4L]])
+  expect_gt(abs(observed$folds$log_score[1L] - altered_masked$folds$log_score[1L]), 0.01)
+
+  no_held <- masked
+  no_held[folds == 1L, c("y1", "y2", "y3")] <- NA_integer_
+  absent <- run(no_held)
+  expect_equal(absent$folds$n_held, c(0L, 59L))
+  expect_match(absent$folds$message[1L], "hold out observed responses")
+  expect_null(absent$selected_fit)
 
   zero_train <- transform(d, y1 = as.integer(folds == 1L), y2 = as.integer(folds == 2L))
   failed <- run(zero_train, ranks = list(phy = 0:1, tip = 1L))

@@ -1336,7 +1336,8 @@
              call. = FALSE)
       }
     }
-    if (((count_cv && !poisson_cv) || gamma_cv || beta_cv || student_cv || mixed_cv) && !all(measured)) {
+    if (((count_cv && !poisson_cv && !nbinom2_cv) || gamma_cv || beta_cv || student_cv || mixed_cv) &&
+        !all(measured)) {
       stop(if (gamma_cv || beta_cv || student_cv || mixed_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
     }
@@ -1411,11 +1412,11 @@
   }
   terms <- .lv_rank_terms(formula, ntraits)
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
-  masked_canonical <- masked_binomial || (poisson && !all(measured))
-  canonical_label <- if (masked_binomial) "Binomial" else "Poisson"
-  free_diagonals <- masked_canonical && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
+  masked_counts <- masked_binomial || ((poisson || nbinom2) && !all(measured))
+  masked_label <- if (masked_binomial) "Binomial" else count_label
+  free_diagonals <- masked_counts && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   masked_ic_kernel <- if (free_diagonals && criterion != "blocked_cv" && identical(dots$cluster, unit) &&
-                          (masked_binomial || !anyDuplicated(data[[unit]]))) {
+                          (!poisson || !anyDuplicated(data[[unit]]))) {
     labels <- unique(as.character(data[[unit]]))
     tryCatch(
       .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout")),
@@ -1453,7 +1454,7 @@
                             fit_args = dots) {
     if (!is.null(masked_ic_kernel)) {
       .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), masked_ic_kernel,
-                                       terms$tip$common, paste(canonical_label, "rank comparison"))
+                                       terms$tip$common, paste(masked_label, "rank comparison"))
     }
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
     if (masked_binomial && (binomial_cv || !is.null(masked_ic_kernel)) &&
@@ -1690,7 +1691,7 @@
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
         if (free_diagonals) {
           .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
-                                           train_kernel, terms$tip$common, paste(canonical_label, "training fold"))
+                                           train_kernel, terms$tip$common, paste(masked_label, "training fold"))
         }
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
@@ -1817,7 +1818,7 @@
       # Each long row is one cell. Check trait support inside the fold audit.
       if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
-                                     audit_support = masked_canonical,
+                                     audit_support = masked_counts,
                                      binomial_counts = if (masked_binomial) {
                                        list(trials = trials, successes = responses)
                                      }))
@@ -2858,9 +2859,9 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  masked_canonical <- label %in% c("Poisson", "Binomial") && anyNA(responses)
-  if ((zero_inflated || link_id != 0L || masked_canonical) && (!is.finite(score) || score > 0)) {
-    stop(if (zero_inflated || masked_canonical) label else "Binomial",
+  masked_counts <- label %in% c("Poisson", "Binomial", "NB2") && anyNA(responses)
+  if ((zero_inflated || link_id != 0L || masked_counts) && (!is.finite(score) || score > 0)) {
+    stop(if (zero_inflated || masked_counts) label else "Binomial",
          " held-group log probability is nonfinite or positive.", call. = FALSE)
   }
   score

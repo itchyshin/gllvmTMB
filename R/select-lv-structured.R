@@ -342,9 +342,10 @@
     stop("Fit did not use the expected right-censoring indicators and limits.", call. = FALSE)
   }
   family_id <- expected[["family_id"]]
+  link_id <- expected[["link_id"]] %||% 0L
   if (!is.null(family_id) &&
       (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(observed))) ||
-       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(observed))))) {
+       !identical(as.integer(tmb$link_id_vec), rep.int(link_id, length(observed))))) {
     stop("Fit did not use the expected response family and link.", call. = FALSE)
   }
 }
@@ -737,7 +738,8 @@
     identical(family$link, "logit")
   ordinal <- ordinal_probit || ordinal_logit
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
-    identical(family$link, "logit")
+    isTRUE(family$link %in% c("logit", "probit", "cloglog"))
+  binomial_nonlogit <- binomial && !identical(family$link, "logit")
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
@@ -764,7 +766,7 @@
       !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal && !student && !ordinal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
                "censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
-               "Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
+               "Bernoulli and multi-trial binomial with logit, probit or cloglog, NB1 log, NB2 log,",
                "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, Student-t identity, ordinal probit and logit,",
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
@@ -774,6 +776,10 @@
       (!is.numeric(fixed_df) || length(fixed_df) != 1L || !is.null(dim(fixed_df)) ||
        !is.finite(fixed_df) || fixed_df <= 1)) {
     stop("For fixed Student-t degrees of freedom, supply one finite number greater than 1 with student(df = ...).",
+         call. = FALSE)
+  }
+  if (binomial_nonlogit && criterion == "blocked_cv") {
+    stop("Structured binomial probit and cloglog rank selection supports information criteria. Blocked CV is unavailable for these links.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
@@ -808,6 +814,8 @@
   }
   label <- if (mixed) {
     "Mixed Gaussian-Poisson"
+  } else if (binomial_nonlogit) {
+    paste("Binomial", family$link)
   } else {
     switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
            censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
@@ -850,6 +858,13 @@
     ntraits <- length(expected$traits)
     cells <- length(expected$trials)
     sites <- length(unique(data[[unit]][expected$source_rows]))
+    if (binomial_nonlogit) {
+      if (cells != nrow(data) * ntraits) {
+        stop(label, " rank selection requires complete responses and trial counts.", call. = FALSE)
+      }
+      expected$family_id <- 1L
+      expected$link_id <- if (identical(family$link, "probit")) 1L else 2L
+    }
   } else {
     responses <- as.list(formula[[2L]])[-1L]
     if (!length(responses) || !all(vapply(responses, is.symbol, logical(1L)))) {
@@ -1013,6 +1028,17 @@
         diagnostic <- paste(c("Binomial prevalence, loading and saturation screen did not pass.",
                               as.character(screen$message),
                               as.character(screen$value)), collapse = " ")
+      }
+    }
+    if (binomial_nonlogit && is.null(diagnostic)) {
+      tmb <- fit$tmb_data
+      if (any(tmb$diag_B_skip != 0L) || any(tmb$diag_W_skip != 0L)) {
+        diagnostic <- "Binomial fit could not estimate a requested trait diagonal. Use repeated measurements within units."
+      } else if (identical(family$link, "cloglog") &&
+                 isTRUE(any(fit$report$eta[fit_expected$observed] > 700))) {
+        diagnostic <- "Binomial cloglog fit reached the native likelihood cap at a predictor above 700."
+      } else if (isTRUE(fit$opt$convergence == 0L)) {
+        diagnostic <- .lv_native_laplace_rank_diagnostic(fit, label)
       }
     }
     if (censored_poisson || truncated_poisson) {

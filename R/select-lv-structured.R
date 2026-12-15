@@ -932,6 +932,23 @@
   singular[2L] > singular[1L] * nrow(coordinates) * .Machine$double.eps
 }
 
+.lv_check_poisson_observed_diagonals <- function(data, unit, responses, kernel, common, label) {
+  groups <- as.character(data[[unit]])
+  distinct <- vapply(data[responses], function(y) {
+    observed_units <- groups[!is.na(y)]
+    length(observed_units) >= 2L &&
+      .lv_distinct_group_kernels(kernel[observed_units, observed_units, drop = FALSE])
+  }, logical(1L))
+  if (common && !any(distinct)) {
+    stop(label, " cannot distinguish the common ordinary variance from the phylogenetic variances.",
+         call. = FALSE)
+  }
+  if (!common && !all(distinct)) {
+    stop(label, " needs distinct phylogenetic and ordinary kernels for trait ",
+         paste(names(distinct)[!distinct], collapse = ", "), " on its observed units.", call. = FALSE)
+  }
+}
+
 .lv_replicated_rank_kernel <- function(formula, terms, unit, groups, dots, label) {
   reject <- function() stop(paste(
     label, "rank selection needs repeated measurements within units, trait intercepts,",
@@ -1383,6 +1400,16 @@
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
   terms <- .lv_rank_terms(formula, ntraits)
+  masked_poisson <- poisson && !all(measured)
+  free_diagonals <- masked_poisson && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
+  poisson_ic_kernel <- if (free_diagonals && !poisson_cv && identical(dots$cluster, unit) &&
+                           !anyDuplicated(data[[unit]])) {
+    labels <- as.character(data[[unit]])
+    tryCatch(
+      .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout")),
+      error = function(err) NULL
+    )
+  }
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
   }
@@ -1412,6 +1439,10 @@
   }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots) {
+    if (!is.null(poisson_ic_kernel)) {
+      .lv_check_poisson_observed_diagonals(data, unit, responses, poisson_ic_kernel, terms$tip$common,
+                                         "Poisson rank comparison")
+    }
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
     fit_model <- function(arguments) {
       do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
@@ -1597,7 +1628,7 @@
         trials[index] <- expected$trials
         measured <- !is.na(responses)
       }
-      masked_poisson_cv <- poisson_cv && !all(measured)
+      masked_poisson_cv <- poisson_cv && masked_poisson
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
@@ -1647,20 +1678,9 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        if (masked_poisson_cv && terms$phy$unique && terms$tip$unique) {
-          distinct <- vapply(train_data[responses], function(y) {
-            observed_units <- as.character(train_data[[unit]][!is.na(y)])
-            length(observed_units) >= 2L &&
-              .lv_distinct_group_kernels(train_kernel[observed_units, observed_units, drop = FALSE])
-          }, logical(1L))
-          if (terms$tip$common && !any(distinct)) {
-            stop("Poisson training fold cannot distinguish the common ordinary variance from the phylogenetic variances.",
-                 call. = FALSE)
-          }
-          if (!terms$tip$common && !all(distinct)) {
-            stop("Poisson training fold needs distinct phylogenetic and ordinary kernels for trait ",
-                 paste(names(distinct)[!distinct], collapse = ", "), " on its observed units.", call. = FALSE)
-          }
+        if (masked_poisson_cv && free_diagonals) {
+          .lv_check_poisson_observed_diagonals(train_data, unit, responses, train_kernel, terms$tip$common,
+                                             "Poisson training fold")
         }
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",

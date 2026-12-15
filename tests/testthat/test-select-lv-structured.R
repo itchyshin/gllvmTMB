@@ -255,6 +255,13 @@ test_that("Poisson blocked CV scores whole units and retains failures", {
   expect_false(separated$complete)
   expect_null(separated$selected_fit)
 
+  confounded$t1[2L] <- NA_integer_
+  ic <- suppressMessages(select_lv(f, confounded, unit = "species", cluster = "species",
+    ranks = list(phy = 0L, tip = 0L), criterion = "bic", family = stats::poisson(),
+    control = gllvmTMBcontrol(se = FALSE)))
+  expect_match(ic$table$message, "distinct phylogenetic and ordinary kernels for trait t1")
+  expect_null(ic$selected_fit)
+
   zero_train <- transform(d, t1 = as.integer(folds == 1L), t2 = as.integer(folds != 1L))
   failed <- run(zero_train, ifelse(folds == 1L, 1L, 2L), ranks = list(phy = 0:1, tip = 1L))
   expect_equal(nrow(failed$folds), 4L)

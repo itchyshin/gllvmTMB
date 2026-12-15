@@ -91,6 +91,14 @@ test_that("shared-predictor Delta ranks preserve the covariance and response dim
   expect_match(failed$folds$message[1L], "two distinct positive amounts")
   expect_error(compare(data, ranks = ranks_zero, criterion = "blocked_cv",
                        folds = replace(folds, 1L, 2L)), "same fold")
+
+  # Cross-fold correlation can disappear completely in each training subset.
+  group_fold <- seq_len(groups) %% 2L + 1L
+  K[,] <- diag(groups) + 0.03 * outer(group_fold, group_fold, "!=")
+  confounded <- compare(data, ranks = ranks_zero, criterion = "blocked_cv", folds = group_fold[index])
+  expect_false(confounded$complete)
+  expect_null(confounded$selected_fit)
+  expect_true(all(grepl("distinct phylogenetic and ordinary group kernels", confounded$folds$message)))
 })
 
 test_that("delta held scores accept a finite positive density and use observed Gamma curvature", {

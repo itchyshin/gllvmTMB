@@ -922,6 +922,12 @@
   any(y == 0) && length(unique(y[y > 0])) >= 2L
 }
 
+.lv_delta_distinct_group_kernels <- function(kernel) {
+  coordinates <- cbind(as.numeric(kernel), as.numeric(diag(nrow(kernel))))
+  singular <- svd(coordinates, nu = 0L, nv = 0L)$d
+  singular[2L] > singular[1L] * nrow(coordinates) * .Machine$double.eps
+}
+
 .lv_delta_rank_diagnostic <- function(fit, expected, label, gamma) {
   parameters <- fit$opt$par
   traits <- expected$traits
@@ -1296,7 +1302,7 @@
   if (delta) {
     reject <- function() stop(paste(
       label, "rank selection needs repeated measurements within units, trait intercepts,",
-      "and a fixed correlated phylogenetic kernel plus ordinary latent() at the same unit grouping.",
+      "and distinct fixed phylogenetic and ordinary kernels at the same unit grouping.",
       "Use trait-specific source diagonals and set cluster to the unit column."
     ), call. = FALSE)
     groups <- as.character(data[[unit]])
@@ -1306,7 +1312,7 @@
     if (!terms$phy$unique || !terms$tip$unique || terms$tip$common ||
         !is.numeric(delta_kernel) || any(!is.finite(delta_kernel)) ||
         !isSymmetric(unname(delta_kernel), tol = 1e-12) ||
-        !any(delta_kernel[row(delta_kernel) != col(delta_kernel)] != 0)) reject()
+        !.lv_delta_distinct_group_kernels(delta_kernel)) reject()
   }
   zib_kernel <- NULL
   if (zib && identical(dots$cluster %||% unit, unit)) {
@@ -1533,6 +1539,10 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
+        if (delta_cv && !.lv_delta_distinct_group_kernels(train_kernel)) {
+          stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
+               call. = FALSE)
+        }
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(train_groups) < 2L) {
           stop("Each ", if (gamma_cv || beta_cv || censored_poisson_cv) label else count_label,
                " training fold requires at least two units.", call. = FALSE)

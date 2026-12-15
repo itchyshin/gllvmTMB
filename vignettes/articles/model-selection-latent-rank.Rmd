@@ -764,6 +764,33 @@ joint log probability of the held groups. Inspect the fold messages
 and compare close scores before interpreting the selected model. Any
 required fold failure leaves the grid without a winner.
 
+## Compare ranks for zero-inflated NB2 counts
+
+Use `zi_nbinom2()` for a mixture with structural zeros and an
+NB2 count component. The count variance depends on the fitted
+mean and a trait-specific NB2 size. Each trait also has its own
+structural-zero probability. Supply complete counts with zeros
+and positive observations in every trait.
+
+```{r structured-zinb2-ranks, eval=FALSE}
+zinb2_data <- read.csv(system.file("extdata", "examples",
+                                  "structured-rank-zinb2.csv", package = "gllvmTMB"))
+units <- sort(unique(zinb2_data$group))
+K_zinb2 <- 0.48^abs(outer(units, units, "-"))
+dimnames(K_zinb2) <- list(as.character(units), as.character(units))
+zinb2_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_zinb2, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+zinb2_grid <- select_lv(zinb2_model, zinb2_data, unit = "group", cluster = "group",
+                        ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                        family = zi_nbinom2(), control = gllvmTMBcontrol(se = FALSE))
+zinb2_grid$table[c("phy", "tip", "npar", "status", "message", "bic")]
+zinb2_grid$selected_ranks
+```
+
+Read the candidate messages alongside the scores. Each rank pair
+re-estimates the structural-zero probabilities and NB2 sizes.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

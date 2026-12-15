@@ -262,7 +262,7 @@
 #' With `ranks`, pass the unit column name through `unit` in `...`.
 #' Supported structured information criteria use unweighted TMB Laplace
 #' likelihoods for Gaussian identity, Poisson log, zero-inflated Poisson log,
-#' right-censored Poisson log,
+#' zero-inflated NB2 log, right-censored Poisson log,
 #' zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli and
 #' multi-trial binomial with logit, probit or complementary log-log links,
 #' multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
@@ -290,6 +290,11 @@
 #' training fit's count parameters and structural-zero logits. The
 #' selector requires finite nonpositive held scores for every fold
 #' and candidate.
+#' For `zi_nbinom2()` information criteria, supply complete counts
+#' with zeros and positive counts for each trait. The count predictor
+#' has one estimated NB2 size per trait in addition to the structural-zero
+#' intercepts. A size at or below `1e-6` or at or above `1e4` makes
+#' the candidate ineligible.
 #' For information criteria, zero-truncated Poisson and NB2 require
 #' positive integer counts and at least one observed count above one per trait
 #' to distinguish the zero-rate limit. A zero or nonfinite underlying rate

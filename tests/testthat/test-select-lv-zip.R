@@ -22,9 +22,9 @@ test_that("structured zero-inflated Poisson rank selection keeps the native mode
     latent(0 + trait | group, unique = TRUE)
   ranks <- list(phy = 0L, tip = 0L)
   control <- gllvmTMBcontrol(se = FALSE)
-  select <- function(data, criterion = "bic") suppressMessages(select_lv(
+  select <- function(data, criterion = "bic", folds = NULL) suppressMessages(select_lv(
     model, data, unit = "group", cluster = "group", ranks = ranks,
-    criterion = criterion, family = zi_poisson(), control = control
+    criterion = criterion, folds = folds, family = zi_poisson(), control = control
   ))
   selected <- select(data)
   expect_true(selected$complete, info = selected$table$message)
@@ -38,9 +38,77 @@ test_that("structured zero-inflated Poisson rank selection keeps the native mode
     family = zi_poisson(), control = control, rank_candidates = ranks, rank_criterion = "bic"))
   expect_identical(selected$table, shortcut$select_lv$table)
   expect_identical(fit$opt$par, shortcut$opt$par)
-  expect_error(select(data, "blocked_cv"), "Blocked CV is unavailable")
+  folds <- (index - 1L) %/% 6L + 1L
+  training_parameters <- NULL
+  original_score <- .lv_count_blocked_log_score
+  local_mocked_bindings(.lv_count_blocked_log_score = function(result, responses, training,
+                                                               groups, kernel, label, ...) {
+    if (identical(label, "Zero-inflated Poisson") && identical(training, folds != 1L)) {
+      training_parameters <<- result$fit$opt$par
+    }
+    original_score(result, responses, training, groups, kernel, label, ...)
+  })
+  blocked <- select(data, "blocked_cv", folds)
+  first_fit <- training_parameters
+  expect_true(blocked$complete, info = paste(blocked$folds$message, collapse = "\n"))
+  expect_true(!is.null(first_fit) && all(is.finite(blocked$folds$log_score)))
+  changed <- data
+  changed$t1[1L] <- changed$t1[1L] + 5L
+  shifted <- select(changed, "blocked_cv", folds)
+  expect_identical(first_fit, training_parameters)
+  expect_gt(abs(blocked$folds$log_score[1L] - shifted$folds$log_score[1L]), 1e-3)
+  shortcut <- suppressMessages(gllvmTMB(model, data, unit = "group", cluster = "group",
+    family = zi_poisson(), control = control, rank_candidates = ranks,
+    rank_criterion = "blocked_cv", rank_folds = folds))
+  expect_identical(blocked$folds, shortcut$select_lv$folds)
+  expect_identical(blocked$selected_fit$opt$par, shortcut$opt$par)
+  no_zero <- data
+  no_zero$t1[folds != 1L] <- no_zero$t1[folds != 1L] + 1L
+  failed <- select(no_zero, "blocked_cv", folds)
+  expect_false(failed$complete)
+  expect_null(failed$selected_fit)
+  expect_match(failed$folds$message[1L], "requires.*zeros and positive counts")
   expect_error(select(transform(data, t1 = t1 + 1L)), "requires zeros and positive counts")
   data$t1[1L] <- NA_integer_
   expect_error(select(data), "requires complete counts")
   expect_match(.lv_zip_rank_diagnostic(NULL, NULL, 0.1), "nonpositive joint log mass")
+})
+
+test_that("ZIP held scoring uses signed curvature and rejects invalid mass", {
+  y <- c(0L, 1L, 3L, 0L, 4L, 0L, 2L, 3L, 0L)
+  sd <- sqrt(c(0.24, 0.31))
+  group <- rep(1:2, c(5L, 4L))
+  covariance <- ((sd %o% sd) * matrix(c(1, 0.42, 0.42, 1), 2L))[group, group]
+  mean <- rep(log(2.8), length(y))
+  logit <- rep(qlogis(0.29), length(y))
+  train <- seq_len(5L)
+  trained <- .lv_zip_laplace(y[train], mean[train], covariance[train, train], logit[train])
+  expect_equal(.lv_zip_laplace(y, mean, covariance, logit) - trained, -6.03764433106651,
+               tolerance = 1e-9)
+  expect_error(.lv_zip_laplace(0L, 1.6760678227196908, matrix(1.465765054378524), qlogis(0.25)),
+               "conditional precision")
+  expect_error(.lv_zip_laplace(0L, 1.5692632923285, matrix(3.3258555333285), 0),
+               "log mass is positive")
+})
+
+test_that("ZIP rejects a positive held score when the joint mass is negative", {
+  y <- c(0L, 4L, 0L)
+  mean <- rep(1.5692632923285, 3L)
+  groups <- c("training", "training", "held")
+  train <- groups == "training"
+  covariance <- matrix(c(0.24, 0.24, 0, 0.24, 0.24, 0, 0, 0, 3.3258555333285), 3)
+  loglik <- .lv_zip_laplace(y[train], mean[train], covariance[train, train], c(0, 0))
+  joint <- .lv_zip_laplace(y, mean, covariance, rep(0, 3))
+  expect_lt(joint, 0)
+  expect_gt(joint - loglik, 0.38)
+  local_mocked_bindings(.lv_blocked_group_distribution = function(...) {
+    list(y = y, mean = mean, covariance = covariance, train_cells = train, trait = rep(1L, 3L))
+  })
+  fit <- list(data = data.frame(group = factor(groups[train]), trait = factor("t1")),
+              unit_col = "group", trait_col = "trait", traits_meta = list(source_row = 1:2),
+              tmb_data = list(site_id = c(0L, 0L), family_id_vec = c(17L, 17L), link_id_vec = c(0L, 0L)),
+              opt = list(par = c(logit_zi = 0)))
+  expect_error(.lv_count_blocked_log_score(list(fit = fit, nobs = 2L, loglik = loglik),
+    data.frame(t1 = y), train, groups, NULL, "Zero-inflated Poisson"),
+    "held-group log probability is nonfinite or positive")
 })

@@ -922,13 +922,28 @@
   any(y == 0) && length(unique(y[y > 0])) >= 2L
 }
 
-.lv_delta_distinct_group_kernels <- function(kernel) {
+.lv_distinct_group_kernels <- function(kernel) {
   coordinates <- cbind(as.numeric(kernel), as.numeric(diag(nrow(kernel))))
   singular <- svd(coordinates, nu = 0L, nv = 0L)$d
   singular[2L] > singular[1L] * nrow(coordinates) * .Machine$double.eps
 }
 
-.lv_delta_rank_diagnostic <- function(fit, expected, label, gamma) {
+.lv_replicated_rank_kernel <- function(formula, terms, unit, groups, dots, label) {
+  reject <- function() stop(paste(
+    label, "rank selection needs repeated measurements within units, trait intercepts,",
+    "and distinct fixed phylogenetic and ordinary kernels at the same unit grouping.",
+    "Use trait-specific source diagonals and set cluster to the unit column."
+  ), call. = FALSE)
+  if (!identical(dots$cluster, unit) || any(table(groups) < 2L) ||
+      !all(names(dots) %in% c("cluster", "control", "missing", "silent"))) reject()
+  kernel <- .lv_aligned_phy_tip_kernel(formula, terms, unit, unique(groups), reject)
+  if (!terms$phy$unique || !terms$tip$unique || terms$tip$common ||
+      !is.numeric(kernel) || any(!is.finite(kernel)) ||
+      !isSymmetric(unname(kernel), tol = 1e-12) || !.lv_distinct_group_kernels(kernel)) reject()
+  kernel
+}
+
+.lv_replicated_rank_diagnostic <- function(fit, expected, label) {
   parameters <- fit$opt$par
   traits <- expected$traits
   coordinates <- function(name) unname(parameters[names(parameters) == name])
@@ -951,15 +966,55 @@
   }
   eta <- fit$report$eta[expected$observed]
   if (length(eta) != length(expected$values) || any(!is.finite(eta))) {
-    return(paste(label, "fit did not report a finite shared predictor at every observed cell."))
+    return(paste(label, "fit did not report a finite predictor at every observed cell."))
   }
+  NULL
+}
+
+.lv_delta_rank_diagnostic <- function(fit, expected, label, gamma) {
+  diagnostic <- .lv_replicated_rank_diagnostic(fit, expected, label)
+  if (!is.null(diagnostic)) return(diagnostic)
+  parameters <- fit$opt$par
   dispersion <- if (gamma) fit$report$phi_gamma_delta else fit$report$sigma_lognormal_delta
-  log_dispersion <- coordinates(if (gamma) "log_phi_gamma_delta" else "log_sigma_lognormal_delta")
+  dispersion_coordinate <- if (gamma) "log_phi_gamma_delta" else "log_sigma_lognormal_delta"
+  log_dispersion <- parameters[names(parameters) == dispersion_coordinate]
   diagnostic <- .lv_estimated_dispersion_diagnostic(
-    dispersion, log_dispersion, traits, label, if (gamma) "coefficient of variation" else "log-scale SD"
+    dispersion, log_dispersion, expected$traits, label, if (gamma) "coefficient of variation" else "log-scale SD"
   )
   if (!is.null(diagnostic)) return(diagnostic)
   .lv_native_laplace_rank_diagnostic(fit, label)
+}
+
+.lv_tweedie_rank_diagnostic <- function(fit, expected, fixed_power) {
+  diagnostic <- .lv_replicated_rank_diagnostic(fit, expected, "Tweedie")
+  if (!is.null(diagnostic)) return(diagnostic)
+  parameters <- fit$opt$par
+  traits <- expected$traits
+  phi <- fit$report$phi_tweedie
+  log_phi <- parameters[names(parameters) == "log_phi_tweedie"]
+  diagnostic <- .lv_estimated_dispersion_diagnostic(phi, log_phi, traits, "Tweedie", "dispersion")
+  if (!is.null(diagnostic)) return(diagnostic)
+  if (any(phi < 0.1)) return("A Tweedie dispersion is below the native density accuracy threshold of 0.1.")
+  coordinates <- parameters[names(parameters) == "logit_p_tweedie"]
+  reported <- as.numeric(fit$report$p_tweedie)
+  if (is.null(fixed_power)) {
+    if (length(coordinates) != length(traits) || any(!is.finite(coordinates))) {
+      return("Tweedie rank selection requires one estimated power per trait.")
+    }
+    powers <- .gllvmTMB_tweedie_p(coordinates)
+    bounds <- .gllvmTMB_tweedie_p_bounds()
+    margin <- .gllvmTMB_tweedie_p_boundary_distance()
+    if (any(powers <= bounds[["lo"]] + margin | powers >= bounds[["hi"]] - margin)) {
+      return("A fitted Tweedie power is near a native power bound. Consider fixing an interior power.")
+    }
+  } else {
+    if (length(coordinates)) return("Tweedie fit unexpectedly estimated a fixed power.")
+    powers <- rep(fixed_power, length(traits))
+  }
+  if (!isTRUE(all.equal(reported, powers, tolerance = 1e-12))) {
+    return("Tweedie fit did not report the expected power for every trait.")
+  }
+  .lv_native_laplace_rank_diagnostic(fit, "Tweedie")
 }
 
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
@@ -991,6 +1046,22 @@
   negative_binomial <- nbinom1 || nbinom2
   gamma <- inherits(family, "family") && identical(family$family, "Gamma") &&
     identical(family$link, "log")
+  tweedie <- inherits(family, "family") && identical(family$family, "tweedie")
+  if (tweedie && !identical(family$link, "log")) {
+    stop("Structured Tweedie rank selection requires the log link.", call. = FALSE)
+  }
+  if (tweedie && criterion == "blocked_cv") {
+    stop("Structured Tweedie rank selection currently supports information criteria. Blocked CV is unavailable.",
+         call. = FALSE)
+  }
+  fixed_power <- if (tweedie) family[["p"]]
+  if (!is.null(fixed_power)) {
+    bounds <- .gllvmTMB_tweedie_p_bounds()
+    if (!is.numeric(fixed_power) || length(fixed_power) != 1L || !is.finite(fixed_power) ||
+        fixed_power <= bounds[["lo"]] || fixed_power >= bounds[["hi"]]) {
+      stop("Supply one fixed Tweedie power strictly inside the native power interval.", call. = FALSE)
+    }
+  }
   delta <- inherits(family, "family") && isTRUE(family$delta) &&
     (identical(family$family, c("binomial", "Gamma")) ||
      identical(family$family, c("binomial", "lognormal")))
@@ -1042,11 +1113,12 @@
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
   if (!mixed && !gaussian && !poisson && !zi_count && !censored_poisson && !truncated_count &&
-      !binomial && !zib && !beta_binomial && !negative_binomial && !gamma && !delta && !beta && !lognormal && !student && !ordinal) {
+      !binomial && !zib && !beta_binomial && !negative_binomial && !gamma && !delta && !tweedie &&
+      !beta && !lognormal && !student && !ordinal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log, zero-inflated Poisson log,",
                "zero-inflated NB2 log, censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "Bernoulli and multi-trial binomial with logit, probit or cloglog, zero-inflated binomial logit, NB1 log, NB2 log,",
-               "Gamma log, shared-predictor delta lognormal and Gamma, Beta logit, lognormal log,",
+               "Gamma log, shared-predictor delta lognormal and Gamma, Tweedie log, Beta logit, lognormal log,",
                "multi-trial beta-binomial logit, Student-t identity, ordinal probit and logit,",
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
@@ -1102,7 +1174,7 @@
            zi_binomial = "Zero-inflated binomial",
            censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
            truncated_nbinom2 = "Zero-truncated NB2",
-           Gamma = "Gamma", Beta = "Beta", beta = "Beta", lognormal = "Lognormal", student = "Student-t",
+           Gamma = "Gamma", tweedie = "Tweedie", Beta = "Beta", beta = "Beta", lognormal = "Lognormal", student = "Student-t",
            ordinal_probit = "Ordinal probit", ordinal_logit = "Ordinal logit",
            "Count-response")
   }
@@ -1219,6 +1291,16 @@
              call. = FALSE)
       }
     }
+    if (tweedie) {
+      valid <- vapply(data[responses], function(y) {
+        is.numeric(y) && is.null(dim(y)) && all(is.finite(y) & y >= 0) &&
+          length(unique(y[y > 0])) >= 2L
+      }, logical(1L))
+      if (!all(valid)) {
+        stop("Tweedie rank selection needs complete nonnegative responses and at least two distinct positive amounts per trait.",
+             call. = FALSE)
+      }
+    }
     if (zi_count) {
       if (!all(measured)) stop(label, " rank selection requires complete counts.", call. = FALSE)
       if (!zi_count_cv && !.lv_zip_has_both_outcomes(data[responses])) {
@@ -1256,7 +1338,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (mixed || poisson_cv || zi_count || truncated_count || negative_binomial || gamma || delta ||
+    if (mixed || poisson_cv || zi_count || truncated_count || negative_binomial || gamma || delta || tweedie ||
         beta || lognormal || student || ordinal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
@@ -1278,8 +1360,8 @@
       }
       if (nbinom2_cv) expected$family_id <- 5L
       if (gamma_cv) expected$family_id <- 4L
-      if (delta) {
-        expected$family_id <- if (delta_gamma) 13L else 12L
+      if (delta || tweedie) {
+        expected$family_id <- if (tweedie) 6L else if (delta_gamma) 13L else 12L
         expected$groups <- as.character(data[[unit]][expected$rows])
       }
       if (beta_cv) expected$family_id <- 7L
@@ -1299,20 +1381,8 @@
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
   terms <- .lv_rank_terms(formula, ntraits)
-  if (delta) {
-    reject <- function() stop(paste(
-      label, "rank selection needs repeated measurements within units, trait intercepts,",
-      "and distinct fixed phylogenetic and ordinary kernels at the same unit grouping.",
-      "Use trait-specific source diagonals and set cluster to the unit column."
-    ), call. = FALSE)
-    groups <- as.character(data[[unit]])
-    if (!identical(dots$cluster, unit) || any(table(groups) < 2L) ||
-        !all(names(dots) %in% c("cluster", "control", "missing", "silent"))) reject()
-    delta_kernel <- .lv_aligned_phy_tip_kernel(formula, terms, unit, unique(groups), reject)
-    if (!terms$phy$unique || !terms$tip$unique || terms$tip$common ||
-        !is.numeric(delta_kernel) || any(!is.finite(delta_kernel)) ||
-        !isSymmetric(unname(delta_kernel), tol = 1e-12) ||
-        !.lv_delta_distinct_group_kernels(delta_kernel)) reject()
+  if (delta || tweedie) {
+    replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
   }
   zib_kernel <- NULL
   if (zib && identical(dots$cluster %||% unit, unit)) {
@@ -1341,8 +1411,28 @@
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots) {
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
-    fit <- do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
-      family = family, REML = FALSE, estimator = "ml", engine = "tmb"), fit_args))
+    fit_model <- function(arguments) {
+      do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
+        family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments))
+    }
+    fit <- fit_model(fit_args)
+    if (tweedie && identical(fit$opt$convergence, 1L) &&
+        grepl("singular convergence", fit$opt$message %||% "", fixed = TRUE) &&
+        !isTRUE(settings$optimizer_explicit) && !length(settings$optArgs) &&
+        is.null(settings$start_from) && is.null(.lv_native_laplace_rank_diagnostic(fit, label))) {
+      # A variance on the boundary can stop nlminb at an otherwise stationary point.
+      retry <- fit_args
+      retry$control <- retry$control %||% gllvmTMBcontrol()
+      retry$control$start_from <- fit
+      retry$control$optArgs <- list(control = list(iter.max = 200L, eval.max = 240L, rel.tol = 1e-10))
+      restarted <- tryCatch(fit_model(retry), error = function(err) NULL)
+      if (!is.null(restarted) && isTRUE(restarted$opt$convergence == 0L) &&
+          isTRUE(stats::logLik(restarted) >= stats::logLik(fit) - 1e-7)) {
+        restarted$tweedie_rank_restart <- list(loglik = as.numeric(stats::logLik(fit)),
+                                             message = fit$opt$message)
+        fit <- restarted
+      }
+    }
     ll <- stats::logLik(fit)
     if (!isTRUE(attr(ll, "at_maximum")) || !identical(tolower(attr(ll, "estimator")), "ml") ||
         !identical(attr(ll, "engine"), "Laplace")) {
@@ -1350,7 +1440,7 @@
     }
     diagnostic <- NULL
     if (mixed || poisson_cv || zi_count || censored_poisson || truncated_count || binomial_trials ||
-        negative_binomial || gamma || delta || beta || lognormal || student || ordinal) {
+        negative_binomial || gamma || delta || tweedie || beta || lognormal || student || ordinal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
     if (mixed) .lv_check_mixed_rank_fit(fit, fit_expected)
@@ -1445,6 +1535,12 @@
       }
     } else if (delta && isTRUE(fit$opt$convergence == 0L)) {
       diagnostic <- .lv_delta_rank_diagnostic(fit, fit_expected, label, delta_gamma)
+    } else if (tweedie) {
+      diagnostic <- if (isTRUE(fit$opt$convergence == 0L)) {
+        .lv_tweedie_rank_diagnostic(fit, fit_expected, fixed_power)
+      } else {
+        paste("Tweedie optimization did not converge.", fit$opt$message %||% "")
+      }
     } else if (gamma) {
       shapes <- .gllvmTMB_gamma_shapes(fit)
       diagnostic <- if (gamma_cv) {
@@ -1482,7 +1578,7 @@
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
     kernel <- if (delta_cv) {
-      delta_kernel
+      replicated_kernel
     } else if (mixed_cv) {
       mixed_kernel
     } else {
@@ -1539,7 +1635,7 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        if (delta_cv && !.lv_delta_distinct_group_kernels(train_kernel)) {
+        if (delta_cv && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
         }

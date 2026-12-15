@@ -53,7 +53,8 @@ With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed respon
 cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
 held-out log score for Gaussian, one-part lognormal, Poisson,
 right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
-Bernoulli, grouped binomial or beta-binomial, or mixed Gaussian-Poisson responses).}
+Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
+Student-t, or mixed Gaussian-Poisson responses).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -67,7 +68,7 @@ favor the lower total rank, then the ranks in model term order.}
 \item{folds}{One fold label per input row for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
 With lognormal, right-censored or zero-truncated Poisson, NB1, NB2, Gamma,
-Beta, Bernoulli, grouped binomial or beta-binomial, and mixed Gaussian-Poisson
+Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed Gaussian-Poisson
 responses, all rows of each unit group must share a fold label.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
@@ -293,6 +294,13 @@ signed observed curvature. A fold fails if the conditional
 precision is unresolved or a residual probe finds a higher
 conditional log joint. The probes check selected directions, so
 the held score remains a local Laplace approximation.
+Ordinal blocked CV uses complete responses, trait intercepts, and two
+fixed group covariance sources. Keep every measurement of each unit
+in the same fold. Each training fit supplies the category map,
+cutpoints and covariances for both signed Laplace calculations.
+A missing required training category or a held code outside that
+fold's map leaves the fold unavailable.
+
 Gamma blocked CV uses trait intercepts with the same fixed phylogenetic
 and ordinary latent covariance sources. Set \code{cluster} to the unit column.
 Supply complete, finite, positive responses and one fold label per row.

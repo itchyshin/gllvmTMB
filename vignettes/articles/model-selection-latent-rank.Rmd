@@ -730,9 +730,28 @@ Use `ordinal_logit()` for cumulative logit. Keep the link fixed
 across candidates. Each trait has a fitted intercept and its first
 finite cutpoint fixed at zero. Rank zero retains trait-specific
 variances. Repeated measurements help estimate these variances,
-and the two group kernels must allow the sources to be separated. Use an
-information criterion for this comparison. Intervals from the
-selected fit are conditional on the chosen ranks.
+and the two group kernels must allow the sources to be separated.
+
+For predictive selection, give all measurements from each unit
+the same fold label. `ordinal_folds` has one entry per row of
+`ordinal_data`. Each training fit estimates its own thresholds and
+covariances. A category outside the training map leaves that fold
+without a score.
+
+```{r structured-ordinal-blocked-ranks, eval=FALSE}
+ordinal_cv <- select_lv(ordinal_model, data = ordinal_data, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 0:1),
+                        criterion = "blocked_cv", folds = ordinal_folds,
+                        family = ordinal_probit(), control = gllvmTMBcontrol(se = FALSE))
+ordinal_cv$table
+ordinal_cv$folds[is.na(ordinal_cv$folds$log_score), ]
+ordinal_cv$selected_ranks
+```
+
+The fold score approximates the joint log probability of all
+held categories using the training fit. An incomplete fold table
+withholds the selected ranks. Intervals from the selected fit
+are conditional on those ranks.
 
 ## Compare ranks for Gaussian and Poisson traits together
 

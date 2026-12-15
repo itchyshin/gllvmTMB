@@ -176,7 +176,7 @@ column matches).}
 \code{\link[=ordinal_probit]{ordinal_probit()}} and \code{\link[=ordinal_logit]{ordinal_logit()}} (the gllvmTMB-native ordinal
 threshold families with sigma_d fixed exactly -- 1 for probit,
 pi^2/3 for logit; no delta-method approximation),
-\code{lognormal()} (log link), \code{Gamma(link = "log")},
+\code{lognormal()} (log link), \code{Gamma(link = "log")}, \code{exponential()} (log link),
 \code{nbinom2()} (NB2 negative binomial; log link),
 \code{nbinom1()} (NB1 negative binomial; log link),
 \code{tweedie()} (compound Poisson-Gamma; log link),

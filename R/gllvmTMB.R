@@ -202,7 +202,7 @@
 #'   [ordinal_probit()] and [ordinal_logit()] (the gllvmTMB-native ordinal
 #'   threshold families with sigma_d fixed exactly -- 1 for probit,
 #'   pi^2/3 for logit; no delta-method approximation),
-#'   `lognormal()` (log link), `Gamma(link = "log")`,
+#'   `lognormal()` (log link), `Gamma(link = "log")`, `exponential()` (log link),
 #'   `nbinom2()` (NB2 negative binomial; log link),
 #'   `nbinom1()` (NB1 negative binomial; log link),
 #'   `tweedie()` (compound Poisson-Gamma; log link),
@@ -870,12 +870,14 @@ gllvmTMB <- function(
   ## `temporal_latent`). The scan in `expand_multinomial_response()`
   ## stays as a no-op on an already-resolved family (#1781).
   family <- .gllvmTMB_resolve_family_constructors(family)
-  cover_families <- if (inherits(family, "family")) list(family) else family
-  uses_cover_family <- is.list(cover_families) && any(vapply(
-    cover_families,
+  family_objects <- if (inherits(family, "family")) list(family) else family
+  uses_cover_family <- is.list(family_objects) && any(vapply(
+    family_objects,
     function(f) is.list(f) && isTRUE(f$family %in% c("tab", "zitab")),
     logical(1)
   ))
+  uses_exponential <- is.list(family_objects) &&
+    any(vapply(family_objects, inherits, logical(1), what = "gllvmTMB_exponential"))
 
   estimator_missing <- missing(estimator)
   estimator <- match.arg(estimator)
@@ -897,6 +899,12 @@ gllvmTMB <- function(
       "The cover families require native TMB maximum likelihood with Laplace integration.",
       ">" = "Use {.code engine = \"tmb\"}, {.code estimator = \"ml\"}, and Laplace integration."
     ))
+  }
+  if (uses_exponential &&
+      (!identical(engine, "tmb") || !identical(estimator, "ml") ||
+       !identical(control$integration %||% "laplace", "laplace") ||
+       !isFALSE(control$aghq %||% FALSE) || isTRUE(REML))) {
+    cli::cli_abort("Exponential responses require native TMB maximum likelihood with Laplace integration.")
   }
   if (!is.null(known_sigma_eps) &&
       (!is.numeric(known_sigma_eps) || length(known_sigma_eps) != 1L ||
@@ -1991,7 +1999,7 @@ gllvmTMB <- function(
   ## is refitted with 9-node AGHQ and THAT fit is returned. Default on; opt out
   ## with `gllvmTMBcontrol(laplace_auto_refit = FALSE)`.
   .la_audit <- NULL
-  if (.gllvmTMB_laplace_auto_refit_eligible(control, .fit)) {
+  if (!uses_exponential && .gllvmTMB_laplace_auto_refit_eligible(control, .fit)) {
     .la_audit <- tryCatch(.gllvmTMB_laplace_accuracy(.fit),
                           error = function(e) NULL)
     .refit <- .gllvmTMB_laplace_auto_refit(.fit, .la_audit, fit_once, control)

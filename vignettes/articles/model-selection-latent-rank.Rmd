@@ -1406,6 +1406,64 @@ The example has 424 measured cells. Each fold uses 318 for training
 and 106 for scoring. The checked fixed-power comparison selects
 `phy = 0` and `tip = 1` by blocked CV.
 
+## Compare ranks for Exponential measurements
+
+Use `exponential()` for positive measurements when the conditional
+standard deviation equals the conditional mean. The model uses a log
+mean and fixes the Gamma shape at one. That shape adds no free
+parameters to either BIC penalty.
+
+```{r structured-exponential-measured-ranks, eval=FALSE}
+exponential_data <- read.csv(system.file("extdata", "structured-rank-exponential-responses.csv",
+                                         package = "gllvmTMB"))
+omit <- cbind(c(1L, 2L, 22L, 25L, 43L, 44L, 65L, 67L),
+              c(1L, 4L,   3L,   2L,   1L,   5L,   2L,   4L))
+measured_amounts <- as.matrix(exponential_data)
+measured_amounts[omit] <- NA_real_
+exponential_data <- as.data.frame(measured_amounts)
+exponential_units <- seq_len(40L)
+K_exponential <- 0.65^abs(outer(exponential_units, exponential_units, "-"))
+dimnames(K_exponential) <- rep(list(as.character(exponential_units)), 2L)
+exponential_data$unit <- factor(rep(exponential_units, each = 2L), levels = exponential_units)
+exponential_folds <- rep(1:4, each = 20L)
+exponential_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_exponential, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+exponential_ranks <- list(phy = 0:1, tip = 1:2)
+set.seed(121402)
+exponential_bic <- select_lv(exponential_model, exponential_data, unit = "unit", cluster = "unit",
+                             ranks = exponential_ranks, criterion = "bic", family = exponential(),
+                             control = gllvmTMBcontrol(se = FALSE))
+set.seed(121402)
+exponential_cv <- select_lv(exponential_model, exponential_data, unit = "unit", cluster = "unit",
+                            ranks = exponential_ranks, criterion = "blocked_cv", family = exponential(),
+                            folds = exponential_folds, control = gllvmTMBcontrol(se = FALSE))
+exponential_bic$table
+exponential_cv$table
+exponential_cv$folds[is.na(exponential_cv$folds$log_score), ]
+exponential_cv$selected_ranks
+```
+
+The checked fixture retains 392 measurements. Each fold trains
+on 294 observations and scores 98 observations from ten held
+units. Cell BIC selects (0, 1) and blocked CV selects (1, 1).
+The CV loss at (1, 2) is about 1.35 log units higher than at (1, 1).
+
+```{r structured-exponential-measured-scores, eval=FALSE}
+scored <- subset(exponential_cv$table, status == "ok")
+if (nrow(scored) > 0L) {
+  dotchart(scored$blocked_cv - min(scored$blocked_cv),
+           labels = paste(scored$phy, scored$tip, sep = ", "),
+           xlab = "CV loss above the lowest scored candidate",
+           ylab = "Phylogenetic, ordinary rank")
+}
+```
+
+The held score uses separate observed-curvature Laplace calculations
+for the training measurements and the joint measurements. Inspect
+any failed fold before interpreting the comparison. Intervals from
+the selected fit condition on its ranks.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

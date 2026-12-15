@@ -257,6 +257,20 @@ lognormal <- function(link = "log") {
                 c("identity", "log", "inverse"))
 }
 
+#' @export
+#' @rdname families
+#' @details
+#' `exponential()` uses a log mean and requires finite positive measured
+#' responses. In native TMB maximum likelihood with Laplace integration,
+#' it uses the Gamma likelihood with the shape fixed at one. The fitted
+#' family object inherits from `family`.
+#' @return `exponential()` returns a family object for [gllvmTMB()].
+#' @examples
+#' exponential()
+exponential <- function() {
+  structure(stats::Gamma(link = "log"), class = c("gllvmTMB_exponential", "family"))
+}
+
 #' @keywords internal
 #' @export
 #' @rdname families

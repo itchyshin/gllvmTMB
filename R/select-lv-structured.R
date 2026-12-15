@@ -1069,6 +1069,7 @@
   negative_binomial <- nbinom1 || nbinom2
   gamma <- inherits(family, "family") && identical(family$family, "Gamma") &&
     identical(family$link, "log")
+  exponential_model <- gamma && inherits(family, "gllvmTMB_exponential")
   tweedie <- inherits(family, "family") && identical(family$family, "tweedie")
   if (tweedie && !identical(family$link, "log")) {
     stop("Structured Tweedie rank selection requires the log link.", call. = FALSE)
@@ -1188,6 +1189,8 @@
     paste("Binomial", family$link)
   } else if (delta) {
     if (delta_gamma) "Delta Gamma" else "Delta lognormal"
+  } else if (exponential_model) {
+    "Exponential"
   } else {
     switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
            zi_poisson = "Zero-inflated Poisson", zi_nbinom2 = "Zero-inflated NB2",
@@ -1630,7 +1633,15 @@
       }
     } else if (gamma) {
       shapes <- .gllvmTMB_gamma_shapes(fit)
-      diagnostic <- if (gamma_cv || masked_gamma) {
+      diagnostic <- if (exponential_model) {
+        if (!all(fit_expected$traits %in% names(shapes)) ||
+            !isTRUE(all(shapes[fit_expected$traits] == 1)) ||
+            "log_phi_gamma" %in% names(fit$opt$par)) {
+          "Exponential fit did not fix every trait's shape at one."
+        } else if (isTRUE(fit$opt$convergence == 0L)) {
+          .lv_native_laplace_rank_diagnostic(fit, "Exponential")
+        }
+      } else if (gamma_cv || masked_gamma) {
         fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_gamma"]
         shape_label <- if (gamma_cv) "Gamma blocked CV" else label
         .lv_gamma_blocked_shape_diagnostic(shapes, fitted_log, fit_expected$traits, shape_label)
@@ -1673,7 +1684,8 @@
     } else if (mixed_cv) {
       mixed_kernel
     } else {
-      .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
+      .lv_blocked_kernel(formula, terms, data, unit, dots,
+                         if (exponential_model) "exponential" else family$family)
     }
     if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv ||
         delta_cv || tweedie_cv || student_cv || ordinal_cv || mixed_cv) {
@@ -1919,7 +1931,7 @@
   zi_count <- family %in% c("zi_poisson", "zi_nbinom2")
   negative_binomial <- family %in% c("nbinom1", "nbinom2", "truncated_nbinom2")
   binomial <- family %in% c("binomial", "betabinomial", "zi_binomial")
-  gamma <- identical(family, "Gamma")
+  gamma <- family %in% c("Gamma", "exponential")
   beta <- family %in% c("Beta", "beta")
   student <- identical(family, "student")
   ordinal <- family %in% c("ordinal_probit", "ordinal_logit")
@@ -1933,7 +1945,7 @@
                       zi_binomial = "Zero-inflated binomial",
                       nbinom1 = "NB1", nbinom2 = "NB2", truncated_nbinom2 = "Zero-truncated NB2",
                       zi_poisson = "Zero-inflated Poisson", zi_nbinom2 = "Zero-inflated NB2",
-                      Gamma = "Gamma", Beta = "Beta", beta = "Beta",
+                      Gamma = "Gamma", exponential = "Exponential", Beta = "Beta", beta = "Beta",
                       student = "Student-t", ordinal_probit = "Ordinal probit", ordinal_logit = "Ordinal logit",
                       censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
                       "Lognormal")
@@ -3007,15 +3019,16 @@
 
 .lv_gamma_blocked_log_score <- function(result, responses, training, groups, kernel) {
   fit <- result$fit
+  label <- if (inherits(fit$family, "gllvmTMB_exponential")) "Exponential" else "Gamma"
   tmb <- fit$tmb_data
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
   if (!identical(units, groups[training][fit$traits_meta$source_row])) {
-    stop("Training units did not match the intended Gamma fold.", call. = FALSE)
+    stop("Training units did not match the intended ", label, " fold.", call. = FALSE)
   }
   distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
   train <- distribution$train_cells
   if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
-    stop("Training fit did not return a comparable Gamma likelihood and observation count.", call. = FALSE)
+    stop("Training fit did not return a comparable ", label, " likelihood and observation count.", call. = FALSE)
   }
   y <- distribution$y
   mean <- distribution$mean
@@ -3024,7 +3037,7 @@
   shape <- unname(shapes[colnames(responses)[distribution$trait]])
   train_ll <- .lv_gamma_laplace(y[train], mean[train], covariance[train, train, drop = FALSE], shape[train])
   if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
-    stop("Training fit and joint predictive model have different Gamma likelihoods.", call. = FALSE)
+    stop("Training fit and joint predictive model have different ", label, " likelihoods.", call. = FALSE)
   }
   # Held responses enter only this evaluation, at a separately solved conditional mode.
   .lv_gamma_laplace(y, mean, covariance, shape) - train_ll

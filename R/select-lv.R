@@ -518,6 +518,9 @@
 #' training likelihood against the native fit, retains failed fold rows,
 #' and requires a finite score for every candidate and fold. Predictive
 #' calibration of the approximation remains unverified.
+#' [exponential()][families] uses the same family layout and observed curvature, with
+#' the Gamma shape fixed at one for each trait. The fixed shape contributes
+#' zero free parameters to AIC or BIC.
 #' Beta logit blocked CV uses trait intercepts and the same fixed
 #' phylogenetic and ordinary latent covariance sources. Set `cluster`
 #' to the unit column and give all rows of each unit the same fold label.

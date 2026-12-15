@@ -58692,3 +58692,15 @@ winner. An explicit BFGS trial scores all 16 folds and returns the
 same (0,0) refit through both entry points. The native fitter flags
 two training fits in that trial. The reported support is specific to
 the replicated two-source fixture.
+
+## 2026-12-15 Measured zero-inflated NB2 ranks
+
+The measured NB2 mixture uses at least one zero and one positive
+count per response in each training fold. The existing conditional
+precision and size eligibility checks apply. The NB2 and adjacent
+ZIP files pass 95 assertions. The generated help matches the
+roxygen section. The four measured IC candidates qualify on
+424 cells and BIC selects (0,0). All 16 blocked scores replay at
+the fitted parameters. The selector and fitting shortcut match
+and refit (1,0) with 18 parameters. Both entry points withhold the
+fit after removing all measured zeros for a training response.

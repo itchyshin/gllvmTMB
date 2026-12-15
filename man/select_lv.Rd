@@ -162,7 +162,8 @@ structural-zero logits. The
 selector requires finite nonpositive held scores for every fold
 and candidate.
 The same information criteria and whole-group blocked workflow apply
-to complete \code{zi_nbinom2()} counts. Each training fit also estimates
+to \code{zi_nbinom2()} counts. Use \code{NA} for unmeasured counts.
+Each training fit also estimates
 one NB2 size per trait and uses those sizes to score the held block.
 A size at or below \code{1e-6} or at or above \code{1e4} makes the fit ineligible.
 For \code{zi_binomial()}, supply complete successes and

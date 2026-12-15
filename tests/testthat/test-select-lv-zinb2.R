@@ -43,8 +43,20 @@ test_that("structured zero-inflated NB2 keeps a size and zero logit per trait", 
   expect_identical(fit$opt$par, shortcut$opt$par)
   expect_error(select(transform(data, t1 = t1 + 1L)), "requires zeros and positive counts")
   missing <- data
-  missing$t1[1L] <- NA_real_
-  expect_error(select(missing), "requires complete counts")
+  missing$t1[36L * (0:3) + 1L] <- NA_integer_
+  missing$t3[36L * (0:3) + 2L] <- NA_integer_
+  measured <- select(missing)
+  expect_true(measured$complete, info = measured$table$message)
+  expect_equal(measured$table$nobs, 424L)
+  expect_equal(measured$table$npar, 15L)
+  expect_equal(measured$table$bic, -2 * measured$table$loglik + log(424) * 15)
+  expect_equal(measured$table$bic_sites, -2 * measured$table$loglik + log(24) * 15)
+  measured_fit <- measured$selected_fit
+  cells <- cbind(measured_fit$traits_meta$source_row, measured_fit$tmb_data$trait_id + 1L)
+  expect_equal(as.numeric(measured_fit$tmb_data$y),
+               as.numeric(as.matrix(missing[c("t1", "t2", "t3")])[cells]))
+  expect_length(measured_fit$report$phi_nbinom2, 3L)
+  expect_true(all(measured_fit$report$phi_nbinom2 > 1e-6 & measured_fit$report$phi_nbinom2 < 1e4))
 
   folds <- (index - 1L) %/% 6L + 1L
   training_fit <- NULL
@@ -73,6 +85,24 @@ test_that("structured zero-inflated NB2 keeps a size and zero logit per trait", 
   expect_false(failed$complete)
   expect_null(failed$selected_fit)
   expect_match(failed$folds$message[1L], "requires.*zeros and positive counts")
+
+  measured_blocked <- select(missing, "blocked_cv", folds)
+  expect_true(measured_blocked$complete, info = paste(measured_blocked$folds$message, collapse = "\n"))
+  expect_equal(training_fit$nobs, 318L)
+  expect_equal(training_fit$npar, 15L)
+  expect_equal(measured_blocked$folds$n_held, rep(106L, 4L))
+  expect_equal(measured_blocked$folds$groups_train, rep(18L, 4L))
+  expect_equal(measured_blocked$folds$groups_held, rep(6L, 4L))
+  measured_shortcut <- suppressMessages(gllvmTMB(model, missing, unit = "group", cluster = "group",
+    family = zi_nbinom2(), control = control, rank_candidates = ranks,
+    rank_criterion = "blocked_cv", rank_folds = folds))
+  expect_identical(measured_blocked$folds, measured_shortcut$select_lv$folds)
+  expect_identical(measured_blocked$selected_fit$opt$par, measured_shortcut$opt$par)
+  missing$t1[folds != 1L] <- missing$t1[folds != 1L] + 1L
+  masked_failed <- select(missing, "blocked_cv", folds)
+  expect_false(masked_failed$complete)
+  expect_null(masked_failed$selected_fit)
+  expect_match(masked_failed$folds$message[1L], "requires.*zeros and positive counts")
 
   expected <- list(traits = c("t1", "t2", "t3"), observed = rep(TRUE, length(count)))
   fit$opt$par[names(fit$opt$par) == "log_phi_nbinom2"][1L] <- log(1e5)

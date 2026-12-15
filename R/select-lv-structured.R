@@ -1335,7 +1335,6 @@
       }
     }
     if (zi_count) {
-      if (zinb2 && !all(measured)) stop(label, " rank selection requires complete counts.", call. = FALSE)
       if (!zi_count_cv && !.lv_zip_has_both_outcomes(data[responses])) {
         stop(label, " rank selection requires zeros and positive counts for every trait.",
              call. = FALSE)
@@ -1417,19 +1416,19 @@
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_beta_binomial <- beta_binomial && !all(measured)
   masked_truncated <- truncated_count && !all(measured)
-  masked_zip <- zip && !all(measured)
+  masked_zi_count <- zi_count && !all(measured)
   masked_censored <- censored_poisson_cv && cells < nrow(data)
   masked_counts <- masked_binomial || masked_beta_binomial ||
-    masked_truncated || masked_zip || ((poisson || negative_binomial) && !all(measured))
+    masked_truncated || masked_zi_count || ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zip) {
+  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count) {
     label
   } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
-  diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_truncated || masked_zip) {
+  diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_truncated || masked_zi_count) {
     dots$species %||% dots$cluster %||% unit
   } else dots$cluster
   free_diagonals <- (masked_counts || gamma || beta || mixed) &&
@@ -1461,7 +1460,7 @@
       tryCatch(
         .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout"),
                                   intercepts_only = !(gamma || beta || masked_beta_binomial ||
-                                                      masked_truncated || masked_zip)),
+                                                      masked_truncated || masked_zi_count)),
         error = function(err) NULL
       )
     }

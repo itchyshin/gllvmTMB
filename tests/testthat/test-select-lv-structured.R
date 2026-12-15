@@ -1441,7 +1441,7 @@ test_that("mixed rank selection requires Gaussian replication in observation spa
   expect_match(check(0.7, log(0.4)), "matching the fitted value")
 })
 
-test_that("mixed blocked CV requires complete responses and retains invalid training folds", {
+test_that("mixed blocked CV retains invalid training folds and audits measured responses", {
   skip_if_not_installed("tidyr")
   d <- data.frame(unit = c("a", "a", "b", "c"), g = c(-1, 2, 0, 1),
                   p = c(0, 1, 2, 3), q = c(1, 2, 0, 1))
@@ -1455,8 +1455,24 @@ test_that("mixed blocked CV requires complete responses and retains invalid trai
     select_lv(f, data, unit = "unit", cluster = "unit", family = fam,
               criterion = "blocked_cv", folds = labels, ranks = list(phy = 0L, tip = 1L), ...)
   }
-  expect_error(run(transform(d, g = replace(g, 1L, NA_real_)),
-                   missing = miss_control(response = "include")), "requires complete responses")
+  masked <- run(transform(d, g = replace(g, 1L, NA_real_), q = replace(q, 4L, NA_real_)),
+                missing = miss_control(response = "include"))
+  expect_equal(masked$folds$n_train, c(5L, 5L))
+  expect_equal(masked$folds$n_held, c(5L, 5L))
+  expect_equal(masked$folds$groups_train, c(2L, 1L))
+  expect_equal(masked$folds$groups_held, c(1L, 2L))
+  expect_match(masked$folds$message[1L], "positive count for every Poisson trait")
+  expect_false(masked$complete)
+  expect_null(masked$selected_fit)
+  unreplicated <- run(transform(d, g = replace(g, 1L, NA_real_)))
+  expect_match(unreplicated$folds$message[1L], "repeated observed responses for a Gaussian trait")
+  empty_held <- d
+  empty_held[folds == 1L, c("g", "p", "q")] <- NA_real_
+  empty <- run(empty_held)
+  expect_equal(empty$folds$n_held, c(0L, 6L))
+  expect_equal(empty$folds$groups_held, c(0L, 2L))
+  expect_match(empty$folds$message[1L], "hold out observed responses")
+  expect_null(empty$selected_ranks)
   expect_error(run(labels = c(1L, 2L, 2L, 2L)), "same fold")
   cv <- run()
   expect_equal(cv$table$status, "incomplete")

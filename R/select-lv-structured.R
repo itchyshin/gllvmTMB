@@ -1336,9 +1336,9 @@
              call. = FALSE)
       }
     }
-    if (((count_cv && !poisson_cv && !negative_binomial) || gamma_cv || beta_cv || student_cv || mixed_cv) &&
+    if (((count_cv && !poisson_cv && !negative_binomial) || gamma_cv || beta_cv || student_cv) &&
         !all(measured)) {
-      stop(if (gamma_cv || beta_cv || student_cv || mixed_cv) label else count_label,
+      stop(if (gamma_cv || beta_cv || student_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
     }
     if (beta_cv && !all(.lv_beta_score_support(as.matrix(data[responses])))) {
@@ -1414,6 +1414,7 @@
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_counts <- masked_binomial || ((poisson || negative_binomial) && !all(measured))
   masked_lognormal <- lognormal && !all(measured)
+  masked_mixed <- mixed && !all(measured)
   masked_label <- if (masked_binomial) "Binomial" else count_label
   free_diagonals <- masked_counts && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   masked_ic_kernel <- if (free_diagonals && criterion != "blocked_cv" && identical(dots$cluster, unit) &&
@@ -1668,9 +1669,13 @@
         if (masked_lognormal && length(unique(groups[training & rowSums(measured) > 0L])) < 2L) {
           stop("Each masked Lognormal training fold requires at least two observed groups.", call. = FALSE)
         }
-        if (mixed_cv && (length(train_groups) < 2L || any(colSums(train_data[count_traits]) == 0))) {
-          stop(paste("Each mixed Gaussian-Poisson training fold requires at least two units",
-                     "and a positive count for every Poisson trait."), call. = FALSE)
+        if (mixed_cv) {
+          observed_groups <- unique(groups[training & rowSums(measured) > 0L])
+          positive <- colSums(train_data[count_traits], na.rm = TRUE) > 0
+          if (length(observed_groups) < 2L || !all(positive)) {
+            stop(paste("Each mixed Gaussian-Poisson training fold requires at least two units with observed responses",
+                       "and a positive count for every Poisson trait."), call. = FALSE)
+          }
         }
         if (student_cv) {
           nonconstant <- vapply(train_data[responses], function(y) any(y != y[1L]), logical(1L))
@@ -1822,7 +1827,7 @@
       # Each long row is one cell. Check trait support inside the fold audit.
       if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
-                                     audit_support = masked_counts || masked_lognormal,
+                                     audit_support = masked_counts || masked_lognormal || masked_mixed,
                                      binomial_counts = if (masked_binomial) {
                                        list(trials = trials, successes = responses)
                                      }))

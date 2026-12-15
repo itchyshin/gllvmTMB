@@ -405,12 +405,13 @@ full-data refit. Selection requires finite scores for every candidate and
 fold. Predictive calibration of this approximation remains unverified.
 
 Mixed Gaussian-Poisson blocked CV uses the same two covariance sources
-and trait intercepts. Supply complete responses and assign every row
-of a unit to the same fold. Each training fold needs at least two
-units, repeated observations of a Gaussian trait within at least one
-unit, and a positive count for every Poisson trait. Each fold estimates
-one shared Gaussian residual SD from its training rows. The selector
-scores all held Gaussian and Poisson responses jointly by taking the
+and trait intercepts. Assign every row of a unit to the same fold.
+Each training fold needs at least two observed units, repeated measured
+observations of a Gaussian trait within at least one unit, and a positive
+observed count for every Poisson trait. Each fold estimates one shared
+Gaussian residual SD from its measured training responses. For data
+with missing responses, the fold table reports observed cell and unit
+counts. The selector scores the measured held responses jointly by taking the
 difference of the full and training Laplace log likelihoods at the
 native training estimates. Each calculation uses its own conditional
 mode and observed Hessian. The selector checks the training likelihood

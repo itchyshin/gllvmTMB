@@ -119,14 +119,14 @@ test_that("the fit shortcut delegates blocked scores and failure diagnostics", {
     latent(0 + trait | unit, d = 1L, unique = TRUE)
   ranks <- list(phy = 0:1)
   folds <- rep(1:3, each = 8L)
-  fit <- function(control, shortcut = FALSE) {
+  fit <- function(control, shortcut = FALSE, data = d) {
     set.seed(181L)
     if (shortcut) {
-      return(suppressMessages(gllvmTMB(f, d, unit = "unit", cluster = "unit",
+      return(suppressMessages(gllvmTMB(f, data, unit = "unit", cluster = "unit",
         rank_candidates = ranks, rank_criterion = "blocked_cv", rank_folds = folds,
         known_sigma_eps = 0.1, control = control)))
     }
-    suppressMessages(select_lv(f, d, unit = "unit", cluster = "unit", ranks = ranks,
+    suppressMessages(select_lv(f, data, unit = "unit", cluster = "unit", ranks = ranks,
       criterion = "blocked_cv", folds = folds, known_sigma_eps = 0.1, control = control))
   }
   direct <- fit(gllvmTMBcontrol(se = FALSE))
@@ -146,6 +146,21 @@ test_that("the fit shortcut delegates blocked scores and failure diagnostics", {
   expect_null(failed$rank_selection$winner)
   expect_identical(failed$rank_selection$table, incomplete$table)
   expect_identical(failed$rank_selection$folds, incomplete$folds)
+
+  masked <- d
+  masked$t4[9L] <- NA_real_
+  masked_cv <- fit(gllvmTMBcontrol(se = FALSE), data = masked)
+  expect_true(masked_cv$complete)
+  expect_equal(masked_cv$folds$n_train, rep(c(79L, 80L, 79L), 2L))
+  expect_equal(masked_cv$folds$n_held, rep(c(40L, 39L, 40L), 2L))
+  expect_equal(nobs(masked_cv$selected_fit), 119L)
+
+  without_held <- masked
+  without_held[folds == 2L, names(y)] <- NA_real_
+  unsupported <- fit(limit, data = without_held)
+  expect_equal(unsupported$folds$n_held[unsupported$folds$fold == 2L], c(0L, 0L))
+  expect_match(unsupported$folds$message[unsupported$folds$fold == 2L], "hold out observed responses", all = TRUE)
+  expect_null(unsupported$selected_fit)
 })
 
 test_that("the fit shortcut normalizes aliases and forwards supplied fit arguments", {

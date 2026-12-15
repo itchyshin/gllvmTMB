@@ -1830,7 +1830,8 @@
       if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
       .lv_blocked_log_score(result, data[responses], training, kernel, dots$known_sigma_eps)
     }
-    return(.lv_select_blocked_grid(grid, folds, measured, score, fit_candidate, tie_atol))
+    return(.lv_select_blocked_grid(grid, folds, measured, score, fit_candidate, tie_atol,
+                                   audit_support = !all(measured)))
   }
   if (!is.null(folds)) stop("Fold assignments require criterion = 'blocked_cv'.", call. = FALSE)
   .lv_select_rank_grid(grid, fit_candidate, cells, sites, criterion, tie_atol)

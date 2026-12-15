@@ -882,6 +882,41 @@ prior-standardized precision remained positive and Julia
 reproduced the held score at the same fitted parameters.
 Inspect warnings and the fold table on your own data.
 
+## Compare ranks for delta responses
+
+Use a standard delta model for nonnegative measurements with genuine
+zeros and continuous positive amounts. A shared predictor gives the
+log odds of occurrence and the location of the positive amounts. For
+delta lognormal it is the mean of `log(y)` among positive amounts. For
+delta Gamma its exponential is the mean of the positive amounts.
+
+```{r delta-rank-grid, eval=FALSE}
+delta_data <- read.csv(system.file("extdata", "structured-rank-delta.csv",
+                                  package = "gllvmTMB"))
+delta_units <- sort(unique(delta_data$group))
+delta_indices <- seq_along(delta_units)
+K_delta <- 0.76^abs(outer(delta_indices, delta_indices, "-"))
+dimnames(K_delta) <- list(delta_units, delta_units)
+delta_formula <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_delta, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+delta_grid <- select_lv(delta_formula, delta_data, unit = "group", cluster = "group",
+                        family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
+                        criterion = "bic", control = gllvmTMBcontrol(se = FALSE))
+delta_grid$table[, c("phy", "tip", "status", "message", "aic", "bic", "bic_sites")]
+delta_grid$selected_ranks
+```
+
+Use `delta_gamma()` for positive amounts with a Gamma distribution.
+The information-criterion comparison requires complete repeated
+measurements, zeros and at least two positive values per trait.
+Both sources retain a diagonal variance term per trait at rank zero.
+BIC counts zeros as observed cells, and `bic_sites` counts groups.
+Inspect each candidate's status and score before using the selected
+fit. Intervals from the selected model condition on its ranks.
+
+Delta blocked cross-validation requires a separate predictive check.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

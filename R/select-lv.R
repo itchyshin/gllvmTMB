@@ -404,6 +404,20 @@
 #' training likelihood against the native fit, retains failed fold rows,
 #' and requires a finite score for every candidate and fold. Predictive
 #' calibration of the approximation remains unverified.
+#' Beta logit blocked CV uses trait intercepts and the same fixed
+#' phylogenetic and ordinary latent covariance sources. Set `cluster`
+#' to the unit column and give all rows of each unit the same fold label.
+#' Supply complete numeric trait columns between `1e-12` and
+#' `1 - 1e-12`, inclusive. Each training fold needs at least two units.
+#' Training fits and the full-data refit estimate one finite precision per
+#' trait, greater than `1e-6`. The joint held log score subtracts the
+#' training Laplace log likelihood from the full-data Laplace log
+#' likelihood at the same training estimates. Each calculation uses its
+#' own conditional mode and a positive-definite Hessian from the signed
+#' observed Beta curvature. The selector checks the training likelihood
+#' against the native fit and retains failed fold rows. Selection requires
+#' finite scores for every candidate and fold. Predictive calibration of
+#' this approximation remains unverified.
 #' Bernoulli and grouped binomial blocked CV use the same two covariance
 #' sources and trait intercepts, with `cluster` set to the unit column.
 #' For Bernoulli responses, supply complete zero/one or logical columns

@@ -1027,6 +1027,97 @@ test_that("Gamma blocked CV fits native shapes and checks the full-data refit", 
   expect_match(refit_failed$refit_message, "finite positive shape")
 })
 
+test_that("Beta blocked CV checks complete interior responses and whole-unit folds", {
+  skip_if_not_installed("tidyr")
+  groups <- c("a", "a", "b", "b")
+  d <- data.frame(species = groups, y1 = c(0.15, 0.22, 0.5, 0.28),
+                  y2 = c(0.3, 0.4, 0.1, 0.32), y3 = c(0.17, 0.31, 0.16, 0.42), x = 1:4)
+  K <- matrix(c(1, 0.6, 0.6, 1), 2L, dimnames = list(c("a", "b"), c("a", "b")))
+  f <- traits(y2, y1, y3) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(data = d, fold = c(1L, 1L, 2L, 2L), formula = f, family = Beta()) {
+    select_lv(formula, data, ranks = list(phy = 0:1, tip = 0L),
+              criterion = "blocked_cv", folds = fold, family = family,
+              unit = "species", cluster = "species")
+  }
+  expect_error(run(fold = c(1L, 2L, 2L, 2L)), "every row of a unit group")
+  expect_error(run(fold = 1:2), "one nonmissing fold label per data row")
+  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_real_))), "requires complete responses")
+  for (bad in c(0, 1, -1, Inf)) {
+    expect_error(run(transform(d, y2 = replace(y2, 1L, bad))), "strictly between zero and one")
+  }
+  for (bad in c(1e-13, 1 - 1e-13)) {
+    expect_error(run(transform(d, y2 = replace(y2, 1L, bad))), "inclusive")
+  }
+  expect_error(run(transform(d, y2 = I(matrix(y2)))), "Beta responses")
+  with_predictor <- f
+  with_predictor[[3L]] <- call("+", f[[3L]], quote(x))
+  expect_error(run(formula = with_predictor), "Beta blocked CV.*trait intercepts")
+  invalid_link <- Beta()
+  invalid_link$link <- "probit"
+  expect_error(run(family = invalid_link), "Beta logit")
+
+  result <- run(transform(d, y2 = c(1e-12, 1 - 1e-12, 0.1, 0.32)))
+  expect_identical(result$folds$fold, rep(1:2, 2L))
+  expect_identical(result$table$status, rep("incomplete", 2L))
+  expect_identical(result$folds$log_score, rep(NA_real_, 4L))
+  expect_identical(result$folds$message, rep("Each Beta training fold requires at least two units.", 4L))
+  expect_false(result$complete)
+  expect_null(result$winner)
+  expect_null(result$selected_ranks)
+  expect_null(result$selected_fit)
+})
+
+test_that("Beta joint Laplace scoring keeps signed observed curvature", {
+  y <- c(0.58, 0.95, 0.35)
+  eta <- c(-0.15, -3, 0.5)
+  precision <- c(5, 5, 9)
+  covariance <- 0.25 * 0.7^abs(outer(1:3, 1:3, "-"))
+  expect_equal(.lv_beta_laplace(y, eta, matrix(0, 3L, 3L), precision),
+               sum(dbeta(y, precision * plogis(eta), precision * plogis(-eta), log = TRUE)))
+  train <- .lv_beta_laplace(y[1L], eta[1L], covariance[1L, 1L, drop = FALSE], precision[1L])
+  # Independent fixed-point references have a negative weight at the joint mode.
+  expect_equal(train, 0.287439183393076, tolerance = 1e-9)
+  expect_equal(.lv_beta_laplace(y, eta, covariance, precision) - train,
+               -12.3922789384326, tolerance = 1e-9)
+  expect_error(.lv_beta_laplace(y, eta, covariance, precision[-1L]), "precision for every cell")
+})
+
+test_that("Beta blocked CV fits native trait precisions and refits the chosen ranks", {
+  skip_if_not_installed("tidyr")
+  set.seed(6651L)
+  n <- 24L
+  groups <- rep(seq_len(n), each = 3L)
+  labels <- paste0("u", seq_len(n))
+  K <- 0.7^abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  eta <- 0.7 * t(chol(K)) %*% matrix(rnorm(2L * n), n, 2L) +
+    0.5 * matrix(rnorm(2L * n), n, 2L)
+  mu <- plogis(eta[groups, ] + rep(c(0.1, -0.4), each = length(groups)))
+  d <- data.frame(species = factor(labels[groups], levels = labels),
+                  y1 = rbeta(length(groups), 9 * mu[, 1L], 9 * (1 - mu[, 1L])),
+                  y2 = rbeta(length(groups), 14 * mu[, 2L], 14 * (1 - mu[, 2L])))
+  f <- traits(y2, y1) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  result <- suppressMessages(select_lv(
+    f, d, ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
+    folds = rep(1:2, each = length(groups) / 2L), family = Beta(),
+    unit = "species", cluster = "species", control = gllvmTMBcontrol(se = FALSE)
+  ))
+  expect_identical(result$folds$message, rep(NA_character_, 2L))
+  expect_true(result$complete)
+  expect_equal(result$table$blocked_cv, -sum(result$folds$log_score))
+  fit <- result$selected_fit
+  expect_s3_class(fit, "gllvmTMB_multi")
+  expect_identical(levels(fit$data[[fit$trait_col]]), c("y2", "y1"))
+  expect_equal(nobs(fit), 2L * nrow(d))
+  expect_identical(fit$tmb_data$family_id_vec, rep(7L, nobs(fit)))
+  expect_identical(fit$tmb_data$link_id_vec, rep(0L, nobs(fit)))
+  fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_beta"]
+  expect_length(fitted_log, 2L)
+  expect_equal(fit$report$phi_beta, unname(exp(fitted_log)))
+})
+
 test_that("Beta rank selection checks the response range and precision floor", {
   skip_if_not_installed("tidyr")
   f <- traits(y1, y2) ~ latent(0 + trait | species)
@@ -1039,7 +1130,7 @@ test_that("Beta rank selection checks the response range and precision floor", {
     expect_error(run(transform(d, y2 = c(0.3, 0.4, bad))), "finite and strictly between zero and one")
   }
   expect_error(run(transform(d, y2 = as.character(y2))), "finite and strictly between zero and one")
-  expect_error(run(d, "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(d, "blocked_cv"), "Beta blocked CV requires complete responses")
   expect_error(run(d, family = Beta(link = "probit")), "Beta logit")
   expect_error(run(d, known_sigma_eps = 0.1), "Beta rank selection cannot use known_sigma_eps")
   expect_error(run(d), "Invalid candidate rank vector")

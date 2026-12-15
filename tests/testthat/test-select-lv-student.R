@@ -29,6 +29,8 @@ test_that("Student-t joint scores retain signed and numerically resolved curvatu
   }
   expect_equal(evaluate(1e-4), sum(stats::dt(y, df, log = TRUE)) - log(1e-4) / 2, tolerance = 1e-10)
   expect_error(evaluate(1e-12), "conditional precision.*numerically unresolved")
+  expect_error(.lv_student_laplace(c(-20, 20), c(0, 0), matrix(30, 2L, 2L), c(1, 1), c(4, 4)),
+               "residual probe found a higher conditional log joint")
 
   # The held block is independent of the training block at zero group correlation.
   y <- c(0.2, -0.7, 1.3, 0.25, 2.7)

@@ -1696,7 +1696,7 @@
 }
 
 .lv_joint_laplace <- function(mean, covariance, label, log_kernel, signed_curvature = FALSE,
-                              strict_mode = FALSE) {
+                              probe_directions = NULL) {
   n <- length(mean)
   if (!n || any(!is.finite(mean)) || !identical(dim(covariance), c(n, n)) ||
       any(!is.finite(covariance)) || !isSymmetric(unname(covariance), tol = 1e-12)) {
@@ -1718,6 +1718,7 @@
   }
   at <- evaluate(z)
   if (!length(z) && is.finite(at$joint)) return(at$joint)
+  strict_mode <- !is.null(probe_directions)
   gradient_tolerance <- if (strict_mode) 1e-12 else 1e-10
   for (iteration in seq_len(100L)) {
     if (!is.finite(at$joint)) break
@@ -1749,6 +1750,15 @@
                             error = function(err) NULL)
         if (is.null(updated) || 2 * abs(sum(log(diag(updated)) - log(diag(factor)))) > 1e-7) {
           stop("The conditional log determinant for the joint ", label, " score is unstable.", call. = FALSE)
+        }
+        probe_roundoff <- 64 * .Machine$double.eps * max(1, abs(at$joint))
+        for (direction in probe_directions(mean + drop(loading %*% z), loading)) {
+          for (fraction in c(1, 0.5)) {
+            if (evaluate(z + fraction * direction)$joint > at$joint + probe_roundoff) {
+              stop("A residual probe found a higher conditional log joint for the ", label,
+                   " score.", call. = FALSE)
+            }
+          }
         }
       }
       return(at$joint - sum(log(diag(factor))))
@@ -1799,7 +1809,22 @@
          score = (df + 1) * (residual / denominator),
          curvature = (df + 1) / denominator * (a / denominator - squared / denominator))
   }
-  .lv_joint_laplace(mean, covariance, "Student-t", kernel, strict_mode = TRUE)
+  probe_directions <- function(eta, loading) {
+    residual <- y - eta
+    standardized <- residual / scale
+    row_norm_squared <- rowSums(loading^2)
+    directions <- list()
+    # Move toward fitting the largest outlier on each side of the mode.
+    for (sign in c(-1, 1)) {
+      outliers <- which(sign * standardized > sqrt(df) & row_norm_squared > 0)
+      if (length(outliers)) {
+        i <- outliers[which.max(sign * standardized[outliers])]
+        directions[[length(directions) + 1L]] <- residual[i] * loading[i, ] / row_norm_squared[i]
+      }
+    }
+    directions
+  }
+  .lv_joint_laplace(mean, covariance, "Student-t", kernel, probe_directions = probe_directions)
 }
 
 .lv_student_blocked_log_score <- function(result, responses, training, groups, kernel) {

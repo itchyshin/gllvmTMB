@@ -918,7 +918,7 @@ zinb2_data <- read.csv(system.file("extdata", "examples",
                                   "structured-rank-zinb2.csv", package = "gllvmTMB"))
 units <- sort(unique(zinb2_data$group))
 zinb2_data$group <- factor(zinb2_data$group, levels = units)
-K_zinb2 <- 0.48^abs(outer(units, units, "-"))
+K_zinb2 <- signif(0.48^abs(outer(units, units, "-")), 15)
 dimnames(K_zinb2) <- list(as.character(units), as.character(units))
 zinb2_model <- traits(t1, t2, t3) ~ 1 +
   phylo_latent(0 + trait | group, vcv = K_zinb2, unique = TRUE) +
@@ -969,12 +969,22 @@ in each held fold and keep the same group assignments.
 zinb2_measured <- zinb2_data
 zinb2_measured$t1[36L * (0:3) + 1L] <- NA_integer_
 zinb2_measured$t3[36L * (0:3) + 2L] <- NA_integer_
+zinb2_ranks <- list(phy = 0:1, tip = 0:1)
+zinb2_control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121479)
+zinb2_measured_bic <- select_lv(
+  zinb2_model, zinb2_measured, unit = "group", cluster = "group",
+  ranks = zinb2_ranks, criterion = "bic", family = zi_nbinom2(),
+  control = zinb2_control
+)
+zinb2_measured_bic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status")]
+
 set.seed(121479)
 zinb2_measured_cv <- select_lv(
   zinb2_model, zinb2_measured, unit = "group", cluster = "group",
-  ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+  ranks = zinb2_ranks, criterion = "blocked_cv",
   folds = zinb2_folds, family = zi_nbinom2(),
-  control = gllvmTMBcontrol(se = FALSE)
+  control = zinb2_control
 )
 zinb2_measured_cv$table
 zinb2_measured_cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
@@ -985,6 +995,13 @@ measured held cells in each fold. If a training response loses
 all of its measured zeros or positive counts, the fold table
 records the support failure. Check `zinb2_measured_cv$selected_fit`
 for an eligible full-data refit.
+
+In the checked local run, cell BIC chose `(phy = 0, tip = 0)`
+and group BIC chose `(phy = 0, tip = 1)` in both packages. The
+R blocked grid chose `(phy = 1, tip = 0)`. Julia chose
+`(phy = 1, tip = 1)`. Both scorers agreed when given the same
+fitted training parameters. One training fold reached a different
+optimizer solution and accounted for most of the held-score difference.
 
 ## Compare ranks for zero-inflated binomial counts
 

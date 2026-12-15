@@ -586,7 +586,7 @@
   if (length(messages)) paste(messages, collapse = " ") else NULL
 }
 
-.lv_native_laplace_rank_diagnostic <- function(fit, label) {
+.lv_native_laplace_rank_diagnostic <- function(fit, label, prior_floor = NULL) {
   gradient_tol <- formals(check_gllvmTMB)$gradient_thresh
   gradient <- fit$fit_health$max_gradient
   # The relative summary is unavailable if any outer gradient coordinate is nonfinite.
@@ -630,7 +630,55 @@
     TRUE
   }, warning = function(w) FALSE, error = function(e) FALSE)
   if (!positive) return(paste(label, "conditional Hessian is not positive-definite."))
+  if (!is.null(prior_floor)) {
+    prior_data <- fit$tmb_data
+    prior_data$is_y_observed[] <- 0L
+    prior <- tryCatch({
+      prior_tape <- TMB::MakeADFun(prior_data, fit$tmb_params, map = fit$tmb_map,
+        random = unique(names(mode)[random]), DLL = "gllvmTMB", silent = TRUE)
+      if (!identical(prior_tape$env$random, random)) {
+        stop("The prior and conditional random-effect coordinates differ.")
+      }
+      prior_tape$env$spHess(mode, random = TRUE)
+    }, error = function(e) NULL)
+    if (!inherits(prior, "dMatrix") || !inherits(prior, "sparseMatrix") ||
+        !identical(dim(prior), dim(hessian)) || any(!is.finite(prior@x)) ||
+        !isTRUE(Matrix::isSymmetric(prior, tol = 1e-10))) {
+      return(paste(label, "could not verify the Gaussian prior precision."))
+    }
+    # H - floor * Q is positive definite exactly when the minimum
+    # conditional eigenvalue after whitening by the prior Q exceeds floor.
+    above_floor <- tryCatch({
+      Matrix::Cholesky(hessian - prior_floor * prior, LDL = FALSE, perm = TRUE)
+      TRUE
+    }, warning = function(w) FALSE, error = function(e) FALSE)
+    if (!above_floor) {
+      return(paste(label, "prior-standardized conditional precision is at or below", prior_floor))
+    }
+  }
   NULL
+}
+
+.lv_zip_rank_diagnostic <- function(fit, expected, loglik) {
+  label <- "Zero-inflated Poisson"
+  if (!is.finite(loglik) || loglik > 0) {
+    return(paste(label, "fit did not return a finite nonpositive joint log mass."))
+  }
+  logits <- fit$opt$par[names(fit$opt$par) == "logit_zi"]
+  probabilities <- fit$report$zi
+  if (length(logits) != length(expected$traits) || any(!is.finite(logits)) ||
+      length(probabilities) != length(logits) ||
+      any(!is.finite(probabilities) | probabilities <= 0 | probabilities >= 1) ||
+      !isTRUE(all.equal(as.numeric(probabilities), stats::plogis(unname(logits))))) {
+    return(paste(label, "fit did not estimate one interior structural-zero probability per trait."))
+  }
+  tmb <- fit$tmb_data
+  if (any(tmb$diag_B_skip != 0L) || any(tmb$diag_W_skip != 0L)) {
+    return(paste(label, "fit could not estimate a requested trait diagonal. Use repeated measurements within units."))
+  }
+  rate <- .lv_poisson_rate_rank_diagnostic(fit$report$eta, expected$observed, names(fit$opt$par), label)
+  if (!is.null(rate)) return(rate)
+  .lv_native_laplace_rank_diagnostic(fit, label, prior_floor = 0.11)
 }
 
 .lv_binomial_diagonal_sd_diagnostic <- function(fit) {
@@ -726,6 +774,8 @@
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
     identical(family$link, "log")
+  zip <- inherits(family, "family") && identical(family$family, "zi_poisson") &&
+    identical(family$link, "log")
   censored_poisson <- inherits(family, "family") && identical(family$family, "censored_poisson") &&
     identical(family$link, "log") && !isTRUE(family$delta)
   truncated_poisson <- inherits(family, "family") && identical(family$family, "truncated_poisson") &&
@@ -776,14 +826,17 @@
   } else if (negative_binomial) {
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
-  if (!mixed && !gaussian && !poisson && !censored_poisson && !truncated_count &&
+  if (!mixed && !gaussian && !poisson && !zip && !censored_poisson && !truncated_count &&
       !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal && !student && !ordinal) {
-    stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
+    stop(paste("Structured rank selection supports Gaussian identity, Poisson log, zero-inflated Poisson log,",
                "censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "Bernoulli and multi-trial binomial with logit, probit or cloglog, NB1 log, NB2 log,",
                "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, Student-t identity, ordinal probit and logit,",
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
+  }
+  if (zip && criterion == "blocked_cv") {
+    stop("Zero-inflated Poisson rank selection supports AIC and BIC. Blocked CV is unavailable.", call. = FALSE)
   }
   fixed_df <- if (student) family[["df"]]
   if (student && !is.null(fixed_df) &&
@@ -828,6 +881,7 @@
     paste("Binomial", family$link)
   } else {
     switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
+           zi_poisson = "Zero-inflated Poisson",
            censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
            truncated_nbinom2 = "Zero-truncated NB2",
            Gamma = "Gamma", Beta = "Beta", beta = "Beta", lognormal = "Lognormal", student = "Student-t",
@@ -893,7 +947,7 @@
         data[[response]] <- .lv_ordinal_rank_codes(data[[response]], response)
       }
     }
-    count_traits <- if (poisson || truncated_count || negative_binomial) responses else character()
+    count_traits <- if (poisson || zip || truncated_count || negative_binomial) responses else character()
     if (mixed) {
       if (any(nzchar(names(responses)) & names(responses) != responses)) {
         stop("Mixed rank selection requires response columns without renaming in traits().", call. = FALSE)
@@ -909,7 +963,7 @@
       minimum <- if (truncated_count) 1L else 0L
       valid <- vapply(data[count_traits], function(y) {
         observed <- y[!is.na(y)]
-        is.numeric(y) && (!(truncated_cv || nbinom1_cv) || is.null(dim(y))) &&
+        is.numeric(y) && (!(zip || truncated_cv || nbinom1_cv) || is.null(dim(y))) &&
           all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
       if (!all(valid)) {
@@ -937,6 +991,14 @@
       }
     }
     measured <- !is.na(data[responses])
+    if (zip) {
+      if (!all(measured)) stop("Zero-inflated Poisson rank selection requires complete counts.", call. = FALSE)
+      both <- vapply(data[responses], function(y) any(y == 0L) && any(y > 0L), logical(1L))
+      if (!all(both)) {
+        stop("Zero-inflated Poisson rank selection requires zeros and positive counts for every trait.",
+             call. = FALSE)
+      }
+    }
     if ((count_cv || gamma_cv || beta_cv || student_cv || mixed_cv) && !all(measured)) {
       stop(if (gamma_cv || beta_cv || student_cv || mixed_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
@@ -967,7 +1029,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (mixed || poisson_cv || truncated_count || negative_binomial || gamma || beta || lognormal || student || ordinal) {
+    if (mixed || poisson_cv || zip || truncated_count || negative_binomial || gamma || beta || lognormal || student || ordinal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -982,6 +1044,10 @@
         stop("Every ", name, " trait must have positive total count.", call. = FALSE)
       }
       if (nbinom1) expected$family_id <- 15L
+      if (zip) {
+        expected$family_id <- 17L
+        expected$link_id <- 0L
+      }
       if (nbinom2_cv) expected$family_id <- 5L
       if (gamma_cv) expected$family_id <- 4L
       if (beta_cv) expected$family_id <- 7L
@@ -1027,7 +1093,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (mixed || poisson_cv || censored_poisson || truncated_count || binomial_trials ||
+    if (mixed || poisson_cv || zip || censored_poisson || truncated_count || binomial_trials ||
         negative_binomial || gamma || beta || lognormal || student || ordinal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
@@ -1062,7 +1128,9 @@
         diagnostic <- .lv_native_laplace_rank_diagnostic(fit, label)
       }
     }
-    if (censored_poisson || truncated_poisson) {
+    if (zip && isTRUE(fit$opt$convergence == 0L)) {
+      diagnostic <- .lv_zip_rank_diagnostic(fit, fit_expected, as.numeric(ll))
+    } else if (censored_poisson || truncated_poisson) {
       diagnostic <- .lv_poisson_rate_rank_diagnostic(
         fit$report$eta, fit_expected$observed, names(fit$opt$par), label
       )

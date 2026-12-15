@@ -776,6 +776,7 @@ and positive observations in every trait.
 zinb2_data <- read.csv(system.file("extdata", "examples",
                                   "structured-rank-zinb2.csv", package = "gllvmTMB"))
 units <- sort(unique(zinb2_data$group))
+zinb2_data$group <- factor(zinb2_data$group, levels = units)
 K_zinb2 <- 0.48^abs(outer(units, units, "-"))
 dimnames(K_zinb2) <- list(as.character(units), as.character(units))
 zinb2_model <- traits(t1, t2, t3) ~ 1 +
@@ -796,6 +797,7 @@ measurements from a group to one fold.
 
 ```{r structured-zinb2-blocked, eval=FALSE}
 zinb2_folds <- (match(zinb2_data$group, units) - 1L) %/% 6L + 1L
+set.seed(121479)
 zinb2_cv <- select_lv(zinb2_model, zinb2_data, unit = "group", cluster = "group",
                      ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
                      folds = zinb2_folds, family = zi_nbinom2(),

@@ -871,7 +871,8 @@ and retain observed zeros and positive counts for every response.
 zip_data <- read.csv(system.file("extdata", "examples",
                                 "structured-rank-zip.csv", package = "gllvmTMB"))
 units <- sort(unique(zip_data$group))
-K_zip <- 0.48^abs(outer(units, units, "-"))
+zip_data$group <- factor(zip_data$group, levels = units)
+K_zip <- signif(0.48^abs(outer(units, units, "-")), 15)
 dimnames(K_zip) <- list(as.character(units), as.character(units))
 zip_model <- traits(t1, t2, t3) ~ 1 +
   phylo_latent(0 + trait | group, vcv = K_zip, unique = TRUE) +
@@ -904,6 +905,43 @@ data have missing counts, the fold table reports measured cell and
 group counts. Inspect the fold messages and compare close scores
 before interpreting the selected model. Any required fold failure
 leaves the grid without a winner.
+
+### Missing zero-inflated Poisson counts
+
+Omit two measured counts in each fold of the same simulated dataset.
+The blocked comparison holds out the same groups as the complete-data
+example.
+
+```{r structured-measured-zip-ranks, eval=FALSE}
+zip_measured <- zip_data
+zip_measured$t1[36L * (0:3) + 1L] <- NA_integer_
+zip_measured$t3[36L * (0:3) + 2L] <- NA_integer_
+zip_ranks <- list(phy = 0:1, tip = 0:1)
+zip_control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121479)
+zip_measured_bic <- select_lv(
+  zip_model, zip_measured, unit = "group", cluster = "group",
+  ranks = zip_ranks, criterion = "bic", family = zi_poisson(),
+  control = zip_control
+)
+zip_measured_bic$table[c("phy", "tip", "nobs", "bic", "status", "message")]
+
+set.seed(121479)
+zip_measured_cv <- select_lv(
+  zip_model, zip_measured, unit = "group", cluster = "group",
+  ranks = zip_ranks, criterion = "blocked_cv", folds = zip_folds,
+  family = zi_poisson(), control = zip_control
+)
+zip_measured_cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+zip_measured_cv$selected_ranks
+```
+
+In the checked Linux run, BIC compared all four rank pairs on 424
+measured cells and selected `(phy = 0, tip = 0)`. The default blocked
+grid scored 15 of 16 folds. Fold four at `(phy = 1, tip = 1)` failed to
+converge, so the selector withheld the winner. The fold table keeps
+that row and its diagnostic. Every fold has 318 measured training
+cells and 106 measured held cells.
 
 ## Compare ranks for zero-inflated NB2 counts
 

@@ -633,6 +633,20 @@
   NULL
 }
 
+.lv_binomial_diagonal_sd_diagnostic <- function(fit) {
+  kernel <- solve(as.matrix(fit$tmb_data$Ainv_phy_rr))
+  phy <- extract_Sigma(fit, level = "phy", part = "total", link_residual = "none")$Sigma
+  tip <- extract_Sigma(fit, level = "unit", part = "total", link_residual = "none")$Sigma
+  variance <- max(diag(kernel)) * diag(phy) + diag(tip)
+  if (any(!is.finite(variance) | variance < 0)) {
+    return("Binomial fit did not report finite nonnegative link-scale variances.")
+  }
+  if (any(variance >= 8^2)) {
+    return("Binomial latent link-scale SD reached 8 in a rank-zero fit.")
+  }
+  NULL
+}
+
 .lv_truncnb2_laplace_diagnostic <- function(fit) {
   .lv_native_laplace_rank_diagnostic(fit, "Zero-truncated NB2")
 }
@@ -1021,7 +1035,8 @@
     if (binomial) {
       # These independent sources retain separate trait SDs at rank zero.
       # Their relative sizes do not measure a shared loading running away.
-      diagonal_only <- binomial_nonlogit && isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B)
+      diagonal_only <- binomial_cv && binomial_nonlogit && all(fit_expected$trials == 1L) &&
+        isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B)
       screen <- if (diagonal_only) {
         .gllvmTMB_binomial_prevalence_loading_row(fit, loading_relative_thresh = Inf,
                                                loading_runaway_thresh = Inf)
@@ -1032,6 +1047,8 @@
         diagnostic <- paste(c("Binomial prevalence, loading and saturation screen did not pass.",
                               as.character(screen$message),
                               as.character(screen$value)), collapse = " ")
+      } else if (diagonal_only && isTRUE(fit$opt$convergence == 0L)) {
+        diagnostic <- .lv_binomial_diagonal_sd_diagnostic(fit)
       }
     }
     if (binomial_nonlogit && is.null(diagnostic)) {

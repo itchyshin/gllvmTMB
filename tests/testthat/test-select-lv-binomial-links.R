@@ -82,3 +82,17 @@ test_that("non-logit binomial block likelihood preserves held denominators", {
     expect_equal(density(seq_along(trials), modified) - density(1:4), changed[[link]], tolerance = 1e-9)
   }
 })
+
+test_that("diagonal binomial fits screen the joint link-scale SD", {
+  fit <- list(tmb_data = list(Ainv_phy_rr = diag(c(1, 0.5))))
+  phy_variance <- c(1e-12, 31)
+  testthat::local_mocked_bindings(
+    extract_Sigma = function(fit, level, ...) list(
+      Sigma = diag(if (level == "phy") phy_variance else c(1, 2))
+    ),
+    .package = "gllvmTMB"
+  )
+  expect_match(.lv_binomial_diagonal_sd_diagnostic(fit), "link-scale SD reached 8")
+  phy_variance[2L] <- 1
+  expect_null(.lv_binomial_diagonal_sd_diagnostic(fit))
+})

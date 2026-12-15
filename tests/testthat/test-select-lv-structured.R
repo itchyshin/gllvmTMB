@@ -1610,7 +1610,8 @@ test_that("Bernoulli rank data retain one trial and both observed outcomes per t
   expect_error(run(transform(d, y2 = c(NA, TRUE, TRUE, TRUE))), "both observed outcomes")
   expect_error(run(transform(d, y2 = c(NA, FALSE, FALSE, FALSE))), "both observed outcomes")
   expect_error(run(weights = rep(1, 4L)), "unweighted TMB maximum likelihood")
-  expect_error(run(criterion = "blocked_cv"), "Bernoulli blocked CV requires complete")
+  expect_error(run(criterion = "blocked_cv", family = stats::binomial("probit")),
+               "Bernoulli blocked CV requires complete")
   expect_error(run(family = stats::binomial(link = "cauchit")), "Bernoulli and multi-trial binomial")
   expect_error(run(family = betabinomial()), "requires cbind")
   expect_error(run(formula = traits(cbind(y1, 1 - y1), y2) ~ latent(0 + trait | species)),
@@ -1721,6 +1722,12 @@ test_that("Bernoulli blocked CV fits single trials on whole training groups", {
   altered <- run(transform(data, t1 = ifelse(folds == 1L, 1L - t1, t1)))
   expect_identical(training_fits[[1L]], training_fits[[2L]])
   expect_gt(abs(result$folds$log_score[1L] - altered$folds$log_score[1L]), 0.01)
+
+  masked <- run(transform(data, t1 = replace(t1, 1L, NA_integer_)))
+  expect_true(masked$complete, info = paste(masked$folds$message, collapse = "; "))
+  expect_equal(nobs(masked$selected_fit), 399L)
+  expect_equal(masked$folds$trials_train, masked$folds$n_train)
+  expect_equal(masked$folds$trials_held, c(99, 100, 100, 100))
 })
 
 test_that("binomial rank data retain grouped counts and the correct observation mask", {
@@ -1743,7 +1750,10 @@ test_that("binomial rank data retain grouped counts and the correct observation 
     .lv_select_structured(f, data, list(tip = 1L), criterion, "species",
                           family = stats::binomial(), ...)
   }
-  expect_error(suppressMessages(run(d, "blocked_cv")), "Binomial blocked CV requires complete")
+  blocked_cells <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, miss_control(response = "include"),
+                                                           blocked = TRUE, allow_missing = TRUE))
+  expect_identical(blocked_cells$source_rows, checked$source_rows)
+  expect_equal(blocked_cells$trials, checked$trials)
   expect_error(run(d, known_sigma_eps = 0.1), "cannot use known_sigma_eps")
   expect_error(suppressMessages(run(transform(d, n1 = c(5, 1, 0, 5)))),
                "at least two trials")
@@ -1798,15 +1808,16 @@ test_that("binomial blocked folds preserve native training counts and hold out w
                     third = cbind(y3, n3 - y3)) ~ 1 +
     phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
     latent(0 + trait | species, unique = TRUE)
-  run <- function(data, fold_labels = folds, model = formula, family = stats::binomial()) {
+  run <- function(data, fold_labels = folds, model = formula, family = stats::binomial(),
+                  missing = miss_control()) {
     set.seed(121401)
     suppressMessages(select_lv(model, data, unit = "species", cluster = "species",
                                ranks = list(phy = 0L, tip = 1L), criterion = "blocked_cv",
-                               folds = fold_labels, family = family,
+                               folds = fold_labels, family = family, missing = missing,
                                control = gllvmTMBcontrol(se = FALSE)))
   }
   expect_error(run(data, fold_labels = replace(folds, 1L, 2L)), "every row of a unit group")
-  expect_error(run(transform(data, y1 = replace(y1, 1L, NA_integer_))),
+  expect_error(run(transform(data, y1 = replace(y1, 1L, NA_integer_)), family = stats::binomial("probit")),
                "Binomial blocked CV requires complete")
   bernoulli <- formula
   bernoulli[[2L]] <- quote(traits(y1, y2, y3))
@@ -1842,6 +1853,35 @@ test_that("binomial blocked folds preserve native training counts and hold out w
   expect_identical(training_fits[[1L]], training_fits[[3L]])
   expect_gt(abs(result$folds$log_score[1L] - altered_successes$folds$log_score[1L]), 0.01)
   expect_gt(abs(result$folds$log_score[1L] - altered_trials$folds$log_score[1L]), 0.01)
+
+  observed <- matrix(TRUE, nrow(data), ncol(trials))
+  observed[1L, 1L] <- observed[21L, 2L] <- FALSE
+  masked <- transform(data, y1 = replace(y1, 1L, NA_integer_), n2 = replace(n2, 21L, NA_integer_))
+  before <- length(training_fits)
+  drop_fit <- run(masked)
+  held_changed <- run(transform(masked, n3 = n3 + ifelse(folds == 1L, 4L, 0L)))
+  keep_fit <- run(masked, missing = miss_control(response = "include"))
+  expect_true(drop_fit$complete, info = paste(drop_fit$folds$message, collapse = "; "))
+  expect_true(keep_fit$complete, info = paste(keep_fit$folds$message, collapse = "; "))
+  expect_identical(training_fits[[before + 1L]], training_fits[[before + 2L]])
+  expect_gt(abs(drop_fit$folds$log_score[1L] - held_changed$folds$log_score[1L]), 0.01)
+  expect_equal(drop_fit$folds$log_score, keep_fit$folds$log_score, tolerance = 1e-7)
+  expect_equal(nobs(drop_fit$selected_fit), sum(observed))
+  expect_equal(drop_fit$folds$n_train, c(59L, 59L))
+  expect_equal(drop_fit$folds$n_held, c(59L, 59L))
+  expect_equal(drop_fit$folds$groups_train, c(10L, 10L))
+  expected_totals <- rowSums(trials * observed)
+  expect_equal(drop_fit$folds$trials_held, unname(as.numeric(rowsum(expected_totals, folds))))
+  expect_equal(drop_fit$folds$trials_train + drop_fit$folds$trials_held, rep(sum(expected_totals), 2L))
+  expect_equal(drop_fit$folds$successes_held, unname(as.numeric(rowsum(rowSums(successes * observed), folds))))
+
+  no_held <- data
+  no_held[folds == 1L, c("y1", "y2", "y3")] <- NA_integer_
+  failed <- run(no_held)
+  expect_equal(failed$folds$trials_held, c(0, sum(trials[folds == 2L, ])))
+  expect_match(failed$folds$message[1L], "hold out observed responses")
+  expect_false(failed$complete)
+  expect_null(failed$selected_fit)
 
   invalid <- run(transform(data, y1 = ifelse(folds == 2L, 0L, y1)))
   expect_identical(invalid$folds$fold, 1:2)

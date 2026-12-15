@@ -169,7 +169,7 @@
 }
 
 .lv_bernoulli_rank_data <- function(formula, data, responses, column_data, missing,
-                                    blocked, check_outcomes) {
+                                    blocked, check_outcomes, allow_missing) {
   if (anyDuplicated(responses) || !all(responses %in% names(data)) ||
       any(nzchar(names(responses)) & names(responses) != responses)) {
     stop("Bernoulli rank selection requires distinct response columns without renaming in traits().",
@@ -179,7 +179,7 @@
     (is.numeric(y) || is.logical(y)) && is.null(dim(y)) && all(y[!is.na(y)] %in% c(0, 1))
   }, logical(1L))
   if (!all(valid)) stop("Bernoulli responses must be numeric or logical values of zero or one.", call. = FALSE)
-  if (blocked && anyNA(data[responses])) {
+  if (blocked && !allow_missing && anyNA(data[responses])) {
     stop("Bernoulli blocked CV requires complete responses.", call. = FALSE)
   }
 
@@ -200,13 +200,13 @@
 }
 
 .lv_binomial_rank_data <- function(formula, data, column_data, missing, family = "binomial",
-                                   blocked = FALSE, training_fold = FALSE) {
+                                   blocked = FALSE, training_fold = FALSE, allow_missing = FALSE) {
   pairs <- as.list(formula[[2L]])[-1L]
   if (identical(family, "binomial") && length(pairs) &&
       all(vapply(pairs, is.symbol, logical(1L)))) {
     responses <- vapply(pairs, as.character, character(1L))
     return(.lv_bernoulli_rank_data(formula, data, responses, column_data, missing,
-                                   blocked, check_outcomes = !blocked || training_fold))
+                                   blocked, check_outcomes = !blocked || training_fold, allow_missing = allow_missing))
   }
   beta_binomial <- identical(family, "beta-binomial")
   zib <- identical(family, "zero-inflated binomial")
@@ -224,7 +224,8 @@
   long <- rewrite$data_long
   counts <- as.matrix(long[c(".succ_wide_", ".fail_wide_")])
   observed <- unname(stats::complete.cases(counts))
-  if ((blocked || zib) && (!all(observed) || sum(observed) != nrow(data) * length(rewrite$trait_cols))) {
+  if (((blocked && !allow_missing) || zib) &&
+      (!all(observed) || sum(observed) != nrow(data) * length(rewrite$trait_cols))) {
     if (zib) {
       stop("Zero-inflated binomial rank selection requires complete successes and failures with positive trial counts.",
            call. = FALSE)
@@ -932,13 +933,13 @@
   singular[2L] > singular[1L] * nrow(coordinates) * .Machine$double.eps
 }
 
-.lv_check_poisson_observed_diagonals <- function(data, unit, responses, kernel, common, label) {
-  groups <- as.character(data[[unit]])
-  distinct <- vapply(data[responses], function(y) {
-    observed_units <- groups[!is.na(y)]
+.lv_check_observed_rank_diagonals <- function(measured, groups, kernel, common, label) {
+  distinct <- vapply(seq_len(ncol(measured)), function(trait) {
+    observed_units <- unique(groups[measured[, trait]])
     length(observed_units) >= 2L &&
       .lv_distinct_group_kernels(kernel[observed_units, observed_units, drop = FALSE])
   }, logical(1L))
+  names(distinct) <- colnames(measured)
   if (common && !any(distinct)) {
     stop(label, " cannot distinguish the common ordinary variance from the phylogenetic variances.",
          call. = FALSE)
@@ -1225,11 +1226,20 @@
     sites <- length(unique(expected$groups[expected$observed]))
   } else if (binomial_trials) {
     trial_family <- if (zib) "zero-inflated binomial" else if (beta_binomial) "beta-binomial" else "binomial"
+    allow_missing_binomial <- binomial && !binomial_nonlogit
     expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family,
-                                       blocked = binomial_cv)
+                                       blocked = binomial_cv, allow_missing = allow_missing_binomial)
     ntraits <- length(expected$traits)
     cells <- length(expected$trials)
     sites <- length(unique(data[[unit]][expected$source_rows]))
+    if (binomial_cv || binomial) {
+      responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
+      trials <- responses
+      index <- cbind(expected$source_rows, match(expected$trait[expected$observed], expected$traits))
+      responses[index] <- expected$values
+      trials[index] <- expected$trials
+      measured <- !is.na(responses)
+    }
     if (binomial_nonlogit) {
       if (cells != nrow(data) * ntraits) {
         stop(label, " rank selection requires complete responses and trial counts.", call. = FALSE)
@@ -1400,11 +1410,13 @@
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
   terms <- .lv_rank_terms(formula, ntraits)
-  masked_poisson <- poisson && !all(measured)
-  free_diagonals <- masked_poisson && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
-  poisson_ic_kernel <- if (free_diagonals && !poisson_cv && identical(dots$cluster, unit) &&
-                           !anyDuplicated(data[[unit]])) {
-    labels <- as.character(data[[unit]])
+  masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
+  masked_canonical <- masked_binomial || (poisson && !all(measured))
+  canonical_label <- if (masked_binomial) "Binomial" else "Poisson"
+  free_diagonals <- masked_canonical && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
+  masked_ic_kernel <- if (free_diagonals && criterion != "blocked_cv" && identical(dots$cluster, unit) &&
+                          (masked_binomial || !anyDuplicated(data[[unit]]))) {
+    labels <- unique(as.character(data[[unit]]))
     tryCatch(
       .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout")),
       error = function(err) NULL
@@ -1439,9 +1451,9 @@
   }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots) {
-    if (!is.null(poisson_ic_kernel)) {
-      .lv_check_poisson_observed_diagonals(data, unit, responses, poisson_ic_kernel, terms$tip$common,
-                                         "Poisson rank comparison")
+    if (!is.null(masked_ic_kernel)) {
+      .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), masked_ic_kernel,
+                                       terms$tip$common, paste(canonical_label, "rank comparison"))
     }
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
     fit_model <- function(arguments) {
@@ -1480,7 +1492,7 @@
     if (binomial) {
       # These independent sources retain separate trait SDs at rank zero.
       # Their relative sizes do not measure a shared loading running away.
-      diagonal_only <- binomial_cv && binomial_nonlogit && all(fit_expected$trials == 1L) &&
+      diagonal_only <- (masked_binomial || (binomial_cv && binomial_nonlogit && all(fit_expected$trials == 1L))) &&
         isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B)
       screen <- if (diagonal_only) {
         .gllvmTMB_binomial_prevalence_loading_row(fit, loading_relative_thresh = Inf,
@@ -1620,15 +1632,6 @@
     if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv ||
         delta_cv || tweedie_cv || student_cv || ordinal_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
-      if (binomial_cv) {
-        responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
-        trials <- responses
-        index <- cbind(expected$source_rows, match(expected$trait, expected$traits))
-        responses[index] <- expected$values
-        trials[index] <- expected$trials
-        measured <- !is.na(responses)
-      }
-      masked_poisson_cv <- poisson_cv && masked_poisson
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
@@ -1678,15 +1681,16 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        if (masked_poisson_cv && free_diagonals) {
-          .lv_check_poisson_observed_diagonals(train_data, unit, responses, train_kernel, terms$tip$common,
-                                             "Poisson training fold")
+        if (free_diagonals) {
+          .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
+                                           train_kernel, terms$tip$common, paste(canonical_label, "training fold"))
         }
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
         }
-        if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(train_groups) < 2L) {
+        groups_for_support <- if (masked_binomial) unique(groups[training & rowSums(measured) > 0L]) else train_groups
+        if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(groups_for_support) < 2L) {
           stop("Each ", if (gamma_cv || beta_cv || censored_poisson_cv) label else count_label,
                " training fold requires at least two units.", call. = FALSE)
         }
@@ -1699,10 +1703,11 @@
           }
         } else if (binomial_cv) {
           expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing, trial_family,
-                                                   blocked = TRUE, training_fold = TRUE)
+                                                   blocked = TRUE, training_fold = TRUE,
+                                                   allow_missing = allow_missing_binomial)
           if (binomial_nonlogit) expected_train$link_id <- expected$link_id
           index <- cbind(which(training)[expected_train$source_rows],
-                         match(expected_train$trait, expected$traits))
+                         match(expected_train$trait[expected_train$observed], expected$traits))
           if (!identical(responses[index], expected_train$values) ||
               !identical(trials[index], expected_train$trials)) {
             stop(count_label, " successes or trial counts changed when subsetting the training rows.",
@@ -1805,7 +1810,10 @@
       # Each long row is one cell. Check trait support inside the fold audit.
       if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
-                                     audit_support = masked_poisson_cv))
+                                     audit_support = masked_canonical,
+                                     binomial_counts = if (masked_binomial) {
+                                       list(trials = trials, successes = responses)
+                                     }))
     }
     score <- function(configuration, training) {
       train_data <- data
@@ -2843,9 +2851,9 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  masked_poisson <- identical(label, "Poisson") && anyNA(responses)
-  if ((zero_inflated || link_id != 0L || masked_poisson) && (!is.finite(score) || score > 0)) {
-    stop(if (zero_inflated || masked_poisson) label else "Binomial",
+  masked_canonical <- label %in% c("Poisson", "Binomial") && anyNA(responses)
+  if ((zero_inflated || link_id != 0L || masked_canonical) && (!is.finite(score) || score > 0)) {
+    stop(if (zero_inflated || masked_canonical) label else "Binomial",
          " held-group log probability is nonfinite or positive.", call. = FALSE)
   }
   score
@@ -3081,7 +3089,7 @@
 }
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL,
-                                   audit_support = FALSE) {
+                                   audit_support = FALSE, binomial_counts = NULL) {
   if (length(folds) != nrow(measured) || anyNA(folds) || length(unique(folds)) < 2L) {
     label_for <- if (is.null(groups)) "unit" else "data row"
     stop("Supply one nonmissing fold label per ", label_for, " and at least two folds.", call. = FALSE)
@@ -3100,10 +3108,16 @@
     observed_unit <- rowSums(measured) > 0L
     group_labels <- groups %||% seq_len(nrow(measured))
     fold_sizes <- lapply(training, function(train) {
-      data.frame(n_train = sum(measured[train, , drop = FALSE]),
-                 n_held = sum(measured[!train, , drop = FALSE]),
-                 groups_train = length(unique(group_labels[train & observed_unit])),
-                 groups_held = length(unique(group_labels[!train & observed_unit])))
+      counts <- data.frame(n_train = sum(measured[train, , drop = FALSE]),
+                           n_held = sum(measured[!train, , drop = FALSE]),
+                           groups_train = length(unique(group_labels[train & observed_unit])),
+                           groups_held = length(unique(group_labels[!train & observed_unit])))
+      for (name in names(binomial_counts)) {
+        values <- binomial_counts[[name]]
+        counts[[paste0(name, "_train")]] <- sum(values[train, , drop = FALSE], na.rm = TRUE)
+        counts[[paste0(name, "_held")]] <- sum(values[!train, , drop = FALSE], na.rm = TRUE)
+      }
+      counts
     })
   }
   audit <- lapply(seq_len(nrow(grid)), function(i) {

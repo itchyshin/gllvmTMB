@@ -1336,7 +1336,7 @@
              call. = FALSE)
       }
     }
-    if (((count_cv && !poisson_cv && !nbinom2_cv) || gamma_cv || beta_cv || student_cv || mixed_cv) &&
+    if (((count_cv && !poisson_cv && !negative_binomial) || gamma_cv || beta_cv || student_cv || mixed_cv) &&
         !all(measured)) {
       stop(if (gamma_cv || beta_cv || student_cv || mixed_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
@@ -1412,7 +1412,7 @@
   }
   terms <- .lv_rank_terms(formula, ntraits)
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
-  masked_counts <- masked_binomial || ((poisson || nbinom2) && !all(measured))
+  masked_counts <- masked_binomial || ((poisson || negative_binomial) && !all(measured))
   masked_label <- if (masked_binomial) "Binomial" else count_label
   free_diagonals <- masked_counts && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   masked_ic_kernel <- if (free_diagonals && criterion != "blocked_cv" && identical(dots$cluster, unit) &&
@@ -2859,7 +2859,7 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  masked_counts <- label %in% c("Poisson", "Binomial", "NB2") && anyNA(responses)
+  masked_counts <- label %in% c("Poisson", "Binomial", "NB1", "NB2") && anyNA(responses)
   if ((zero_inflated || link_id != 0L || masked_counts) && (!is.finite(score) || score > 0)) {
     stop(if (zero_inflated || masked_counts) label else "Binomial",
          " held-group log probability is nonfinite or positive.", call. = FALSE)

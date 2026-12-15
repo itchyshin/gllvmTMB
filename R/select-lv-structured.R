@@ -792,6 +792,10 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
+  if (ordinal) {
+    dots$control <- dots$control %||% gllvmTMBcontrol()
+    dots$control$.ordinal_rank_keep_diagonals <- TRUE
+  }
   label <- if (mixed) {
     "Mixed Gaussian-Poisson"
   } else {

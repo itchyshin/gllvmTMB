@@ -41,3 +41,30 @@ test_that("structured ordinal ranks use the native ordered threshold map", {
     expect_error(run(family, "blocked_cv"), "Ordinal.*Blocked CV is unavailable")
   }
 })
+
+test_that("structured ordinal ranks retain both requested covariance diagonals", {
+  set.seed(12042)
+  n <- 16L
+  group <- rep(seq_len(n), each = 8L)
+  labels <- as.character(seq_len(n))
+  K <- 0.65^abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  phy <- drop(t(chol(K)) %*% rnorm(n))
+  tip <- rnorm(n)
+  eta <- outer(phy, c(0.7, -0.8, 0.4)) + outer(tip, c(0.4, 0.8, -0.7)) +
+    matrix(rnorm(n * 3L, sd = 0.45), n, 3L)
+  response <- eta[group, ] + matrix(rnorm(length(group) * 3L), ncol = 3L)
+  data <- data.frame(species = factor(labels[group], levels = labels),
+                     a = findInterval(response[, 1L], c(0, 0.7)) + 1L,
+                     b = findInterval(response[, 2L], c(0, 0.7, 1.4)) + 1L,
+                     c = findInterval(response[, 3L], c(0, 0.7)) + 1L)
+  f <- traits(a, b, c) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  result <- suppressMessages(select_lv(f, data, unit = "species", cluster = "species",
+    ranks = list(phy = 0:1, tip = 0:1), criterion = "bic", family = ordinal_probit(),
+    control = gllvmTMBcontrol(se = FALSE)))
+  expect_equal(result$table$npar, c(13L, 16L, 16L, 19L))
+  ordinary <- suppressMessages(gllvmTMB(f, data, unit = "species", cluster = "species",
+    family = ordinal_probit(), control = gllvmTMBcontrol(se = FALSE)))
+  expect_equal(attr(logLik(ordinary), "df"), 13L)
+})

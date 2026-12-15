@@ -1191,6 +1191,9 @@ zib_measured_cv$selected_ranks
 
 The comparison uses 424 measured cells. Each fold has 318 training
 cells with 4,293 trials and 106 held cells with 1,431 trials.
+In the checked local runs, both packages compared all four BIC
+candidates and scored all 16 held folds. Cell BIC and blocked CV
+selected `(phy = 0, tip = 0)`.
 Inspect failed fold messages before using `zib_measured_cv$selected_fit`.
 
 ## Compare ranks for delta responses

@@ -234,7 +234,7 @@
 #'   held-out log score for Gaussian, one-part lognormal, Poisson,
 #'   right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
 #'   Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
-#'   Student-t, or mixed Gaussian-Poisson responses).
+#'   Student-t, or the mixed response families described below).
 #' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
@@ -246,7 +246,7 @@
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
 #'   With lognormal, zero-inflated counts, right-censored or
 #'   zero-truncated Poisson, NB1, NB2, Gamma,
-#'   Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed Gaussian-Poisson
+#'   Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed
 #'   responses, all rows of each unit group must share a fold label.
 #'
 #' @details
@@ -360,7 +360,10 @@
 #' For Gaussian identity and Poisson log responses, with optional
 #' Exponential responses, supply a `family` list named by all response
 #' columns in `traits()`. Use [exponential()][families] for finite positive
-#' measured amounts with a log mean and shape fixed at one. If you set
+#' measured amounts with a log mean and shape fixed at one. With all three
+#' families present, a Bernoulli trait uses `binomial(link = "logit")`
+#' on a scalar zero-or-one response column. The fitter uses one trial
+#' per measured binary response. If you set
 #' the list's `family_var` attribute, use `"trait"`. Mixed selection uses
 #' trait intercepts, a fixed phylogenetic kernel in `phylo_latent(vcv = ...)`,
 #' and `latent()` at the same grouping column.
@@ -590,7 +593,9 @@
 #' observations of a Gaussian trait within at least one unit, and a positive
 #' observed count for every Poisson trait. Each fold estimates one shared
 #' Gaussian residual SD from its measured training responses. An
-#' Exponential trait contributes no free shape parameter. For data
+#' Exponential trait contributes no free shape parameter. Each Bernoulli
+#' trait needs both outcomes in the training data, with one trial per
+#' measured response. For data
 #' with missing responses, the fold table reports observed cell and unit
 #' counts. When both sources estimate a separate variance per trait, each
 #' trait's training units must distinguish the two kernels.

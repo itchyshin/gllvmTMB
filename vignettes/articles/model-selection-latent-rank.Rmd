@@ -1472,6 +1472,8 @@ share an estimated residual SD. The Poisson and Exponential means
 use log links, and the Exponential shape is fixed at one.
 
 ```{r mixed-exponential-measured-ranks, eval=FALSE}
+library(gllvmTMB)
+
 mixed_data <- read.csv(system.file("extdata", "structured-rank-mixed-exponential-responses.csv",
                                    package = "gllvmTMB"))
 mixed_kernel <- as.matrix(read.csv(system.file(
@@ -1514,6 +1516,11 @@ chooses (0, 2), and blocked CV chooses (1, 1). A required fold
 without a score withholds the CV winner. Intervals from the
 selected model condition on the selected ranks.
 
+The held-block score subtracts the training Laplace log likelihood
+from the joint Laplace log likelihood at the training estimates.
+Use the fold messages and the selected fit's diagnostics when
+interpreting close scores.
+
 ```{r mixed-exponential-measured-scores, eval=FALSE}
 scored <- subset(mixed_cv$table, status == "ok")
 if (nrow(scored) > 0L) {
@@ -1523,6 +1530,43 @@ if (nrow(scored) > 0L) {
            ylab = "Phylogenetic, ordinary rank")
 }
 ```
+
+### Add a binary response
+
+Use the same kernel, omission indices and folds to replace the last
+positive measure with a binary response. On a scalar column of zeros
+and ones, `binomial(link = "logit")` uses one trial per measured cell.
+Each training split needs both outcomes for this trait.
+
+```{r mixed-bernoulli-measured-ranks, eval=FALSE}
+binary_data <- read.csv(system.file("extdata", "structured-rank-mixed-bernoulli-responses.csv",
+                                    package = "gllvmTMB"))
+binary_responses <- as.matrix(binary_data)
+binary_responses[omit] <- NA_real_
+binary_data <- as.data.frame(binary_responses)
+binary_data$unit <- mixed_data$unit
+binary_family <- list(gaussian1 = gaussian(), gaussian2 = gaussian(), count = poisson(),
+                      positive1 = exponential(), binary = binomial(link = "logit"))
+binary_model <- traits(gaussian1, gaussian2, count, positive1, binary) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = mixed_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+set.seed(121401)
+binary_bic <- select_lv(binary_model, binary_data, unit = "unit", cluster = "unit",
+                        family = binary_family, ranks = mixed_ranks,
+                        criterion = "bic", control = control)
+set.seed(121401)
+binary_cv <- select_lv(binary_model, binary_data, unit = "unit", cluster = "unit",
+                       family = binary_family, ranks = mixed_ranks,
+                       criterion = "blocked_cv", folds = folds, control = control)
+binary_bic$table
+binary_cv$table
+binary_cv$folds[is.na(binary_cv$folds$log_score), ]
+binary_cv$selected_ranks
+```
+
+Look at the fold messages before interpreting the CV table.
+A binary training trait with only one measured outcome leaves
+the required fold without a score and withholds the winner.
 
 ## Compare ranks for Student-t measurements
 

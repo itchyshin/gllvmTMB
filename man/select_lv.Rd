@@ -347,11 +347,13 @@ fold. The two Laplace likelihoods condition on positive counts and use
 signed observed curvature. Each fit must pass the size, rate and
 conditional mode diagnostics. A missing required fold score withholds
 the selection.
-Student-t blocked CV uses complete numeric trait responses, trait
-intercepts and the same two covariance sources. Set \code{cluster}
+Student-t blocked CV uses measured numeric trait responses, trait
+intercepts and the same two covariance sources. Use \code{NA} for
+unmeasured responses. Set \code{cluster}
 to the unit column and assign all rows of each unit to the same
-fold. Each training fold needs at least two units and variation in
-every trait. The fit estimates one scale per trait and either
+fold. Each training fold needs at least two observed units and
+variation among the measured responses for every trait. The fit
+estimates one scale per trait and either
 estimates degrees of freedom per trait or uses the supplied fixed
 value. The score compares the full and training Laplace likelihoods
 at the training parameters. Each calculation uses its own mode and

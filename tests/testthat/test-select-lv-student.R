@@ -2,8 +2,8 @@ test_that("structured Student-t selection validates degrees of freedom and respo
   f <- traits(y1, y2) ~ latent(0 + trait | species)
   data <- data.frame(species = letters[1:3], y1 = c(NA, -1, 2), y2 = c(1, -2, 0))
   fixed <- suppressMessages(student(df = 7))
-  run <- function(data, family = fixed, criterion = "bic", ...) {
-    select_lv(f, data, unit = "species", ranks = list(tip = 3L),
+  run <- function(data, family = fixed, criterion = "bic", rank = 3L, ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = rank),
               criterion = criterion, family = family, ...)
   }
   expect_error(run(data, suppressMessages(student())), "Invalid candidate rank vector")
@@ -13,7 +13,8 @@ test_that("structured Student-t selection validates degrees of freedom and respo
     expect_error(run(data, malformed), "supply one finite number")
   }
   expect_error(run(data, suppressMessages(student(link = "log", df = 7))), "Student-t identity")
-  expect_error(run(data, criterion = "blocked_cv"), "Student-t blocked CV requires complete responses")
+  expect_error(run(data, criterion = "blocked_cv", rank = 0L),
+               "Student-t blocked CV currently requires trait intercepts")
   expect_error(run(data, known_sigma_eps = 0.1), "Student-t rank selection cannot use known_sigma_eps")
   expect_error(run(transform(data, y2 = c(1, Inf, 0))), "finite observed values")
   expect_error(run(transform(data, y2 = as.character(y2))), "must be numeric")
@@ -62,7 +63,46 @@ test_that("Student-t selection keeps failed training folds and withholds a winne
   expect_null(selected$selected_fit)
   expect_equal(nrow(selected$folds), 2L)
   expect_true(all(is.na(selected$folds$log_score)))
-  expect_true(all(grepl("nonconstant response for every trait", selected$folds$message)))
+  expect_true(all(grepl("nonconstant measured response for every trait", selected$folds$message)))
+})
+
+test_that("Student-t blocked CV scores measured cells and audits training support", {
+  data <- read.csv(system.file("extdata", "structured-rank-student-responses.csv", package = "gllvmTMB"))
+  kernel <- as.matrix(read.csv(system.file("extdata", "structured-rank-student-kernel.csv",
+                                           package = "gllvmTMB"), check.names = FALSE))
+  labels <- unique(data$group)
+  dimnames(kernel) <- rep(list(as.character(labels)), 2L)
+  data$species <- factor(data$group, levels = labels)
+  folds <- (data$group - 1L) %/% 6L + 1L
+  for (fold in unique(folds)) {
+    rows <- which(folds == fold)
+    data$t1[rows[1L]] <- data$t3[rows[2L]] <- NA_real_
+  }
+  f <- traits(t1, t2, t3) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = kernel, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(data) suppressMessages(select_lv(
+    f, data, unit = "species", cluster = "species", ranks = list(phy = 0L, tip = 0L),
+    criterion = "blocked_cv", folds = folds, family = student(df = 7),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  set.seed(121412)
+  result <- run(data)
+  expect_true(result$complete, info = paste(result$folds$message, collapse = "; "))
+  expect_equal(result$folds$n_train, rep(426L, 4L))
+  expect_equal(result$folds$n_held, rep(142L, 4L))
+  expect_equal(result$folds$groups_train, rep(18L, 4L))
+  expect_equal(result$folds$groups_held, rep(6L, 4L))
+  expect_equal(result$table$blocked_cv, -sum(result$folds$log_score))
+  expect_equal(nobs(result$selected_fit), 568L)
+
+  data$t1[!is.na(data$t1)] <- 0
+  failed <- run(data)
+  expect_false(failed$complete)
+  expect_null(failed$winner)
+  expect_null(failed$selected_fit)
+  expect_equal(failed$folds$n_held, rep(142L, 4L))
+  expect_true(all(grepl("nonconstant measured response for every trait", failed$folds$message)))
 })
 
 test_that("estimated Student-t ranks audit one df per trait and the Gaussian limit", {

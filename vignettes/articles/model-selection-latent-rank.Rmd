@@ -1433,6 +1433,54 @@ invalidates the fold. Other modes can go undetected. Inspect failed
 folds before using the selected ranks.
 Intervals from the selected fit are conditional on those ranks.
 
+### Missing Student-t measurements
+
+This fixture has three traits and repeated measurements in 24 units.
+Use `NA` for a missing measurement and keep all rows from the same
+unit in one fold. Both the fit and the fold score use only measured
+cells.
+
+```{r structured-student-measured-ranks, eval=FALSE}
+student_data <- read.csv(system.file("extdata", "structured-rank-student-responses.csv",
+                                     package = "gllvmTMB"))
+student_kernel <- system.file("extdata", "structured-rank-student-kernel.csv", package = "gllvmTMB")
+K_student <- as.matrix(read.csv(student_kernel, check.names = FALSE))
+student_units <- unique(student_data$group)
+dimnames(K_student) <- rep(list(as.character(student_units)), 2L)
+student_data$unit <- factor(student_data$group, levels = student_units)
+student_folds <- (student_data$group - 1L) %/% 6L + 1L
+for (fold in unique(student_folds)) {
+  held_rows <- which(student_folds == fold)
+  student_data$t1[held_rows[1L]] <- student_data$t3[held_rows[2L]] <- NA_real_
+}
+student_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_student, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+set.seed(121412)
+student_cv <- select_lv(student_model, data = student_data, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                        folds = student_folds, family = student(),
+                        control = gllvmTMBcontrol(se = FALSE))
+student_cv$table
+student_cv$folds[is.na(student_cv$folds$log_score), ]
+student_cv$table[student_cv$ties, ]
+student_cv$selected_ranks
+```
+
+The example retains 568 measurements. Each fold uses 426 for
+training and 142 for scoring. Use `student(df = 7)` to fit the same
+grid at fixed degrees of freedom. Inspect the failed-fold messages before
+interpreting the candidate table. When a required fold fails, the
+selector withholds the winner.
+
+```{r structured-student-measured-scores, eval=FALSE}
+plot_scores <- subset(student_cv$table, is.finite(blocked_cv))
+if (nrow(plot_scores) > 0L) {
+  dotchart(plot_scores$blocked_cv, labels = paste(plot_scores$phy, plot_scores$tip, sep = ", "),
+           xlab = "Negative held log density (lower is better)", ylab = "Phylogenetic, ordinary rank")
+}
+```
+
 ## Compare ranks for ordinal responses
 
 The example has three responses with replicated measurements in 24

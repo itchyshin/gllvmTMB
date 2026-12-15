@@ -1340,9 +1340,6 @@
              call. = FALSE)
       }
     }
-    if (student_cv && !all(measured)) {
-      stop(label, " blocked CV requires complete responses.", call. = FALSE)
-    }
     if (beta_cv && !all(.lv_beta_score_support(as.matrix(data[responses])[measured]))) {
       stop("Beta blocked CV requires responses between 1e-12 and 1 - 1e-12, inclusive.",
            call. = FALSE)
@@ -1431,8 +1428,9 @@
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
   masked_ordinal <- ordinal && !all(measured)
+  masked_student_cv <- student_cv && !all(measured)
   diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count || masked_amounts ||
-                        masked_ordinal) {
+                        masked_ordinal || masked_student_cv) {
     label
   } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
@@ -1440,7 +1438,8 @@
                            masked_truncated || masked_zi_count || masked_ordinal) {
     dots$species %||% dots$cluster %||% unit
   } else dots$cluster
-  free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed || masked_ordinal) &&
+  free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed || masked_ordinal ||
+                       masked_student_cv) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
@@ -1717,10 +1716,14 @@
           }
         }
         if (student_cv) {
-          nonconstant <- vapply(train_data[responses], function(y) any(y != y[1L]), logical(1L))
-          if (length(train_groups) < 2L || !all(nonconstant)) {
-            stop(paste("Each Student-t training fold requires at least two units",
-                       "and a nonconstant response for every trait."), call. = FALSE)
+          observed_groups <- unique(groups[training & rowSums(measured) > 0L])
+          nonconstant <- vapply(train_data[responses], function(y) {
+            observed <- y[!is.na(y)]
+            length(observed) >= 2L && any(observed != observed[1L])
+          }, logical(1L))
+          if (length(observed_groups) < 2L || !all(nonconstant)) {
+            stop(paste("Each Student-t training fold requires at least two observed units",
+                       "and a nonconstant measured response for every trait."), call. = FALSE)
           }
         }
         if (ordinal_cv && length(unique(groups[training & rowSums(measured) > 0L])) < 2L) {
@@ -1873,10 +1876,12 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || tweedie_cv || beta_cv || ordinal_cv || mixed_cv ||
+        if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || tweedie_cv || beta_cv || student_cv ||
+             ordinal_cv || mixed_cv ||
              truncated_cv || censored_poisson_cv || zi_count_cv || poisson_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data ", if (gamma_cv || delta_cv || tweedie_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
+          stop("Full-data ", if (gamma_cv || delta_cv || tweedie_cv || beta_cv || student_cv || ordinal_cv ||
+                                  mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
@@ -1886,7 +1891,8 @@
       fold_measurements <- if (censored_poisson_cv) matrix(rowSums(measured) > 0L, ncol = 1L) else measured
       return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
                                      audit_support = masked_censored || masked_counts || masked_gamma || masked_beta ||
-                                       masked_lognormal || masked_mixed || masked_amounts || masked_ordinal,
+                                       masked_lognormal || masked_mixed || masked_amounts || masked_ordinal ||
+                                       masked_student_cv,
                                      cell_counts = if (masked_binomial || masked_beta_binomial || masked_zib) {
                                        list(trials = trials, successes = responses)
                                      } else if (masked_amounts) {

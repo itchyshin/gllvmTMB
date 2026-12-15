@@ -1204,10 +1204,10 @@
     if (delta) {
       valid <- vapply(data[responses], function(y) {
         is.numeric(y) && is.null(dim(y)) && all(is.finite(y) & y >= 0) &&
-          any(y == 0) && sum(y > 0) >= 2L
+          any(y == 0) && length(unique(y[y > 0])) >= 2L
       }, logical(1L))
       if (!all(valid)) {
-        stop(label, " rank selection needs complete nonnegative responses, with zeros and at least two positive values per trait.",
+        stop(label, " rank selection needs complete nonnegative responses, with zeros and at least two distinct positive amounts per trait.",
              call. = FALSE)
       }
     }

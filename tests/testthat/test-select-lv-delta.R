@@ -55,7 +55,7 @@ test_that("shared-predictor Delta ranks preserve the covariance and response dim
   invalid <- data
   invalid$t1[1L] <- NA_real_
   expect_error(compare(invalid), "complete nonnegative responses")
-  expect_error(compare(transform(data, t1 = 1)), "zeros and at least two positive")
+  expect_error(compare(transform(data, t1 = as.numeric(t1 > 0))), "two distinct positive amounts")
   expect_error(compare(data, delta_gamma(link1 = "probit")), "standard shared predictor")
   expect_error(compare(data, criterion = "blocked_cv", folds = (index - 1L) %% 4L + 1L),
                "Blocked CV is unavailable")

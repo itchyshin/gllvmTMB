@@ -1298,7 +1298,7 @@ test_that("lognormal rank selection checks the response range and fitted residua
     expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
   }
   expect_error(run(d, family = lognormal(link = "identity")), "lognormal log")
-  expect_error(run(d, family = delta_lognormal()), "lognormal log")
+  expect_error(run(d, family = delta_lognormal()), "complete nonnegative responses")
   expect_error(run(d, known_sigma_eps = 0.1), "Lognormal rank selection cannot use known_sigma_eps")
   expect_error(run(d), "Invalid candidate rank vector")
 

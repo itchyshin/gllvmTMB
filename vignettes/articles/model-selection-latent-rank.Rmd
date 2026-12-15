@@ -893,10 +893,8 @@ delta Gamma its exponential is the mean of the positive amounts.
 ```{r delta-rank-grid, eval=FALSE}
 delta_data <- read.csv(system.file("extdata", "structured-rank-delta.csv",
                                   package = "gllvmTMB"))
-delta_units <- sort(unique(delta_data$group))
-delta_indices <- seq_along(delta_units)
-K_delta <- 0.76^abs(outer(delta_indices, delta_indices, "-"))
-dimnames(K_delta) <- list(delta_units, delta_units)
+delta_kernel_file <- system.file("extdata", "structured-rank-delta-kernel.csv", package = "gllvmTMB")
+K_delta <- as.matrix(read.csv(delta_kernel_file, row.names = 1, check.names = FALSE))
 delta_formula <- traits(t1, t2, t3) ~ 1 +
   phylo_latent(0 + trait | group, vcv = K_delta, unique = TRUE) +
   latent(0 + trait | group, unique = TRUE)
@@ -909,7 +907,7 @@ delta_grid$selected_ranks
 
 Use `delta_gamma()` for positive amounts with a Gamma distribution.
 The information-criterion comparison requires complete repeated
-measurements, zeros and at least two positive values per trait.
+measurements, zeros and at least two distinct positive amounts per trait.
 Both sources retain a diagonal variance term per trait at rank zero.
 BIC counts zeros as observed cells, and `bic_sites` counts groups.
 Inspect each candidate's status and score before using the selected

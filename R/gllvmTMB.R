@@ -870,6 +870,12 @@ gllvmTMB <- function(
   ## `temporal_latent`). The scan in `expand_multinomial_response()`
   ## stays as a no-op on an already-resolved family (#1781).
   family <- .gllvmTMB_resolve_family_constructors(family)
+  cover_families <- if (inherits(family, "family")) list(family) else family
+  uses_cover_family <- is.list(cover_families) && any(vapply(
+    cover_families,
+    function(f) is.list(f) && isTRUE(f$family %in% c("tab", "zitab")),
+    logical(1)
+  ))
 
   estimator_missing <- missing(estimator)
   estimator <- match.arg(estimator)
@@ -883,6 +889,15 @@ gllvmTMB <- function(
   ## engine = "julia" routes through the experimental GLLVModels.jl bridge fitting
   ## path via JuliaCall; "tmb" (default) keeps the native TMB engine below.
   engine <- match.arg(engine)
+  if (uses_cover_family &&
+      (!identical(engine, "tmb") || !identical(estimator, "ml") ||
+       !identical(control$integration %||% "laplace", "laplace") ||
+       !identical(control$aghq %||% FALSE, FALSE) || isTRUE(REML))) {
+    cli::cli_abort(c(
+      "The cover families require native TMB maximum likelihood with Laplace integration.",
+      ">" = "Use {.code engine = \"tmb\"}, {.code estimator = \"ml\"}, and Laplace integration."
+    ))
+  }
   if (!is.null(known_sigma_eps) &&
       (!is.numeric(known_sigma_eps) || length(known_sigma_eps) != 1L ||
        !is.finite(known_sigma_eps) || known_sigma_eps < 0)) {
@@ -3139,10 +3154,21 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   likelihood summed over many observations grows with the sample, so the
 #'   absolute `aghq_grad_tol` on its own becomes unreachable at scale. The two are
 #'   combined with `OR`, so this can only ever admit more fits as converged, never
-#'   fewer; set it to `0` to test the absolute tolerance only. Read
-#'   `fit$aghq$converged` for the verdict — **not** `fit$opt$convergence`, which
-#'   on the quadrature path records the optimiser's per-pass iteration cap and so
-#'   reports a limit even on a healthy fit.
+#'   fewer. Set it to `0` to test the absolute tolerance only. Check
+#'   `fit$aghq$converged` and `fit$aghq$stop_reason`. A capped inner
+#'   optimiser can report an iteration limit even after the outer loop converges.
+#'   For complete Bernoulli logit panels with two latent dimensions, unit
+#'   weights, unconstrained loadings, no priors, `aghq_ridge = Inf` and at
+#'   least four nodes per dimension, the default multistart schedule can
+#'   optimise the adaptive likelihood directly. The solver tries `nlminb`
+#'   and can restart with BFGS. When a starting loading exceeds eight in
+#'   absolute value, the direct solver rescales the starting loadings to a
+#'   maximum absolute value of one and clips starting coefficients to
+#'   `[-4, 4]`. The fitted values remain unrestricted.
+#'   A stop reason containing "fully adapted"
+#'   means `fit$aghq$grad_max` includes node movement. The reporting tape
+#'   holds nodes fixed, so its derivatives can differ. Check loading warnings
+#'   and compare quadrature orders before interpreting rare-species effects.
 #' @param aghq_multistart If `TRUE` (default), the quadrature is run from two
 #'   starting points — the Laplace optimum and a data-driven alternative that uses
 #'   no knowledge of the truth — and the fit with the better final objective is

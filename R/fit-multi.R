@@ -1631,11 +1631,22 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       zi_binomial       = 19L,
       ordinal_logit     = 20L,
       censored_poisson  = 21L,
+      tab               = 22L,
+      zitab             = 23L,
       cli::cli_abort(c(
         "Unsupported family: {.val {f$family}}.",
         ">" = "Use one of {.code gaussian()}, {.code binomial()}, {.code poisson()}, {.code lognormal()}, {.code Gamma()}, {.code nbinom2()}, {.code nbinom1()}, {.code tweedie()}, {.code Beta()}, {.code betabinomial()}, {.code student()}, {.code truncated_poisson()}, {.code truncated_nbinom2()}, {.code delta_lognormal()}, {.code delta_gamma()}, {.code ordinal_probit()}, {.code ordinal_logit()}, {.code multinomial()}, {.code zi_poisson()}, {.code zi_nbinom2()}, {.code zi_binomial()}, {.code censored_poisson()}."
       ))
     )
+    if (fid %in% c(22L, 23L)) {
+      .validate_tab_delta(f$delta)
+      if (!identical(f$link, "logit")) {
+        cli::cli_abort(c(
+          "The cover families require the logit link.",
+          ">" = "Omit {.arg link} or set {.code link = \"logit\"}."
+        ))
+      }
+    }
     lid <- 0L
     if (fid == 1L) {
       lid <- switch(
@@ -1811,6 +1822,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     link_id_vec   <- rep(link_id,   n_obs)
     for (i in seq_along(family_per_row)) family_per_row[[i]] <- family
     family_input <- family    # M1.8: single-family path; family_input == family
+  }
+  if (any(family_id_vec %in% c(22L, 23L)) && !identical(estimator, "ml")) {
+    cli::cli_abort(c(
+      "The cover families require native maximum-likelihood fitting.",
+      ">" = "Set {.code estimator = \"ml\"}."
+    ))
   }
   if (!is.null(known_sigma_eps) && any(family_id_vec != 0L)) {
     cli::cli_abort(c(
@@ -4500,6 +4517,28 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ">" = "Pass the success count as {.code y}, or use {.code cbind(succ, fail)}. Both columns must be non-negative integers."
       ), class = "gllvmTMB_response_support")
   }
+  tab_rows <- which(family_id_vec %in% c(22L, 23L))
+  tab_delta <- rep(NA_real_, n_traits)
+  for (t in unique(trait_id[tab_rows])) {
+    rows <- tab_rows[trait_id[tab_rows] == t]
+    delta <- unique(vapply(family_per_row[rows], function(f) f$delta, numeric(1)))
+    if (length(delta) != 1L) {
+      cli::cli_abort(c(
+        "The cover families require one rounding threshold per trait.",
+        ">" = "Supply the same cutoff for every row of a trait."
+      ))
+    }
+    tab_delta[t + 1L] <- delta
+    yy <- y[rows[!masked_response[rows]]]
+    supported <- is.finite(yy) &
+      (yy == 0 | yy == 1 | (yy >= delta & yy <= 1 - delta))
+    if (!all(supported)) {
+      cli::cli_abort(c(
+        "{.fn tab} requires 0, 1, or values in [{delta}, {1 - delta}].",
+        ">" = "Check the recording threshold and recode rounded endpoints explicitly."
+      ), class = "gllvmTMB_response_support")
+    }
+  }
   ## Beta rows: y must be in the open unit interval (0, 1). A y of exactly
   ## 0 or 1 is a hint that the user wants a zero/one-inflated Beta or a
   ## different family (Smithson & Verkuilen 2006). The likelihood takes
@@ -6542,6 +6581,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   )
 
   ## Phase 2a missing-predictor DATA slots (has_mi = 0 no-op when disabled).
+  if (length(tab_rows)) tmb_data$tab_delta <- tab_delta
   tmb_data <- c(tmb_data, gll_tmb_mi_data(mi_model, n_obs))
 
   ## AGHQ DATA slots. Always present so the template's DATA_ macros resolve;
@@ -7690,13 +7730,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   mask_nbinom1 <- dispersion_trait_family_mask(trait_id, family_id_vec, 15L, n_traits)
   mask_gamma   <- dispersion_trait_family_mask(trait_id, family_id_vec, 4L, n_traits)
   mask_tweedie <- dispersion_trait_family_mask(trait_id, family_id_vec, 6L, n_traits)
-  mask_beta    <- dispersion_trait_family_mask(trait_id, family_id_vec, 7L, n_traits)
+  mask_beta    <- dispersion_trait_family_mask(trait_id, family_id_vec, c(7L, 22L, 23L), n_traits)
   mask_betabinom <- dispersion_trait_family_mask(trait_id, family_id_vec, 8L, n_traits)
   mask_delta_lognormal <- dispersion_trait_family_mask(trait_id, family_id_vec, 12L, n_traits)
   mask_delta_gamma     <- dispersion_trait_family_mask(trait_id, family_id_vec, 13L, n_traits)
   ## Zero-inflated families (fid 17/18/19): logit_zi is estimated on any
   ## trait using any of the three (Arc D).
-  mask_zi <- dispersion_trait_family_mask(trait_id, family_id_vec, c(17L, 18L, 19L), n_traits)
+  mask_zi <- dispersion_trait_family_mask(trait_id, family_id_vec, c(17L, 18L, 19L, 23L), n_traits)
   m_nbinom2 <- dispersion_trait_map(mask_nbinom2)
   if (!is.null(m_nbinom2)) tmb_map$log_phi_nbinom2 <- m_nbinom2
   m_nbinom1 <- dispersion_trait_map(mask_nbinom1)
@@ -9206,6 +9246,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       "zero-inflated rows (zi_poisson/zi_nbinom2/zi_binomial) not supported yet"
     } else if (any(family_id_vec == 21L)) {
       "censored_poisson rows not supported yet"
+    } else if (length(tab_rows)) {
+      "cover families require Laplace integration"
     } else if (!is.null(aghq_block) && is.data.frame(aghq_block) &&
                "route" %in% names(aghq_block) &&
                !any(aghq_block$route == "quadrature")) {
@@ -9503,6 +9545,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## `used` was really resting on "the quadrature branch was entered".
       ## `used` keeps its structural meaning; `par_shift` is the honest one.
       par_start_aghq <- par_cur
+      direct <- NULL
       for (it in seq_len(n_adapt)) {
         ad <- tryCatch(
           .gllvmTMB_aghq_adapt(obj_lap, par_cur, d_B, n_sites),
@@ -9625,6 +9668,57 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             "  AGHQ pass %d (cap %s): F = %.8f, max |grad| = %.3g, max |mode shift| = %.3g\n",
             it, if (is.null(cap_now)) "inf" else as.character(cap_now),
             F_cur, g_cur, shift))
+        if (it == 1L && d_B == 2L && aghq_k_req >= 4L &&
+            isTRUE(control$aghq_multistart) &&
+            is.infinite(aghq_ridge_tau) && is.null(control$fixed_effect_priors) &&
+            identical(control$optimizer, "nlminb") && !length(control$optArgs) &&
+            use_continuation && n_adapt == 400L && esc_patience == 3L &&
+            shift_tol == 1e-4 && f_tol == 1e-9 && rho_min == 1 / 64 &&
+            is.null(lambda_constraint)) {
+          direct <- tryCatch(.aghq_binary_solve(
+            tmb_data, tmb_params, map_aghq, grid, par_cur, F_cur,
+            grad_tol, grad_tol_rel), error = function(e) NULL)
+          # Verify on a separate double-only tape. A rejected candidate
+          # leaves the ordinary optimiser at its original adaptation point.
+          if (!is.null(direct)) {
+            verified <- tryCatch({
+              candidate <- direct$opt$par
+              check_ad <- .gllvmTMB_aghq_adapt(obj_lap, candidate, d_B, n_sites)
+              check_data <- data_aghq
+              check_data$aghq_mode <- check_ad$mode
+              check_data$aghq_Lt <- check_ad$Lt
+              check_data$aghq_logdet <- as.numeric(check_ad$logdet)
+              check_obj <- TMB::MakeADFun(
+                data = check_data, parameters = tmb_params, map = map_aghq,
+                random = NULL, DLL = "gllvmTMB", silent = TRUE, type = "Fun")
+              score <- as.numeric(check_obj$env$f(candidate, order = 0, type = "double"))
+              is.finite(score) && abs(score - direct$opt$objective) <= 1e-7 &&
+                score <= F_cur + 1e-10
+            }, error = function(e) FALSE)
+            if (!verified) direct <- NULL
+          }
+          if (!is.null(direct)) {
+            F_best <- F_cur
+            par_best <- par_cur
+            par_cur <- direct$opt$par
+            next
+          }
+        }
+        if (!is.null(direct)) {
+          if (abs(F_cur - direct$opt$objective) > 1e-7 || F_cur > F_best + 1e-10) {
+            aghq_stop <- "direct quadrature failed TMB objective verification"
+            break
+          }
+          par_best <- par_cur
+          F_best <- F_cur
+          opt_best <- direct$opt
+          g_cur <- direct$gradient
+          g_rel_cur <- rel_grad(g_cur, F_cur)
+          aghq_trace[[it]]$grad_max <- g_cur
+          aghq_stop <- sprintf("converged (fully adapted objective; max |grad| = %.3g, relative %.3g)",
+                               g_cur, g_rel_cur)
+          break
+        }
         ## ACCEPT / REJECT the step that produced par_cur, judged on F.
         if (F_cur <= F_best + 1e-10) {
           dF <- F_prev - F_cur
@@ -9818,6 +9912,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         if (inherits(fin, "error") || !is.finite(fin)) {
           aghq_err <- aghq_err %||% "AGHQ finalisation failed"
         } else {
+          if (!is.null(direct) && abs(fin - direct$opt$objective) > 1e-7) {
+            aghq_stop <- "direct quadrature failed final objective verification"
+            g_cur <- g_rel_cur <- NA_real_
+          }
           obj_aghq <- obj_try
           opt_aghq <- opt_best %||% opt
           opt_aghq$par <- par_best
@@ -9931,7 +10029,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           ## mean the answer differs from Laplace. Read `par_shift` for that.
           par_shift = tryCatch(max(abs(par_best - par_start_aghq)),
                                error = function(e) NA_real_),
-          optimizer = control$optimizer,
+          optimizer = opt$aghq_method %||% control$optimizer,
           reason = sprintf(
             "quadrature on z_B (d = %d, k = %d, %d node%s); %d adaptation pass%s, %s; final max |mode shift| = %.3g",
             d_B, aghq_k_req, nrow(grid$nodes),
@@ -10134,6 +10232,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         "i" = "The fit is stopped because its reported likelihood and penalty provenance are inconsistent."
       ), class = "gllvmTMB_mspl_decomposition_failure")
     }
+  }
+  if (!is.null(opt$aghq_method) && !isFALSE(control$se)) {
+    cli::cli_warn(c(
+      "Standard errors for this adaptive quadrature fit hold the integration nodes fixed.",
+      "i" = "The optimiser accounts for node movement. The resulting Wald intervals still need calibration.",
+      ">" = "Use {.code gllvmTMBcontrol(se = FALSE)} for point estimates alone."
+    ), class = "gllvmTMB_aghq_frozen_se", .frequency = "once",
+       .frequency_id = "gllvmTMB_aghq_frozen_se")
   }
   sdreport_error <- NULL
   sd_rep <- if (identical(estimator, "mspl")) {
@@ -13001,4 +13107,77 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ),
     "*" = "Fixed at {.val {signif(small_eps, 3)}} (~1/1000 of sd(y)) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
+}
+
+# Direct optimisation is restricted to complete unit-by-trait Bernoulli
+# panels with unconstrained loadings. Check the same likelihood in TMB
+# before leaving the ordinary adaptation loop.
+.aghq_binary_solve <- function(data, params, map, grid, start, initial,
+                               grad_tol, grad_tol_rel) {
+  n <- data$n_sites
+  p <- data$n_traits
+  if (length(data$y) != n * p || !all(data$family_id_vec == 1L) ||
+      !all(data$link_id_vec == 0L) || !all(data$n_trials == 1) ||
+      !all(data$is_y_observed == 1L) || !all(data$weights_i == 1) ||
+      !all(data$y %in% 0:1) || !is.null(map[["theta_rr_B"]])) return(NULL)
+  cell <- 1L + data$site_id + n * data$trait_id
+  if (anyDuplicated(cell)) return(NULL)
+  Y <- matrix(0, n, p)
+  Y[cell] <- data$y
+  b <- params$b_fix
+  free <- if (is.null(map$b_fix)) seq_along(b) else which(!is.na(map$b_fix))
+  if (!is.null(map$b_fix) &&
+      !identical(as.integer(map$b_fix[free]), seq_along(free))) return(NULL)
+  index <- c(1L, p + 2L, seq.int(2L, p), p + which(seq_len(p) > 2L))
+  if (!identical(names(start), c(rep("b_fix", length(free)),
+                                 rep("theta_rr_B", length(index))))) return(NULL)
+  fixed <- seq_along(free)
+  loading <- length(free) + seq_along(index)
+  last <- NULL
+  result <- NULL
+  evaluate <- function(par) {
+    if (!identical(par, last)) {
+      b[free] <- par[fixed]
+      base <- matrix(0, n, p)
+      base[cell] <- as.numeric(data$X_fix %*% b) + data$offset_vec
+      L <- matrix(0, p, 2L)
+      L[index] <- par[loading]
+      a <- .aghq_binary_eval(Y, base, L, grid)
+      db <- as.numeric(crossprod(data$X_fix, a$base[cell]))
+      result <<- list(value = a$value, grad = c(db[free], a$L[index]))
+      last <<- par
+    }
+    result
+  }
+  # A Laplace start can have a loading of tens of logit units. In that
+  # region the conditional modes can be too ill-conditioned to recompute.
+  # Only rescale the initial point. All optimised coefficients remain free.
+  scale <- max(abs(start[loading]))
+  if (scale > 8) {
+    start[loading] <- start[loading] / scale
+    start[fixed] <- pmax(-4, pmin(4, start[fixed]))
+  } else if (abs(evaluate(start)$value - initial) > 1e-7) {
+    return(NULL)
+  }
+  fn <- function(x) evaluate(x)$value
+  gr <- function(x) evaluate(x)$grad
+  certify <- function(opt, method) {
+    if (opt$convergence != 0 || !is.finite(opt$objective) ||
+        opt$objective > initial) return(NULL)
+    g <- max(abs(gr(opt$par)))
+    if (!is.finite(g) ||
+        !(g < grad_tol || g / max(1, abs(opt$objective)) < grad_tol_rel)) return(NULL)
+    opt$aghq_method <- method
+    list(opt = opt, gradient = g)
+  }
+  first <- stats::nlminb(start, fn, gr,
+                         control = list(rel.tol = 1e-13, iter.max = 500, eval.max = 800))
+  candidate <- certify(first, "nlminb")
+  if (!is.null(candidate)) return(candidate)
+  # Restart from the original point, never accept a singular PORT proposal.
+  retry <- stats::optim(start, fn, gr, method = "BFGS",
+                        control = list(reltol = 1e-13, maxit = 500))
+  retry$objective <- retry$value
+  retry$evaluations <- retry$counts
+  certify(retry, "BFGS")
 }

@@ -751,6 +751,33 @@ verification runs):
   forming trigamma arguments (the Gauss correctness flag).
 - Comparator: `stats::dbeta` with $\phi = 1/\sigma^2$.
 
+### Tail-adjusted beta and zero-inflated tail-adjusted beta
+
+The cover families use a fixed threshold $0<\delta<1/2$ for each trait.
+Let $X$ be beta with shapes $a=\mu\phi$ and $b=(1-\mu)\phi$, where
+$\mu=\operatorname{logit}^{-1}(\eta)$. The recording rule maps
+$X<\delta$ to 0 and $X>1-\delta$ to 1. The remaining values retain
+their beta density. The recorded cover law has masses $F(\delta)$
+and $1-F(1-\delta)$, where $F$ is the beta CDF. The ZITAB law
+adds an extra-zero probability $\pi$ and multiplies the base law
+by $1-\pi$. Fit one logit-scale $\pi$ per trait.
+
+The compiled objective evaluates the tail probabilities on the log
+scale. The upper tail uses beta symmetry. The
+[incomplete beta continued fraction](https://dlmf.nist.gov/8.17.v)
+uses a fixed iteration count in each precision range. This prevents
+integer shapes from terminating derivative calculations early.
+The cover precision map caps $\phi$ at 10,000, the upper edge of
+the near-mean numerical grid.
+
+Conditional simulation applies the recording rule after drawing $X$.
+Response predictions return
+$P(Y=1)+(1-\pi)\mu\,P(\delta\le X^*\le 1-\delta)$,
+where $X^*$ has shapes $a+1,b$. Analytic residuals use the CDF of
+recorded cover and randomize between its left and right values at an
+endpoint. The scope is native TMB maximum likelihood with the Laplace
+approximation. See FAM-COVER-TAB and FAM-COVER-ZITAB.
+
 ### Student-t
 
 - Status: `claimed`.

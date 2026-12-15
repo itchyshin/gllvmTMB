@@ -1,0 +1,169 @@
+---
+title: "Model percentage cover with zeros and full cover"
+description: "Fit tail-adjusted beta models for vegetation cover and check whether they reproduce the observed frequencies of zero and full cover."
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Model percentage cover with zeros and full cover}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+How does moisture affect grass and moss cover when field estimates include
+both 0% and 100%? This example fits each response with its own moisture
+effect and checks how well the fitted models reproduce the recorded cover.
+
+```{r fit-tab, message=FALSE}
+library(gllvmTMB)
+
+set.seed(679)
+delta <- 0.10
+n <- 180L
+moisture <- rep(c(0, 1), each = n / 2L)
+record_cover <- function(mu, extra_zero) {
+  cover <- rbeta(n, 8 * mu, 8 * (1 - mu))
+  cover[cover < delta] <- 0
+  cover[cover > 1 - delta] <- 1
+  cover[runif(n) < extra_zero] <- 0
+  cover
+}
+wide <- data.frame(
+  site = factor(seq_len(n)), moisture,
+  grass = record_cover(plogis(0.8 - 1.3 * moisture), 0.20),
+  moss = record_cover(plogis(-0.5 + 1.8 * moisture), 0.10)
+)
+long <- reshape(wide, varying = c("grass", "moss"), v.names = "cover",
+                timevar = "trait", times = c("grass", "moss"),
+                idvar = "site", direction = "long")
+long$trait <- factor(long$trait, levels = c("grass", "moss"))
+
+fit_long <- gllvmTMB(
+  cover ~ 0 + trait + trait:moisture, data = long,
+  unit = "site", trait = "trait", family = tab(delta = delta)
+)
+fit_wide <- gllvmTMB(
+  traits(grass, moss) ~ 1 + moisture, data = wide,
+  unit = "site", family = tab(delta = delta)
+)
+stopifnot(isTRUE(all.equal(as.numeric(logLik(fit_long)), as.numeric(logLik(fit_wide)))))
+```
+
+## Use the field recording rule
+
+The simulated protocol records any cover below 10% as zero and any cover
+above 90% as one. The cutoff is therefore `delta = 0.10` on the proportion
+scale. Divide percentages by 100 before fitting. If values fall in a
+rounding tail, check whether the protocol calls for recording them as an
+endpoint and recode them explicitly. A cutoff inferred from the smallest
+observed positive value can change with sample size and may differ from
+the cutoff used in the field.
+
+TAB models underlying cover with a beta distribution and applies the
+recording rule to its tails. The logit link describes the underlying beta
+mean. `fitted(fit_long)` returns expected **recorded** cover after rounding.
+`zi_tab()` fits ZITAB, which adds an extra-zero probability that is constant across sites for each
+response. The simulation includes this mechanism at rates of 0.20 for grass
+and 0.10 for moss. In field data, the fitted probability describes a mixture
+component. Its biological interpretation depends on the survey design.
+
+## Compare observed and simulated endpoints
+
+Fit the extra-zero model with the same moisture effects, then compare the
+observed frequency of each endpoint to the frequencies from simulated
+datasets. Compare dry and wet sites separately so that a fit can show good
+agreement overall and still miss a pattern within a moisture class.
+
+```{r compare-endpoints, message=FALSE}
+fit_zi <- gllvmTMB(
+  cover ~ 0 + trait + trait:moisture, data = long,
+  unit = "site", trait = "trait", family = zi_tab(delta = delta)
+)
+fit_zi_wide <- gllvmTMB(
+  traits(grass, moss) ~ 1 + moisture, data = wide,
+  unit = "site", family = zi_tab(delta = delta)
+)
+stopifnot(isTRUE(all.equal(as.numeric(logLik(fit_zi)), as.numeric(logLik(fit_zi_wide)))))
+setNames(fit_zi$report$zi, levels(long$trait))
+
+endpoint_check <- function(fit, model) {
+  draws <- simulate(fit, nsim = 100L, seed = 680L, condition_on_RE = TRUE)
+  rows <- split(seq_len(nrow(long)),
+                interaction(long$trait, long$moisture, sep = ", moisture "))
+  do.call(rbind, lapply(names(rows), function(group) {
+    i <- rows[[group]]
+    data.frame(
+      model, group, endpoint = c(0, 1),
+      observed = c(mean(long$cover[i] == 0), mean(long$cover[i] == 1)),
+      simulated = c(mean(draws[i, ] == 0), mean(draws[i, ] == 1))
+    )
+  }))
+}
+
+endpoints <- rbind(endpoint_check(fit_long, "TAB"),
+                   endpoint_check(fit_zi, "ZITAB"))
+```
+
+```{r endpoint-plot, fig.alt="Observed versus simulated endpoint fractions across the two moisture groups and two responses. Points closer to the diagonal indicate closer agreement."}
+ggplot2::ggplot(endpoints, ggplot2::aes(observed, simulated, shape = model)) +
+  ggplot2::geom_abline(slope = 1, intercept = 0, colour = "grey55") +
+  ggplot2::geom_point(size = 2.5) +
+  ggplot2::facet_wrap(~ endpoint, labeller = ggplot2::label_both) +
+  ggplot2::coord_equal() +
+  ggplot2::labs(x = "Observed fraction", y = "Mean simulated fraction", shape = NULL)
+```
+
+Points below the diagonal indicate that the model generates that endpoint
+less often than it occurs in the data. Check both panels. Adding extra zeros
+also reduces the probability of full cover, so agreement at zero can come
+with a change in fit at one. These simulations use the fitted parameters
+and describe agreement for this dataset. The printed extra-zero probabilities
+describe the fitted mixture by trait. If rounding alone can explain many of
+the observed zeros, the total frequency can agree with the data while the
+extra-zero probability is still poorly determined.
+
+## Check the moisture effect in the residuals
+
+A quantile residual locates an observation in its fitted distribution.
+At an endpoint, the diagnostic draws a value across the probability
+assigned to that endpoint. A positive normal-scale residual means the
+recorded cover ranks high under the fitted distribution. Here we omit
+moisture deliberately and compare the residuals by moisture class.
+
+```{r residual-check, message=FALSE, fig.alt="Cover residuals by moisture group for a ZITAB model with moisture and one without it. Group shifts indicate cover systematically higher or lower than the model predicts."}
+fit_omit <- gllvmTMB(
+  cover ~ 0 + trait, data = long, unit = "site", trait = "trait", family = zi_tab(delta = delta)
+)
+fit_omit_wide <- gllvmTMB(
+  traits(grass, moss) ~ 1, data = wide, unit = "site", family = zi_tab(delta = delta)
+)
+stopifnot(isTRUE(all.equal(as.numeric(logLik(fit_omit)), as.numeric(logLik(fit_omit_wide)))))
+
+residual_data <- function(fit, model) {
+  out <- residuals(fit, type = "randomized_quantile", seed = 681L)
+  out <- out[out$status == "ok", ]
+  out$moisture <- factor(long$moisture[out$.row], labels = c("Dry", "Wet"))
+  out$model <- model
+  out
+}
+
+checks <- rbind(residual_data(fit_zi, "Moisture included"),
+                residual_data(fit_omit, "Moisture omitted"))
+ggplot2::ggplot(checks, ggplot2::aes(moisture, residual)) +
+  ggplot2::geom_hline(yintercept = 0, colour = "grey55") +
+  ggplot2::geom_boxplot() +
+  ggplot2::facet_grid(trait ~ model) +
+  ggplot2::labs(x = "Moisture class", y = "Normal-scale quantile residual")
+```
+
+If one moisture class has systematically higher residuals, the model tends
+to underpredict cover in that class relative to the other. With random
+effects, analytic residuals condition on their fitted values. To check a
+random-effect model, use fitted-model simulations that redraw those effects
+where supported. This walkthrough uses native TMB Laplace fits and
+simulation at the fitted rows.
+
+| Next question | Where to go |
+|---|---|
+| Which families match my response and sampling process? | [Choose a response family](response-families.html) |
+| How do I distinguish poor response fit from a fitting problem? | [Check a fitted model](fit-diagnostics.html) |

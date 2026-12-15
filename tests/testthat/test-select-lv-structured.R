@@ -1586,9 +1586,9 @@ test_that("mixed rank selection requires Gaussian replication in observation spa
   expect_error(run(family = removed_trait), "named by every response trait")
   wrong_link <- fam
   wrong_link$q <- poisson(link = "identity")
-  expect_error(run(family = wrong_link), "Gaussian identity and Poisson log")
+  expect_error(run(family = wrong_link), "Gaussian identity.*Poisson log")
   expect_error(run(family = list(g = gaussian(), p = gaussian(), q = gaussian())),
-               "requires both Gaussian identity and Poisson log")
+               "single Gaussian family")
   expect_error(run(known_sigma_eps = 0.1), "cannot use known_sigma_eps")
   expect_error(run(transform(d, g = Inf)), "finite observed values")
   expect_error(run(transform(d, p = p + 0.5)), "finite nonnegative counts")
@@ -1787,10 +1787,10 @@ test_that("mixed public rank fits verify the observation mask, families and shar
     groups = as.character(d$unit[fit$traits_meta$source_row])
   )
   fit$tmb_data$family_id_vec[which(expected$family_ids == 0L)[1L]] <- 2L
-  expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected Gaussian and Poisson")
+  expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected mixed Gaussian-Poisson")
   fit$tmb_data$family_id_vec <- tmb$family_id_vec
   fit$tmb_data$link_id_vec[1L] <- 1L
-  expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected Gaussian and Poisson")
+  expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected mixed Gaussian-Poisson")
   fit$tmb_data$link_id_vec <- tmb$link_id_vec
   fit$tmb_data$site_id[1L] <- tmb$n_sites - 1L
   expect_error(.lv_check_mixed_rank_fit(fit, expected), "expected unit grouping")

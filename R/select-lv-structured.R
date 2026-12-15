@@ -383,20 +383,23 @@
         identical(spec$family, "Gamma") && identical(spec$link, "log")) return(4L)
     NA_integer_
   }, integer(1L))
-  if (anyNA(ids) || !all(c(0L, 2L) %in% ids)) {
-    stop(paste("Mixed rank selection requires both Gaussian identity and Poisson log responses.",
-               "Additional traits can use exponential(), or Bernoulli with a logit link alongside exponential()."),
+  if (anyNA(ids) || !0L %in% ids) {
+    stop(paste("Mixed rank selection requires Gaussian identity with at least one other supported family.",
+               "Use Poisson log, exponential(), or Bernoulli with a logit link."),
          call. = FALSE)
   }
-  if (1L %in% ids && !4L %in% ids) {
-    stop("Mixed Bernoulli logit rank selection also requires an Exponential trait.", call. = FALSE)
+  if (all(ids == 0L)) {
+    stop("Supply a single Gaussian family for homogeneous response traits.", call. = FALSE)
   }
   ids
 }
 
-.lv_mixed_rank_label <- function(exponential, bernoulli = FALSE) {
-  if (any(bernoulli)) return("mixed Gaussian, Poisson, Exponential and Bernoulli")
-  if (any(exponential)) "mixed Gaussian, Poisson and Exponential" else "mixed Gaussian-Poisson"
+.lv_mixed_rank_label <- function(exponential, bernoulli, poisson) {
+  families <- c("Poisson", "Exponential", "Bernoulli")[c(any(poisson), any(exponential), any(bernoulli))]
+  if (!length(families)) return("mixed Gaussian")
+  if (length(families) == 1L) return(paste0("mixed Gaussian-", families))
+  last <- length(families)
+  paste("mixed Gaussian,", paste(families[-last], collapse = ", "), "and", families[[last]])
 }
 
 .lv_mixed_binary_support <- function(data, traits) {
@@ -443,14 +446,8 @@
   bernoulli <- expected$family_ids == 1L
   if (!identical(as.integer(tmb$family_id_vec), expected$family_ids) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(expected$family_ids)))) {
-    families <- if (any(bernoulli)) {
-      "Gaussian, Poisson, Exponential and Bernoulli"
-    } else if (any(exponential)) {
-      "Gaussian, Poisson and Exponential"
-    } else {
-      "Gaussian and Poisson"
-    }
-    stop("Fit did not use the expected ", families, " responses and links.", call. = FALSE)
+    label <- .lv_mixed_rank_label(exponential, bernoulli, expected$family_ids == 2L)
+    stop("Fit did not use the expected ", label, " responses and links.", call. = FALSE)
   }
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
   clusters <- levels(fit$data[[fit$cluster_col]])[tmb$species_id + 1L]
@@ -883,11 +880,12 @@
   diagnostic
 }
 
-.lv_binomial_diagonal_sd_diagnostic <- function(fit) {
+.lv_binomial_diagonal_sd_diagnostic <- function(fit, traits = NULL) {
   kernel <- solve(as.matrix(fit$tmb_data$Ainv_phy_rr))
   phy <- extract_Sigma(fit, level = "phy", part = "total", link_residual = "none")$Sigma
   tip <- extract_Sigma(fit, level = "unit", part = "total", link_residual = "none")$Sigma
   variance <- max(diag(kernel)) * diag(phy) + diag(tip)
+  if (!is.null(traits)) variance <- variance[traits]
   if (any(!is.finite(variance) | variance < 0)) {
     return("Binomial fit did not report finite nonnegative link-scale variances.")
   }
@@ -1093,7 +1091,6 @@
   family <- .gllvmTMB_resolve_family_constructors(family)
   mixed <- is.list(family) && !inherits(family, "family")
   mixed_cv <- mixed && criterion == "blocked_cv"
-  mixed_exponential <- mixed && any(vapply(family, inherits, logical(1), what = "gllvmTMB_exponential"))
   bernoulli_traits <- character()
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
     identical(family$link, "identity")
@@ -1208,7 +1205,7 @@
                "Student-t identity, ordinal probit or logit,",
                "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog,",
                "grouped beta-binomial or zero-inflated binomial logit,",
-               "or mixed Gaussian identity and Poisson log responses."),
+               "or a supported mixed response with Gaussian identity."),
          call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
@@ -1233,7 +1230,7 @@
     dots$control$.structured_rank_keep_diagonals <- TRUE
   }
   label <- if (mixed) {
-    if (mixed_exponential) "Mixed Gaussian, Poisson and Exponential" else "Mixed Gaussian-Poisson"
+    "Mixed response"
   } else if (binomial_nonlogit) {
     paste("Binomial", family$link)
   } else if (delta) {
@@ -1328,13 +1325,14 @@
       family_ids <- .lv_mixed_rank_families(family, responses)
       count_traits <- responses[family_ids == 2L]
       bernoulli_traits <- responses[family_ids == 1L]
+      mixed_label <- .lv_mixed_rank_label(family_ids == 4L, family_ids == 1L, family_ids == 2L)
+      label <- paste0("M", substring(mixed_label, 2L))
       if (!all(vapply(data[bernoulli_traits], function(y) {
         is.numeric(y) && is.null(dim(y)) && all(y[!is.na(y)] %in% c(0, 1))
       }, logical(1L)))) {
         stop("Bernoulli responses must be numeric zero or one on measured cells.", call. = FALSE)
       }
       if (!mixed_cv) .lv_mixed_binary_support(data, bernoulli_traits)
-      if (length(bernoulli_traits)) label <- "Mixed Gaussian, Poisson, Exponential and Bernoulli"
       for (response in responses[family_ids == 4L]) {
         values <- data[[response]]
         values <- values[!is.na(values)]
@@ -1557,8 +1555,12 @@
                                        terms$tip$common, paste(diagonal_label, "rank comparison"))
     }
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
-    if (masked_binomial_rank_zero_screen && (binomial_cv || !is.null(diagonal_ic_kernel)) &&
-        isTRUE(configuration$phy == 0L) && isTRUE(configuration$tip == 0L)) {
+    paired_rank_zero <- isTRUE(configuration$phy == 0L) && isTRUE(configuration$tip == 0L)
+    mixed_binary_diagonal <- mixed && length(bernoulli_traits) > 0L &&
+      free_diagonals && paired_rank_zero
+    if (mixed_binary_diagonal ||
+        (masked_binomial_rank_zero_screen && (binomial_cv || !is.null(diagonal_ic_kernel)) &&
+         paired_rank_zero)) {
       # The native warning compares sizes as loadings. This paired rank-zero
       # model has only trait SDs, which the selector checks on the link scale.
       fit_args$control <- fit_args$control %||% gllvmTMBcontrol()
@@ -1733,7 +1735,24 @@
     } else if (lognormal || mixed) {
       fitted_log_sd <- fit$opt$par[names(fit$opt$par) == "log_sigma_eps"]
       diagnostic <- .lv_residual_rank_diagnostic(fit$report$sigma_eps, fitted_log_sd, label)
-      if (mixed_exponential && is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
+      if (mixed && length(bernoulli_traits) && is.null(diagnostic)) {
+        if (mixed_binary_diagonal && !(isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B))) {
+          diagnostic <- "Mixed Bernoulli rank-zero fit did not retain both diagonal covariance sources."
+        } else {
+          screen <- if (mixed_binary_diagonal) {
+            .gllvmTMB_binomial_prevalence_loading_row(fit, loading_relative_thresh = Inf,
+                                                     loading_runaway_thresh = Inf)
+          } else .gllvmTMB_binomial_prevalence_loading_row(fit)
+          if (!identical(as.character(screen$status), "PASS")) {
+            diagnostic <- paste("Mixed Bernoulli prevalence, loading and saturation screen did not pass.",
+                                screen$message, screen$value)
+          } else if (mixed_binary_diagonal) {
+            diagnostic <- .lv_binomial_diagonal_sd_diagnostic(fit, bernoulli_traits)
+          }
+        }
+      }
+      if (mixed && any(family_ids %in% c(1L, 4L)) &&
+          is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
         diagnostic <- .lv_native_laplace_rank_diagnostic(fit, label)
       }
     }
@@ -1789,7 +1808,7 @@
           observed_groups <- unique(groups[training & rowSums(measured) > 0L])
           positive <- colSums(train_data[count_traits], na.rm = TRUE) > 0
           if (length(observed_groups) < 2L || !all(positive)) {
-            stop("Each ", .lv_mixed_rank_label(mixed_exponential, length(bernoulli_traits) > 0L),
+            stop("Each ", mixed_label,
                  " training fold requires at least two units with observed responses",
                  " and a positive count for every Poisson trait.", call. = FALSE)
           }
@@ -1896,7 +1915,7 @@
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
             if (!.lv_mixed_gaussian_replicated(expected_train)) {
-              stop("Each ", .lv_mixed_rank_label(mixed_exponential, length(bernoulli_traits) > 0L),
+              stop("Each ", mixed_label,
                    " training fold requires repeated observed responses for a Gaussian trait",
                    " within a unit to identify the residual SD.",
                    call. = FALSE)
@@ -2539,8 +2558,8 @@
       length(mean) != length(y) || any(!is.finite(y))) {
     stop("Invalid responses, families, or means for the joint mixed score.", call. = FALSE)
   }
-  label <- .lv_mixed_rank_label(exponential, bernoulli)
   poisson <- !(gaussian | exponential | bernoulli)
+  label <- .lv_mixed_rank_label(exponential, bernoulli, poisson)
   counts <- y[poisson]
   amounts <- y[exponential]
   binary <- y[bernoulli]
@@ -3290,7 +3309,8 @@
   families <- fit$family_input[colnames(responses)]
   exponential <- vapply(families, inherits, logical(1), what = "gllvmTMB_exponential")
   bernoulli <- vapply(families, function(f) identical(f$family, "binomial"), logical(1L))
-  label <- .lv_mixed_rank_label(exponential, bernoulli)
+  poisson <- vapply(families, function(f) identical(f$family, "poisson"), logical(1L))
+  label <- .lv_mixed_rank_label(exponential, bernoulli, poisson)
   distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
   train <- distribution$train_cells
   if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {

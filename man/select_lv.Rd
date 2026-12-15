@@ -224,11 +224,12 @@ most \code{1e-6}. Observed lognormal responses must be finite and positive.
 Lognormal candidates must estimate and report one finite positive
 shared residual SD on the log scale. Their likelihood includes the
 transformation from the log scale to the observed response scale.
-For Gaussian identity and Poisson log responses, with optional
-Exponential responses, supply a \code{family} list named by all response
-columns in \code{traits()}. Use \link[=families]{exponential()} for finite positive
-measured amounts with a log mean and shape fixed at one. With all three
-families present, a Bernoulli trait uses \code{binomial(link = "logit")}
+For mixed responses, supply a \code{family} list named by all response
+columns in \code{traits()}. Include Gaussian identity and at least one
+of Poisson log, Exponential log or Bernoulli logit. Use
+\link[=families]{exponential()} for finite positive measured amounts
+with a log mean and shape fixed at one. A Bernoulli trait uses
+\code{binomial(link = "logit")}
 on a scalar zero-or-one response column. The fitter uses one trial
 per measured binary response. If you set
 the list's \code{family_var} attribute, use \code{"trait"}. Mixed selection uses

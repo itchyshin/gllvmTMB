@@ -991,10 +991,11 @@
       stop("Supply candidate ranks for the d = 'auto' source ", name, ".", call. = FALSE)
     }
   }
-  fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL) {
+  fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
+                            fit_args = dots) {
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
     fit <- do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
-      family = family, REML = FALSE, estimator = "ml", engine = "tmb"), dots))
+      family = family, REML = FALSE, estimator = "ml", engine = "tmb"), fit_args))
     ll <- stats::logLik(fit)
     if (!isTRUE(attr(ll, "at_maximum")) || !identical(tolower(attr(ll, "estimator")), "ml") ||
         !identical(attr(ll, "engine"), "Laplace")) {
@@ -1193,6 +1194,14 @@
           }
         }
         result <- fit_candidate(configuration, train_data, expected_train, train_kernel)
+        if (ordinal_cv && !isTRUE(result$converged) && !isTRUE(settings$optimizer_explicit) &&
+            !length(settings$optArgs)) {
+          retry <- dots
+          retry$control$optimizer <- "optim"
+          retry$control$optimizer_explicit <- TRUE
+          retry$control$optArgs <- list(method = "BFGS", control = list(reltol = 1e-12, maxit = 500L))
+          result <- fit_candidate(configuration, train_data, expected_train, train_kernel, retry)
+        }
         if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
         if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
         if (censored_poisson_cv) {

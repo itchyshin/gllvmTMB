@@ -1568,6 +1568,12 @@ Look at the fold messages before interpreting the CV table.
 A binary training trait with only one measured outcome leaves
 the required fold without a score and withholds the winner.
 
+You can also compare ranks for mixtures of Poisson counts,
+Exponential amounts and Bernoulli outcomes. Name a family for every
+response and use at least two of those families in the list.
+With the same two covariance sources, the trait-specific diagonals
+remain at rank zero. There is no Gaussian residual SD in these models.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

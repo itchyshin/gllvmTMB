@@ -1259,6 +1259,13 @@ for (fold in sort(unique(delta_data$fold))) {
   delta_measured$t1[rows[1L]] <- NA_real_
   delta_measured$t3[rows[2L]] <- NA_real_
 }
+delta_measured_bic <- select_lv(
+  delta_formula, delta_measured, unit = "group", cluster = "group",
+  family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "bic_sites", control = gllvmTMBcontrol(se = FALSE)
+)
+delta_measured_bic$table[, c("phy", "tip", "status", "nobs", "bic_sites", "message")]
+delta_measured_bic$selected_ranks
 delta_measured_cv <- select_lv(
   delta_formula, delta_measured, unit = "group", cluster = "group",
   family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
@@ -1269,8 +1276,10 @@ delta_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_scor
 delta_measured_cv$selected_ranks
 ```
 
-Each fold uses 318 measured training and 106 measured held
-cells. Read the fold messages before using the full-data refit.
+Site BIC uses groups with measurements. Each fold uses 318 measured
+training and 106 measured held cells. In the checked run, one rank
+pair failed to fit in fold 4. The fold table retained the message,
+and `selected_ranks` returned `NULL`.
 
 ## Compare ranks for Tweedie measurements
 

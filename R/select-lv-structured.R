@@ -918,6 +918,40 @@
   NULL
 }
 
+.lv_delta_rank_diagnostic <- function(fit, expected, label, gamma) {
+  parameters <- fit$opt$par
+  traits <- expected$traits
+  coordinates <- function(name) unname(parameters[names(parameters) == name])
+  # The diagonal-only phylogenetic tape uses signed diagonal loadings.
+  phy_sd <- if (isTRUE(fit$use$phylo_indep)) {
+    abs(coordinates("theta_rr_phy"))
+  } else {
+    exp(coordinates("log_sd_phy_diag"))
+  }
+  tip_sd <- exp(coordinates("theta_diag_B"))
+  if (length(phy_sd) != length(traits) || length(tip_sd) != length(traits) ||
+      any(!is.finite(c(phy_sd, tip_sd))) || any(c(phy_sd, tip_sd) <= 0)) {
+    return(paste(label, "fit did not retain both trait-specific source diagonals."))
+  }
+  tmb <- fit$tmb_data
+  units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
+  groups <- levels(fit$data[[fit$species_col]])[tmb$species_id + 1L]
+  if (!identical(units, expected$groups) || !identical(groups, expected$groups)) {
+    return(paste(label, "fit did not use the expected grouping for both covariance sources."))
+  }
+  eta <- fit$report$eta[expected$observed]
+  if (length(eta) != length(expected$values) || any(!is.finite(eta))) {
+    return(paste(label, "fit did not report a finite shared predictor at every observed cell."))
+  }
+  dispersion <- if (gamma) fit$report$phi_gamma_delta else fit$report$sigma_lognormal_delta
+  log_dispersion <- coordinates(if (gamma) "log_phi_gamma_delta" else "log_sigma_lognormal_delta")
+  diagnostic <- .lv_estimated_dispersion_diagnostic(
+    dispersion, log_dispersion, traits, label, if (gamma) "coefficient of variation" else "log-scale SD"
+  )
+  if (!is.null(diagnostic)) return(diagnostic)
+  .lv_native_laplace_rank_diagnostic(fit, label)
+}
+
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
@@ -947,6 +981,18 @@
   negative_binomial <- nbinom1 || nbinom2
   gamma <- inherits(family, "family") && identical(family$family, "Gamma") &&
     identical(family$link, "log")
+  delta <- inherits(family, "family") && isTRUE(family$delta) &&
+    (identical(family$family, c("binomial", "Gamma")) ||
+     identical(family$family, c("binomial", "lognormal")))
+  delta_gamma <- delta && identical(family$family[[2L]], "Gamma")
+  if (delta && (!identical(family$type, "standard") || !identical(family$link, c("logit", "log")))) {
+    stop("Structured delta rank selection requires the standard shared predictor with logit and log links.",
+         call. = FALSE)
+  }
+  if (delta && criterion == "blocked_cv") {
+    stop("Structured delta rank selection currently supports information criteria. Blocked CV is unavailable.",
+         call. = FALSE)
+  }
   beta <- inherits(family, "family") && isTRUE(family$family %in% c("Beta", "beta")) &&
     identical(family$link, "logit")
   lognormal <- inherits(family, "family") && identical(family$family, "lognormal") &&
@@ -989,11 +1035,12 @@
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
   if (!mixed && !gaussian && !poisson && !zi_count && !censored_poisson && !truncated_count &&
-      !binomial && !zib && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal && !student && !ordinal) {
+      !binomial && !zib && !beta_binomial && !negative_binomial && !gamma && !delta && !beta && !lognormal && !student && !ordinal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log, zero-inflated Poisson log,",
                "zero-inflated NB2 log, censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "Bernoulli and multi-trial binomial with logit, probit or cloglog, zero-inflated binomial logit, NB1 log, NB2 log,",
-               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, Student-t identity, ordinal probit and logit,",
+               "Gamma log, shared-predictor delta lognormal and Gamma, Beta logit, lognormal log,",
+               "multi-trial beta-binomial logit, Student-t identity, ordinal probit and logit,",
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
@@ -1031,14 +1078,16 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
-  if (ordinal) {
+  if (ordinal || delta) {
     dots$control <- dots$control %||% gllvmTMBcontrol()
-    dots$control$.ordinal_rank_keep_diagonals <- TRUE
+    dots$control$.structured_rank_keep_diagonals <- TRUE
   }
   label <- if (mixed) {
     "Mixed Gaussian-Poisson"
   } else if (binomial_nonlogit) {
     paste("Binomial", family$link)
+  } else if (delta) {
+    if (delta_gamma) "Delta Gamma" else "Delta lognormal"
   } else {
     switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
            zi_poisson = "Zero-inflated Poisson", zi_nbinom2 = "Zero-inflated NB2",
@@ -1152,6 +1201,16 @@
       }
     }
     measured <- !is.na(data[responses])
+    if (delta) {
+      valid <- vapply(data[responses], function(y) {
+        is.numeric(y) && is.null(dim(y)) && all(is.finite(y) & y >= 0) &&
+          any(y == 0) && sum(y > 0) >= 2L
+      }, logical(1L))
+      if (!all(valid)) {
+        stop(label, " rank selection needs complete nonnegative responses, with zeros and at least two positive values per trait.",
+             call. = FALSE)
+      }
+    }
     if (zi_count) {
       if (!all(measured)) stop(label, " rank selection requires complete counts.", call. = FALSE)
       if (!zi_count_cv && !.lv_zip_has_both_outcomes(data[responses])) {
@@ -1189,7 +1248,8 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (mixed || poisson_cv || zi_count || truncated_count || negative_binomial || gamma || beta || lognormal || student || ordinal) {
+    if (mixed || poisson_cv || zi_count || truncated_count || negative_binomial || gamma || delta ||
+        beta || lognormal || student || ordinal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -1210,6 +1270,10 @@
       }
       if (nbinom2_cv) expected$family_id <- 5L
       if (gamma_cv) expected$family_id <- 4L
+      if (delta) {
+        expected$family_id <- if (delta_gamma) 13L else 12L
+        expected$groups <- as.character(data[[unit]][expected$rows])
+      }
       if (beta_cv) expected$family_id <- 7L
       if (truncated_poisson) expected$family_id <- 10L
       if (truncated_nb2) expected$family_id <- 11L
@@ -1227,6 +1291,20 @@
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
   terms <- .lv_rank_terms(formula, ntraits)
+  if (delta) {
+    reject <- function() stop(paste(
+      label, "rank selection needs repeated measurements within units, trait intercepts,",
+      "and a fixed correlated phylogenetic kernel plus ordinary latent() at the same unit grouping.",
+      "Use trait-specific source diagonals and set cluster to the unit column."
+    ), call. = FALSE)
+    groups <- as.character(data[[unit]])
+    if (!identical(dots$cluster, unit) || any(table(groups) < 2L) ||
+        !all(names(dots) %in% c("cluster", "control", "missing", "silent"))) reject()
+    K <- .lv_aligned_phy_tip_kernel(formula, terms, unit, unique(groups), reject)
+    if (!terms$phy$unique || !terms$tip$unique || terms$tip$common ||
+        !is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12) ||
+        !any(K[row(K) != col(K)] != 0)) reject()
+  }
   zib_kernel <- NULL
   if (zib && identical(dots$cluster %||% unit, unit)) {
     groups <- unique(as.character(data[[unit]]))
@@ -1263,7 +1341,7 @@
     }
     diagnostic <- NULL
     if (mixed || poisson_cv || zi_count || censored_poisson || truncated_count || binomial_trials ||
-        negative_binomial || gamma || beta || lognormal || student || ordinal) {
+        negative_binomial || gamma || delta || beta || lognormal || student || ordinal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
     if (mixed) .lv_check_mixed_rank_fit(fit, fit_expected)
@@ -1356,6 +1434,8 @@
       if (is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
         diagnostic <- .lv_native_laplace_rank_diagnostic(fit, "Student-t")
       }
+    } else if (delta && isTRUE(fit$opt$convergence == 0L)) {
+      diagnostic <- .lv_delta_rank_diagnostic(fit, fit_expected, label, delta_gamma)
     } else if (gamma) {
       shapes <- .gllvmTMB_gamma_shapes(fit)
       diagnostic <- if (gamma_cv) {

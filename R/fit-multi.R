@@ -2089,13 +2089,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## residual was retired with `unique()`, so this only governs the default.
   ## No new identifiability logic beyond the design doc's per-family table;
   ## mirrors the C3.2 drop-and-rederive pattern above.
-  ## An explicit ordinal rank comparison must retain the same requested
+  ## An explicit structured rank comparison must retain the same requested
   ## diagonal at positive ranks as at rank zero. The later B/W identifiability
   ## checks still govern observation-level diagonals.
-  ordinal_rank_keeps_psi <- isTRUE(control$.ordinal_rank_keep_diagonals) &&
-    all(family_id_vec %in% c(14L, 20L))
   auto_unique_off_family <- all(family_id_vec %in% c(12L, 13L, 14L, 20L)) &&
-    !ordinal_rank_keeps_psi
+    !isTRUE(control$.structured_rank_keep_diagonals)
   ## Mark the auto-emitted residual Psi covstructs.
   is_auto_psi <- vapply(seq_along(parsed$covstructs), function(i) {
     cs <- parsed$covstructs[[i]]

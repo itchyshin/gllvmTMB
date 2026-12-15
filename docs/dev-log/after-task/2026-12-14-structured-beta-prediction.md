@@ -73,7 +73,7 @@ on the log scale.
 ## 9. What Did Not Go Smoothly
 
 The first Julia grid qualified 11 of 16 combinations. Cold
-backtracking and Wolfe restarts recovered four. The remaining
+backtracking recovered four. The remaining
 fit qualified on a targeted replay after Beta prediction
 reused the rounding-scale covariance factorization already used
 by other families. This factorization handles computed

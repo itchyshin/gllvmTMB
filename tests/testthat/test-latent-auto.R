@@ -266,6 +266,7 @@ test_that("gllvmTMB() refuses d = \"auto\" on a non-latent covariance term", {
 ## with a mocked select_lv() spy (no fitting) so the test is fast and exact.
 
 test_that("gllvmTMB() forwards the resolved cluster to select_lv() when species= was used", {
+  withr::local_options(rlib_message_verbosity = "verbose")
   captured <- NULL
   fake_select_lv <- function(formula, data, ..., d_max) {
     captured <<- list(...)

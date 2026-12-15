@@ -565,7 +565,7 @@
   traits <- levels(fit$data[[fit$trait_col]])
   categories <- unname(expected$categories[traits])
   free <- categories - 2L
-  offsets <- cumsum(c(0L, head(free, -1L)))
+  offsets <- cumsum(c(0L, utils::head(free, -1L)))
   if (!identical(as.integer(tmb$n_ordinal_cuts_per_trait), free) ||
       !identical(as.integer(tmb$ordinal_offset_per_trait), offsets)) {
     return("Ordinal fit changed the category counts or per-trait cutpoint parameter map.")

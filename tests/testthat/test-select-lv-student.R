@@ -10,7 +10,7 @@ test_that("structured Student-t selection validates degrees of freedom and respo
   for (bad_df in list(Inf, 1, "7", c(5, 7))) {
     malformed <- fixed
     malformed$df <- bad_df
-    expect_error(run(data, malformed), "Supply one finite number")
+    expect_error(run(data, malformed), "supply one finite number")
   }
   expect_error(run(data, suppressMessages(student(link = "log", df = 7))), "Student-t identity")
   expect_error(run(data, criterion = "blocked_cv"), "Student-t.*blocked CV scorer is unavailable")

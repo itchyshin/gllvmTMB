@@ -676,6 +676,33 @@ blocked$table
 blocked$folds
 ```
 
+## Compare ranks for Student-t measurements
+
+Use complete numeric trait columns and the same two covariance
+sources as in the Gaussian example. Put every measurement from a
+unit in the same fold. In this example, `f` is the two-source
+`traits()` formula for your `measurements` data and `fold_id`
+has one entry per row.
+
+```{r structured-student-blocked-ranks, eval=FALSE}
+cv <- select_lv(f, data = measurements, unit = "unit", cluster = "unit",
+                ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                folds = fold_id, family = student(df = 7),
+                control = gllvmTMBcontrol(se = FALSE))
+cv$table
+cv$folds[is.na(cv$folds$log_score), ]
+cv$selected_ranks
+```
+
+Use `student()` to estimate degrees of freedom for each trait. Either
+way, each fold estimates scales from its training units. The score
+approximates the joint log density of the held measurements using
+separate signed-curvature Laplace calculations for the training and
+full datasets. A probe that finds a higher conditional log joint
+invalidates the fold. Other modes can go undetected. Inspect failed
+folds before using the selected ranks.
+Intervals from the selected fit are conditional on those ranks.
+
 ## Compare ranks for Gaussian and Poisson traits together
 
 Pass a family list named by all response columns in `traits()`. Give the

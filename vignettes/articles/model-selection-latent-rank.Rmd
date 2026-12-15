@@ -1358,6 +1358,10 @@ tweedie_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held",
 tweedie_measured_cv$selected_ranks
 ```
 
+The example has 424 measured cells. Each fold uses 318 for training
+and 106 for scoring. The checked fixed-power comparison selects
+`phy = 0` and `tip = 1` by blocked CV.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

@@ -700,7 +700,8 @@ binomial_grid$selected_ranks
 
 Use `binomial(link = "probit")` for probit. Both links use
 information criteria in this workflow. Cell BIC counts each
-measured successes-and-trials pair once.
+measured successes-and-trials pair once. Binomial blocked CV
+requires the logit link.
 
 ## Compare ranks for Student-t measurements
 

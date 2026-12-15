@@ -744,10 +744,25 @@ zip_grid$table[c("phy", "tip", "status", "message", "aic", "bic")]
 zip_grid$selected_ranks
 ```
 
-The simulated example has six measurements per group. For your
-data, inspect the fit messages and close scores before interpreting
-the selected model. This workflow compares approximate likelihoods
-using AIC or BIC.
+The simulated example has six measurements per group. To compare
+held-group prediction, assign all six rows of each group to the same
+fold. Here each fold holds out six groups.
+
+```{r structured-zip-blocked-ranks, eval=FALSE}
+zip_folds <- (match(zip_data$group, units) - 1L) %/% 6L + 1L
+zip_cv <- select_lv(zip_model, zip_data, unit = "group", cluster = "group",
+                    ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                    folds = zip_folds, family = zi_poisson(),
+                    control = gllvmTMBcontrol(se = FALSE))
+zip_cv$folds
+zip_cv$selected_ranks
+```
+
+Each training fit estimates the count predictor and the structural-zero
+probabilities. The selector uses those estimates for the approximate
+joint log probability of the held groups. Inspect the fold messages
+and compare close scores before interpreting the selected model. Any
+required fold failure leaves the grid without a winner.
 
 ## Compare ranks for Student-t measurements
 

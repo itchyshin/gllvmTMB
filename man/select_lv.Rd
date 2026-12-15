@@ -149,7 +149,14 @@ count. For \code{zi_poisson()}, supply complete counts with at least one zero
 and one positive count per trait. The count predictor carries the ranks
 and each trait has one structural-zero intercept. The selector checks the
 observed conditional curvature standardized by the Gaussian prior.
-Zero-inflated Poisson comparisons use information criteria.
+Zero-inflated Poisson supports information criteria and whole-group
+blocked CV. For blocked CV, use trait intercepts and the same unit
+grouping for the phylogenetic and nonphylogenetic sources.
+Each training fold needs at least two units, with zeros and positive
+counts for each trait. The joint and training likelihoods use the
+training fit's count parameters and structural-zero logits. The
+selector requires finite nonpositive held scores for every fold
+and candidate.
 For information criteria, zero-truncated Poisson and NB2 require
 positive integer counts and at least one observed count above one per trait
 to distinguish the zero-rate limit. A zero or nonfinite underlying rate

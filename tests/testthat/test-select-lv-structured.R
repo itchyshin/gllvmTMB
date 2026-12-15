@@ -1870,7 +1870,7 @@ test_that("Bernoulli rank data retain one trial and both observed outcomes per t
   expect_error(run(transform(d, y2 = c(NA, FALSE, FALSE, FALSE))), "both observed outcomes")
   expect_error(run(weights = rep(1, 4L)), "unweighted TMB maximum likelihood")
   expect_error(run(criterion = "blocked_cv", family = stats::binomial("probit")),
-               "Bernoulli blocked CV requires complete")
+               "Binomial blocked CV currently requires trait intercepts")
   expect_error(run(family = stats::binomial(link = "cauchit")), "Bernoulli and multi-trial binomial")
   expect_error(run(family = betabinomial()), "requires cbind")
   expect_error(run(formula = traits(cbind(y1, 1 - y1), y2) ~ latent(0 + trait | species)),
@@ -2076,8 +2076,13 @@ test_that("binomial blocked folds preserve native training counts and hold out w
                                control = gllvmTMBcontrol(se = FALSE)))
   }
   expect_error(run(data, fold_labels = replace(folds, 1L, 2L)), "every row of a unit group")
-  expect_error(run(transform(data, y1 = replace(y1, 1L, NA_integer_)), family = stats::binomial("probit")),
-               "Binomial blocked CV requires complete")
+  measured_probit <- run(transform(data, y1 = replace(y1, 1L, NA_integer_)),
+                         family = stats::binomial("probit"))
+  expect_true(measured_probit$complete, info = paste(measured_probit$folds$message, collapse = "; "))
+  expect_equal(measured_probit$folds$n_train, c(60L, 59L))
+  expect_equal(measured_probit$folds$n_held, c(59L, 60L))
+  held_trials <- c(sum(trials[folds == 1L, ]) - trials[1L, 1L], sum(trials[folds == 2L, ]))
+  expect_equal(as.numeric(measured_probit$folds$trials_held), as.numeric(held_trials))
   bernoulli <- formula
   bernoulli[[2L]] <- quote(traits(y1, y2, y3))
   expect_error(run(data, model = bernoulli), "values of zero or one")

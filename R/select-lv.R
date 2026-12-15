@@ -489,8 +489,11 @@
 #' Beta logit blocked CV uses trait intercepts and the same fixed
 #' phylogenetic and ordinary latent covariance sources. Set `cluster`
 #' to the unit column and give all rows of each unit the same fold label.
-#' Supply complete numeric trait columns between `1e-12` and
-#' `1 - 1e-12`, inclusive. Each training fold needs at least two units.
+#' Supply numeric trait columns and mark missing cells with `NA`.
+#' Measured responses must lie between `1e-12` and `1 - 1e-12`,
+#' inclusive. Each training fold needs at least two observed units and
+#' measurements for every trait. Each held fold needs a measured response.
+#' For masked inputs the fold table reports measured cells and units.
 #' Training fits and the full-data refit estimate one finite precision per
 #' trait, greater than `1e-6`. The joint held log score subtracts the
 #' training Laplace log likelihood from the full-data Laplace log

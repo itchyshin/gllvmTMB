@@ -58644,3 +58644,15 @@ Reader-facing example follow-up: `Rscript --vanilla -e 'devtools::document(quiet
 ## 2026-11-26: confint #1959 Wald/vcov + profile NA guard
 
 Branch `cursor/1126fx-1959`. Files: `R/xcoef-fixed.R`, `R/z-confint-gllvmTMB.R`, `R/profile-ci.R`, `tests/testthat/test-confint-binomial-indep-1959.R`, profile-bounds test updates. `rg -n "gllvmTMB_b_fix_profile_which|confint_finalize_matrix" R/ tests/testthat/test-confint-binomial-indep-1959.R`. Local full `devtools::check()` not run (cloud missing fmesher). After-task: `docs/dev-log/after-task/2026-11-26-confint-1959.md`.
+
+## 2026-12-15 Masked Beta structured ranks
+
+The masked likelihood uses the fitted precision for each response and
+checks the training likelihood before scoring the entire held group.
+The four focused Beta tests passed 78 assertions. The replicated
+two-source fixture used 392 measured cells and scored all 16 required
+folds. The explicit selector and the `d = "auto"` shortcut returned the
+same tables, training parameters and (0,2) refit. Changing a held
+response left the training inputs and parameters identical. A fold with
+one observed training group withheld the winner. The grouped reference
+matched all held scores within `2.62e-12`.

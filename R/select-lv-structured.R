@@ -1336,12 +1336,12 @@
              call. = FALSE)
       }
     }
-    if (((count_cv && !poisson_cv && !negative_binomial) || beta_cv || student_cv) &&
+    if (((count_cv && !poisson_cv && !negative_binomial) || student_cv) &&
         !all(measured)) {
-      stop(if (beta_cv || student_cv) label else count_label,
+      stop(if (student_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
     }
-    if (beta_cv && !all(.lv_beta_score_support(as.matrix(data[responses])))) {
+    if (beta_cv && !all(.lv_beta_score_support(as.matrix(data[responses])[measured]))) {
       stop("Beta blocked CV requires responses between 1e-12 and 1 - 1e-12, inclusive.",
            call. = FALSE)
     }
@@ -1394,7 +1394,7 @@
         expected$family_id <- if (tweedie) 6L else if (delta_gamma) 13L else 12L
         expected$groups <- as.character(data[[unit]][expected$rows])
       }
-      if (beta_cv) expected$family_id <- 7L
+      if (beta_cv || (beta && !all(measured))) expected$family_id <- 7L
       if (truncated_poisson) expected$family_id <- 10L
       if (truncated_nb2) expected$family_id <- 11L
       if (student) expected$family_id <- 9L
@@ -1414,12 +1414,13 @@
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_counts <- masked_binomial || ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
+  masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || gamma) label else if (masked_binomial) "Binomial" else count_label
-  # An omitted grouping follows the aligned phylogenetic term in the native Gamma fit.
-  diagonal_cluster <- if (gamma) dots$species %||% dots$cluster %||% unit else dots$cluster
-  free_diagonals <- (masked_counts || gamma || mixed) &&
+  diagonal_label <- if (mixed || gamma || beta) label else if (masked_binomial) "Binomial" else count_label
+  # An omitted grouping follows the aligned phylogenetic term in the native fit.
+  diagonal_cluster <- if (gamma || beta) dots$species %||% dots$cluster %||% unit else dots$cluster
+  free_diagonals <- (masked_counts || gamma || beta || mixed) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
@@ -1447,7 +1448,7 @@
       labels <- unique(as.character(data[[unit]]))
       tryCatch(
         .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout"),
-                                  intercepts_only = !gamma),
+                                  intercepts_only = !(gamma || beta)),
         error = function(err) NULL
       )
     }
@@ -1625,9 +1626,12 @@
           stop("Fit did not use the expected Beta unit grouping for both covariance sources.",
                call. = FALSE)
         }
+      }
+      if (beta_cv || masked_beta) {
         fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_beta"]
-        diagnostic <- .lv_estimated_dispersion_diagnostic(precisions, fitted_log, fitted_traits,
-                                                          "Beta blocked CV", "precision")
+        precision_label <- if (beta_cv) "Beta blocked CV" else label
+        diagnostic <- .lv_estimated_dispersion_diagnostic(precisions, fitted_log, fit_expected$traits,
+                                                          precision_label, "precision")
       }
       if (is.null(diagnostic)) diagnostic <- .lv_beta_rank_diagnostic(precisions, fitted_traits)
     } else if (lognormal || mixed) {
@@ -1711,7 +1715,7 @@
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
         }
-        groups_for_support <- if (masked_binomial || masked_gamma) {
+        groups_for_support <- if (masked_binomial || masked_gamma || masked_beta) {
           unique(groups[training & rowSums(measured) > 0L])
         } else train_groups
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(groups_for_support) < 2L) {
@@ -1842,7 +1846,8 @@
       # Each long row is one cell. Check trait support inside the fold audit.
       if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
-                                     audit_support = masked_counts || masked_gamma || masked_lognormal || masked_mixed,
+                                     audit_support = masked_counts || masked_gamma || masked_beta ||
+                                       masked_lognormal || masked_mixed,
                                      binomial_counts = if (masked_binomial) {
                                        list(trials = trials, successes = responses)
                                      }))

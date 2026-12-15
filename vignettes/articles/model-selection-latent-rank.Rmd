@@ -502,12 +502,13 @@ observed zeros. Keep the same folds for all candidates. Each held
 fold needs at least one measured count. The fold table gives the
 numbers of training and held cells alongside the scores.
 
-For complete Beta logit responses, use `family = Beta()` and
-`criterion = "blocked_cv"`. Each response must be within the package's
-supported Beta interval. Set `unit` and `cluster` to the grouping column,
-give each group one fold, and retain at least two groups for training.
-The held score uses the trait-specific precisions from the training fit.
-Inspect `grid$folds` for the scores and messages.
+For Beta logit responses, use `family = Beta()` and
+`criterion = "blocked_cv"`. Mark missing cells with `NA` and keep measured
+responses within the supported Beta interval. Set `unit` and `cluster` to
+the grouping column and give each group one fold. Retain at least two
+observed training groups and measurements for every response.
+The held score uses the response-specific precisions from the training fit.
+Inspect `grid$folds` for measured counts, scores and messages.
 
 For positive Gamma responses, use `family = Gamma(link = "log")` and
 `criterion = "blocked_cv"`. Mark missing cells with `NA`. Assign each

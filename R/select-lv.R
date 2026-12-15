@@ -299,12 +299,15 @@
 #' Each training fit also estimates
 #' one NB2 size per trait and uses those sizes to score the held block.
 #' A size at or below `1e-6` or at or above `1e4` makes the fit ineligible.
-#' For `zi_binomial()`, supply complete successes and
+#' For `zi_binomial()`, supply successes and
 #' failures in `cbind(successes, failures)` for each trait in `traits()`.
-#' Every trait needs a zero, a positive count and a cell with at least
+#' A missing success or failure omits both counts for that cell.
+#' Every trait needs a measured zero, a positive count and a cell with at least
 #' two trials. For whole-group blocked CV each training fold needs
 #' the same trait support. The training and joint likelihoods use their
 #' respective cell trial counts and the fold's training parameter estimates.
+#' With missing cells, the fold table reports measured counts, groups,
+#' successes and trials.
 #' For information criteria, zero-truncated Poisson and NB2 require
 #' positive integer counts and at least one observed count above one per trait
 #' to distinguish the zero-rate limit. A zero or nonfinite underlying rate

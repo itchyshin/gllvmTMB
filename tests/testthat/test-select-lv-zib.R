@@ -28,11 +28,11 @@ test_that("structured zero-inflated binomial keeps every success and trial count
     latent(0 + trait | group, unique = TRUE)
   ranks <- list(phy = 0L, tip = 0L)
   control <- gllvmTMBcontrol(se = FALSE)
-  select <- function(data, criterion = "bic", folds = NULL) {
+  select <- function(data, criterion = "bic", folds = NULL, missing = miss_control()) {
     set.seed(121479)
     suppressMessages(select_lv(
       model, data, unit = "group", cluster = "group", ranks = ranks, criterion = criterion,
-      folds = folds, family = zi_binomial(), control = control
+      folds = folds, family = zi_binomial(), control = control, missing = missing
     ))
   }
   score <- select(data)
@@ -54,8 +54,17 @@ test_that("structured zero-inflated binomial keeps every success and trial count
   failed <- transform(data, s2 = as.integer(s2 > 0), n2 = 1L)
   expect_error(select(failed), "two or more trials per trait")
   missing <- data
-  missing$n2[1L] <- NA_integer_
-  expect_error(select(missing), "requires complete successes and failures")
+  missing$s1[36L * (0:3) + 1L] <- NA_integer_
+  missing$n3[36L * (0:3) + 2L] <- NA_integer_
+  measured <- select(missing)
+  expect_true(measured$complete, info = measured$table$message)
+  expect_equal(measured$table$nobs, 424L)
+  expect_equal(measured$table$npar, 12L)
+  expect_equal(measured$table$bic, -2 * measured$table$loglik + log(424) * 12)
+  measured_fit <- measured$selected_fit
+  kept <- cbind(measured_fit$traits_meta$source_row, measured_fit$tmb_data$trait_id + 1L)
+  expect_equal(as.numeric(measured_fit$tmb_data$y), as.numeric(count[kept]))
+  expect_equal(as.numeric(measured_fit$tmb_data$n_trials), as.numeric(trials[kept]))
 
   folds <- (index - 1L) %/% 6L + 1L
   training_fit <- NULL
@@ -64,7 +73,9 @@ test_that("structured zero-inflated binomial keeps every success and trial count
                                                               groups, kernel, label, ...) {
     if (identical(training, folds != 1L)) {
       fit <- result$fit
-      training_fit <<- list(par = fit$opt$par, y = fit$tmb_data$y, trials = fit$tmb_data$n_trials,
+      observed <- fit$tmb_data$is_y_observed == 1L
+      training_fit <<- list(par = fit$opt$par, y = fit$tmb_data$y[observed],
+                             trials = fit$tmb_data$n_trials[observed],
                              loglik = result$loglik, nobs = result$nobs)
     }
     score_fold(result, responses, training, groups, kernel, label, ...)
@@ -102,6 +113,38 @@ test_that("structured zero-inflated binomial keeps every success and trial count
     rank_folds = folds, control = control)), gllvmTMB_rank_selection_no_fit = identity)
   expect_s3_class(no_fit, "gllvmTMB_rank_selection_no_fit")
   expect_identical(no_fit$rank_selection$folds, failed$folds)
+
+  measured_cv <- select(missing, "blocked_cv", folds)
+  measured_training <- training_fit
+  expect_true(measured_cv$complete, info = paste(measured_cv$folds$message, collapse = "\n"))
+  expect_equal(measured_cv$folds$n_train, rep(318L, 4L))
+  expect_equal(measured_cv$folds$n_held, rep(106L, 4L))
+  expect_equal(measured_cv$folds$trials_train, rep(4293L, 4L))
+  expect_equal(measured_cv$folds$trials_held, rep(1431L, 4L))
+  changed <- missing
+  changed$n2[1L] <- changed$n2[1L] + 6L
+  measured_changed <- select(changed, "blocked_cv", folds)
+  expect_identical(training_fit, measured_training)
+  expect_gt(abs(measured_cv$folds$log_score[1L] - measured_changed$folds$log_score[1L]), 1e-3)
+  expect_equal(measured_changed$folds$trials_held[1L], 1437L)
+  expect_equal(measured_changed$folds$trials_train[1L], 4293L)
+  set.seed(121479)
+  shortcut <- suppressMessages(gllvmTMB(model, missing, unit = "group", cluster = "group",
+    family = zi_binomial(), rank_candidates = ranks, rank_criterion = "blocked_cv",
+    rank_folds = folds, control = control))
+  expect_identical(shortcut$select_lv$folds, measured_cv$folds)
+  expect_identical(shortcut$opt$par, measured_cv$selected_fit$opt$par)
+
+  retained <- select(missing, "blocked_cv", folds, missing = miss_control(response = "include"))
+  expect_true(retained$complete, info = paste(retained$folds$message, collapse = "\n"))
+  expect_equal(retained$folds$log_score, measured_cv$folds$log_score, tolerance = 1e-6)
+  invalid <- missing
+  invalid$n2[folds != 1L] <- 1L
+  invalid$s2[folds != 1L] <- as.integer(invalid$s2[folds != 1L] > 0L)
+  measured_failed <- select(invalid, "blocked_cv", folds)
+  expect_false(measured_failed$complete)
+  expect_null(measured_failed$selected_fit)
+  expect_match(measured_failed$folds$message[1L], "two or more trials per trait")
 })
 
 test_that("zero-inflated binomial checks only provably independent blocks", {
@@ -125,6 +168,7 @@ test_that("zero-inflated binomial checks only provably independent blocks", {
   kernel <- diag(2L)
   dimnames(kernel) <- list(levels(groups), levels(groups))
   fit <- list(tmb_data = list(site_id = 0:1, species_id = 0:1, trait_id = c(0L, 0L),
+                             is_y_observed = c(1L, 1L),
                              Ainv_phy_rr = diag(2L), X_fix = matrix(1, 2L, 1L),
                              y = counts, n_trials = trials),
               data = data.frame(group = groups, trait = factor(c("t1", "t1"))),

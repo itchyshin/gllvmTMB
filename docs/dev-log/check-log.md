@@ -58704,3 +58704,15 @@ roxygen section. The four measured IC candidates qualify on
 the fitted parameters. The selector and fitting shortcut match
 and refit (1,0) with 18 parameters. Both entry points withhold the
 fit after removing all measured zeros for a training response.
+
+## 2026-12-15 Measured zero-inflated binomial ranks
+
+A missing success or failure omits the entire count pair.
+The measured rank grid and fold score retain varying trial
+counts, both source variances and the independent block mass
+checks. The focused file passes 51 assertions, including
+both missing-response policies. The measured information
+criteria qualify all four pairs on 424 cells. Default blocked
+selection scores all 16 folds. Both entry points refit
+(0,0) with 12 parameters. Removing measured multi-trial
+support withholds the selected fit through both entry points.

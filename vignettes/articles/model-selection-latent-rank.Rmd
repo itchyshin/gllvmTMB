@@ -1101,8 +1101,8 @@ optimizer solution and accounted for most of the held-score difference.
 
 Use `zi_binomial()` when each cell counts successes from a known
 number of trials and a structural-zero component is part of the
-model. Supply complete responses, with zeros and positive counts
-for each trait. Each trait needs at least one cell with two or
+model. Supply measured zeros and positive counts for each trait.
+Each trait needs at least one measured cell with two or
 more trials. The rank acts on the binomial success predictor.
 Each trait also has a structural-zero intercept.
 
@@ -1111,7 +1111,7 @@ zib_data <- read.csv(system.file("extdata", "examples",
                                 "structured-rank-zib.csv", package = "gllvmTMB"))
 units <- sort(unique(zib_data$group))
 zib_data$group <- factor(zib_data$group, levels = units)
-K_zib <- 0.48^abs(outer(units, units, "-"))
+K_zib <- signif(0.48^abs(outer(units, units, "-")), 15)
 dimnames(K_zib) <- list(as.character(units), as.character(units))
 zib_model <- traits(t1 = cbind(t1, t1_trials - t1),
                     t2 = cbind(t2, t2_trials - t2),
@@ -1157,6 +1157,41 @@ In this example R can warn about unscaled curvature for the
 prior-standardized precision remained positive and Julia
 reproduced the held score at the same fitted parameters.
 Inspect warnings and the fold table on your own data.
+
+### Missing successes and denominators
+
+Use `NA` for an unmeasured success count or denominator. Either
+missing value omits the whole cell. The trial counts of the
+remaining cells still enter the likelihood individually.
+
+```{r structured-measured-zib-ranks, eval=FALSE}
+zib_measured <- zib_data
+zib_measured$t1[36L * (0:3) + 1L] <- NA_integer_
+zib_measured$t3_trials[36L * (0:3) + 2L] <- NA_integer_
+zib_ranks <- list(phy = 0:1, tip = 0:1)
+zib_control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121479)
+zib_measured_bic <- select_lv(
+  zib_model, zib_measured, unit = "group", cluster = "group",
+  ranks = zib_ranks, criterion = "bic", family = zi_binomial(),
+  control = zib_control
+)
+zib_measured_bic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status")]
+
+set.seed(121479)
+zib_measured_cv <- select_lv(
+  zib_model, zib_measured, unit = "group", cluster = "group",
+  ranks = zib_ranks, criterion = "blocked_cv", folds = zib_folds,
+  family = zi_binomial(), control = zib_control
+)
+zib_measured_cv$folds[c("phy", "tip", "fold", "n_train", "n_held",
+                        "trials_train", "trials_held", "log_score", "message")]
+zib_measured_cv$selected_ranks
+```
+
+The comparison uses 424 measured cells. Each fold has 318 training
+cells with 4,293 trials and 106 held cells with 1,431 trials.
+Inspect failed fold messages before using `zib_measured_cv$selected_fit`.
 
 ## Compare ranks for delta responses
 

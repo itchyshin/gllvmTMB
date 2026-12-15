@@ -224,7 +224,7 @@
   long <- rewrite$data_long
   counts <- as.matrix(long[c(".succ_wide_", ".fail_wide_")])
   observed <- unname(stats::complete.cases(counts))
-  if (((blocked && !allow_missing) || zib) &&
+  if (!allow_missing && (blocked || zib) &&
       (!all(observed) || sum(observed) != nrow(data) * length(rewrite$trait_cols))) {
     if (zib) {
       stop("Zero-inflated binomial rank selection requires complete successes and failures with positive trial counts.",
@@ -246,13 +246,13 @@
          call. = FALSE)
   }
   if (zib) {
-    observed_traits <- long$trait[observed]
-    if (any(table(observed_traits[trials >= 2L]) == 0L)) {
+    observed_traits <- as.character(long$trait[observed])
+    if (!all(rewrite$trait_cols %in% observed_traits[trials >= 2L])) {
       stop("Zero-inflated binomial requires at least one cell with two or more trials per trait.",
            call. = FALSE)
     }
-    if (any(table(observed_traits[counts[, 1L] == 0L]) == 0L) ||
-        any(table(observed_traits[counts[, 1L] > 0L]) == 0L)) {
+    if (!all(rewrite$trait_cols %in% observed_traits[counts[, 1L] == 0L]) ||
+        !all(rewrite$trait_cols %in% observed_traits[counts[, 1L] > 0L])) {
       stop("Zero-inflated binomial requires zeros and positive counts for every trait.", call. = FALSE)
     }
   }
@@ -779,13 +779,14 @@
 .lv_zib_block_diagnostic <- function(fit, kernel, loglik) {
   label <- "Zero-inflated binomial"
   tmb <- fit$tmb_data
+  observed <- which(tmb$is_y_observed == 1L)
   groups <- levels(fit$data[[fit$species_col]])
-  group <- tmb$species_id + 1L
-  unit <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
+  group <- tmb$species_id[observed] + 1L
+  unit <- levels(fit$data[[fit$unit_col]])[tmb$site_id[observed] + 1L]
   if (!identical(groups[group], unit)) return(NULL)
   kernel <- kernel[groups, groups, drop = FALSE]
   trait_names <- levels(fit$data[[fit$trait_col]])
-  trait <- tmb$trait_id + 1L
+  trait <- tmb$trait_id[observed] + 1L
   blocks <- .lv_zib_blocks(fit, kernel, group, trait)
   if (length(unique(blocks)) < 2L) return(NULL)
   values <- tryCatch({
@@ -803,8 +804,8 @@
     ]
     theta <- fit$opt$par
     logits <- theta[names(theta) == "logit_zi"]
-    eta <- as.numeric(fit$report$eta)
-    deviation <- eta - drop(tmb$X_fix %*% theta[names(theta) == "b_fix"])
+    eta <- as.numeric(fit$report$eta[observed])
+    deviation <- eta - drop(tmb$X_fix[observed, , drop = FALSE] %*% theta[names(theta) == "b_fix"])
     vapply(split(seq_along(blocks), blocks), function(i) {
       cells <- group[i] + (trait[i] - 1L) * length(groups)
       distinct <- i[!duplicated(cells)]
@@ -812,7 +813,7 @@
       t <- trait[distinct]
       covariance <- effective[g, g, drop = FALSE] * phy[t, t, drop = FALSE] +
         outer(g, g, "==") * tip[t, t, drop = FALSE]
-      terms <- .lv_zib_terms(tmb$y[i], tmb$n_trials[i], eta[i], logits[trait[i]])
+      terms <- .lv_zib_terms(tmb$y[observed[i]], tmb$n_trials[observed[i]], eta[i], logits[trait[i]])
       .lv_zib_block_mass(terms, deviation[i], cells, covariance)
     }, numeric(1L))
   }, error = function(e) e)
@@ -1230,20 +1231,18 @@
     }
   } else if (binomial_trials) {
     trial_family <- if (zib) "zero-inflated binomial" else if (beta_binomial) "beta-binomial" else "binomial"
-    allow_missing_binomial <- (binomial && !binomial_nonlogit) || beta_binomial
+    allow_missing_binomial <- (binomial && !binomial_nonlogit) || beta_binomial || zib
     expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family,
                                        blocked = binomial_cv, allow_missing = allow_missing_binomial)
     ntraits <- length(expected$traits)
     cells <- length(expected$trials)
     sites <- length(unique(data[[unit]][expected$source_rows]))
-    if (binomial_cv || binomial || beta_binomial) {
-      responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
-      trials <- responses
-      index <- cbind(expected$source_rows, match(expected$trait[expected$observed], expected$traits))
-      responses[index] <- expected$values
-      trials[index] <- expected$trials
-      measured <- !is.na(responses)
-    }
+    responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
+    trials <- responses
+    index <- cbind(expected$source_rows, match(expected$trait[expected$observed], expected$traits))
+    responses[index] <- expected$values
+    trials[index] <- expected$trials
+    measured <- !is.na(responses)
     if (beta_binomial && !all(measured)) expected$family_id <- 8L
     if (binomial_nonlogit) {
       if (cells != nrow(data) * ntraits) {
@@ -1415,10 +1414,11 @@
   terms <- .lv_rank_terms(formula, ntraits)
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_beta_binomial <- beta_binomial && !all(measured)
+  masked_zib <- zib && !all(measured)
   masked_truncated <- truncated_count && !all(measured)
   masked_zi_count <- zi_count && !all(measured)
   masked_censored <- censored_poisson_cv && cells < nrow(data)
-  masked_counts <- masked_binomial || masked_beta_binomial ||
+  masked_counts <- masked_binomial || masked_beta_binomial || masked_zib ||
     masked_truncated || masked_zi_count || ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
   masked_beta <- beta && !all(measured)
@@ -1428,7 +1428,8 @@
     label
   } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
-  diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_truncated || masked_zi_count) {
+  diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_zib ||
+                           masked_truncated || masked_zi_count) {
     dots$species %||% dots$cluster %||% unit
   } else dots$cluster
   free_diagonals <- (masked_counts || gamma || beta || mixed) &&
@@ -1459,7 +1460,7 @@
       labels <- unique(as.character(data[[unit]]))
       tryCatch(
         .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout"),
-                                  intercepts_only = !(gamma || beta || masked_beta_binomial ||
+                                  intercepts_only = !(gamma || beta || masked_beta_binomial || masked_zib ||
                                                       masked_truncated || masked_zi_count)),
         error = function(err) NULL
       )
@@ -1730,7 +1731,7 @@
                call. = FALSE)
         }
         groups_for_support <- if (censored_poisson_cv || masked_binomial ||
-                                  masked_beta_binomial || masked_gamma || masked_beta) {
+                                  masked_beta_binomial || masked_zib || masked_gamma || masked_beta) {
           unique(groups[training & rowSums(measured) > 0L])
         } else train_groups
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(groups_for_support) < 2L) {
@@ -1869,7 +1870,7 @@
       return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
                                      audit_support = masked_censored || masked_counts || masked_gamma || masked_beta ||
                                        masked_lognormal || masked_mixed,
-                                     binomial_counts = if (masked_binomial || masked_beta_binomial) {
+                                     binomial_counts = if (masked_binomial || masked_beta_binomial || masked_zib) {
                                        list(trials = trials, successes = responses)
                                      }))
     }
@@ -2887,9 +2888,11 @@
   size <- NULL
   fitted_traits <- levels(fit$data[[fit$trait_col]])
   if (zib) {
-    native_cells <- cbind(which(training)[source_rows], match(fitted_traits[tmb$trait_id + 1L], colnames(responses)))
-    if (!identical(as.numeric(tmb$y), as.numeric(responses[native_cells])) ||
-        !identical(as.numeric(tmb$n_trials), as.numeric(trials[native_cells]))) {
+    observed <- which(tmb$is_y_observed == 1L)
+    native_cells <- cbind(which(training)[source_rows[observed]],
+                          match(fitted_traits[tmb$trait_id[observed] + 1L], colnames(responses)))
+    if (!identical(as.numeric(tmb$y[observed]), as.numeric(responses[native_cells])) ||
+        !identical(as.numeric(tmb$n_trials[observed]), as.numeric(trials[native_cells]))) {
       stop("Zero-inflated binomial training fit did not preserve the expected successes and trial counts.",
            call. = FALSE)
     }

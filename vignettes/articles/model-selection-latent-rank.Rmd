@@ -728,8 +728,9 @@ ordinal_grid$selected_ranks
 
 Use `ordinal_logit()` for cumulative logit. Keep the link fixed
 across candidates. Each trait has a fitted intercept and its first
-finite cutpoint fixed at zero. Replication within units identifies
-the trait-specific variances that rank zero retains. Use an
+finite cutpoint fixed at zero. Rank zero retains trait-specific
+variances. Repeated measurements help estimate these variances,
+and the two group kernels must allow the sources to be separated. Use an
 information criterion for this comparison. Intervals from the
 selected fit are conditional on the chosen ranks.
 

@@ -763,10 +763,10 @@ test_that("zero-truncated NB2 held density keeps signed curvature and the unit-c
 
 test_that("zero-truncated NB2 withholds selection for unsupported training folds", {
   labels <- letters[1:4]
-  data <- data.frame(species = rep(labels, each = 2L), y1 = 1L, y2 = rep(1:2, 4L))
+  data <- data.frame(species = rep(labels, each = 2L), y1 = 1L, y2 = rep(1:2, 4L), y3 = 2L)
   kernel <- 0.5^abs(outer(1:4, 1:4, "-"))
   dimnames(kernel) <- list(labels, labels)
-  formula <- traits(y2, y1) ~ 1 +
+  formula <- traits(y2, y1, y3) ~ 1 +
     phylo_latent(0 + trait | species, vcv = kernel, unique = TRUE) +
     latent(0 + trait | species, unique = TRUE)
   result <- select_lv(formula, data, unit = "species", cluster = "species", family = truncated_nbinom2(),

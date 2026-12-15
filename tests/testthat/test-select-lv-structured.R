@@ -1159,7 +1159,7 @@ test_that("Gamma blocked CV validates data, geometry, and fold accounting", {
   informative <- K
   K[] <- diag(nrow(K))
   run_ic <- function(formula = f, data = d, ...) {
-    select_lv(formula, data, ranks = list(phy = 0L, tip = 0L), criterion = "bic",
+    select_lv(formula, data, ranks = list(phy = 1L, tip = 1L), criterion = "bic",
               family = stats::Gamma(link = "log"), unit = "species", ...)
   }
   alias_message <- "Gamma rank comparison needs distinct phylogenetic and ordinary kernels"
@@ -1168,13 +1168,28 @@ test_that("Gamma blocked CV validates data, geometry, and fold accounting", {
   expect_match(run_ic(cluster = NULL)$table$message, alias_message)
   expect_match(run_ic(species = "species")$table$message, alias_message)
   expect_match(run_ic(with_predictor, cluster = "species")$table$message, alias_message)
-  expect_match(run_ic(data = transform(d, y1 = replace(y1, 1L, NA_real_)))$table$message, alias_message)
+  masked <- transform(d, y1 = replace(y1, 1L, NA_real_))
+  expect_match(run_ic(data = masked)$table$message, alias_message)
+  bare <- traits(y2, y1, y3) ~ 1 + phylo_latent(species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  matrix_alias <- traits(y2, y1, y3) ~ 1 + phylo_latent(0 + trait | species, A = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  explicit_rho <- traits(y2, y1, y3) ~ 1 + phylo_latent(0 + trait | species, vcv = K, rho = 1, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  for (equivalent in list(bare, matrix_alias, explicit_rho)) {
+    expect_match(run_ic(equivalent)$table$message, alias_message)
+    expect_match(run_ic(equivalent, data = masked)$table$message, alias_message)
+  }
 
   K <- informative
+  attenuated <- traits(y2, y1, y3) ~ 1 + phylo_latent(0 + trait | species, A = K, rho = 0, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  expect_match(run_ic(attenuated)$table$message, alias_message)
   before_fit <- gllvmTMB
   body(before_fit) <- quote(stop("Reached the optimizer"))
   local_mocked_bindings(gllvmTMB = before_fit, .package = "gllvmTMB")
   expect_match(run_ic(with_predictor)$table$message, "Reached the optimizer")
+  expect_match(run_ic(matrix_alias)$table$message, "Reached the optimizer")
 })
 
 test_that("Gamma blocked CV checks the reported shape against the per-trait fit", {

@@ -1921,8 +1921,13 @@
   phy <- terms$phy$matched
   tip <- terms$tip$matched
   group <- call("|", call("+", 0, as.name(trait)), as.name(unit))
-  if (!identical(phy[["species"]], group) || !identical(tip[["formula"]], group) ||
-      !all(names(phy)[-1L] %in% c("species", "d", "vcv", "unique")) ||
+  matrix_aliases <- !long && !intercepts_only
+  phy_options <- c("species", "d", "vcv", "unique")
+  if (matrix_aliases) phy_options <- c(phy_options, "A", "rho")
+  phy_group <- identical(phy[["species"]], group) ||
+    (matrix_aliases && identical(phy[["species"]], as.name(unit)))
+  if (!phy_group || !identical(tip[["formula"]], group) ||
+      !all(names(phy)[-1L] %in% phy_options) ||
       !all(names(tip)[-1L] %in% c("formula", "d", "unique", "common"))) reject()
   rhs <- list()
   .lv_map_terms(formula[[3L]], function(term) {
@@ -1936,7 +1941,16 @@
   } else if (intercepts_only && (length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1)))) {
     reject()
   }
-  K <- eval(phy[["vcv"]], environment(formula))
+  env <- environment(formula)
+  K <- eval(phy[["vcv"]], env)
+  if (matrix_aliases) {
+    A <- eval(phy[["A"]], env)
+    if (!is.null(K) && !is.null(A)) reject()
+    K <- K %||% A
+    if (is.matrix(K) && "rho" %in% names(phy)) {
+      K <- .structured_rho_covariance(K, eval(phy[["rho"]], env))
+    }
+  }
   if (!is.matrix(K) || !all(labels %in% rownames(K)) || !all(labels %in% colnames(K))) reject()
   K[labels, labels, drop = FALSE]
 }

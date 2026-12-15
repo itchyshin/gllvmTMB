@@ -261,7 +261,8 @@
 #'
 #' With `ranks`, pass the unit column name through `unit` in `...`.
 #' Supported structured information criteria use unweighted TMB Laplace
-#' likelihoods for Gaussian identity, Poisson log, right-censored Poisson log,
+#' likelihoods for Gaussian identity, Poisson log, zero-inflated Poisson log,
+#' right-censored Poisson log,
 #' zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli and
 #' multi-trial binomial with logit, probit or complementary log-log links,
 #' multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
@@ -277,7 +278,12 @@
 #' diagnostic threshold make the candidate ineligible. The selector
 #' checks the conditional mode and signed Hessian for Student-t fits.
 #' Every Poisson, NB1, or NB2 trait must have at least one observed positive
-#' count. For information criteria, zero-truncated Poisson and NB2 require
+#' count. For `zi_poisson()`, supply complete counts with at least one zero
+#' and one positive count per trait. The count predictor carries the ranks
+#' and each trait has one structural-zero intercept. The selector checks the
+#' observed conditional curvature standardized by the Gaussian prior.
+#' Zero-inflated Poisson comparisons use information criteria.
+#' For information criteria, zero-truncated Poisson and NB2 require
 #' positive integer counts and at least one observed count above one per trait
 #' to distinguish the zero-rate limit. A zero or nonfinite underlying rate
 #' at an observed cell fails the fit diagnostic. Zero-truncated Poisson

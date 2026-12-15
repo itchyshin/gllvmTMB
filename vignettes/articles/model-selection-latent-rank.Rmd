@@ -720,6 +720,35 @@ probability of the held units. If a fold cannot be fitted
 or scored, its row carries a message and selection returns
 without a winner.
 
+## Compare ranks for zero-inflated counts
+
+Use `zi_poisson()` when the model has structural zeros in addition
+to zeros that occur in the Poisson count process. Each trait has
+its own probability of a structural zero. The two covariance
+ranks act on the count predictor. Supply complete counts with
+zeros and positive observations for every trait.
+
+```{r structured-zip-ranks, eval=FALSE}
+zip_data <- read.csv(system.file("extdata", "examples",
+                                "structured-rank-zip.csv", package = "gllvmTMB"))
+units <- sort(unique(zip_data$group))
+K_zip <- 0.48^abs(outer(units, units, "-"))
+dimnames(K_zip) <- list(as.character(units), as.character(units))
+zip_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_zip, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+zip_grid <- select_lv(zip_model, zip_data, unit = "group", cluster = "group",
+                      ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                      family = zi_poisson(), control = gllvmTMBcontrol(se = FALSE))
+zip_grid$table[c("phy", "tip", "status", "message", "aic", "bic")]
+zip_grid$selected_ranks
+```
+
+The simulated example has six measurements per group. For your
+data, inspect the fit messages and close scores before interpreting
+the selected model. This workflow compares approximate likelihoods
+using AIC or BIC.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

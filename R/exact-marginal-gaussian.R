@@ -1,3 +1,137 @@
+# TRUE when `fine` takes more than one value inside some level of `coarse`.
+.gllvmTMB_id_splits_within <- function(coarse, fine) {
+  if (!length(coarse) || length(coarse) != length(fine)) return(FALSE)
+  n_fine <- lengths(lapply(split(fine, coarse), unique))
+  any(n_fine > 1L)
+}
+
+# Observation-cell id for the duplicate-row guard.
+#
+# `paste(unit_id, trait_id, sep = ":")` is the key the guard prints, so
+# `"11:0"` is unit 11 and trait 0. `site_id` is shared by every species,
+# occasion, source, and within-unit replicate at that unit.
+# `site_species_id` is the cell only when it actually splits the unit.
+# When `unit_obs` is omitted, `site_species` is `paste(unit, placeholder)`
+# and collapses onto `site_id`, so two replicates of trait 0 at unit 11
+# both print as `"11:0"`.
+#
+# The cell is:
+#   * `site_species_id` when it splits the unit, crossed with replicate
+#     index columns that vary inside the cell (occasion, rep, source, ...);
+#   * otherwise `site_id` crossed with those same varying indices;
+#   * otherwise one id per row, unless an index column was copied with
+#     the row. `simulate_unit_trait()` stores that copy on
+#     `unit_observation`. Repeated assays that share a label
+#     (two measurements of one Pastes sample, two ordinal draws) are
+#     not copied cells, including when the recorded value ties.
+.gllvmTMB_replicate_index_name <- function(nm) {
+  grepl(
+    paste0(
+      "^(observation|unit_observation|occasion|rep|rep_idx|replicate|",
+      "visit|sample|source|isdm_source|time|elapsed|measurement)$"
+    ),
+    nm,
+    ignore.case = TRUE
+  )
+}
+
+.gllvmTMB_observed_cell_unit_id <- function(
+    data, trait_col, response_cols, site, ss_name, species,
+    site_id, site_species_id) {
+  n <- nrow(data)
+  if (!n) return(integer())
+  splits <- .gllvmTMB_id_splits_within(site_id, site_species_id)
+  base <- if (isTRUE(splits)) site_species_id else site_id
+  codes <- function(extra) {
+    parts <- c(list(as.character(base)), lapply(extra, function(nm) as.character(data[[nm]])))
+    key <- do.call(paste, c(parts, list(sep = "\u001f")))
+    as.integer(factor(key, levels = unique(key))) - 1L
+  }
+
+  ## site_species is the base when it splits, so it must not also be an
+  ## index. Species is added below only when it, rather than site_species,
+  ## is what splits the unit.
+  reserved <- unique(c(
+    trait_col, response_cols, site,
+    if (isTRUE(splits)) ss_name else character(),
+    if (!is.null(species)) species else character()
+  ))
+  trait_chr <- as.character(data[[trait_col]])
+  cell <- paste(base, trait_chr, sep = "\r")
+  varies_within_cell <- function(v_chr) {
+    any(lengths(lapply(split(v_chr, cell), unique)) > 1L)
+  }
+  extra <- character()
+  index_cols <- character()
+  for (nm in setdiff(names(data), reserved)) {
+    if (startsWith(nm, ".")) next
+    v <- data[[nm]]
+    if (is.list(v) || is.matrix(v) || length(v) != n) next
+    if (!.gllvmTMB_replicate_index_name(nm)) next
+    v_chr <- as.character(v)
+    index_cols <- c(index_cols, nm)
+    if (length(unique(v_chr)) > 1L && varies_within_cell(v_chr)) {
+      extra <- c(extra, nm)
+    }
+  }
+  if (!isTRUE(splits) && !is.null(species) && species %in% names(data)) {
+    sp_id <- as.integer(factor(data[[species]])) - 1L
+    if (.gllvmTMB_id_splits_within(site_id, sp_id)) extra <- c(extra, species)
+  }
+  if (isTRUE(splits) || length(extra)) return(codes(extra))
+
+  ## No index varies inside the cell. A second assay can share a label
+  ## (Pastes `sample` is one per batch x cask and is measured twice).
+  ## A copied row is different: after the exact copies are set aside, the
+  ## index is unique within the trait, and the copy repeats it
+  ## (`unit_observation` on simulate_unit_trait()).
+  if (length(index_cols)) {
+    row_sig <- do.call(paste, c(
+      lapply(data, function(v) {
+        if (is.list(v) || is.matrix(v)) "" else as.character(v)
+      }),
+      list(sep = "\u001e")
+    ))
+    keep <- !duplicated(row_sig)
+    row_id <- character()
+    for (nm in index_cols) {
+      key <- paste(trait_chr[keep], as.character(data[[nm]])[keep], sep = "\u001f")
+      if (!anyDuplicated(key)) row_id <- c(row_id, nm)
+    }
+    if (length(row_id)) return(codes(row_id))
+  }
+  seq_len(n) - 1L
+}
+
+# Refuse duplicate (unit, trait) rows except replicated single-trial binomial cells.
+.gllvmTMB_check_unique_observed_cells <- function(
+    unit_id, trait_id, family_id_vec, n_trials, is_y_observed, weights_i) {
+  obs <- which(is_y_observed == 1L & weights_i > 0)
+  if (!length(obs)) {
+    return(invisible(NULL))
+  }
+  cells <- paste(unit_id[obs], trait_id[obs], sep = ":")
+  if (!any(duplicated(cells))) {
+    return(invisible(NULL))
+  }
+  dup_keys <- unique(cells[duplicated(cells)])
+  for (key in dup_keys) {
+    rows <- obs[cells == key]
+    bernoulli_rep <- all(family_id_vec[rows] %in% c(1L, 19L)) &&
+      all(n_trials[rows] == 1L)
+    if (bernoulli_rep) {
+      next
+    }
+    cli::cli_abort(c(
+      "Long-format data has more than one row for the same unit-trait cell.",
+      "x" = "At least one {.emph (unit, trait)} key appears on {length(rows)} rows (e.g. {.val {key}}).",
+      "i" = "Stacked-trait likelihoods expect one row per cell unless single-trial binomial rows are intentionally replicated.",
+      ">" = "Deduplicate or aggregate the data, or use {.code cbind(successes, failures)} / {.arg weights} as trial counts for multi-trial binomial traits."
+    ), class = "gllvmTMB_duplicate_unit_trait_cell")
+  }
+  invisible(NULL)
+}
+
 # Validate the record index used by the paired-kernel marginal likelihood.
 .gllvmTMB_check_unique_marginal_cells <- function(unit_id, trait_id) {
   if (length(unit_id) != length(trait_id)) {

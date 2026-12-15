@@ -4098,6 +4098,33 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   trait_id        <- as.integer(data[[trait]]) - 1L
   site_id         <- as.integer(data[[site]]) - 1L
   site_species_id <- as.integer(data[[ss_name]]) - 1L
+  ## `"11:0"` from the guard is unit 11, trait 0. Synthesized site_species
+  ## repeats the unit id for every within-unit replicate, so keying the
+  ## guard on site_species_id alone refuses ordinary multi-trait rows.
+  ## A site x species cross still uses site_species_id, because that factor
+  ## splits the unit. See `.gllvmTMB_observed_cell_unit_id()`.
+  response_cols <- if (length(parsed$fixed) >= 3L) {
+    all.vars(parsed$fixed[[2L]])
+  } else {
+    character()
+  }
+  .gllvmTMB_check_unique_observed_cells(
+    unit_id = .gllvmTMB_observed_cell_unit_id(
+      data = data,
+      trait_col = trait,
+      response_cols = response_cols,
+      site = site,
+      ss_name = ss_name,
+      species = species,
+      site_id = site_id,
+      site_species_id = site_species_id
+    ),
+    trait_id = trait_id,
+    family_id_vec = family_id_vec,
+    n_trials = n_trials,
+    is_y_observed = is_y_observed,
+    weights_i = weights_i
+  )
 
   ## ---- Opt-in variational route (integration = "va") --------------------
   ## Every engine input now exists in the right form, and nothing of the

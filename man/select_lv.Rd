@@ -338,12 +338,15 @@ fold's map leaves the fold unavailable.
 
 Gamma blocked CV uses trait intercepts with the same fixed phylogenetic
 and ordinary latent covariance sources. Set \code{cluster} to the unit column.
-Supply complete, finite, positive responses and one fold label per row.
-All rows of a unit share a fold, and each training fold needs at least
-two units. Each training fit and the full-data refit estimate one Gamma
-shape per trait, greater than \code{1e-6} and less than \code{1e5}. The score subtracts
-the training Laplace log likelihood from the full-data Laplace log
-likelihood at the same training estimates. Each calculation uses its own
+Supply finite positive responses, mark missing responses with \code{NA}, and
+assign one fold label per row. All rows of a unit share a fold. Each
+training fold needs at least two observed units and measurements for
+every trait. With missing responses, the fold table reports observed
+cell and unit counts. Each training fit and the full-data refit estimate
+one Gamma shape per trait, greater than \code{1e-6} and less than \code{1e5}.
+The score subtracts the training Laplace log likelihood from the joint
+likelihood of measured training and held responses at the training
+estimates. Each calculation uses its own
 conditional mode and observed Gamma Hessian. The selector checks the
 training likelihood against the native fit, retains failed fold rows,
 and requires a finite score for every candidate and fold. Predictive

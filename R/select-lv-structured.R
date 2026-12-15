@@ -882,8 +882,8 @@
   NULL
 }
 
-.lv_gamma_blocked_shape_diagnostic <- function(shapes, fitted_log, traits) {
-  diagnostic <- .lv_estimated_dispersion_diagnostic(shapes, fitted_log, traits, "Gamma blocked CV", "shape")
+.lv_gamma_blocked_shape_diagnostic <- function(shapes, fitted_log, traits, label = "Gamma blocked CV") {
+  diagnostic <- .lv_estimated_dispersion_diagnostic(shapes, fitted_log, traits, label, "shape")
   if (!is.null(diagnostic)) return(diagnostic)
   .lv_gamma_rank_diagnostic(shapes, traits)
 }
@@ -1336,9 +1336,9 @@
              call. = FALSE)
       }
     }
-    if (((count_cv && !poisson_cv && !negative_binomial) || gamma_cv || beta_cv || student_cv) &&
+    if (((count_cv && !poisson_cv && !negative_binomial) || beta_cv || student_cv) &&
         !all(measured)) {
-      stop(if (gamma_cv || beta_cv || student_cv) label else count_label,
+      stop(if (beta_cv || student_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
     }
     if (beta_cv && !all(.lv_beta_score_support(as.matrix(data[responses])))) {
@@ -1389,7 +1389,7 @@
         expected$link_id <- 0L
       }
       if (nbinom2_cv) expected$family_id <- 5L
-      if (gamma_cv) expected$family_id <- 4L
+      if (gamma_cv || (gamma && !all(measured))) expected$family_id <- 4L
       if (delta || tweedie) {
         expected$family_id <- if (tweedie) 6L else if (delta_gamma) 13L else 12L
         expected$groups <- as.character(data[[unit]][expected$rows])
@@ -1413,10 +1413,12 @@
   terms <- .lv_rank_terms(formula, ntraits)
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_counts <- masked_binomial || ((poisson || negative_binomial) && !all(measured))
+  masked_gamma <- gamma && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed) label else if (masked_binomial) "Binomial" else count_label
-  free_diagonals <- (masked_counts || mixed) && isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
+  diagonal_label <- if (mixed || masked_gamma) label else if (masked_binomial) "Binomial" else count_label
+  free_diagonals <- (masked_counts || masked_gamma || mixed) &&
+    isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
   }
@@ -1601,9 +1603,10 @@
       }
     } else if (gamma) {
       shapes <- .gllvmTMB_gamma_shapes(fit)
-      diagnostic <- if (gamma_cv) {
+      diagnostic <- if (gamma_cv || masked_gamma) {
         fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_gamma"]
-        .lv_gamma_blocked_shape_diagnostic(shapes, fitted_log, fit_expected$traits)
+        shape_label <- if (gamma_cv) "Gamma blocked CV" else label
+        .lv_gamma_blocked_shape_diagnostic(shapes, fitted_log, fit_expected$traits, shape_label)
       } else {
         .lv_gamma_rank_diagnostic(shapes, fit_expected$traits)
       }
@@ -1701,18 +1704,20 @@
                call. = FALSE)
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        if (free_diagonals && !mixed_cv) {
-          .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
-                                           train_kernel, terms$tip$common, paste(diagonal_label, "training fold"))
-        }
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
         }
-        groups_for_support <- if (masked_binomial) unique(groups[training & rowSums(measured) > 0L]) else train_groups
+        groups_for_support <- if (masked_binomial || masked_gamma) {
+          unique(groups[training & rowSums(measured) > 0L])
+        } else train_groups
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(groups_for_support) < 2L) {
           stop("Each ", if (gamma_cv || beta_cv || censored_poisson_cv) label else count_label,
                " training fold requires at least two units.", call. = FALSE)
+        }
+        if (free_diagonals && !mixed_cv) {
+          .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
+                                           train_kernel, terms$tip$common, paste(diagonal_label, "training fold"))
         }
         if (censored_poisson_cv) {
           expected_train <- .lv_censored_poisson_rank_data(formula, train_data, unit, dots, blocked = TRUE)
@@ -1834,7 +1839,7 @@
       # Each long row is one cell. Check trait support inside the fold audit.
       if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
-                                     audit_support = masked_counts || masked_lognormal || masked_mixed,
+                                     audit_support = masked_counts || masked_gamma || masked_lognormal || masked_mixed,
                                      binomial_counts = if (masked_binomial) {
                                        list(trials = trials, successes = responses)
                                      }))

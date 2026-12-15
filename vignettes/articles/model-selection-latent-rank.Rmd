@@ -509,11 +509,13 @@ give each group one fold, and retain at least two groups for training.
 The held score uses the trait-specific precisions from the training fit.
 Inspect `grid$folds` for the scores and messages.
 
-For complete positive Gamma responses, use `family = Gamma(link = "log")`
-and `criterion = "blocked_cv"`. Assign each unit to one fold and retain
-at least two units for training. Each training fit estimates a shape per
-trait. The joint held score uses those shapes and the fitted covariance
-at the training estimates. Inspect `grid$folds` and `grid$refit_message`.
+For positive Gamma responses, use `family = Gamma(link = "log")` and
+`criterion = "blocked_cv"`. Mark missing cells with `NA`. Assign each
+unit to one fold and retain at least two observed training units and
+measured values for every response. Each training fit estimates a
+shape per response. The joint held score uses those shapes and the
+fitted covariance. Inspect `grid$folds` for measured counts and
+failed folds, and `grid$refit_message` for the final fit diagnostic.
 
 For complete zero-truncated Poisson responses, use
 `family = truncated_poisson()` and `criterion = "blocked_cv"`. Set
@@ -1201,11 +1203,13 @@ SD from the unit covariance. The Gaussian traits share that SD.
 
 For an information criterion, use `"aic"`, `"bic"`, or `"bic_sites"`.
 The row count for cell BIC counts measured responses across both families.
-For complete mixed responses, use `criterion = "blocked_cv"` and give
-all rows of a unit the same fold label. The held-block score uses the
-Gaussian residual SD from each training fold. Use `rank_criterion` and
-`rank_folds` with `gllvmTMB()` to return the selected fit directly.
-Inspect fold messages before interpreting the scores.
+Use `criterion = "blocked_cv"` and give all rows of a unit the same
+fold label. Mark missing cells with `NA`. Each training set needs a
+repeated measured Gaussian response within a unit and a positive count
+for each Poisson response. The held-block score uses the Gaussian
+residual SD from that training fit. Use `rank_criterion` and `rank_folds`
+with `gllvmTMB()` to return the selected fit directly. Inspect the
+measured cell counts and messages in `grid$folds`.
 
 ## What To Report
 

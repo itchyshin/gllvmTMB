@@ -1102,7 +1102,6 @@ test_that("Gamma rank selection checks responses and shape boundaries", {
   for (bad in c(0, -1, Inf, -Inf)) {
     expect_error(run(transform(d, y2 = c(3, 4, bad))), "finite and strictly positive")
   }
-  expect_error(run(d, "blocked_cv"), "Gamma blocked CV requires complete responses")
   expect_error(run(d, family = stats::Gamma(link = "identity")), "Gamma log")
   expect_error(run(d, known_sigma_eps = 0.1), "Gamma rank selection cannot use known_sigma_eps")
   expect_error(run(d), "Invalid candidate rank vector")
@@ -1130,8 +1129,12 @@ test_that("Gamma blocked CV validates data, geometry, and fold accounting", {
   expect_error(run(folds = c(1L, 2L, 2L, 2L)), "every row of a unit group")
   expect_error(run(folds = c(1L, 1L)), "one nonmissing fold label per data row")
   for (handling in c("drop", "include")) {
-    expect_error(run(transform(d, y1 = replace(y1, 1L, NA_real_)),
-                     missing = miss_control(response = handling)), "requires complete responses")
+    observed <- run(transform(d, y1 = replace(y1, 1L, NA_real_)),
+                    missing = miss_control(response = handling))
+    expect_equal(observed$folds$n_train, rep(c(6L, 5L), 2L))
+    expect_equal(observed$folds$n_held, rep(c(5L, 6L), 2L))
+    expect_match(observed$folds$message, "Gamma training fold requires at least two units", all = TRUE)
+    expect_null(observed$selected_fit)
   }
   for (bad in c(0, -1, Inf, -Inf)) {
     expect_error(run(transform(d, y2 = replace(y2, 1L, bad))), "finite and strictly positive")
@@ -1206,11 +1209,12 @@ test_that("Gamma blocked CV fits native shapes and checks the full-data refit", 
                   y2 = rgamma(length(groups), 9, scale = exp(0.4 + eta_by_group[groups, 2L]) / 9))
   f <- traits(y2, y1) ~ 1 + phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
     latent(0 + trait | species, unique = TRUE)
-  run <- function() {
+  folds <- rep(1:2, each = length(groups) / 2L)
+  run <- function(data = d) {
     set.seed(805L)
     suppressMessages(select_lv(
-      f, d, ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
-      folds = rep(1:2, each = length(groups) / 2L), family = stats::Gamma(link = "log"),
+      f, data, ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv",
+      folds = folds, family = stats::Gamma(link = "log"),
       unit = "species", cluster = "species", control = gllvmTMBcontrol(se = FALSE)
     ))
   }
@@ -1224,6 +1228,20 @@ test_that("Gamma blocked CV fits native shapes and checks the full-data refit", 
   expect_identical(names(shapes), expected_traits)
   expect_equal(unname(shapes), unname(exp(fit$opt$par[names(fit$opt$par) == "log_phi_gamma"])))
   expect_equal(nobs(fit), 2L * nrow(d))
+
+  masked <- transform(d, y1 = replace(y1, 1L, NA_real_), y2 = replace(y2, nrow(d), NA_real_))
+  observed <- run(masked)
+  expect_true(observed$complete, info = paste(observed$folds$message, collapse = " | "))
+  expect_equal(observed$folds$n_train, c(71L, 71L))
+  expect_equal(observed$folds$n_held, c(71L, 71L))
+  expect_equal(observed$folds$groups_train, c(12L, 12L))
+  expect_equal(nobs(observed$selected_fit), 142L)
+
+  masked[folds == 1L, c("y1", "y2")] <- NA_real_
+  empty <- run(masked)
+  expect_equal(empty$folds$n_held, c(0L, 71L))
+  expect_match(empty$folds$message, "hold out observed responses", all = TRUE)
+  expect_null(empty$selected_fit)
 
   report_shapes <- .gllvmTMB_gamma_shapes
   testthat::local_mocked_bindings(

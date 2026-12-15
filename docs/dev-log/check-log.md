@@ -58644,3 +58644,7 @@ Reader-facing example follow-up: `Rscript --vanilla -e 'devtools::document(quiet
 ## 2026-11-26: confint #1959 Wald/vcov + profile NA guard
 
 Branch `cursor/1126fx-1959`. Files: `R/xcoef-fixed.R`, `R/z-confint-gllvmTMB.R`, `R/profile-ci.R`, `tests/testthat/test-confint-binomial-indep-1959.R`, profile-bounds test updates. `rg -n "gllvmTMB_b_fix_profile_which|confint_finalize_matrix" R/ tests/testthat/test-confint-binomial-indep-1959.R`. Local full `devtools::check()` not run (cloud missing fmesher). After-task: `docs/dev-log/after-task/2026-11-26-confint-1959.md`.
+
+## 2026-12-14 Package citation page
+
+Validated the package citation with `readCitationFile()` and DESCRIPTION metadata. Ran `pkgdown::check_pkgdown()` and rendered the authors page with `pkgdown:::build_citation_authors(pkgdown:::section_init("."))`. Checked `rg -n '@Manual|@Article' pkgdown-site/authors.html` and searched for `citation("gllvmTMB")` in README, R, man, vignettes, and tests. `git diff --check` passed. Model fits, simulations, and local full package checks were outside the scope of this citation edit.

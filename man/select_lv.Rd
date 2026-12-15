@@ -67,7 +67,7 @@ favor the lower total rank, then the ranks in model term order.}
 
 \item{folds}{One fold label per input row for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
-With lognormal, zero-inflated Poisson or NB2, right-censored or
+With lognormal, zero-inflated counts, right-censored or
 zero-truncated Poisson, NB1, NB2, Gamma,
 Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed Gaussian-Poisson
 responses, all rows of each unit group must share a fold label.}
@@ -162,10 +162,12 @@ The same information criteria and whole-group blocked workflow apply
 to complete \code{zi_nbinom2()} counts. Each training fit also estimates
 one NB2 size per trait and uses those sizes to score the held block.
 A size at or below \code{1e-6} or at or above \code{1e4} makes the fit ineligible.
-For \code{zi_binomial()} information criteria, supply complete successes and
+For \code{zi_binomial()}, supply complete successes and
 failures in \code{cbind(successes, failures)} for each trait in \code{traits()}.
 Every trait needs a zero, a positive count and a cell with at least
-two trials. The fit uses each cell's own trial count.
+two trials. For whole-group blocked CV each training fold needs
+the same trait support. The training and joint likelihoods use their
+respective cell trial counts and the fold's training parameter estimates.
 For information criteria, zero-truncated Poisson and NB2 require
 positive integer counts and at least one observed count above one per trait
 to distinguish the zero-rate limit. A zero or nonfinite underlying rate

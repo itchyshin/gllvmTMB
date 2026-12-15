@@ -855,6 +855,33 @@ observed trait cells, and `bic_sites` counts groups. Read the
 diagnostics alongside the scores before using the selected fit.
 Intervals from that fit are conditional on the selected ranks.
 
+For whole-group prediction, assign all rows of a group to the same
+fold. Every training trait needs zeros, positive counts and at least
+one cell with two or more trials.
+
+```{r structured-zib-blocked, eval=FALSE}
+zib_folds <- (match(zib_data$group, units) - 1L) %/% 6L + 1L
+set.seed(121479)
+zib_cv <- select_lv(zib_model, zib_data, unit = "group", cluster = "group",
+                     ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                     folds = zib_folds, family = zi_binomial(),
+                     control = gllvmTMBcontrol(se = FALSE))
+zib_cv$table
+zib_cv$folds[is.na(zib_cv$folds$log_score), ]
+zib_cv$selected_ranks
+```
+
+The held score subtracts the training Laplace log likelihood from
+the joint Laplace log likelihood at that fold's training estimates.
+Both calculations use the successes and trial counts for their own
+cells. A failed required fold leaves the comparison without a winner.
+
+In this example R can warn about unscaled curvature for the
+`(phy = 1, tip = 1)` candidate in fold four. For that fit, the
+prior-standardized precision remained positive and Julia
+reproduced the held score at the same fitted parameters.
+Inspect warnings and the fold table on your own data.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

@@ -517,6 +517,14 @@ group the same fold. Every training set needs a count above one for
 each trait. The score compares joint held masses conditional on
 positive counts.
 
+For beta-binomial logit responses, use `family = betabinomial()`
+and `criterion = "blocked_cv"`. Write each trait as
+`cbind(successes, failures)` in `traits()` and give each group one fold.
+Each cell needs at least two trials. Each training set needs at least
+two groups and both successes and failures per trait. The held score
+uses the held denominators and the training estimates of precision.
+Inspect `grid$folds` for scores and messages.
+
 For Bernoulli logit responses, supply each trait as a plain 0/1 column
 in `traits()`. Both outcomes must occur among the observed cells
 of each trait. The selector keeps the scores of fits flagged by

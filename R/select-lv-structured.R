@@ -1456,6 +1456,13 @@
                                        terms$tip$common, paste(canonical_label, "rank comparison"))
     }
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
+    if (masked_binomial && (binomial_cv || !is.null(masked_ic_kernel)) &&
+        isTRUE(configuration$phy == 0L) && isTRUE(configuration$tip == 0L)) {
+      # The native warning compares sizes as loadings. This paired rank-zero
+      # model has only trait SDs, which the selector checks on the link scale.
+      fit_args$control <- fit_args$control %||% gllvmTMBcontrol()
+      fit_args$control$warn_runaway <- FALSE
+    }
     fit_model <- function(arguments) {
       do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
         family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments))

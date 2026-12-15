@@ -23,6 +23,7 @@ test_that("structured binomial information criteria keep non-logit links and tri
     criterion = criterion, folds = folds, family = family, control = gllvmTMBcontrol(se = FALSE)
   ))
 
+  folds <- (group - 1L) %/% 6L + 1L
   for (link in c("probit", "cloglog")) {
     family <- binomial(link)
     intercepts <- if (link == "probit") c(-0.10, 0.12, -0.04) else c(-0.47, -0.25, -0.40)
@@ -41,16 +42,44 @@ test_that("structured binomial information criteria keep non-logit links and tri
     expect_equal(grouped$table$npar, 9L)
     expect_equal(grouped$table$bic, -2 * grouped$table$loglik + log(length(n)) * grouped$table$npar)
     expect_error(select(f_group, data, family, "blocked_cv"), "Supply one nonmissing fold label")
-    data$s1[1L] <- NA_integer_
-    expect_error(select(f_group, data, family), "requires complete responses and trial counts")
+    measured_data <- data
+    for (fold in seq_len(4L)) {
+      rows <- which(folds == fold)
+      measured_data$s1[rows[1L]] <- NA_integer_
+      measured_data$f3[rows[2L]] <- NA_integer_
+    }
+    mask <- !is.na(as.matrix(measured_data[c("s1", "s2", "s3")])) &
+      !is.na(as.matrix(measured_data[c("f1", "f2", "f3")]))
+    masked_grouped <- select(f_group, measured_data, family)
+    expect_true(masked_grouped$complete, info = masked_grouped$table$message)
+    expect_equal(masked_grouped$table$nobs, 424L)
+    tmb <- masked_grouped$selected_fit$tmb_data
+    expect_equal(sum(tmb$n_trials[tmb$is_y_observed == 1L]), sum(n[mask]))
+    grouped_cv <- select(f_group, measured_data, family, "blocked_cv", folds)
+    expect_true(grouped_cv$complete, info = paste(grouped_cv$folds$message, collapse = "; "))
+    expect_equal(grouped_cv$folds$n_train, rep(318L, 4L))
+    expect_equal(grouped_cv$folds$n_held, rep(106L, 4L))
+    expect_equal(grouped_cv$folds$trials_held, vapply(seq_len(4L), function(fold) {
+      sum(n[mask & folds == fold])
+    }, integer(1L)))
+    shortcut <- suppressMessages(gllvmTMB(f_group, measured_data, unit = "unit", cluster = "unit",
+      family = family, control = gllvmTMBcontrol(se = FALSE), rank_candidates = list(phy = 0L, tip = 0L),
+      rank_criterion = "blocked_cv", rank_folds = folds))
+    expect_identical(shortcut$select_lv$folds, grouped_cv$folds)
+    expect_identical(shortcut$opt$par, grouped_cv$selected_fit$opt$par)
     binary_data <- data.frame(unit, t1 = binary[, 1L], t2 = binary[, 2L], t3 = binary[, 3L])
     single <- select(f_single, binary_data, family)
     expect_true(single$complete, info = single$table$message)
     expect_equal(single$selected_fit$tmb_data$n_trials, rep.int(1, length(n)))
     expect_equal(single$table$npar, 9L)
+    binary_data[!mask[, 1L], "t1"] <- NA_integer_
+    binary_data[!mask[, 3L], "t3"] <- NA_integer_
+    masked_single <- select(f_single, binary_data, family, "blocked_cv", folds)
+    expect_true(masked_single$complete, info = paste(masked_single$folds$message, collapse = "; "))
+    expect_equal(masked_single$folds$trials_held, rep(106L, 4L))
+    expect_equal(nobs(masked_single$selected_fit), 424L)
     if (link == "probit") {
-      folds <- (group - 1L) %/% 6L + 1L
-      binary_data$t1[folds != 1L] <- 0L
+      binary_data$t1[folds != 1L & !is.na(binary_data$t1)] <- 0L
       incomplete <- suppressWarnings(select(f_single, binary_data, family, "blocked_cv", folds))
       held_first <- incomplete$folds[incomplete$folds$fold == 1L, ]
       expect_equal(nrow(incomplete$folds), 4L)

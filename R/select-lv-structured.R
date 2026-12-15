@@ -1232,7 +1232,7 @@
     }
   } else if (binomial_trials) {
     trial_family <- if (zib) "zero-inflated binomial" else if (beta_binomial) "beta-binomial" else "binomial"
-    allow_missing_binomial <- (binomial && !binomial_nonlogit) || beta_binomial || zib
+    allow_missing_binomial <- binomial || beta_binomial || zib
     expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family,
                                        blocked = binomial_cv, allow_missing = allow_missing_binomial)
     ntraits <- length(expected$traits)
@@ -1246,9 +1246,6 @@
     measured <- !is.na(responses)
     if (beta_binomial && !all(measured)) expected$family_id <- 8L
     if (binomial_nonlogit) {
-      if (cells != nrow(data) * ntraits) {
-        stop(label, " rank selection requires complete responses and trial counts.", call. = FALSE)
-      }
       expected$family_id <- 1L
       expected$link_id <- if (identical(family$link, "probit")) 1L else 2L
     }
@@ -1415,7 +1412,9 @@
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
   terms <- .lv_rank_terms(formula, ntraits)
-  masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
+  masked_binomial <- binomial && !all(measured)
+  masked_binomial_rank_zero_screen <- masked_binomial &&
+    (!binomial_nonlogit || all(expected$trials == 1L))
   masked_beta_binomial <- beta_binomial && !all(measured)
   masked_zib <- zib && !all(measured)
   masked_truncated <- truncated_count && !all(measured)
@@ -1488,7 +1487,7 @@
                                        terms$tip$common, paste(diagonal_label, "rank comparison"))
     }
     rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
-    if (masked_binomial && (binomial_cv || !is.null(diagonal_ic_kernel)) &&
+    if (masked_binomial_rank_zero_screen && (binomial_cv || !is.null(diagonal_ic_kernel)) &&
         isTRUE(configuration$phy == 0L) && isTRUE(configuration$tip == 0L)) {
       # The native warning compares sizes as loadings. This paired rank-zero
       # model has only trait SDs, which the selector checks on the link scale.
@@ -1531,7 +1530,8 @@
     if (binomial) {
       # These independent sources retain separate trait SDs at rank zero.
       # Their relative sizes do not measure a shared loading running away.
-      diagonal_only <- (masked_binomial || (binomial_cv && binomial_nonlogit && all(fit_expected$trials == 1L))) &&
+      diagonal_only <- (masked_binomial_rank_zero_screen ||
+        (binomial_cv && binomial_nonlogit && all(fit_expected$trials == 1L))) &&
         isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B)
       screen <- if (diagonal_only) {
         .gllvmTMB_binomial_prevalence_loading_row(fit, loading_relative_thresh = Inf,

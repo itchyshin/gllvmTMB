@@ -873,13 +873,27 @@ BIC penalty.
 
 ## Compare binomial ranks with a complementary log-log link
 
-Keep the link fixed across the rank grid and use complete
-success and failure counts. In this example `binomial_data`
-contains repeated measurements within each `unit`, with counts
-`s1` to `s3` and `f1` to `f3`. `K_binomial` has its rows and
-columns named by unit.
+Keep the link fixed across the rank grid. The example loads grouped
+success and trial counts for 24 units, with six measurements per unit.
+The data setup creates success and failure columns and assigns all
+measurements from a unit to the same held fold.
 
 ```{r structured-binomial-cloglog-ranks, eval=FALSE}
+binomial_success_data <- read.csv(system.file("extdata", "structured-rank-cloglog.csv",
+                                              package = "gllvmTMB"))
+binomial_trial_data <- read.csv(system.file("extdata", "structured-rank-cloglog-trials.csv",
+                                            package = "gllvmTMB"))
+stopifnot(identical(binomial_success_data$group, binomial_trial_data$group))
+binomial_groups <- binomial_success_data$group
+binomial_units <- seq_len(24L)
+K_binomial <- 0.58 ^ abs(outer(binomial_units, binomial_units, "-"))
+dimnames(K_binomial) <- rep(list(as.character(binomial_units)), 2L)
+binomial_success <- binomial_success_data[paste0("t", 1:3)]
+binomial_failure <- binomial_trial_data[paste0("t", 1:3)] - binomial_success
+binomial_data <- data.frame(unit = factor(binomial_groups, levels = binomial_units),
+                           setNames(binomial_success, paste0("s", 1:3)),
+                           setNames(binomial_failure, paste0("f", 1:3)))
+binomial_fold <- (binomial_groups - 1L) %/% 6L + 1L
 binomial_model <- traits(t1 = cbind(s1, f1), t2 = cbind(s2, f2),
                          t3 = cbind(s3, f3)) ~ 1 +
   phylo_latent(0 + trait | unit, vcv = K_binomial, unique = TRUE) +
@@ -914,6 +928,36 @@ uses the held trial totals in the approximate joint log
 probability of the held units. If a fold cannot be fitted
 or scored, its row carries a message and selection returns
 without a winner.
+
+### Missing pairs in the binomial comparison
+
+Use `NA` for an unmeasured success or failure count. The selector
+omits that whole pair and keeps measured zeros. To compare a common
+mask in every candidate, apply it before calling `select_lv()`.
+This example omits the first trait at the first row and the third
+trait at the second row in each fold. Each fold needs at least two
+rows to construct this example mask.
+
+```{r structured-measured-binomial-cloglog, eval=FALSE}
+binomial_measured <- binomial_data
+for (fold in unique(binomial_fold)) {
+  rows <- which(binomial_fold == fold)
+  binomial_measured$s1[rows[1L]] <- NA_integer_
+  binomial_measured$f3[rows[2L]] <- NA_integer_
+}
+binomial_measured_cv <- select_lv(
+  binomial_model, data = binomial_measured, unit = "unit", cluster = "unit",
+  ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+  folds = binomial_fold, family = binomial(link = "cloglog"),
+  control = gllvmTMBcontrol(se = FALSE)
+)
+binomial_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held",
+                               "trials_train", "trials_held", "log_score", "message")]
+binomial_measured_cv$selected_ranks
+```
+
+For single-trial responses, use zero/one columns and mark an
+unmeasured value with `NA`.
 
 ## Compare ranks for zero-inflated counts
 

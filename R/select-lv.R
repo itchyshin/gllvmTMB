@@ -337,10 +337,10 @@
 #' must estimate one finite positive precision per trait. A precision
 #' of at least `1e4` flags the binomial limit and excludes the candidate
 #' from selection.
-#' Probit and complementary log-log rank comparisons require complete
-#' responses for information criteria and blocked CV. Use replicated measurements
-#' within units when estimating trait-specific unit variances for
-#' single-trial responses.
+#' Probit and complementary log-log rank comparisons use the same
+#' measured-cell convention for information criteria and blocked CV.
+#' Use replicated measurements within units when estimating
+#' trait-specific unit variances for single-trial responses.
 #' NB1 uses variance `mu * (1 + phi)` and estimates one dispersion
 #' `phi` per trait. Each fitted dispersion must be finite and positive.
 #' A dispersion of at most `1e-6` flags the Poisson limit. A dispersion
@@ -538,10 +538,9 @@
 #' in `traits()`. For grouped binomial responses, supply
 #' `traits(cbind(successes, failures), ...)` responses with at least two
 #' trials per cell. Grouped trial totals may vary across rows and traits.
-#' For logit, mark missing counts with NA. If successes or failures are
-#' missing, their entire cell is omitted. Masked fold rows report measured
-#' cells, units, trials and successes. Probit and complementary log-log
-#' require complete responses and trial counts.
+#' Mark missing counts with NA. If successes or failures are missing,
+#' the entire cell is omitted. Masked fold rows report measured cells,
+#' units, trials and successes.
 #' Every training fold needs at least two units and both outcomes for each
 #' Bernoulli trait or both successes and failures for each grouped trait.
 #' Each training fit and the full-data refit must pass the binomial

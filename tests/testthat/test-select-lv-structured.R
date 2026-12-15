@@ -457,7 +457,7 @@ test_that("zero-truncated Poisson rank selection requires positive counts above 
   expect_error(run(transform(d, y1 = c(1.5, 2, 3))), "finite positive integer counts")
   expect_error(run(transform(d, y1 = c(Inf, 2, 3))), "finite positive integer counts")
   expect_error(run(transform(d, y2 = c(1, NA, 1))), "zero-rate limit.*y2")
-  expect_error(run(family = truncated_nbinom2()), "zero-truncated Poisson log")
+  expect_error(run(family = truncated_nbinom1()), "zero-truncated Poisson log")
   wrong_link <- truncated_poisson()
   wrong_link$link <- "identity"
   expect_error(run(family = wrong_link), "zero-truncated Poisson log")
@@ -637,6 +637,111 @@ test_that("zero-truncated Poisson blocked CV uses native rates and checks the fu
   expect_identical(failed$selected_ranks, cv$selected_ranks)
   expect_null(failed$selected_fit)
   expect_match(failed$refit_message, "zero or nonfinite rate")
+})
+
+test_that("zero-truncated NB2 rank selection checks support, rate and size limits", {
+  f <- traits(y1, y2) ~ latent(0 + trait | species, unique = TRUE)
+  d <- data.frame(species = c("a", "a", "b"), y1 = c(1, 2, 3), y2 = c(1, NA, 2))
+  run <- function(data = d, family = truncated_nbinom2(), criterion = "bic", ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 0L),
+              family = family, criterion = criterion, ...)
+  }
+  expect_error(run(transform(d, y1 = c(0, 2, 3))), "finite positive integer counts")
+  expect_error(run(transform(d, y1 = c(1.5, 2, 3))), "finite positive integer counts")
+  expect_error(run(transform(d, y2 = c(1, NA, 1))), "zero-truncated NB2 trait.*zero-rate limit.*y2")
+  expect_error(run(criterion = "blocked_cv"), "Zero-truncated NB2.*blocked CV scorer is unavailable")
+  expect_error(run(known_sigma_eps = 0.1), "Zero-truncated NB2 rank selection cannot use known_sigma_eps")
+  wrong_link <- truncated_nbinom2()
+  wrong_link$link <- "identity"
+  expect_error(run(family = wrong_link), "zero-truncated NB2 log")
+  expect_match(.lv_truncated_rank_rate_diagnostic(-1000, TRUE, "Zero-truncated NB2"), "zero or nonfinite rate")
+  expect_null(.lv_truncated_rank_rate_diagnostic(-700, TRUE, "Zero-truncated NB2"))
+  check <- function(size, fitted = log(size)) .lv_truncnb2_size_diagnostic(size, fitted, c("y1", "y2"))
+  expect_null(check(c(1.01e-6, 9999)))
+  expect_match(check(c(0.5, 2), log(0.5)), "one estimated size")
+  expect_match(check(c(0.5, Inf), log(c(0.5, 2))), "finite positive size matching")
+  expect_match(check(c(0.5, 3), log(c(0.5, 2))), "finite positive size matching")
+  diagnostic <- check(c(1e-6, 1e4))
+  expect_match(diagnostic, "heavy-tail diagnostic.*y1")
+  expect_match(diagnostic, "zero-truncated Poisson-limit diagnostic.*y2")
+})
+
+test_that("zero-truncated NB2 rank selection verifies a signed conditional Hessian", {
+  make_fit <- function(curvature = 1, outer_gradient = 0, inner_gradient = 0, relative_gradient = 0) {
+    list(
+      opt = list(par = 0), fit_health = list(max_gradient = outer_gradient,
+                                            relative_gradient = relative_gradient),
+      tmb_obj = list(env = list(
+        last.par.best = c(0, 0), random = 2L,
+        f = function(...) c(0, inner_gradient),
+        spHess = function(...) Matrix::sparseMatrix(i = 1L, j = 1L, x = curvature, symmetric = TRUE)
+      ))
+    )
+  }
+  check <- .lv_truncnb2_laplace_diagnostic
+  expect_null(check(make_fit()))
+  expect_match(check(make_fit(outer_gradient = NA_real_)), "finite outer gradient")
+  expect_match(check(make_fit(relative_gradient = NA_real_)), "finite outer gradient")
+  expect_match(check(make_fit(outer_gradient = 0.01)), "outer gradient reached")
+  expect_match(check(make_fit(inner_gradient = 0.01)), "conditional gradient reached")
+  expect_match(check(make_fit(inner_gradient = NA_real_)), "conditional gradient is unavailable")
+  expect_match(check(make_fit(curvature = NA_real_)), "conditional Hessian is unavailable")
+  stale <- make_fit()
+  stale$opt$par <- 1
+  expect_match(check(stale), "conditional mode at the selected parameters")
+
+  diagnostic <- check(make_fit(curvature = -1))
+  expect_match(diagnostic, "conditional Hessian is not positive-definite")
+  audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
+    if (ranks$tip == 0L) {
+      list(loglik = -5, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
+    } else {
+      list(loglik = -7, npar = 4L, nobs = 6L, converged = TRUE)
+    }
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  expect_identical(audit$table$status, c("diagnostic_failure", "ok"))
+  expect_lt(audit$table$bic[1L], audit$table$bic[2L])
+  expect_identical(audit$selected_ranks, list(tip = 1L))
+})
+
+test_that("public zero-truncated NB2 scores audit observed cells and estimated sizes", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  means <- tcrossprod(rnorm(n), c(0.6, -0.45, 0.35))
+  rate <- as.numeric(exp(1.7 + means[group, ]))
+  size <- rep(c(0.5, 0.8, 1.2), each = length(group))
+  counts <- matrix(qnbinom(runif(length(rate), min = dnbinom(0, size = size, mu = rate)),
+                           size = size, mu = rate), ncol = 3L)
+  colnames(counts) <- c("y1", "y2", "y3")
+  d <- data.frame(species = factor(group), counts)
+  d$y1[2L] <- d$y2[3L] <- NA_real_
+  f <- traits(y1, y2, y3) ~ 1 + latent(0 + trait | species, unique = TRUE)
+  run <- function(response) suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", ranks = list(tip = 0L), criterion = "bic",
+    family = truncated_nbinom2(), missing = miss_control(response = response),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  dropped <- run("drop")
+  included <- run("include")
+  expect_true(dropped$complete, info = dropped$table$message)
+  expect_true(included$complete, info = included$table$message)
+  expect_equal(dropped$table$nobs, length(counts) - 2L)
+  expect_equal(included$table$nobs, dropped$table$nobs)
+  expect_equal(included$table$loglik, dropped$table$loglik, tolerance = 1e-6)
+  expect_equal(included$table$npar, 9L)
+  fit <- included$selected_fit
+  expect_length(fit$report$phi_truncnb2, 3L)
+  expect_equal(sum(names(fit$opt$par) == "log_phi_truncnb2"), 3L)
+  rewrite <- suppressMessages(rewrite_traits_lhs(f, d, missing = miss_control(response = "include")))
+  y <- rewrite$data_long$.y_wide_
+  expected <- .lv_rank_cells(rewrite, !is.na(y), y)
+  expected$family_id <- 11L
+  expect_null(.lv_check_rank_cells(fit, expected))
+  expect_null(.lv_truncnb2_laplace_diagnostic(fit))
+  fit$tmb_data$family_id_vec[1L] <- 10L
+  expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")
 })
 
 test_that("NB1 rank selection checks response support and both dispersion boundaries", {

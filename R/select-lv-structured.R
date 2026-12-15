@@ -407,6 +407,10 @@
   if ("log_sigma_eps" %in% parameter_names || any(grepl("^log_phi_", parameter_names))) {
     return(paste(label, "rank selection requires the model without a fitted dispersion."))
   }
+  .lv_truncated_rank_rate_diagnostic(log_rates, observed, label)
+}
+
+.lv_truncated_rank_rate_diagnostic <- function(log_rates, observed, label) {
   if (length(log_rates) != length(observed)) {
     return(paste(label, "fit did not report a rate for each fitted cell."))
   }
@@ -473,6 +477,73 @@
     }
   )
   if (length(messages)) paste(messages, collapse = " ") else NULL
+}
+
+.lv_truncnb2_size_diagnostic <- function(sizes, fitted_log, traits) {
+  diagnostic <- .lv_estimated_dispersion_diagnostic(sizes, fitted_log, traits, "Zero-truncated NB2", "size")
+  if (!is.null(diagnostic)) return(diagnostic)
+  floor <- 1e-6
+  ceiling <- formals(check_gllvmTMB)$phi_truncnb2_ceiling_thresh
+  heavy_tail <- traits[sizes <= floor]
+  poisson_limit <- traits[sizes >= ceiling]
+  messages <- c(
+    if (length(heavy_tail)) {
+      paste0("Zero-truncated NB2 size reached the heavy-tail diagnostic (size <= ", floor,
+             ") for ", paste(heavy_tail, collapse = ", "), ".")
+    },
+    if (length(poisson_limit)) {
+      paste0("Zero-truncated NB2 size reached the zero-truncated Poisson-limit diagnostic (size >= ",
+             ceiling, ") for ", paste(poisson_limit, collapse = ", "), ".")
+    }
+  )
+  if (length(messages)) paste(messages, collapse = " ") else NULL
+}
+
+.lv_truncnb2_laplace_diagnostic <- function(fit) {
+  gradient_tol <- formals(check_gllvmTMB)$gradient_thresh
+  gradient <- fit$fit_health$max_gradient
+  # The relative summary is unavailable if any outer gradient coordinate is nonfinite.
+  finite_gradient <- isTRUE(is.finite(fit$fit_health$relative_gradient))
+  if (length(gradient) != 1L || !is.finite(gradient) || !finite_gradient) {
+    return("Zero-truncated NB2 fit did not report a finite outer gradient.")
+  }
+  if (gradient >= gradient_tol) {
+    return(paste0("Zero-truncated NB2 outer gradient reached the diagnostic limit (",
+                  signif(gradient, 4), " >= ", gradient_tol, ")."))
+  }
+  env <- fit$tmb_obj$env
+  mode <- env$last.par.best
+  random <- as.integer(env$random)
+  fixed <- setdiff(seq_along(mode), random)
+  if (!length(mode) || any(!is.finite(mode)) || anyNA(random) ||
+      any(random < 1L | random > length(mode)) || anyDuplicated(random) ||
+      !isTRUE(all.equal(as.numeric(mode[fixed]), as.numeric(fit$opt$par),
+                       tolerance = 64 * .Machine$double.eps))) {
+    return("Zero-truncated NB2 fit did not retain a conditional mode at the selected parameters.")
+  }
+  if (!length(random)) return(NULL)
+  gradient <- tryCatch(env$f(mode, order = 0L, type = "ADGrad"), error = function(e) NULL)
+  if (length(gradient) != length(mode) || any(!is.finite(gradient[random]))) {
+    return("Zero-truncated NB2 conditional gradient is unavailable or nonfinite.")
+  }
+  conditional_gradient <- max(abs(gradient[random]))
+  if (conditional_gradient >= gradient_tol) {
+    return(paste0("Zero-truncated NB2 conditional gradient reached the diagnostic limit (",
+                  signif(conditional_gradient, 4), " >= ", gradient_tol, ")."))
+  }
+  # This is the signed conditional Hessian in native TMB random-effect coordinates.
+  hessian <- tryCatch(env$spHess(mode, random = TRUE), error = function(e) NULL)
+  if (!inherits(hessian, "sparseMatrix") || !inherits(hessian, "dMatrix") ||
+      any(dim(hessian) != length(random)) ||
+      any(!is.finite(hessian@x)) || !isTRUE(Matrix::isSymmetric(hessian, tol = 1e-10))) {
+    return("Zero-truncated NB2 conditional Hessian is unavailable, nonfinite, or nonsymmetric.")
+  }
+  positive <- tryCatch({
+    Matrix::Cholesky(hessian, LDL = FALSE, perm = TRUE)
+    TRUE
+  }, warning = function(w) FALSE, error = function(e) FALSE)
+  if (!positive) return("Zero-truncated NB2 conditional Hessian is not positive-definite.")
+  NULL
 }
 
 .lv_betabinomial_rank_diagnostic <- function(precisions, fitted_log_precisions, traits) {
@@ -554,6 +625,9 @@
     identical(family$link, "log") && !isTRUE(family$delta)
   truncated_poisson <- inherits(family, "family") && identical(family$family, "truncated_poisson") &&
     identical(family$link, "log") && !isTRUE(family$delta)
+  truncated_nb2 <- inherits(family, "family") && identical(family$family, "truncated_nbinom2") &&
+    identical(family$link, "log") && !isTRUE(family$delta)
+  truncated_count <- truncated_poisson || truncated_nb2
   nbinom1 <- inherits(family, "family") && identical(family$family, "nbinom1") &&
     identical(family$link, "log")
   nbinom2 <- inherits(family, "family") && identical(family$family, "nbinom2") &&
@@ -585,12 +659,17 @@
   } else if (negative_binomial) {
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
-  if (!mixed && !gaussian && !poisson && !censored_poisson && !truncated_poisson &&
+  if (!mixed && !gaussian && !poisson && !censored_poisson && !truncated_count &&
       !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
-               "censored Poisson log, zero-truncated Poisson log, Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
+               "censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
+               "Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
                "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit,",
                "and a named list mixing Gaussian identity and Poisson log."),
+         call. = FALSE)
+  }
+  if (truncated_nb2 && criterion == "blocked_cv") {
+    stop("Zero-truncated NB2 supports information criteria. Its blocked CV scorer is unavailable.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
@@ -623,6 +702,7 @@
   } else {
     switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
            censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
+           truncated_nbinom2 = "Zero-truncated NB2",
            Gamma = "Gamma", Beta = "Beta", beta = "Beta", lognormal = "Lognormal",
            "Count-response")
   }
@@ -669,7 +749,7 @@
     if (anyDuplicated(responses) || !all(responses %in% names(data))) {
       stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
     }
-    count_traits <- if (poisson || truncated_poisson || negative_binomial) responses else character()
+    count_traits <- if (poisson || truncated_count || negative_binomial) responses else character()
     if (mixed) {
       if (any(nzchar(names(responses)) & names(responses) != responses)) {
         stop("Mixed rank selection requires response columns without renaming in traits().", call. = FALSE)
@@ -682,15 +762,15 @@
       if (!all(valid)) stop("Mixed responses must be numeric with finite observed values.", call. = FALSE)
     }
     if (length(count_traits)) {
-      minimum <- if (truncated_poisson) 1L else 0L
+      minimum <- if (truncated_count) 1L else 0L
       valid <- vapply(data[count_traits], function(y) {
         observed <- y[!is.na(y)]
         is.numeric(y) && (!(truncated_poisson_cv || nbinom1_cv) || is.null(dim(y))) &&
           all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
       if (!all(valid)) {
-        if (truncated_poisson) {
-          stop("Zero-truncated Poisson responses must be finite positive integer counts.", call. = FALSE)
+        if (truncated_count) {
+          stop(label, " responses must be finite positive integer counts.", call. = FALSE)
         }
         stop("Responses must be finite nonnegative counts.", call. = FALSE)
       }
@@ -726,10 +806,11 @@
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
       }
     }
-    if (truncated_poisson && !truncated_poisson_cv) {
+    if (truncated_count && !truncated_poisson_cv) {
       above_one <- vapply(data[responses], function(y) any(y > 1L, na.rm = TRUE), logical(1L))
       if (!all(above_one)) {
-        stop(paste0("Every zero-truncated Poisson trait requires an observed count above one ",
+        name <- if (truncated_poisson) "zero-truncated Poisson" else "zero-truncated NB2"
+        stop(paste0("Every ", name, " trait requires an observed count above one ",
                     "to distinguish the zero-rate limit. Check ",
                     paste(names(above_one)[!above_one], collapse = ", "), "."), call. = FALSE)
       }
@@ -737,7 +818,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (mixed || poisson_cv || truncated_poisson || negative_binomial || gamma || beta || lognormal) {
+    if (mixed || poisson_cv || truncated_count || negative_binomial || gamma || beta || lognormal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -756,6 +837,7 @@
       if (gamma_cv) expected$family_id <- 4L
       if (beta_cv) expected$family_id <- 7L
       if (truncated_poisson) expected$family_id <- 10L
+      if (truncated_nb2) expected$family_id <- 11L
     }
   }
   if (sites < 2L) {
@@ -787,7 +869,7 @@
       stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
     }
     diagnostic <- NULL
-    if (mixed || poisson_cv || censored_poisson || truncated_poisson || binomial_trials ||
+    if (mixed || poisson_cv || censored_poisson || truncated_count || binomial_trials ||
         negative_binomial || gamma || beta || lognormal) {
       .lv_check_rank_cells(fit, fit_expected)
     }
@@ -804,6 +886,16 @@
       diagnostic <- .lv_poisson_rate_rank_diagnostic(
         fit$report$eta, fit_expected$observed, names(fit$opt$par), label
       )
+    } else if (truncated_nb2) {
+      fitted_traits <- levels(fit$data[[fit$trait_col]])
+      fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_truncnb2"]
+      diagnostic <- .lv_truncnb2_size_diagnostic(fit$report$phi_truncnb2, fitted_log, fitted_traits)
+      if (is.null(diagnostic)) {
+        diagnostic <- .lv_truncated_rank_rate_diagnostic(fit$report$eta, fit_expected$observed, label)
+      }
+      if (is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
+        diagnostic <- .lv_truncnb2_laplace_diagnostic(fit)
+      }
     } else if (nbinom1) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_nbinom1"]

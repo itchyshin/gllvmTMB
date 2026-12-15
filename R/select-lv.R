@@ -261,15 +261,21 @@
 #' With `ranks`, pass the unit column name through `unit` in `...`.
 #' Supported structured information criteria use unweighted TMB Laplace
 #' likelihoods for Gaussian identity, Poisson log, right-censored Poisson log,
-#' zero-truncated Poisson log, Bernoulli logit, multi-trial binomial logit,
+#' zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli logit,
+#' multi-trial binomial logit,
 #' multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
 #' and one-part lognormal log responses.
 #' Every Poisson, NB1, or NB2 trait must have at least one observed positive
-#' count. For information criteria, zero-truncated Poisson requires positive
-#' integer counts and at least one observed count above one per trait to
-#' distinguish the zero-rate limit. It estimates no separate dispersion.
-#' A zero or nonfinite underlying Poisson rate at an observed cell fails
-#' the fit diagnostic.
+#' count. For information criteria, zero-truncated Poisson and NB2 require
+#' positive integer counts and at least one observed count above one per trait
+#' to distinguish the zero-rate limit. A zero or nonfinite underlying rate
+#' at an observed cell fails the fit diagnostic. Zero-truncated Poisson
+#' estimates no separate dispersion. Zero-truncated NB2 estimates one finite
+#' positive size per trait. Sizes of at most `1e-6` flag the heavy-tail
+#' boundary. Sizes of at least `1e4` flag the zero-truncated Poisson limit.
+#' Eligible zero-truncated NB2 fits pass outer and conditional gradient
+#' checks. With random effects, the signed conditional Hessian in native
+#' TMB coordinates must be positive-definite.
 #' For right-censored Poisson, supply long-format `cbind(y, censored)` with
 #' a trait column (set `trait` for a custom name). Use `censored = 0` for an
 #' exact nonnegative integer count, including zero. Use `censored = 1` and

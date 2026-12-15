@@ -1112,12 +1112,16 @@ gllvmTMB <- function(
       )
     }
     if (xor(rank_criterion == "blocked_cv", !is.null(rank_folds))) {
-      cli::cli_abort("{.arg rank_folds} is required with {.val blocked_cv} and unavailable for information criteria.",
-                     class = "gllvmTMB_rank_selection_bad_args")
+      cli::cli_abort(c(
+        "{.arg rank_folds} is required with {.val blocked_cv} and unavailable for information criteria.",
+        ">" = "Supply one fold label per row for blocked CV, or omit {.arg rank_folds} for AIC or BIC."
+      ), class = "gllvmTMB_rank_selection_bad_args")
     }
     if (!identical(engine, "tmb") || !identical(estimator, "ml") || isTRUE(REML) || !is.null(weights)) {
-      cli::cli_abort("{.arg rank_candidates} requires unweighted native TMB maximum likelihood.",
-                     class = "gllvmTMB_rank_selection_bad_args")
+      cli::cli_abort(c(
+        "{.arg rank_candidates} requires unweighted native TMB maximum likelihood.",
+        ">" = "Set {.code engine = 'tmb'}, {.code estimator = 'ml'}, and {.code REML = FALSE}, and omit {.arg weights}."
+      ), class = "gllvmTMB_rank_selection_bad_args")
     }
     assertthat::assert_that(is.data.frame(data))
     unit <- .gllvmTMB_resolve_unit_staged(.gllvmTMB_resolve_unit_alias(unit, site), data)
@@ -1133,7 +1137,7 @@ gllvmTMB <- function(
     if (is.null(fit)) {
       cli::cli_abort(c(
         "Rank selection returned no model fit.",
-        "i" = "Inspect the condition's {.field rank_selection} field for the candidate table and diagnostics."
+        ">" = "Inspect the condition's {.field rank_selection} field for the candidate table and diagnostics."
       ), class = "gllvmTMB_rank_selection_no_fit", rank_selection = selection)
     }
     fit$select_lv <- selection
@@ -1341,33 +1345,43 @@ gllvmTMB <- function(
   if (length(auto$invalid_latent_d)) {
     cli::cli_abort(c(
       "{.arg d} in {.fn latent} must be a whole number >= 1 or the string {.val auto}.",
-      "x" = "Found {.val {auto$invalid_latent_d}}."
+      "x" = "Found {.val {auto$invalid_latent_d}}.",
+      ">" = "Set a positive integer such as {.code d = 1} for a fixed rank."
     ), class = "gllvmTMB_latent_d_invalid")
   }
   if (auto$latent_auto > 1L) {
-    cli::cli_abort("Only one ordinary {.fn latent} term can use {.code d = 'auto'}.",
-                   class = "gllvmTMB_auto_d_multiple")
+    cli::cli_abort(c(
+      "Only one ordinary {.fn latent} term can use {.code d = 'auto'}.",
+      ">" = "Set numeric ranks on the latent terms to fit this formula."
+    ), class = "gllvmTMB_auto_d_multiple")
   }
   if (length(auto$other_auto)) {
     cli::cli_abort(c(
       "{.code d = 'auto'} is only supported on the ordinary {.fn latent} term.",
-      "x" = "Found it on {.fn {unique(auto$other_auto)}}."
+      "x" = "Found it on {.fn {unique(auto$other_auto)}}.",
+      ">" = "Set numeric ranks on the indicated terms."
     ), class = "gllvmTMB_auto_d_unsupported_term")
   }
   if (auto$latent_auto == 1L) {
     if (auto$total_latent > 1L || length(auto$source_latent_found) || auto$temporal_found) {
-      cli::cli_abort("{.code d = 'auto'} needs exactly one {.fn latent} term and no structured latent or temporal terms.",
-                     class = "gllvmTMB_auto_d_unsupported_formula")
+      cli::cli_abort(c(
+        "{.code d = 'auto'} needs exactly one {.fn latent} term and no structured latent or temporal terms.",
+        ">" = "Set fixed numeric ranks on the latent terms to fit this formula."
+      ), class = "gllvmTMB_auto_d_unsupported_formula")
     }
     n_traits <- length(unique(stats::na.omit(data[[trait]])))
     if (n_traits < 1L) {
-      cli::cli_abort("{.code d = 'auto'} needs a trait column with observed levels.",
-                     class = "gllvmTMB_auto_d_no_traits")
+      cli::cli_abort(c(
+        "{.code d = 'auto'} needs a trait column with observed levels.",
+        ">" = "Pass the name of the measured trait column as {.arg trait}, or give a wide {.fn traits} response."
+      ), class = "gllvmTMB_auto_d_no_traits")
     }
     d_max <- min(5L, n_traits - 1L)
     if (d_max < 1L) {
-      cli::cli_abort("{.code d = 'auto'} requires at least two traits.",
-                     class = "gllvmTMB_auto_d_dmax_too_small")
+      cli::cli_abort(c(
+        "{.code d = 'auto'} requires at least two traits.",
+        ">" = "Supply at least two measured traits to compare ranks, or remove the latent term for a single-trait fit."
+      ), class = "gllvmTMB_auto_d_dmax_too_small")
     }
     selector_args <- list(formula = formula, data = data, d_max = d_max, criterion = "bic_sites",
                           trait = trait, unit = unit, cluster2 = cluster2, family = family,

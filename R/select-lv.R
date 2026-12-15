@@ -625,8 +625,10 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
                                            dots)))
   }
   if (!missing(tie_atol) || !is.null(folds)) {
-    cli::cli_abort("{.arg tie_atol} and {.arg folds} apply to selection with {.arg ranks}.",
-                   class = "gllvmTMB_select_lv_bad_args")
+    cli::cli_abort(c(
+      "{.arg tie_atol} and {.arg folds} apply to selection with {.arg ranks}.",
+      ">" = "Pass named candidate ranks to use these arguments."
+    ), class = "gllvmTMB_select_lv_bad_args")
   }
   if (!identical(criterion, "bic_sites")) criterion <- match.arg(criterion)
   use_bic_sites <- identical(criterion, "bic_sites")
@@ -793,7 +795,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     if (anyNA(n_sites[eligible]) || length(unique(n_sites[eligible])) != 1L) {
       cli::cli_abort(c(
         "{.code bic_sites} requires a common observed unit count from eligible maximum-likelihood fits.",
-        "i" = "The fitted response mask and unit identifiers must both be available."
+        ">" = "Check that each eligible fit used the same measured responses and that its unit identifiers are available."
       ), class = "gllvmTMB_select_lv_bic_sites_no_units")
     }
     table$n_sites <- n_sites

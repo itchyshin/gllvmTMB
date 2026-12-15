@@ -631,6 +631,40 @@ and the same labels as `rank_folds` to `gllvmTMB()`. The comparison in
 For a single ordinary latent term, `latent(d = "auto")` searches positive
 ranks using site-based BIC and also stores the comparison in `fit$select_lv`.
 
+## Compare Poisson ranks with missing counts
+
+Use `NA` for missing counts. The selector keeps observed zeros and
+evaluates each candidate on the same measured cells. This example
+holds out ten units at a time. The score uses the observed training
+and held counts at the training fit's parameter estimates.
+
+```{r structured-masked-poisson-ranks}
+poisson_data <- rank_data("structured-rank-poisson.csv")
+poisson_units <- sprintf("u%d", seq_len(nrow(poisson_data)))
+poisson_data$unit <- factor(poisson_units, levels = poisson_units)
+poisson_kernel <- 0.65 ^ abs(outer(seq_along(poisson_units), seq_along(poisson_units), "-"))
+dimnames(poisson_kernel) <- list(poisson_units, poisson_units)
+missing_unit <- c(3L, 13L, 24L, 35L, 38L)
+for (trait in seq_along(missing_unit)) {
+  poisson_data[missing_unit[trait], trait] <- NA_integer_
+}
+poisson_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = poisson_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+poisson_folds <- rep(1:4, each = 10)
+poisson_cv <- select_lv(poisson_model, poisson_data, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                        folds = poisson_folds, family = poisson(),
+                        control = gllvmTMBcontrol(se = FALSE))
+poisson_cv$table
+poisson_cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+poisson_cv$selected_ranks
+```
+
+Each training fold needs a positive count for every trait. Inspect
+the fold counts and messages if a full comparison is unavailable.
+For observed-cell BIC, use `criterion = "bic"` and omit `folds`.
+
 ## Compare ranks for grouped binomial responses
 
 Here each trait is a success count from 12 to 15 trials per unit.

@@ -376,12 +376,16 @@
 #' score. Evidence for the lognormal score is limited to this two-source
 #' structure. Predictive calibration remains unverified.
 #' Poisson blocked CV uses the same two covariance sources, trait intercepts,
-#' one complete response row per unit, and a fold label for each unit.
-#' Set `cluster` to the unit column. Each training fold needs at least two
-#' units and a positive count for every trait. The score approximates the
-#' joint held log probability by subtracting the training Laplace log
-#' likelihood from the full-data Laplace log likelihood. Both calculations
-#' use the training parameter estimates and their own conditional modes.
+#' one response row per unit, and a fold label for each unit.
+#' Set `cluster` to the unit column. Missing response cells are excluded.
+#' Each fold needs at least two observed training units, a positive training
+#' count for every trait and an observed held response. The approximate
+#' joint held log probability is the Laplace log likelihood of all observed
+#' cells minus that of the observed training cells. Both calculations use
+#' the training parameter estimates and their own conditional modes.
+#' With missing responses and trait-specific diagonals, the two kernels
+#' must stay distinct on the observed training units of every trait. Fold
+#' rows include observed-cell and unit counts.
 #' The selector checks the training score against the native fit's likelihood
 #' and withholds selection if any candidate fold fails. Predictive calibration
 #' of the Poisson approximation remains unverified.

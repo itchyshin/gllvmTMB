@@ -481,7 +481,7 @@ kernel, an ordinary latent term, and a fixed observation SD.
 Poisson routes. The Poisson score approximates the joint held-block
 log density at the training estimates.
 
-For complete NB2 counts with repeated measurements, use `family = nbinom2()`
+For NB2 counts with repeated measurements, use `family = nbinom2()`
 and `criterion = "blocked_cv"`. Use the same group column for `unit`
 and `cluster`, and give all rows in a group the same fold. The selector
 estimates one size per trait in each training fit and approximates the joint
@@ -489,13 +489,18 @@ log density of the held observations at those estimates. Inspect `grid$folds`
 for fold scores and messages. If any required fold fails, the grid has no
 winner.
 
-For complete NB1 counts, use `family = nbinom1()` and
+For NB1 counts, use `family = nbinom1()` and
 `criterion = "blocked_cv"`. Use the grouping column for both `unit`
 and `cluster`, and assign each group to one fold. Each training set
 needs at least two groups and a positive count for each trait.
 The joint held score uses the trait-specific dispersions from that
 training fit. Inspect `grid$folds` for the score and diagnostic for
 each rank pair and fold.
+
+For both NB1 and NB2, mark unmeasured cells with `NA` and retain
+observed zeros. Keep the same folds for all candidates. Each held
+fold needs at least one measured count. The fold table gives the
+numbers of training and held cells alongside the scores.
 
 For complete Beta logit responses, use `family = Beta()` and
 `criterion = "blocked_cv"`. Each response must be within the package's

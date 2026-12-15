@@ -404,9 +404,9 @@
 #' fits and the full-data refit. Predictive calibration remains unverified.
 #' NB1 blocked CV uses trait intercepts with the same fixed phylogenetic
 #' and ordinary latent covariance sources. Set `cluster` to the unit column.
-#' Supply complete nonnegative integer trait columns and give all rows of
-#' each unit the same fold label. Each training fold needs at least two
-#' units and a positive count for each trait. The selector uses one
+#' Supply nonnegative integer counts and mark missing cells with `NA`.
+#' Give all rows of each unit the same fold label. Every training fold
+#' needs at least two units and a positive count for each trait. The selector uses one
 #' training dispersion per trait and scores the held responses jointly
 #' by subtracting the training Laplace log likelihood from the full-data
 #' Laplace log likelihood. Both calculations use the training estimates
@@ -418,16 +418,19 @@
 #' candidate in every fold.
 #' Predictive calibration of the approximation remains unverified.
 #' NB2 blocked CV uses the same two covariance sources and trait intercepts
-#' with complete nonnegative integer counts and whole-unit folds. Replicate
-#' rows within each unit share a fold label, and `cluster` names the unit
-#' column. Each training fold needs at least two units and a positive count
+#' with nonnegative integer counts and whole-unit folds. Mark missing counts
+#' with `NA`. Replicate rows within each unit share a fold label,
+#' and `cluster` names the unit column. Each training fold needs
+#' at least two units and a positive count
 #' for each trait. Each fitted trait size must be greater than `1e-6` and
 #' below the native Poisson-limit diagnostic threshold (`1e4` by default).
 #' The full and training Laplace calculations use the native training
 #' estimates and their own conditional modes and observed Hessians. The
 #' selector checks the training likelihood against the native fit before
-#' scoring the held responses jointly. Predictive calibration of this
-#' approximation remains unverified.
+#' scoring the held responses jointly. For NB1 and NB2, the fold table
+#' records observed training and held cell counts when responses are
+#' missing. A held fold needs at least one observed count. Predictive
+#' calibration of the approximation remains unverified.
 #' Zero-truncated Poisson blocked CV uses trait intercepts with the same
 #' fixed phylogenetic and ordinary latent covariance sources. Set `cluster`
 #' to the unit column and give all rows of each unit the same fold label.

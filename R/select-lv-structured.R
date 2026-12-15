@@ -383,23 +383,26 @@
         identical(spec$family, "Gamma") && identical(spec$link, "log")) return(4L)
     NA_integer_
   }, integer(1L))
-  if (anyNA(ids) || !0L %in% ids) {
-    stop(paste("Mixed rank selection requires Gaussian identity with at least one other supported family.",
-               "Use Poisson log, exponential(), or Bernoulli with a logit link."),
+  if (anyNA(ids)) {
+    stop(paste("Mixed rank selection supports Gaussian identity, Poisson log,",
+               "Exponential log, and Bernoulli logit responses."),
          call. = FALSE)
   }
   if (all(ids == 0L)) {
     stop("Supply a single Gaussian family for homogeneous response traits.", call. = FALSE)
   }
+  if (length(unique(ids)) == 1L) {
+    stop("Supply a single family for homogeneous response traits.", call. = FALSE)
+  }
   ids
 }
 
-.lv_mixed_rank_label <- function(exponential, bernoulli, poisson) {
-  families <- c("Poisson", "Exponential", "Bernoulli")[c(any(poisson), any(exponential), any(bernoulli))]
-  if (!length(families)) return("mixed Gaussian")
-  if (length(families) == 1L) return(paste0("mixed Gaussian-", families))
+.lv_mixed_rank_label <- function(gaussian, exponential, bernoulli, poisson) {
+  families <- c("Gaussian", "Poisson", "Exponential", "Bernoulli")[
+    c(any(gaussian), any(poisson), any(exponential), any(bernoulli))]
   last <- length(families)
-  paste("mixed Gaussian,", paste(families[-last], collapse = ", "), "and", families[[last]])
+  if (last <= 2L) return(paste("mixed", paste(families, collapse = "-")))
+  paste("mixed", paste(families[-last], collapse = ", "), "and", families[[last]])
 }
 
 .lv_mixed_binary_support <- function(data, traits) {
@@ -446,13 +449,17 @@
   bernoulli <- expected$family_ids == 1L
   if (!identical(as.integer(tmb$family_id_vec), expected$family_ids) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(expected$family_ids)))) {
-    label <- .lv_mixed_rank_label(exponential, bernoulli, expected$family_ids == 2L)
+    label <- .lv_mixed_rank_label(expected$family_ids == 0L, exponential, bernoulli,
+                                 expected$family_ids == 2L)
     stop("Fit did not use the expected ", label, " responses and links.", call. = FALSE)
   }
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
   clusters <- levels(fit$data[[fit$cluster_col]])[tmb$species_id + 1L]
   if (!identical(units, expected$groups) || !identical(clusters, expected$groups)) {
     stop("Fit did not use the expected unit grouping for both covariance sources.", call. = FALSE)
+  }
+  if (!any(expected$family_ids == 0L) && "log_sigma_eps" %in% names(fit$opt$par)) {
+    stop("A mixed model without Gaussian traits cannot estimate a Gaussian residual SD.", call. = FALSE)
   }
   if (any(exponential)) {
     diagnostic <- .lv_exponential_shape_diagnostic(fit, unique(expected$trait[exponential]))
@@ -1187,7 +1194,7 @@
                "Bernoulli and multi-trial binomial with logit, probit or cloglog, zero-inflated binomial logit, NB1 log, NB2 log,",
                "Gamma log, shared-predictor delta lognormal and Gamma, Tweedie log, Beta logit, lognormal log,",
                "multi-trial beta-binomial logit, Student-t identity, ordinal probit and logit,",
-               "and a named list mixing Gaussian identity and Poisson log."),
+               "and named mixtures of Gaussian identity, Poisson log, Exponential log and Bernoulli logit."),
          call. = FALSE)
   }
   fixed_df <- if (student) family[["df"]]
@@ -1205,7 +1212,7 @@
                "Student-t identity, ordinal probit or logit,",
                "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog,",
                "grouped beta-binomial or zero-inflated binomial logit,",
-               "or a supported mixed response with Gaussian identity."),
+               "or a supported mixture of Gaussian identity, Poisson log, Exponential log and Bernoulli logit."),
          call. = FALSE)
   }
   if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
@@ -1325,7 +1332,8 @@
       family_ids <- .lv_mixed_rank_families(family, responses)
       count_traits <- responses[family_ids == 2L]
       bernoulli_traits <- responses[family_ids == 1L]
-      mixed_label <- .lv_mixed_rank_label(family_ids == 4L, family_ids == 1L, family_ids == 2L)
+      mixed_label <- .lv_mixed_rank_label(family_ids == 0L, family_ids == 4L,
+                                        family_ids == 1L, family_ids == 2L)
       label <- paste0("M", substring(mixed_label, 2L))
       if (!all(vapply(data[bernoulli_traits], function(y) {
         is.numeric(y) && is.null(dim(y)) && all(y[!is.na(y)] %in% c(0, 1))
@@ -1492,6 +1500,7 @@
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
+  mixed_gaussian <- mixed && any(family_ids == 0L)
   masked_ordinal <- ordinal && !all(measured)
   masked_student_cv <- student_cv && !all(measured)
   diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count || masked_amounts ||
@@ -1519,7 +1528,7 @@
     )
   }
   if (mixed) {
-    if (!mixed_cv && !.lv_mixed_gaussian_replicated(expected)) {
+    if (mixed_gaussian && !mixed_cv && !.lv_mixed_gaussian_replicated(expected)) {
       stop(paste("Mixed rank selection requires repeated observed responses for a Gaussian trait",
                  "within a unit to identify the residual SD."), call. = FALSE)
     }
@@ -1733,8 +1742,10 @@
       }
       if (is.null(diagnostic)) diagnostic <- .lv_beta_rank_diagnostic(precisions, fitted_traits)
     } else if (lognormal || mixed) {
-      fitted_log_sd <- fit$opt$par[names(fit$opt$par) == "log_sigma_eps"]
-      diagnostic <- .lv_residual_rank_diagnostic(fit$report$sigma_eps, fitted_log_sd, label)
+      if (lognormal || mixed_gaussian) {
+        fitted_log_sd <- fit$opt$par[names(fit$opt$par) == "log_sigma_eps"]
+        diagnostic <- .lv_residual_rank_diagnostic(fit$report$sigma_eps, fitted_log_sd, label)
+      }
       if (mixed && length(bernoulli_traits) && is.null(diagnostic)) {
         if (mixed_binary_diagonal && !(isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B))) {
           diagnostic <- "Mixed Bernoulli rank-zero fit did not retain both diagonal covariance sources."
@@ -1914,7 +1925,7 @@
           if (mixed_cv) {
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
-            if (!.lv_mixed_gaussian_replicated(expected_train)) {
+            if (mixed_gaussian && !.lv_mixed_gaussian_replicated(expected_train)) {
               stop("Each ", mixed_label,
                    " training fold requires repeated observed responses for a Gaussian trait",
                    " within a unit to identify the residual SD.",
@@ -2559,7 +2570,7 @@
     stop("Invalid responses, families, or means for the joint mixed score.", call. = FALSE)
   }
   poisson <- !(gaussian | exponential | bernoulli)
-  label <- .lv_mixed_rank_label(exponential, bernoulli, poisson)
+  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson)
   counts <- y[poisson]
   amounts <- y[exponential]
   binary <- y[bernoulli]
@@ -2572,11 +2583,12 @@
   if (!all(binary %in% c(0, 1))) {
     stop("The joint ", label, " score requires Bernoulli responses of zero or one.", call. = FALSE)
   }
-  if (length(sigma) != 1L || !is.finite(sigma) || sigma <= 0) {
+  has_gaussian <- any(gaussian)
+  if (has_gaussian && (length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) {
     stop("The joint ", label, " score requires one finite positive Gaussian residual SD.",
          call. = FALSE)
   }
-  precision <- 1 / sigma^2
+  precision <- if (has_gaussian) 1 / sigma^2 else numeric()
   normalizer <- lgamma(counts + 1)
   log_amounts <- log(amounts)
   log_kernel <- function(eta) {
@@ -2588,7 +2600,8 @@
     logit <- eta[bernoulli]
     probability <- stats::plogis(logit)
     residual <- y[gaussian] - eta[gaussian]
-    ll <- sum(stats::dnorm(residual, sd = sigma, log = TRUE)) +
+    gaussian_ll <- if (has_gaussian) sum(stats::dnorm(residual, sd = sigma, log = TRUE)) else 0
+    ll <- gaussian_ll +
       sum(counts * log_rate - rate - normalizer) - sum(log_mean + amount_weight) +
       sum(ifelse(binary == 1, stats::plogis(logit, log.p = TRUE),
                  stats::plogis(logit, lower.tail = FALSE, log.p = TRUE)))
@@ -3310,7 +3323,7 @@
   exponential <- vapply(families, inherits, logical(1), what = "gllvmTMB_exponential")
   bernoulli <- vapply(families, function(f) identical(f$family, "binomial"), logical(1L))
   poisson <- vapply(families, function(f) identical(f$family, "poisson"), logical(1L))
-  label <- .lv_mixed_rank_label(exponential, bernoulli, poisson)
+  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson)
   distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
   train <- distribution$train_cells
   if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
@@ -3323,7 +3336,7 @@
   gaussian <- gaussian[distribution$trait]
   exponential <- exponential[distribution$trait]
   bernoulli <- bernoulli[distribution$trait]
-  sigma <- as.numeric(fit$report$sigma_eps)
+  sigma <- if (any(gaussian)) as.numeric(fit$report$sigma_eps)
   train_ll <- .lv_mixed_laplace(y[train], mean[train], covariance[train, train, drop = FALSE],
                                gaussian[train], sigma, exponential[train], bernoulli[train])
   if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {

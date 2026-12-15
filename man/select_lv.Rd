@@ -225,8 +225,8 @@ Lognormal candidates must estimate and report one finite positive
 shared residual SD on the log scale. Their likelihood includes the
 transformation from the log scale to the observed response scale.
 For mixed responses, supply a \code{family} list named by all response
-columns in \code{traits()}. Include Gaussian identity and at least one
-of Poisson log, Exponential log or Bernoulli logit. Use
+columns in \code{traits()}. Choose at least two families from Gaussian
+identity, Poisson log, Exponential log and Bernoulli logit. Use
 \link[=families]{exponential()} for finite positive measured amounts
 with a log mean and shape fixed at one. A Bernoulli trait uses
 \code{binomial(link = "logit")}
@@ -235,10 +235,10 @@ per measured binary response. If you set
 the list's \code{family_var} attribute, use \code{"trait"}. Mixed selection uses
 trait intercepts, a fixed phylogenetic kernel in \code{phylo_latent(vcv = ...)},
 and \code{latent()} at the same grouping column.
-Set \code{cluster} to that column. Include repeated observations of a
-Gaussian trait within at least one unit to distinguish the shared
-Gaussian residual SD from the group covariance. Each Poisson trait
-needs at least one observed positive count.
+Set \code{cluster} to that column. When the model includes Gaussian
+traits, repeat observations of a Gaussian trait within at least one
+unit to identify the shared Gaussian residual SD. Each Poisson
+trait needs at least one observed positive count.
 A candidate is eligible for information-criterion selection
 given a comparable likelihood and observation count, optimizer convergence,
 and passing family diagnostics where

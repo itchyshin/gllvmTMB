@@ -358,8 +358,8 @@
 #' shared residual SD on the log scale. Their likelihood includes the
 #' transformation from the log scale to the observed response scale.
 #' For mixed responses, supply a `family` list named by all response
-#' columns in `traits()`. Include Gaussian identity and at least one
-#' of Poisson log, Exponential log or Bernoulli logit. Use
+#' columns in `traits()`. Choose at least two families from Gaussian
+#' identity, Poisson log, Exponential log and Bernoulli logit. Use
 #' [exponential()][families] for finite positive measured amounts
 #' with a log mean and shape fixed at one. A Bernoulli trait uses
 #' `binomial(link = "logit")`
@@ -368,10 +368,10 @@
 #' the list's `family_var` attribute, use `"trait"`. Mixed selection uses
 #' trait intercepts, a fixed phylogenetic kernel in `phylo_latent(vcv = ...)`,
 #' and `latent()` at the same grouping column.
-#' Set `cluster` to that column. Include repeated observations of a
-#' Gaussian trait within at least one unit to distinguish the shared
-#' Gaussian residual SD from the group covariance. Each Poisson trait
-#' needs at least one observed positive count.
+#' Set `cluster` to that column. When the model includes Gaussian
+#' traits, repeat observations of a Gaussian trait within at least one
+#' unit to identify the shared Gaussian residual SD. Each Poisson
+#' trait needs at least one observed positive count.
 #' A candidate is eligible for information-criterion selection
 #' given a comparable likelihood and observation count, optimizer convergence,
 #' and passing family diagnostics where

@@ -362,17 +362,21 @@ this approximation remains unverified.
 Bernoulli and grouped binomial blocked CV use the same two covariance
 sources and trait intercepts, with \code{cluster} set to the unit column.
 Supported links are logit, probit and complementary log-log.
-For Bernoulli responses, supply complete zero/one or logical columns
-in \code{traits()}. For grouped binomial responses, supply complete
+For Bernoulli responses, supply zero/one or logical columns
+in \code{traits()}. For grouped binomial responses, supply
 \code{traits(cbind(successes, failures), ...)} responses with at least two
 trials per cell. Grouped trial totals may vary across rows and traits.
+For logit, mark missing counts with NA. If successes or failures are
+missing, their entire cell is omitted. Masked fold rows report measured
+cells, units, trials and successes. Probit and complementary log-log
+require complete responses and trial counts.
 Every training fold needs at least two units and both outcomes for each
 Bernoulli trait or both successes and failures for each grouped trait.
 Each training fit and the full-data refit must pass the binomial
-prevalence, loading, and fitted-probability saturation screen. With
-probit or complementary log-log Bernoulli responses and two diagonal
-sources, the selector checks the largest projected latent SD on the
-link scale (limit 8) and omits the shared-loading ratio checks.
+prevalence, loading, and fitted-probability saturation screen. With two
+diagonal sources, masked logit and probit or complementary log-log
+Bernoulli comparisons check the largest projected latent SD on the link
+scale (limit 8) in place of the shared-loading ratio checks.
 The selector compares full-data and training Laplace log likelihoods at
 the training estimates, using each cell's trial total and the observed
 curvature for the chosen link. It verifies the training likelihood against

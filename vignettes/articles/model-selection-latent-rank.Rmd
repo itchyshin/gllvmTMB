@@ -710,6 +710,35 @@ blocked$table
 blocked$folds
 ```
 
+### Keep trial totals with observed binomial counts
+
+For logit models, a missing success or failure count removes its
+whole cell. An observed zero success count still contributes its
+group of trials. Here five cells are missing, including cases where
+only the success or the failure count is unavailable. Use the same
+fold assignments across ranks.
+
+```{r structured-masked-binomial-ranks}
+masked_counts <- dat
+missing_unit <- c(3L, 13L, 24L, 35L, 38L)
+missing_column <- c("t1", "f2", "t3", "f4", "t5")
+for (i in seq_along(missing_unit)) {
+  masked_counts[missing_unit[i], missing_column[i]] <- NA_integer_
+}
+masked_binomial <- select_lv(f, masked_counts, unit = "unit", cluster = "unit",
+                             ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                             folds = folds, family = binomial(),
+                             control = gllvmTMBcontrol(se = FALSE))
+masked_binomial$table
+masked_binomial$folds[c("phy", "tip", "fold", "n_held", "trials_held", "log_score", "message")]
+masked_binomial$selected_ranks
+```
+
+Each grouped training trait needs observed successes and failures.
+Compare observed-cell BIC with `criterion = "bic"` and omit `folds`.
+Each measured success/failure pair contributes one cell to that
+BIC penalty.
+
 ## Compare binomial ranks with a complementary log-log link
 
 Keep the link fixed across the rank grid and use complete

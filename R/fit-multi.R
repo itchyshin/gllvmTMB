@@ -13131,6 +13131,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   loading <- length(free) + seq_along(index)
   last <- NULL
   result <- NULL
+  mode <- NULL
   evaluate <- function(par) {
     if (!identical(par, last)) {
       b[free] <- par[fixed]
@@ -13138,9 +13139,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       base[cell] <- as.numeric(data$X_fix %*% b) + data$offset_vec
       L <- matrix(0, p, 2L)
       L[index] <- par[loading]
-      a <- .aghq_binary_eval(Y, base, L, grid)
+      a <- tryCatch(.aghq_binary_eval(Y, base, L, grid, mode), error = function(e) {
+        if (is.null(mode)) stop(e)
+        .aghq_binary_eval(Y, base, L, grid)
+      })
       db <- as.numeric(crossprod(data$X_fix, a$base[cell]))
       result <<- list(value = a$value, grad = c(db[free], a$L[index]))
+      mode <<- a$mode
       last <<- par
     }
     result
@@ -13171,6 +13176,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   candidate <- certify(first, "nlminb")
   if (!is.null(candidate)) return(candidate)
   # Restart from the original point, never accept a singular PORT proposal.
+  last <- mode <- NULL
   retry <- stats::optim(start, fn, gr, method = "BFGS",
                         control = list(reltol = 1e-13, maxit = 500))
   retry$objective <- retry$value

@@ -1673,12 +1673,14 @@ test_that("beta-binomial rank selection validates trial pairs and precision", {
   f <- traits(cbind(y1, f1), cbind(y2, f2)) ~ latent(0 + trait | species)
   d <- data.frame(species = letters[1:3], y1 = c(0, 2, 3), f1 = c(6, 4, 3),
                   y2 = c(2, 3, 4), f2 = c(4, 3, 2))
-  run <- function(data = d, family = betabinomial(), criterion = "bic", formula = f, ...) {
-    select_lv(formula, data, unit = "species", ranks = list(tip = 1L),
+  run <- function(data = d, family = betabinomial(), criterion = "bic", formula = f,
+                  ranks = list(tip = 1L), ...) {
+    select_lv(formula, data, unit = "species", ranks = ranks,
               criterion = criterion, family = family, ...)
   }
   expect_error(run(family = betabinomial(link = "cloglog")), "beta-binomial logit")
-  expect_error(run(criterion = "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(criterion = "blocked_cv", ranks = list(tip = 0L)),
+               "Beta-binomial blocked CV currently requires trait intercepts")
   expect_error(run(known_sigma_eps = 0.1), "Beta-binomial rank selection cannot use known_sigma_eps")
   expect_error(run(formula = traits(y1, y2) ~ latent(0 + trait | species)),
                "beta-binomial rank selection requires cbind")
@@ -1747,6 +1749,119 @@ test_that("public beta-binomial rank scores audit observed counts and denominato
   expected <- suppressMessages(.lv_binomial_rank_data(f, d, NULL, miss_control(response = "include")))
   fit$tmb_data$n_trials[which(expected$observed)[1L]] <- 2
   expect_error(.lv_check_rank_cells(fit, expected), "did not use the expected binomial trial counts")
+})
+
+test_that("beta-binomial blocked CV retains folds with invalid training counts", {
+  skip_if_not_installed("tidyr")
+  groups <- rep(letters[1:6], each = 2L)
+  K <- 0.5^abs(outer(seq_len(6L), seq_len(6L), "-"))
+  dimnames(K) <- list(letters[1:6], letters[1:6])
+  d <- data.frame(species = groups, y1 = rep(1:3, 4L), y2 = rep(2:5, 3L),
+                  y3 = rep(1:4, 3L), n1 = 8L, n2 = rep(7:9, each = 4L))
+  folds <- rep(1:3, each = 4L)
+  formula <- traits(cbind(y1, n1 - y1), cbind(y2, n2 - y2), cbind(y3, 9L - y3)) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(data = d, model = formula, fold_labels = folds, family = betabinomial()) {
+    suppressMessages(select_lv(model, data, unit = "species", cluster = "species",
+                               ranks = list(phy = 0L, tip = 0:1), criterion = "blocked_cv",
+                               folds = fold_labels, family = family))
+  }
+  expect_error(run(fold_labels = NULL), "one nonmissing fold label")
+  expect_error(run(fold_labels = replace(folds, 1L, 2L)), "every row of a unit group")
+  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_real_))),
+               "Beta-binomial blocked CV requires complete")
+  expect_error(run(transform(d, y1 = replace(y1, 1L, 1L), n1 = replace(n1, 1L, 1L))),
+               "at least two trials")
+  expect_error(run(family = betabinomial("cloglog")), "beta-binomial logit")
+  plain <- formula
+  plain[[2L]] <- quote(traits(y1, y2))
+  expect_error(run(model = plain), "beta-binomial rank selection requires cbind")
+
+  expect_failed <- function(result, message, fold_labels = rep(1:3, 2L)) {
+    expect_identical(result$folds$fold, fold_labels)
+    expect_true(all(is.na(result$folds$log_score)))
+    expect_true(all(grepl(message, result$folds$message, fixed = TRUE)))
+    expect_false(result$complete)
+    expect_null(result$winner)
+    expect_null(result$selected_fit)
+  }
+  expect_failed(run(transform(d, y1 = 0)), "both successes and failures")
+  expect_failed(run(d[1:4, ], fold_labels = rep(1:2, each = 2L)),
+                "training fold requires at least two units", rep(1:2, 2L))
+  nonlocal <- formula
+  nonlocal[[2L]][[2L]] <- quote(cbind(y1, n1 - y1 + length(y1)))
+  expect_failed(run(model = nonlocal), "trial counts changed when subsetting")
+  nonlocal[[2L]][[2L]] <- quote(cbind(y1 + length(y1), n1))
+  expect_failed(run(model = nonlocal), "successes or trial counts changed when subsetting")
+  nonlocal[[2L]][[2L]] <- quote(cbind(y1 + length(y1), 30L - y1 - length(y1)))
+  expect_failed(run(model = nonlocal), "successes or trial counts changed when subsetting")
+})
+
+test_that("beta-binomial joint Laplace scores use signed curvature and heterogeneous trials", {
+  y <- c(5, 0, 9)
+  trials <- c(12, 12, 16)
+  mean <- c(0.2, 2.5, 0.3)
+  precision <- c(4, 4, 10)
+  covariance <- 0.25 * 0.7^abs(outer(1:3, 1:3, "-"))
+  training <- .lv_betabinomial_laplace(y[1L], trials[1L], mean[1L],
+                                     covariance[1L, 1L, drop = FALSE], precision[1L])
+  full <- .lv_betabinomial_laplace(y, trials, mean, covariance, precision)
+  # The oracle uses a predictor-space mode and the signed Hessian. Flooring
+  # the negative curvature gives -13.2182982766695 for the full-data density.
+  expect_equal(full - training, -10.751714647207, tolerance = 1e-10)
+  a <- precision * plogis(mean)
+  b <- precision * plogis(-mean)
+  expected <- sum(lchoose(trials, y) + lbeta(a + y, b + (trials - y)) - lbeta(a, b))
+  expect_equal(.lv_betabinomial_laplace(y, trials, mean, matrix(0, 3L, 3L), precision), expected)
+  expect_error(.lv_betabinomial_laplace(y, c(12, 12, 8), mean, covariance, precision),
+               "valid success and trial counts")
+  expect_error(.lv_betabinomial_laplace(y, trials, mean, covariance, c(1, 0, 2)),
+               "finite positive precision")
+  expect_true(is.finite(.lv_betabinomial_laplace(y, trials, mean, covariance, rep(1e-200, 3L))))
+})
+
+test_that("beta-binomial blocked CV checks native fits with whole-group heterogeneous trials", {
+  skip_if_not_installed("tidyr")
+  set.seed(121413L)
+  n <- 28L
+  labels <- paste0("u", seq_len(n))
+  groups <- rep(seq_len(n), each = 2L)
+  K <- 0.65^abs(outer(seq_len(n), seq_len(n), "-"))
+  dimnames(K) <- list(labels, labels)
+  phy <- t(chol(K)) %*% matrix(rnorm(n * 2L, sd = 0.7), ncol = 2L)
+  tip <- matrix(rnorm(n * 2L, sd = 0.5), ncol = 2L)
+  probability <- plogis((phy + tip)[groups, ])
+  trials <- 10L + (row(probability) + col(probability)) %% 5L
+  precision <- c(3, 5)[col(probability)]
+  counts <- matrix(rbinom(length(trials), trials,
+                          rbeta(length(trials), precision * probability, precision * (1 - probability))),
+                   ncol = 2L)
+  d <- data.frame(species = factor(labels[groups], levels = labels), y1 = counts[, 1L], y2 = counts[, 2L],
+                  n1 = trials[, 1L], n2 = trials[, 2L])
+  folds <- ifelse(groups <= n / 2, 1L, 2L)
+  formula <- traits(first = cbind(y1, n1 - y1), second = cbind(y2, n2 - y2)) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = K, unique = TRUE, d = "auto") +
+    latent(0 + trait | species, unique = TRUE, d = "auto")
+  result <- suppressMessages(select_lv(
+    formula, d, unit = "species", cluster = "species", family = betabinomial(),
+    ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv", folds = folds,
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  expect_true(result$complete, info = paste(result$folds$message, collapse = "; "))
+  expect_identical(result$folds$fold, 1:2)
+  expect_equal(result$table$blocked_cv, -sum(result$folds$log_score))
+  fit <- result$selected_fit
+  expect_s3_class(fit, "gllvmTMB_multi")
+  expect_equal(nobs(fit), length(trials))
+  expect_equal(attr(logLik(fit), "df"), 8L)
+  expect_identical(fit$tmb_data$family_id_vec, rep(8L, length(trials)))
+  expect_identical(fit$tmb_data$link_id_vec, rep(0L, length(trials)))
+  expect_equal(fit$tmb_data$n_trials, as.vector(t(trials)))
+  expect_equal(fit$tmb_data$y, as.vector(t(counts)))
+  fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_betabinom"]
+  expect_length(fitted_log, 2L)
+  expect_equal(fit$report$phi_betabinom, unname(exp(fitted_log)))
 })
 
 test_that("multi-trial binomial ranks use grouped cells under both missing-data modes", {

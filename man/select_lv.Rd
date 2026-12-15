@@ -52,8 +52,8 @@ confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
 cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
 held-out log score for Gaussian, one-part lognormal, Poisson,
-right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Bernoulli,
-grouped binomial, or mixed Gaussian-Poisson responses).}
+right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
+Bernoulli, grouped binomial or beta-binomial, or mixed Gaussian-Poisson responses).}
 
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
@@ -67,8 +67,8 @@ favor the lower total rank, then the ranks in model term order.}
 \item{folds}{One fold label per input row for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
 With lognormal, right-censored or zero-truncated Poisson, NB1, NB2, Gamma,
-Bernoulli, grouped binomial, and mixed Gaussian-Poisson responses, all rows of each
-unit group must share a fold label.}
+Beta, Bernoulli, grouped binomial or beta-binomial, and mixed Gaussian-Poisson
+responses, all rows of each unit group must share a fold label.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }
@@ -301,6 +301,23 @@ logistic Hessian. It verifies the training likelihood against the native
 fit. The fold table retains training or scoring failures, and selection
 requires a finite score for every candidate and fold. Predictive
 calibration of the approximation remains unverified.
+
+Beta-binomial logit blocked CV uses the same two covariance sources and
+trait intercepts. Set \code{cluster} to the unit column and give all rows
+of a unit the same fold label. Supply complete
+\code{traits(cbind(successes, failures), ...)} responses with at least two
+trials per cell. Every training fold needs at least two units and both
+successes and failures for each trait. The selector checks that subsetting
+preserves the successes and trial totals of every training cell.
+The joint held log score subtracts the training Laplace log likelihood
+from the full-data Laplace log likelihood at the training estimates,
+including one precision per trait. Each calculation uses its own
+conditional mode and a positive-definite Hessian from the signed
+observed curvature. Held successes and trial totals enter the full-data
+calculation. The selector checks the training likelihood against the
+native fit and applies the precision diagnostic to training fits and the
+full-data refit. Selection requires finite scores for every candidate and
+fold. Predictive calibration of this approximation remains unverified.
 
 Mixed Gaussian-Poisson blocked CV uses the same two covariance sources
 and trait intercepts. Supply complete responses and assign every row

@@ -208,9 +208,10 @@
     return(.lv_bernoulli_rank_data(formula, data, responses, column_data, missing,
                                    blocked, check_outcomes = !blocked || training_fold))
   }
+  beta_binomial <- identical(family, "beta-binomial")
   paired <- function(expr) is.call(expr) && identical(.traits_call_name(expr), "cbind")
   if (!length(pairs) || !all(vapply(pairs, paired, logical(1L)))) {
-    if (blocked) {
+    if (blocked && !beta_binomial) {
       stop(paste("Binomial blocked CV requires either plain zero/one columns or",
                  "cbind(successes, failures) for every trait."), call. = FALSE)
     }
@@ -223,7 +224,8 @@
   counts <- as.matrix(long[c(".succ_wide_", ".fail_wide_")])
   observed <- unname(stats::complete.cases(counts))
   if (blocked && (!all(observed) || sum(observed) != nrow(data) * length(rewrite$trait_cols))) {
-    stop("Binomial blocked CV requires complete successes and failures with positive trial counts.",
+    label <- if (beta_binomial) "Beta-binomial" else "Binomial"
+    stop(label, " blocked CV requires complete successes and failures with positive trial counts.",
          call. = FALSE)
   }
   counts <- counts[observed, , drop = FALSE]
@@ -233,13 +235,15 @@
     stop("Supply finite integer successes and failures with at least two trials and at most 2^53 per observed cell.",
          call. = FALSE)
   }
-  if (any(table(long$trait[observed & long$.succ_wide_ > 0]) == 0) ||
-      any(table(long$trait[observed & long$.fail_wide_ > 0]) == 0)) {
+  check_outcomes <- !beta_binomial || !blocked || training_fold
+  if (check_outcomes &&
+      (any(table(long$trait[observed & long$.succ_wide_ > 0]) == 0) ||
+       any(table(long$trait[observed & long$.fail_wide_ > 0]) == 0))) {
     stop("Every ", family, " trait must have both successes and failures.", call. = FALSE)
   }
   cells <- .lv_rank_cells(rewrite, observed, long$.succ_wide_)
   cells$trials <- unname(trials)
-  if (blocked) cells$family_id <- 1L
+  if (blocked) cells$family_id <- if (beta_binomial) 8L else 1L
   cells
 }
 
@@ -572,12 +576,12 @@
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
   gamma_cv <- gamma && criterion == "blocked_cv"
   beta_cv <- beta && criterion == "blocked_cv"
-  binomial_cv <- binomial && criterion == "blocked_cv"
+  binomial_cv <- (binomial || beta_binomial) && criterion == "blocked_cv"
   count_cv <- poisson_cv || nbinom1_cv || nbinom2_cv || truncated_poisson_cv
   count_label <- if (truncated_poisson_cv) {
     "Zero-truncated Poisson"
   } else if (binomial_cv) {
-    "Binomial"
+    if (beta_binomial) "Beta-binomial" else "Binomial"
   } else if (negative_binomial) {
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
@@ -593,7 +597,7 @@
       !gamma_cv && !beta_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
                "right-censored Poisson log, zero-truncated Poisson log, NB1 log, NB2 log, Gamma log,",
-               "Beta logit, Bernoulli or grouped binomial logit,",
+               "Beta logit, Bernoulli or grouped binomial logit, grouped beta-binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
@@ -814,6 +818,16 @@
         .lv_nb2_rank_diagnostic(sizes, fitted_traits)
       }
     } else if (beta_binomial) {
+      if (binomial_cv) {
+        tmb <- fit$tmb_data
+        units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
+        groups <- levels(fit$data[[fit$species_col]])[tmb$species_id + 1L]
+        expected_groups <- as.character(fit_data[[unit]][fit_expected$rows])
+        if (!identical(units, expected_groups) || !identical(groups, expected_groups)) {
+          stop("Fit did not use the expected Beta-binomial unit grouping for both covariance sources.",
+               call. = FALSE)
+        }
+      }
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       fitted_log_precisions <- fit$opt$par[names(fit$opt$par) == "log_phi_betabinom"]
       diagnostic <- .lv_betabinomial_rank_diagnostic(fit$report$phi_betabinom, fitted_log_precisions,
@@ -895,13 +909,13 @@
                        "a positive count or censoring limit for every trait."), call. = FALSE)
           }
         } else if (binomial_cv) {
-          expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing,
+          expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing, trial_family,
                                                    blocked = TRUE, training_fold = TRUE)
           index <- cbind(which(training)[expected_train$source_rows],
                          match(expected_train$trait, expected$traits))
           if (!identical(responses[index], expected_train$values) ||
               !identical(trials[index], expected_train$trials)) {
-            stop("Binomial successes or trial counts changed when subsetting the training rows.",
+            stop(count_label, " successes or trial counts changed when subsetting the training rows.",
                  call. = FALSE)
           }
         } else {
@@ -978,7 +992,7 @@
   lognormal <- identical(family, "lognormal")
   poisson <- identical(family, "poisson")
   negative_binomial <- family %in% c("nbinom1", "nbinom2")
-  binomial <- identical(family, "binomial")
+  binomial <- family %in% c("binomial", "betabinomial")
   gamma <- identical(family, "Gamma")
   beta <- family %in% c("Beta", "beta")
   censored_poisson <- identical(family, "censored_poisson")
@@ -987,7 +1001,8 @@
     truncated_poisson || censored_poisson
   reject <- function() {
     if (replicated) {
-      label <- switch(family, binomial = "Binomial", nbinom1 = "NB1", nbinom2 = "NB2",
+      label <- switch(family, binomial = "Binomial", betabinomial = "Beta-binomial",
+                      nbinom1 = "NB1", nbinom2 = "NB2",
                       Gamma = "Gamma", Beta = "Beta", beta = "Beta",
                       censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
                       "Lognormal")
@@ -1392,6 +1407,49 @@
   .lv_joint_laplace(mean, covariance, "Beta", log_kernel, signed_curvature = TRUE)
 }
 
+.lv_betabinomial_laplace <- function(y, trials, mean, covariance, precision) {
+  n <- length(mean)
+  if (length(y) != n || length(trials) != n ||
+      any(!is.finite(y) | !is.finite(trials) | y < 0 | trials < 2 | y > trials |
+          y != floor(y) | trials != floor(trials))) {
+    stop("The joint Beta-binomial score requires valid success and trial counts.", call. = FALSE)
+  }
+  if (length(precision) != n || any(!is.finite(precision) | precision <= 0)) {
+    stop("The joint Beta-binomial score requires a finite positive precision for every cell.",
+         call. = FALSE)
+  }
+  failures <- trials - y
+  log_choose <- lchoose(trials, y)
+  # For positive counts use the recurrences at x + 1. They keep the
+  # derivatives scaled by x and x^2 finite for small positive shapes.
+  derivatives <- function(x, count) {
+    score <- weight <- numeric(length(x))
+    active <- count > 0
+    shape <- x[active]
+    shifted <- shape + count[active]
+    score[active] <- 1 + shape * (digamma(shifted) - digamma(shape + 1))
+    weight[active] <- 1 + shape^2 * (trigamma(shape + 1) - trigamma(shifted))
+    list(score = score, weight = weight)
+  }
+  log_kernel <- function(eta) {
+    if (any(!is.finite(eta))) return(list(loglik = -Inf))
+    mu <- stats::plogis(eta)
+    complement <- stats::plogis(-eta)
+    a <- precision * mu
+    b <- precision * complement
+    if (any(a <= 0 | b <= 0)) return(list(loglik = -Inf))
+    success <- derivatives(a, y)
+    failure <- derivatives(b, failures)
+    score <- complement * success$score - mu * failure$score
+    curvature <- complement^2 * success$weight + mu^2 * failure$weight -
+      (complement - mu) * score
+    loglik <- sum(log_choose + lbeta(a + y, b + failures) - lbeta(a, b))
+    if (any(!is.finite(score) | !is.finite(curvature))) return(list(loglik = -Inf))
+    list(loglik = loglik, score = score, curvature = curvature)
+  }
+  .lv_joint_laplace(mean, covariance, "Beta-binomial", log_kernel, signed_curvature = TRUE)
+}
+
 .lv_mixed_laplace <- function(y, mean, covariance, gaussian, sigma) {
   label <- "mixed Gaussian-Poisson"
   if (!is.logical(gaussian) || length(gaussian) != length(y) || anyNA(gaussian) ||
@@ -1495,12 +1553,13 @@
   nbinom1 <- identical(label, "NB1")
   nbinom2 <- identical(label, "NB2")
   truncated <- identical(label, "Zero-truncated Poisson")
-  family_id <- switch(label, Binomial = 1L, NB1 = 15L, NB2 = 5L, Poisson = 2L,
-                      `Zero-truncated Poisson` = 10L)
+  beta_binomial <- identical(label, "Beta-binomial")
+  family_id <- switch(label, Binomial = 1L, `Beta-binomial` = 8L, NB1 = 15L, NB2 = 5L,
+                      Poisson = 2L, `Zero-truncated Poisson` = 10L)
   if (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(units))) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(units))) ||
       !identical(units, groups[training][source_rows])) {
-    link <- if (identical(label, "Binomial")) "logit" else "log"
+    link <- if (identical(label, "Binomial") || beta_binomial) "logit" else "log"
     stop("Training fit did not use the expected ", label, " ", link, " model and unit groups.",
          call. = FALSE)
   }
@@ -1513,10 +1572,11 @@
   covariance <- distribution$covariance
   dispersion <- NULL
   size <- NULL
-  if (nbinom1 || nbinom2) {
-    trait <- match(names(responses), levels(fit$data[[fit$trait_col]]))[distribution$trait]
+  if (nbinom1 || nbinom2 || beta_binomial) {
+    trait <- match(colnames(responses), levels(fit$data[[fit$trait_col]]))[distribution$trait]
     if (nbinom1) dispersion <- fit$report$phi_nbinom1[trait]
     if (nbinom2) size <- fit$report$phi_nbinom2[trait]
+    if (beta_binomial) precision <- fit$report$phi_betabinom[trait]
   }
   # The distribution extracts observed cells in column order.
   trials <- trials[!is.na(as.matrix(responses))]
@@ -1524,6 +1584,7 @@
     eta <- distribution$mean[i]
     cov <- covariance[i, i, drop = FALSE]
     if (nbinom1) return(.lv_nb1_laplace(y[i], eta, cov, dispersion[i]))
+    if (beta_binomial) return(.lv_betabinomial_laplace(y[i], trials[i], eta, cov, precision[i]))
     .lv_count_laplace(y[i], eta, cov, size[i], trials[i], truncated)
   }
   train_ll <- density(which(train))

@@ -129,8 +129,8 @@ when no fit is eligible or all eligible scores are unavailable.
 With \code{ranks}, pass the unit column name through \code{unit} in \code{...}.
 Supported structured information criteria use unweighted TMB Laplace
 likelihoods for Gaussian identity, Poisson log, right-censored Poisson log,
-zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli logit,
-multi-trial binomial logit,
+zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli and
+multi-trial binomial with logit, probit or complementary log-log links,
 multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
 one-part lognormal log, Student-t identity, and complete ordinal logit
 or probit responses. For ordinal responses, supply consecutive codes
@@ -172,6 +172,10 @@ with at least two trials per observed cell. Beta-binomial candidates
 must estimate one finite positive precision per trait. A precision
 of at least \code{1e4} flags the binomial limit and excludes the candidate
 from selection.
+Probit and complementary log-log rank comparisons require complete
+responses and use information criteria. Use replicated measurements
+within units when estimating trait-specific unit variances for
+single-trial responses.
 NB1 uses variance \code{mu * (1 + phi)} and estimates one dispersion
 \code{phi} per trait. Each fitted dispersion must be finite and positive.
 A dispersion of at most \code{1e-6} flags the Poisson limit. A dispersion

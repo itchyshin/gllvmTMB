@@ -676,6 +676,32 @@ blocked$table
 blocked$folds
 ```
 
+## Compare binomial ranks with a complementary log-log link
+
+Keep the link fixed across the rank grid and use complete
+success and failure counts. In this example `binomial_data`
+contains repeated measurements within each `unit`, with counts
+`s1` to `s3` and `f1` to `f3`. `K_binomial` has its rows and
+columns named by unit.
+
+```{r structured-binomial-cloglog-ranks, eval=FALSE}
+binomial_model <- traits(t1 = cbind(s1, f1), t2 = cbind(s2, f2),
+                         t3 = cbind(s3, f3)) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_binomial, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+binomial_grid <- select_lv(binomial_model, data = binomial_data,
+                           unit = "unit", cluster = "unit",
+                           ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                           family = binomial(link = "cloglog"),
+                           control = gllvmTMBcontrol(se = FALSE))
+binomial_grid$table[c("phy", "tip", "nobs", "status", "message", "bic")]
+binomial_grid$selected_ranks
+```
+
+Use `binomial(link = "probit")` for probit. Both links use
+information criteria in this workflow. Cell BIC counts each
+measured successes-and-trials pair once.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

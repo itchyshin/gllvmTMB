@@ -265,6 +265,12 @@ own conditional mode and observed Hessian. The selector checks the
 training likelihood against the native fit. The training fits and the
 full-data refit must pass the fitted rate diagnostic. Predictive
 calibration of this approximation remains unverified.
+Zero-truncated NB2 blocked CV uses the same sources, whole-unit folds and
+positive-count support. It estimates a size per trait from each training
+fold. The two Laplace likelihoods condition on positive counts and use
+signed observed curvature. Each fit must pass the size, rate and
+conditional mode diagnostics. A missing required fold score withholds
+the selection.
 Gamma blocked CV uses trait intercepts with the same fixed phylogenetic
 and ordinary latent covariance sources. Set \code{cluster} to the unit column.
 Supply complete, finite, positive responses and one fold label per row.

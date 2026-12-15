@@ -646,14 +646,16 @@
   poisson_cv <- poisson && criterion == "blocked_cv"
   censored_poisson_cv <- censored_poisson && criterion == "blocked_cv"
   truncated_poisson_cv <- truncated_poisson && criterion == "blocked_cv"
+  truncated_nb2_cv <- truncated_nb2 && criterion == "blocked_cv"
+  truncated_cv <- truncated_poisson_cv || truncated_nb2_cv
   nbinom1_cv <- nbinom1 && criterion == "blocked_cv"
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
   gamma_cv <- gamma && criterion == "blocked_cv"
   beta_cv <- beta && criterion == "blocked_cv"
   binomial_cv <- (binomial || beta_binomial) && criterion == "blocked_cv"
-  count_cv <- poisson_cv || nbinom1_cv || nbinom2_cv || truncated_poisson_cv
-  count_label <- if (truncated_poisson_cv) {
-    "Zero-truncated Poisson"
+  count_cv <- poisson_cv || nbinom1_cv || nbinom2_cv || truncated_cv
+  count_label <- if (truncated_cv) {
+    if (truncated_nb2) "Zero-truncated NB2" else "Zero-truncated Poisson"
   } else if (binomial_cv) {
     if (beta_binomial) "Beta-binomial" else "Binomial"
   } else if (negative_binomial) {
@@ -668,14 +670,11 @@
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
-  if (truncated_nb2 && criterion == "blocked_cv") {
-    stop("Zero-truncated NB2 supports information criteria. Its blocked CV scorer is unavailable.",
-         call. = FALSE)
-  }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
       !gamma_cv && !beta_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
-               "right-censored Poisson log, zero-truncated Poisson log, NB1 log, NB2 log, Gamma log,",
+               "right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
+               "NB1 log, NB2 log, Gamma log,",
                "Beta logit, Bernoulli or grouped binomial logit, grouped beta-binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
@@ -765,7 +764,7 @@
       minimum <- if (truncated_count) 1L else 0L
       valid <- vapply(data[count_traits], function(y) {
         observed <- y[!is.na(y)]
-        is.numeric(y) && (!(truncated_poisson_cv || nbinom1_cv) || is.null(dim(y))) &&
+        is.numeric(y) && (!(truncated_cv || nbinom1_cv) || is.null(dim(y))) &&
           all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
       if (!all(valid)) {
@@ -806,7 +805,7 @@
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
       }
     }
-    if (truncated_count && !truncated_poisson_cv) {
+    if (truncated_count && !truncated_cv) {
       above_one <- vapply(data[responses], function(y) any(y > 1L, na.rm = TRUE), logical(1L))
       if (!all(above_one)) {
         name <- if (truncated_poisson) "zero-truncated Poisson" else "zero-truncated NB2"
@@ -974,11 +973,12 @@
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
-        if (truncated_poisson_cv) {
+        if (truncated_cv) {
           above_one <- vapply(train_data[responses], function(y) any(y > 1L), logical(1L))
           if (length(train_groups) < 2L || !all(above_one)) {
-            stop("Each zero-truncated Poisson training fold requires at least two units and a count above one for every trait.",
-                 call. = FALSE)
+            family_name <- if (truncated_nb2) "zero-truncated NB2" else "zero-truncated Poisson"
+            stop("Each ", family_name,
+                 " training fold requires at least two units and a count above one for every trait.", call. = FALSE)
           }
         } else if (count_cv && (length(train_groups) < 2L || any(colSums(train_data[responses]) == 0))) {
           stop("Each ", count_label, " training fold requires at least two units and a positive count for every trait.",
@@ -1019,6 +1019,7 @@
           if (gamma_cv) expected_train$family_id <- 4L
           if (beta_cv) expected_train$family_id <- 7L
           if (truncated_poisson_cv) expected_train$family_id <- 10L
+          if (truncated_nb2_cv) expected_train$family_id <- 11L
           if (mixed_cv) {
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
@@ -1038,7 +1039,7 @@
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
         } else if (count_cv) {
           count_responses <- data[responses]
-          if (nbinom1_cv || truncated_poisson_cv) names(count_responses) <- expected$traits
+          if (nbinom1_cv || truncated_cv) names(count_responses) <- expected$traits
           .lv_count_blocked_log_score(result, count_responses, training, groups, kernel, count_label)
         } else if (gamma_cv) {
           .lv_gamma_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
@@ -1055,7 +1056,7 @@
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
         if ((negative_binomial || binomial_cv || gamma_cv || beta_cv || mixed_cv ||
-             truncated_poisson_cv || censored_poisson_cv) &&
+             truncated_cv || censored_poisson_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
           stop("Full-data ", if (gamma_cv || beta_cv || mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
@@ -1083,7 +1084,7 @@
 .lv_blocked_kernel <- function(formula, terms, data, unit, dots, family = "gaussian") {
   lognormal <- identical(family, "lognormal")
   poisson <- identical(family, "poisson")
-  negative_binomial <- family %in% c("nbinom1", "nbinom2")
+  negative_binomial <- family %in% c("nbinom1", "nbinom2", "truncated_nbinom2")
   binomial <- family %in% c("binomial", "betabinomial")
   gamma <- identical(family, "Gamma")
   beta <- family %in% c("Beta", "beta")
@@ -1094,7 +1095,7 @@
   reject <- function() {
     if (replicated) {
       label <- switch(family, binomial = "Binomial", betabinomial = "Beta-binomial",
-                      nbinom1 = "NB1", nbinom2 = "NB2",
+                      nbinom1 = "NB1", nbinom2 = "NB2", truncated_nbinom2 = "Zero-truncated NB2",
                       Gamma = "Gamma", Beta = "Beta", beta = "Beta",
                       censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
                       "Lognormal")
@@ -1351,6 +1352,57 @@
     list(loglik = ll, score = score, curvature = curvature)
   }
   .lv_joint_laplace(mean, covariance, label, log_kernel)
+}
+
+.lv_truncnb2_laplace <- function(y, mean, covariance, size) {
+  n <- length(y)
+  if (length(mean) != n || any(!is.finite(y) | y < 1 | y > 2^53 | y != floor(y))) {
+    stop("Invalid counts or means for the joint Zero-truncated NB2 score.", call. = FALSE)
+  }
+  if (length(size) != n || any(!is.finite(size) | size <= 0)) {
+    stop("The joint Zero-truncated NB2 score requires a finite positive size for every cell.", call. = FALSE)
+  }
+  log_size <- log(size)
+  extra <- y - 1
+  log_coefficient <- numeric(n)
+  above_one <- extra > 0
+  log_coefficient[above_one] <- -lbeta(size[above_one] + 1, y[above_one]) -
+    log(y[above_one]) - log(size[above_one] + y[above_one])
+  kernel <- function(eta) {
+    if (any(!is.finite(eta))) return(list(loglik = -Inf))
+    rate <- exp(eta)
+    if (any(!is.finite(rate))) return(list(loglik = -Inf))
+    log_q <- stats::plogis(eta - log_size, log.p = TRUE)
+    q <- exp(log_q)
+    log_p <- stats::plogis(log_size - eta, log.p = TRUE)
+    p <- exp(log_p)
+    x <- -size * log_p
+    dx <- size * q
+    small <- x < 1e-4 & q < 1e-4
+    regular <- !small
+    log_mass <- score <- curvature <- numeric(n)
+    positive <- -expm1(-x[regular])
+    adjustment <- dx[regular] * (exp(-x[regular]) / positive)
+    log_mass[regular] <- stats::dnbinom(y[regular], size = size[regular], mu = rate[regular], log = TRUE) -
+      log(positive)
+    score[regular] <- y[regular] * p[regular] - dx[regular] - adjustment
+    curvature[regular] <- (y[regular] * q[regular] + dx[regular] + adjustment) * p[regular] -
+      adjustment * (dx[regular] / positive)
+
+    # At small rates, expand the count-independent terms after cancelling
+    # the leading first-success mass against the positive-count normalizer.
+    s <- q[small] / p[small]
+    x <- x[small]
+    dx <- dx[small]
+    extra_term <- extra[small] * p[small]
+    log_mass[small] <- log_coefficient[small] + extra[small] * log_q[small] -
+      s / 2 + 7 * s^2 / 24 - x / 2 - x^2 / 24
+    score[small] <- extra_term - s / 2 + 7 * s^2 / 12 - (1 / 2 + x / 12) * dx
+    curvature[small] <- extra_term * q[small] + s / 2 - 7 * s^2 / 6 +
+      (1 / 2 + x / 12) * dx * p[small] + dx^2 / 12
+    list(loglik = sum(log_mass), score = score, curvature = curvature)
+  }
+  .lv_joint_laplace(mean, covariance, "Zero-truncated NB2", kernel, signed_curvature = TRUE)
 }
 
 .lv_nb1_laplace <- function(y, mean, covariance, dispersion) {
@@ -1644,10 +1696,11 @@
   source_rows <- fit$traits_meta$source_row
   nbinom1 <- identical(label, "NB1")
   nbinom2 <- identical(label, "NB2")
+  truncated_nb2 <- identical(label, "Zero-truncated NB2")
   truncated <- identical(label, "Zero-truncated Poisson")
   beta_binomial <- identical(label, "Beta-binomial")
   family_id <- switch(label, Binomial = 1L, `Beta-binomial` = 8L, NB1 = 15L, NB2 = 5L,
-                      Poisson = 2L, `Zero-truncated Poisson` = 10L)
+                      Poisson = 2L, `Zero-truncated Poisson` = 10L, `Zero-truncated NB2` = 11L)
   if (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(units))) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(units))) ||
       !identical(units, groups[training][source_rows])) {
@@ -1664,10 +1717,11 @@
   covariance <- distribution$covariance
   dispersion <- NULL
   size <- NULL
-  if (nbinom1 || nbinom2 || beta_binomial) {
+  if (nbinom1 || nbinom2 || truncated_nb2 || beta_binomial) {
     trait <- match(colnames(responses), levels(fit$data[[fit$trait_col]]))[distribution$trait]
     if (nbinom1) dispersion <- fit$report$phi_nbinom1[trait]
     if (nbinom2) size <- fit$report$phi_nbinom2[trait]
+    if (truncated_nb2) size <- fit$report$phi_truncnb2[trait]
     if (beta_binomial) precision <- fit$report$phi_betabinom[trait]
   }
   # The distribution extracts observed cells in column order.
@@ -1676,6 +1730,7 @@
     eta <- distribution$mean[i]
     cov <- covariance[i, i, drop = FALSE]
     if (nbinom1) return(.lv_nb1_laplace(y[i], eta, cov, dispersion[i]))
+    if (truncated_nb2) return(.lv_truncnb2_laplace(y[i], eta, cov, size[i]))
     if (beta_binomial) return(.lv_betabinomial_laplace(y[i], trials[i], eta, cov, precision[i]))
     .lv_count_laplace(y[i], eta, cov, size[i], trials[i], truncated)
   }

@@ -649,7 +649,7 @@ test_that("zero-truncated NB2 rank selection checks support, rate and size limit
   expect_error(run(transform(d, y1 = c(0, 2, 3))), "finite positive integer counts")
   expect_error(run(transform(d, y1 = c(1.5, 2, 3))), "finite positive integer counts")
   expect_error(run(transform(d, y2 = c(1, NA, 1))), "zero-truncated NB2 trait.*zero-rate limit.*y2")
-  expect_error(run(criterion = "blocked_cv"), "Zero-truncated NB2.*blocked CV scorer is unavailable")
+  expect_error(run(criterion = "blocked_cv"), "Zero-truncated NB2 blocked CV requires complete responses")
   expect_error(run(known_sigma_eps = 0.1), "Zero-truncated NB2 rank selection cannot use known_sigma_eps")
   wrong_link <- truncated_nbinom2()
   wrong_link$link <- "identity"
@@ -742,6 +742,42 @@ test_that("public zero-truncated NB2 scores audit observed cells and estimated s
   expect_null(.lv_truncnb2_laplace_diagnostic(fit))
   fit$tmb_data$family_id_vec[1L] <- 10L
   expect_error(.lv_check_rank_cells(fit, expected), "expected response family and link")
+})
+
+test_that("zero-truncated NB2 held density keeps signed curvature and the unit-count limit", {
+  density <- .lv_truncnb2_laplace
+  y <- c(3, 1, 6)
+  eta <- c(0.6, 1.4, 1)
+  size <- c(0.8, 0.12, 1.5)
+  covariance <- 0.35 * 0.65^abs(outer(1:3, 1:3, "-"))
+  training <- density(y[1L], eta[1L], covariance[1L, 1L, drop = FALSE], size[1L])
+  expect_equal(training, -2.04442401071073, tolerance = 1e-11)
+  expect_equal(density(y, eta, covariance, size) - training, -4.51320160936996,
+               tolerance = 1e-11)
+  rate <- 1e-10
+  expect_equal(density(1, log(rate), matrix(0), 0.2) / rate, -3, tolerance = 1e-8)
+  expect_equal(density(1, -800, matrix(0), 0.2), 0)
+  expect_equal(density(2, -800, matrix(0), 0.2), -800 + log(3), tolerance = 1e-12)
+  expect_error(density(0, 0, matrix(0), 0.2), "Invalid counts")
+})
+
+test_that("zero-truncated NB2 withholds selection for unsupported training folds", {
+  labels <- letters[1:4]
+  data <- data.frame(species = rep(labels, each = 2L), y1 = 1L, y2 = rep(1:2, 4L))
+  kernel <- 0.5^abs(outer(1:4, 1:4, "-"))
+  dimnames(kernel) <- list(labels, labels)
+  formula <- traits(y2, y1) ~ 1 +
+    phylo_latent(0 + trait | species, vcv = kernel, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  result <- select_lv(formula, data, unit = "species", cluster = "species", family = truncated_nbinom2(),
+                      ranks = list(phy = 0L, tip = 0:1), criterion = "blocked_cv",
+                      folds = rep(1:2, each = 4L))
+  expect_false(result$complete)
+  expect_null(result$winner)
+  expect_null(result$selected_fit)
+  expect_equal(nrow(result$folds), 4L)
+  expect_true(all(is.na(result$folds$log_score)))
+  expect_true(all(grepl("zero-truncated NB2 training fold.*count above one", result$folds$message)))
 })
 
 test_that("NB1 rank selection checks response support and both dispersion boundaries", {

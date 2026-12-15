@@ -475,7 +475,9 @@
 #' assign one fold label per row. All rows of a unit share a fold. Each
 #' training fold needs at least two observed units and measurements for
 #' every trait. With missing responses, the fold table reports observed
-#' cell and unit counts. Each training fit and the full-data refit estimate
+#' cell and unit counts. If both sources have separate variances per trait,
+#' the observed units for each trait must distinguish the two kernels.
+#' Each training fit and the full-data refit estimate
 #' one Gamma shape per trait, greater than `1e-6` and less than `1e5`.
 #' The score subtracts the training Laplace log likelihood from the joint
 #' likelihood of measured training and held responses at the training

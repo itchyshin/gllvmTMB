@@ -1155,6 +1155,11 @@ test_that("Gamma blocked CV validates data, geometry, and fold accounting", {
   expect_null(failed$winner)
   expect_null(failed$selected_ranks)
   expect_null(failed$selected_fit)
+
+  K[] <- diag(nrow(K))
+  aliased <- select_lv(f, d, ranks = list(phy = 0L, tip = 0L), criterion = "bic",
+                       family = stats::Gamma(link = "log"), unit = "species", cluster = "species")
+  expect_match(aliased$table$message, "Gamma rank comparison needs distinct phylogenetic and ordinary kernels")
 })
 
 test_that("Gamma blocked CV checks the reported shape against the per-trait fit", {

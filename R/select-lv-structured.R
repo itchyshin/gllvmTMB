@@ -1416,8 +1416,8 @@
   masked_gamma <- gamma && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || masked_gamma) label else if (masked_binomial) "Binomial" else count_label
-  free_diagonals <- (masked_counts || masked_gamma || mixed) &&
+  diagonal_label <- if (mixed || gamma) label else if (masked_binomial) "Binomial" else count_label
+  free_diagonals <- (masked_counts || gamma || mixed) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)

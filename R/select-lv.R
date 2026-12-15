@@ -357,8 +357,10 @@
 #' Lognormal candidates must estimate and report one finite positive
 #' shared residual SD on the log scale. Their likelihood includes the
 #' transformation from the log scale to the observed response scale.
-#' For a mixture of Gaussian identity and Poisson log responses, supply a
-#' `family` list named by all response columns in `traits()`. If you set
+#' For Gaussian identity and Poisson log responses, with optional
+#' Exponential responses, supply a `family` list named by all response
+#' columns in `traits()`. Use [exponential()][families] for finite positive
+#' measured amounts with a log mean and shape fixed at one. If you set
 #' the list's `family_var` attribute, use `"trait"`. Mixed selection uses
 #' trait intercepts, a fixed phylogenetic kernel in `phylo_latent(vcv = ...)`,
 #' and `latent()` at the same grouping column.
@@ -582,12 +584,13 @@
 #' full-data refit. Selection requires finite scores for every candidate and
 #' fold. Predictive calibration of this approximation remains unverified.
 #'
-#' Mixed Gaussian-Poisson blocked CV uses the same two covariance sources
+#' Blocked CV for these mixed responses uses the same two covariance sources
 #' and trait intercepts. Assign every row of a unit to the same fold.
 #' Each training fold needs at least two observed units, repeated measured
 #' observations of a Gaussian trait within at least one unit, and a positive
 #' observed count for every Poisson trait. Each fold estimates one shared
-#' Gaussian residual SD from its measured training responses. For data
+#' Gaussian residual SD from its measured training responses. An
+#' Exponential trait contributes no free shape parameter. For data
 #' with missing responses, the fold table reports observed cell and unit
 #' counts. When both sources estimate a separate variance per trait, each
 #' trait's training units must distinguish the two kernels.

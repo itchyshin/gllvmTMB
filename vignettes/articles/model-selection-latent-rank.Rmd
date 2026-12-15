@@ -1464,6 +1464,66 @@ for the training measurements and the joint measurements. Inspect
 any failed fold before interpreting the comparison. Intervals from
 the selected fit condition on its ranks.
 
+## Compare ranks across three response families
+
+Use a named family for each trait to compare ranks for two Gaussian
+traits, one count and two positive measurements. The Gaussian traits
+share an estimated residual SD. The Poisson and Exponential means
+use log links, and the Exponential shape is fixed at one.
+
+```{r mixed-exponential-measured-ranks, eval=FALSE}
+mixed_data <- read.csv(system.file("extdata", "structured-rank-mixed-exponential-responses.csv",
+                                   package = "gllvmTMB"))
+mixed_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-exponential-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(40L)
+dimnames(mixed_kernel) <- rep(list(as.character(units)), 2L)
+omit <- cbind(c(1L, 2L, 22L, 25L, 43L, 44L, 65L, 67L),
+              c(1L, 4L,  3L,  2L,  1L,  5L,  2L,  4L))
+responses <- as.matrix(mixed_data)
+responses[omit] <- NA_real_
+mixed_data <- as.data.frame(responses)
+mixed_data$unit <- factor(rep(units, each = 2L), levels = units)
+folds <- rep(1:4, each = 20L)
+mixed_family <- list(gaussian1 = gaussian(), gaussian2 = gaussian(), count = poisson(),
+                     positive1 = exponential(), positive2 = exponential())
+mixed_model <- traits(gaussian1, gaussian2, count, positive1, positive2) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = mixed_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+mixed_ranks <- list(phy = 0:1, tip = 1:2)
+control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(121401)
+mixed_bic <- select_lv(mixed_model, mixed_data, unit = "unit", cluster = "unit",
+                       family = mixed_family, ranks = mixed_ranks,
+                       criterion = "bic", control = control)
+set.seed(121401)
+mixed_cv <- select_lv(mixed_model, mixed_data, unit = "unit", cluster = "unit",
+                      family = mixed_family, ranks = mixed_ranks,
+                      criterion = "blocked_cv", folds = folds, control = control)
+mixed_bic$table
+mixed_cv$table
+mixed_cv$folds[is.na(mixed_cv$folds$log_score), ]
+mixed_cv$selected_ranks
+```
+
+The 392 measured cells count toward BIC. Each fold uses 294 cells
+from 30 training units and 98 cells from ten held units. Cell BIC
+chooses (0, 2), and blocked CV chooses (1, 1). A required fold
+without a score withholds the CV winner. Intervals from the
+selected model condition on the selected ranks.
+
+```{r mixed-exponential-measured-scores, eval=FALSE}
+scored <- subset(mixed_cv$table, status == "ok")
+if (nrow(scored) > 0L) {
+  dotchart(scored$blocked_cv - min(scored$blocked_cv),
+           labels = paste(scored$phy, scored$tip, sep = ", "),
+           xlab = "CV loss above the lowest scored candidate",
+           ylab = "Phylogenetic, ordinary rank")
+}
+```
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

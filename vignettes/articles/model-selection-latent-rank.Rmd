@@ -949,9 +949,9 @@ K_tweedie <- as.matrix(read.csv(tweedie_kernel_file, row.names = 1, check.names 
 tweedie_formula <- traits(t1, t2, t3) ~ 1 +
   phylo_latent(0 + trait | group, vcv = K_tweedie, unique = TRUE) +
   latent(0 + trait | group, unique = TRUE)
-tweedie_grid <- function(family) {
+tweedie_grid <- function(family, criterion = "bic", folds = NULL) {
   select_lv(tweedie_formula, tweedie_data, unit = "group", cluster = "group",
-            family = family, ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+            family = family, ranks = list(phy = 0:1, tip = 0:1), criterion = criterion, folds = folds,
             control = gllvmTMBcontrol(se = FALSE))
 }
 tweedie_fixed <- tweedie_grid(tweedie(p = 1.5))
@@ -964,8 +964,24 @@ Estimating the power adds one free parameter per trait. Measured
 zeros count toward BIC, and `bic_sites` counts groups. Read the
 status and message alongside the scores, especially if estimated
 powers approach a likelihood boundary. Intervals from a selected fit
-condition on its ranks. The Tweedie workflow compares information
-criteria for complete replicated data.
+condition on its ranks.
+
+Assign all measurements of a group to one fold to compare predictive
+scores. Each training trait needs at least two distinct positive amounts.
+
+```{r tweedie-blocked-rank-grid, eval=FALSE}
+tweedie_cv <- tweedie_grid(tweedie(p = 1.5), "blocked_cv", tweedie_data$fold)
+tweedie_cv_free <- tweedie_grid(tweedie(), "blocked_cv", tweedie_data$fold)
+tweedie_cv$table
+tweedie_cv_free$table
+tweedie_cv_free$folds[is.na(tweedie_cv_free$folds$log_score), ]
+```
+
+Each score subtracts the training Laplace log likelihood from the
+joint Laplace log likelihood at the training estimates. If the power
+is estimated, each fold learns it from the training groups. A positive
+amount contributes a density, so its log density can be positive.
+A missing required fold score withholds the winner.
 
 ## Compare ranks for Student-t measurements
 

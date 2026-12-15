@@ -2825,7 +2825,8 @@
   score <- density(seq_along(y)) - train_ll
   masked_poisson <- identical(label, "Poisson") && anyNA(responses)
   if ((zero_inflated || link_id != 0L || masked_poisson) && (!is.finite(score) || score > 0)) {
-    stop(if (zero_inflated) label else "Binomial", " held-group log probability is nonfinite or positive.", call. = FALSE)
+    stop(if (zero_inflated || masked_poisson) label else "Binomial",
+         " held-group log probability is nonfinite or positive.", call. = FALSE)
   }
   score
 }

@@ -703,6 +703,36 @@ invalidates the fold. Other modes can go undetected. Inspect failed
 folds before using the selected ranks.
 Intervals from the selected fit are conditional on those ranks.
 
+## Compare ranks for ordinal responses
+
+For three traits with replicated measurements within each unit, use
+the same two-source structure. Here `ordinal_data` contains `unit`,
+`t1`, `t2` and `t3`, and `K_ordinal` is the phylogenetic kernel with
+rows and columns named by unit. Each response column contains an
+ordered factor or consecutive category codes starting at one. All
+categories must appear and all cells must be observed. Traits can
+have different numbers of categories.
+
+```{r structured-ordinal-ranks, eval=FALSE}
+ordinal_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_ordinal, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+ordinal_grid <- select_lv(ordinal_model, data = ordinal_data, unit = "unit", cluster = "unit",
+                          ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                          family = ordinal_probit(),
+                          control = gllvmTMBcontrol(se = FALSE))
+ordinal_grid$table[c("phy", "tip", "status", "message", "npar", "bic")]
+ordinal_grid$table[ordinal_grid$ties, ]
+ordinal_grid$selected_ranks
+```
+
+Use `ordinal_logit()` for cumulative logit. Keep the link fixed
+across candidates. Each trait has a fitted intercept and its first
+finite cutpoint fixed at zero. Replication within units identifies
+the trait-specific variances that rank zero retains. Use an
+information criterion for this comparison. Intervals from the
+selected fit are conditional on the chosen ranks.
+
 ## Compare ranks for Gaussian and Poisson traits together
 
 Pass a family list named by all response columns in `traits()`. Give the

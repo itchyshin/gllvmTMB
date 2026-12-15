@@ -58656,3 +58656,14 @@ same tables, training parameters and (0,2) refit. Changing a held
 response left the training inputs and parameters identical. A fold with
 one observed training group withheld the winner. The grouped reference
 matched all held scores within `2.62e-12`.
+
+## 2026-12-15 Masked beta-binomial structured ranks
+
+The selector checks measured successes and trial counts before fitting
+each training fold and reports measured cells, units, trials and
+successes. The blocked score uses the training response precisions
+and retains signed observed curvature. All 111 focused assertions
+passed. On the replicated two-source fixture, all four models
+qualified on 392 measured cells. AIC and the blocked score chose
+(0,2), and both BIC conventions chose (0,1). All 16 held scores
+matched the grouped reference at the fitted parameters.

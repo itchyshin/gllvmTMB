@@ -534,10 +534,11 @@ Use `grid$folds` to inspect scores and any failed diagnostics.
 For beta-binomial logit responses, use `family = betabinomial()`
 and `criterion = "blocked_cv"`. Write each trait as
 `cbind(successes, failures)` in `traits()` and give each group one fold.
-Each cell needs at least two trials. Each training set needs at least
-two groups and both successes and failures per trait. The held score
-uses the held denominators and the training estimates of precision.
-Inspect `grid$folds` for scores and messages.
+Each measured cell needs at least two trials. A missing success or failure
+omits both counts for that cell. Each training set needs at least two
+observed groups and both successes and failures per trait. The held score
+uses the measured held denominators and the training estimates of precision.
+Inspect `grid$folds` for counts, scores and messages.
 
 For Bernoulli logit responses, supply each trait as a plain 0/1 column
 in `traits()`. Both outcomes must occur among the observed cells

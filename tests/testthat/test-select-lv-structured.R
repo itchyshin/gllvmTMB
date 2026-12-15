@@ -2192,8 +2192,15 @@ test_that("beta-binomial blocked CV retains folds with invalid training counts",
   }
   expect_error(run(fold_labels = NULL), "one nonmissing fold label")
   expect_error(run(fold_labels = replace(folds, 1L, 2L)), "every row of a unit group")
-  expect_error(run(transform(d, y1 = replace(y1, 1L, NA_real_))),
-               "Beta-binomial blocked CV requires complete")
+  no_held <- d
+  no_held[folds == 1L, c("y1", "n2", "y3")] <- NA_integer_
+  empty <- run(no_held)
+  expect_equal(empty$folds$n_held, rep(c(0L, 12L, 12L), 2L))
+  expect_equal(empty$folds$trials_held[empty$folds$fold == 1L], c(0, 0))
+  expect_match(empty$folds$message[empty$folds$fold == 1L], "hold out observed responses")
+  expect_false(empty$complete)
+  expect_null(empty$winner)
+  expect_null(empty$selected_fit)
   expect_error(run(transform(d, y1 = replace(y1, 1L, 1L), n1 = replace(n1, 1L, 1L))),
                "at least two trials")
   expect_error(run(family = betabinomial("cloglog")), "beta-binomial logit")
@@ -2285,6 +2292,33 @@ test_that("beta-binomial blocked CV checks native fits with whole-group heteroge
   fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_betabinom"]
   expect_length(fitted_log, 2L)
   expect_equal(fit$report$phi_betabinom, unname(exp(fitted_log)))
+
+  measured <- matrix(TRUE, nrow(trials), ncol(trials))
+  measured[1L, 1L] <- measured[nrow(trials), 2L] <- FALSE
+  masked <- transform(d, y1 = replace(y1, 1L, NA_integer_),
+                      n2 = replace(n2, nrow(d), NA_integer_))
+  masked_scores <- lapply(c("drop", "include"), function(response) {
+    selected <- suppressMessages(select_lv(
+      formula, masked, unit = "species", cluster = "species", family = betabinomial(),
+      ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv", folds = folds,
+      missing = miss_control(response = response), control = gllvmTMBcontrol(se = FALSE)
+    ))
+    expect_true(selected$complete, info = paste(selected$folds$message, collapse = " | "))
+    expect_equal(selected$folds$n_train, rep(55L, 2L))
+    expect_equal(selected$folds$n_held, rep(55L, 2L))
+    expect_equal(selected$folds$groups_train, rep(14L, 2L))
+    expect_equal(selected$folds$groups_held, rep(14L, 2L))
+    expect_equal(selected$folds$trials_held, as.numeric(rowsum(rowSums(trials * measured), folds)))
+    expect_equal(selected$folds$successes_held, as.numeric(rowsum(rowSums(counts * measured), folds)))
+    expect_true(all(is.finite(selected$folds$log_score) & selected$folds$log_score < 0))
+    fit <- selected$selected_fit
+    expect_equal(nobs(fit), sum(measured))
+    observed <- as.logical(fit$tmb_data$is_y_observed)
+    expect_equal(fit$tmb_data$y[observed], as.vector(t(counts))[as.vector(t(measured))])
+    expect_equal(fit$tmb_data$n_trials[observed], as.vector(t(trials))[as.vector(t(measured))])
+    selected$folds$log_score
+  })
+  expect_equal(masked_scores[[1L]], masked_scores[[2L]], tolerance = 1e-7)
 })
 
 test_that("multi-trial binomial ranks use grouped cells under both missing-data modes", {

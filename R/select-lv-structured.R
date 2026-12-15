@@ -1226,13 +1226,13 @@
     sites <- length(unique(expected$groups[expected$observed]))
   } else if (binomial_trials) {
     trial_family <- if (zib) "zero-inflated binomial" else if (beta_binomial) "beta-binomial" else "binomial"
-    allow_missing_binomial <- binomial && !binomial_nonlogit
+    allow_missing_binomial <- (binomial && !binomial_nonlogit) || beta_binomial
     expected <- .lv_binomial_rank_data(formula, data, dots$column_data, dots$missing, trial_family,
                                        blocked = binomial_cv, allow_missing = allow_missing_binomial)
     ntraits <- length(expected$traits)
     cells <- length(expected$trials)
     sites <- length(unique(data[[unit]][expected$source_rows]))
-    if (binomial_cv || binomial) {
+    if (binomial_cv || binomial || beta_binomial) {
       responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
       trials <- responses
       index <- cbind(expected$source_rows, match(expected$trait[expected$observed], expected$traits))
@@ -1240,6 +1240,7 @@
       trials[index] <- expected$trials
       measured <- !is.na(responses)
     }
+    if (beta_binomial && !all(measured)) expected$family_id <- 8L
     if (binomial_nonlogit) {
       if (cells != nrow(data) * ntraits) {
         stop(label, " rank selection requires complete responses and trial counts.", call. = FALSE)
@@ -1412,14 +1413,18 @@
   }
   terms <- .lv_rank_terms(formula, ntraits)
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
-  masked_counts <- masked_binomial || ((poisson || negative_binomial) && !all(measured))
+  masked_beta_binomial <- beta_binomial && !all(measured)
+  masked_counts <- masked_binomial || masked_beta_binomial ||
+    ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
   diagonal_label <- if (mixed || gamma || beta) label else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
-  diagonal_cluster <- if (gamma || beta) dots$species %||% dots$cluster %||% unit else dots$cluster
+  diagonal_cluster <- if (gamma || beta || masked_beta_binomial) {
+    dots$species %||% dots$cluster %||% unit
+  } else dots$cluster
   free_diagonals <- (masked_counts || gamma || beta || mixed) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
@@ -1448,7 +1453,7 @@
       labels <- unique(as.character(data[[unit]]))
       tryCatch(
         .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout"),
-                                  intercepts_only = !(gamma || beta)),
+                                  intercepts_only = !(gamma || beta || masked_beta_binomial)),
         error = function(err) NULL
       )
     }
@@ -1715,7 +1720,7 @@
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
         }
-        groups_for_support <- if (masked_binomial || masked_gamma || masked_beta) {
+        groups_for_support <- if (masked_binomial || masked_beta_binomial || masked_gamma || masked_beta) {
           unique(groups[training & rowSums(measured) > 0L])
         } else train_groups
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(groups_for_support) < 2L) {
@@ -1848,7 +1853,7 @@
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
                                      audit_support = masked_counts || masked_gamma || masked_beta ||
                                        masked_lognormal || masked_mixed,
-                                     binomial_counts = if (masked_binomial) {
+                                     binomial_counts = if (masked_binomial || masked_beta_binomial) {
                                        list(trials = trials, successes = responses)
                                      }))
     }
@@ -2905,7 +2910,7 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  masked_counts <- label %in% c("Poisson", "Binomial", "NB1", "NB2") && anyNA(responses)
+  masked_counts <- label %in% c("Poisson", "Binomial", "Beta-binomial", "NB1", "NB2") && anyNA(responses)
   if ((zero_inflated || link_id != 0L || masked_counts) && (!is.finite(score) || score > 0)) {
     stop(if (zero_inflated || masked_counts) label else "Binomial",
          " held-group log probability is nonfinite or positive.", call. = FALSE)

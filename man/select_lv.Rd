@@ -397,11 +397,14 @@ calibration of the approximation remains unverified.
 
 Beta-binomial logit blocked CV uses the same two covariance sources and
 trait intercepts. Set \code{cluster} to the unit column and give all rows
-of a unit the same fold label. Supply complete
+of a unit the same fold label. Supply
 \code{traits(cbind(successes, failures), ...)} responses with at least two
-trials per cell. Every training fold needs at least two units and both
-successes and failures for each trait. The selector checks that subsetting
-preserves the successes and trial totals of every training cell.
+trials per measured cell. If either count is missing, omit the whole
+cell. Every training fold needs at least two observed units and both
+successes and failures for each trait. Each held fold needs a measured
+response. The selector checks that subsetting preserves the successes
+and trial totals of every training cell. For masked inputs the fold
+table reports measured cells, units, trials and successes.
 The joint held log score subtracts the training Laplace log likelihood
 from the full-data Laplace log likelihood at the training estimates,
 including one precision per trait. Each calculation uses its own

@@ -479,6 +479,20 @@
   if (length(messages)) paste(messages, collapse = " ") else NULL
 }
 
+.lv_student_rank_diagnostic <- function(report, fitted, traits, fixed_df) {
+  log_scale <- fitted[names(fitted) == "log_sigma_student"]
+  diagnostic <- .lv_estimated_dispersion_diagnostic(report$sigma_student, log_scale, traits,
+                                                    "Student-t", "scale")
+  if (!is.null(diagnostic)) return(diagnostic)
+  df <- report$df_student
+  if ("log_df_student" %in% names(fitted) || length(df) != length(traits) ||
+      any(!is.finite(df) | df <= 1) ||
+      !isTRUE(all.equal(as.numeric(df), rep(as.numeric(fixed_df), length(traits))))) {
+    return("Student-t fit did not retain the supplied fixed degrees of freedom for every trait.")
+  }
+  NULL
+}
+
 .lv_truncnb2_size_diagnostic <- function(sizes, fitted_log, traits) {
   diagnostic <- .lv_estimated_dispersion_diagnostic(sizes, fitted_log, traits, "Zero-truncated NB2", "size")
   if (!is.null(diagnostic)) return(diagnostic)
@@ -639,6 +653,8 @@
     identical(family$link, "logit")
   lognormal <- inherits(family, "family") && identical(family$family, "lognormal") &&
     identical(family$link, "log") && !isTRUE(family$delta)
+  student <- inherits(family, "family") && identical(family$family, "student") &&
+    identical(family$link, "identity")
   binomial <- inherits(family, "family") && identical(family$family, "binomial") &&
     identical(family$link, "logit")
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
@@ -662,12 +678,18 @@
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
   if (!mixed && !gaussian && !poisson && !censored_poisson && !truncated_count &&
-      !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal) {
+      !binomial && !beta_binomial && !negative_binomial && !gamma && !beta && !lognormal && !student) {
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
                "censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
-               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit,",
+               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, fixed-df Student-t identity,",
                "and a named list mixing Gaussian identity and Poisson log."),
+         call. = FALSE)
+  }
+  fixed_df <- if (student) family[["df"]]
+  if (student && (!is.numeric(fixed_df) || length(fixed_df) != 1L || !is.null(dim(fixed_df)) ||
+                  !is.finite(fixed_df) || fixed_df <= 1)) {
+    stop("Student-t rank selection requires fixed degrees of freedom greater than 1. Supply one finite number with student(df = ...).",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
@@ -702,7 +724,7 @@
     switch(family$family, nbinom1 = "NB1", betabinomial = "Beta-binomial",
            censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
            truncated_nbinom2 = "Zero-truncated NB2",
-           Gamma = "Gamma", Beta = "Beta", beta = "Beta", lognormal = "Lognormal",
+           Gamma = "Gamma", Beta = "Beta", beta = "Beta", lognormal = "Lognormal", student = "Student-t",
            "Count-response")
   }
   if (!gaussian && !is.null(dots[["known_sigma_eps"]])) {
@@ -774,6 +796,11 @@
         stop("Responses must be finite nonnegative counts.", call. = FALSE)
       }
     }
+    if (student && !all(vapply(data[responses], function(y) {
+      is.numeric(y) && is.null(dim(y)) && all(is.finite(y[!is.na(y)]))
+    }, logical(1L)))) {
+      stop("Student-t responses must be numeric with finite observed values.", call. = FALSE)
+    }
     if (gamma || beta || lognormal) {
       upper <- if (beta) 1 else Inf
       valid <- vapply(data[responses], function(y) {
@@ -817,7 +844,7 @@
     ntraits <- length(responses)
     cells <- sum(measured)
     sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
-    if (mixed || poisson_cv || truncated_count || negative_binomial || gamma || beta || lognormal) {
+    if (mixed || poisson_cv || truncated_count || negative_binomial || gamma || beta || lognormal || student) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
                                     missing = dots$missing %||% miss_control())
       y <- rewrite$data_long$.y_wide_
@@ -837,6 +864,7 @@
       if (beta_cv) expected$family_id <- 7L
       if (truncated_poisson) expected$family_id <- 10L
       if (truncated_nb2) expected$family_id <- 11L
+      if (student) expected$family_id <- 9L
     }
   }
   if (sites < 2L) {
@@ -869,7 +897,7 @@
     }
     diagnostic <- NULL
     if (mixed || poisson_cv || censored_poisson || truncated_count || binomial_trials ||
-        negative_binomial || gamma || beta || lognormal) {
+        negative_binomial || gamma || beta || lognormal || student) {
       .lv_check_rank_cells(fit, fit_expected)
     }
     if (mixed) .lv_check_mixed_rank_fit(fit, fit_expected)
@@ -923,6 +951,9 @@
       fitted_log_precisions <- fit$opt$par[names(fit$opt$par) == "log_phi_betabinom"]
       diagnostic <- .lv_betabinomial_rank_diagnostic(fit$report$phi_betabinom, fitted_log_precisions,
                                                     fitted_traits)
+    } else if (student) {
+      fitted_traits <- levels(fit$data[[fit$trait_col]])
+      diagnostic <- .lv_student_rank_diagnostic(fit$report, fit$opt$par, fitted_traits, fixed_df)
     } else if (gamma) {
       shapes <- .gllvmTMB_gamma_shapes(fit)
       diagnostic <- if (gamma_cv) {

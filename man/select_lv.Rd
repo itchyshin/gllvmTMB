@@ -131,7 +131,10 @@ likelihoods for Gaussian identity, Poisson log, right-censored Poisson log,
 zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli logit,
 multi-trial binomial logit,
 multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
-and one-part lognormal log responses.
+one-part lognormal log and fixed-df Student-t identity responses.
+For Student-t, supply a finite degree of freedom greater than one with
+\code{student(df = ...)}. The selector estimates one response scale per
+trait and checks that the fit retained the fixed degrees of freedom.
 Every Poisson, NB1, or NB2 trait must have at least one observed positive
 count. For information criteria, zero-truncated Poisson and NB2 require
 positive integer counts and at least one observed count above one per trait

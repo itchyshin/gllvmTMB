@@ -1,0 +1,78 @@
+test_that("structured Student-t selection requires a fixed df and finite data", {
+  f <- traits(y1, y2) ~ latent(0 + trait | species)
+  data <- data.frame(species = letters[1:3], y1 = c(NA, -1, 2), y2 = c(1, -2, 0))
+  fixed <- suppressMessages(student(df = 7))
+  run <- function(data, family = fixed, criterion = "bic", ...) {
+    select_lv(f, data, unit = "species", ranks = list(tip = 3L),
+              criterion = criterion, family = family, ...)
+  }
+  expect_error(run(data, suppressMessages(student())), "requires fixed degrees of freedom")
+  for (bad_df in list(Inf, 1, "7", c(5, 7))) {
+    malformed <- fixed
+    malformed$df <- bad_df
+    expect_error(run(data, malformed), "Supply one finite number")
+  }
+  expect_error(run(data, suppressMessages(student(link = "log", df = 7))), "Student-t identity")
+  expect_error(run(data, criterion = "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(data, known_sigma_eps = 0.1), "Student-t rank selection cannot use known_sigma_eps")
+  expect_error(run(transform(data, y2 = c(1, Inf, 0))), "finite observed values")
+  expect_error(run(transform(data, y2 = as.character(y2))), "must be numeric")
+})
+
+test_that("structured Student-t candidates retain their scale and fixed df contract", {
+  report <- list(sigma_student = c(0.4, 0.6), df_student = c(7, 7))
+  fitted <- c(log_sigma_student = log(0.4), log_sigma_student = log(0.6))
+  expect_null(.lv_student_rank_diagnostic(report, fitted, c("y1", "y2"), 7))
+  expect_null(.lv_student_rank_diagnostic(report, fitted, c("y1", "y2"), c(nu = 7)))
+  expect_match(.lv_student_rank_diagnostic(report, fitted[1L], c("y1", "y2"), 7), "one estimated scale")
+  expect_match(.lv_student_rank_diagnostic(report, c(fitted, log_df_student = log(6)), c("y1", "y2"), 7),
+               "fixed degrees of freedom")
+  for (scale in list(c(0.4, Inf), c(0.4, 0), c(0.4, 0.7))) {
+    invalid <- modifyList(report, list(sigma_student = scale))
+    expect_match(.lv_student_rank_diagnostic(invalid, fitted, c("y1", "y2"), 7), "finite positive scale matching")
+  }
+  for (df in list(c(7, 1), c(7, NA), c(7, Inf), c(7, 5), 7)) {
+    invalid <- modifyList(report, list(df_student = df))
+    expect_match(.lv_student_rank_diagnostic(invalid, fitted, c("y1", "y2"), 7), "fixed degrees of freedom")
+  }
+})
+
+test_that("public Student-t rank scores use the observed cells and retain fitted trait scales", {
+  skip_if_not_installed("tidyr")
+  set.seed(181)
+  n <- 24L
+  group <- rep(seq_len(n), each = 2L)
+  means <- tcrossprod(rnorm(n), c(0.6, -0.45, 0.35))
+  response <- means[group, ] + matrix(rt(length(group) * 3L, df = 7), ncol = 3L) * 0.4
+  colnames(response) <- c("first", "second", "third")
+  data <- data.frame(species = factor(group), response)
+  data$first[2L] <- NA_real_
+  data$second[3L] <- NA_real_
+  f <- traits(first, second, third) ~ 1 + latent(0 + trait | species, unique = TRUE)
+  run <- function(ranks, criterion, response) suppressMessages(select_lv(
+    f, data, unit = "species", cluster = "species", ranks = list(tip = ranks),
+    criterion = criterion, family = student(df = 7), missing = miss_control(response = response),
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  dropped <- run(0:1, "bic", "drop")
+  table <- dropped$table
+  expect_true(dropped$complete, info = paste(table$message, collapse = "; "))
+  expect_equal(table$nobs, rep(length(response) - 2L, 2L))
+  expect_equal(table$npar, c(9, 12))
+  expect_equal(table$aic, -2 * table$loglik + 2 * table$npar)
+  expect_equal(table$bic, -2 * table$loglik + log(length(response) - 2L) * table$npar)
+  expect_equal(table$bic_sites, -2 * table$loglik + log(n) * table$npar)
+  expect_equal(dropped$winner, which.min(table$bic))
+  fit <- dropped$selected_fit
+  expect_s3_class(fit, "gllvmTMB_multi")
+  expect_equal(fit$report$df_student, rep(7, 3L))
+  expect_length(fit$report$sigma_student, 3L)
+  expect_true(all(is.finite(fit$report$sigma_student) & fit$report$sigma_student > 0))
+  expect_false("log_df_student" %in% names(fit$opt$par))
+
+  included <- run(dropped$selected_ranks$tip, "bic_sites", "include")
+  expect_true(included$complete, info = paste(included$table$message, collapse = "; "))
+  expect_identical(included$criterion, "bic_sites")
+  expect_equal(included$table$nobs, length(response) - 2L)
+  expect_equal(included$table$loglik, table$loglik[dropped$winner], tolerance = 1e-6)
+})

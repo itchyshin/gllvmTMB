@@ -497,6 +497,13 @@ The joint held score uses the trait-specific dispersions from that
 training fit. Inspect `grid$folds` for the score and diagnostic for
 each rank pair and fold.
 
+For complete Beta logit responses, use `family = Beta()` and
+`criterion = "blocked_cv"`. Each response must be within the package's
+supported Beta interval. Set `unit` and `cluster` to the grouping column,
+give each group one fold, and retain at least two groups for training.
+The held score uses the trait-specific precisions from the training fit.
+Inspect `grid$folds` for the scores and messages.
+
 For complete positive Gamma responses, use `family = Gamma(link = "log")`
 and `criterion = "blocked_cv"`. Assign each unit to one fold and retain
 at least two units for training. Each training fit estimates a shape per

@@ -1762,7 +1762,7 @@ test_that("binomial blocked folds preserve native training counts and hold out w
   bernoulli <- formula
   bernoulli[[2L]] <- quote(traits(y1, y2, y3))
   expect_error(run(data, model = bernoulli), "values of zero or one")
-  expect_error(run(data, family = stats::binomial("probit")), "Blocked CV is unavailable for these links")
+  expect_error(run(data, family = stats::binomial("cauchit")), "Bernoulli and multi-trial binomial")
 
   training_fits <- list()
   native_score <- .lv_count_blocked_log_score

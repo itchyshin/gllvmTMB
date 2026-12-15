@@ -18,9 +18,9 @@ test_that("structured binomial information criteria keep non-logit links and tri
   tip <- draw(diag(length(groups)), c(0.40, 0.45, -0.32), c(0.29, 0.31, 0.28))
   eta <- (phy + tip)[group, , drop = FALSE]
   n <- outer(seq_along(group), 1:3, function(i, j) 6L + (i + 3L * j) %% 7L)
-  select <- function(f, data, family, criterion = "bic") suppressMessages(select_lv(
+  select <- function(f, data, family, criterion = "bic", folds = NULL) suppressMessages(select_lv(
     f, data, unit = "unit", cluster = "unit", ranks = list(phy = 0L, tip = 0L),
-    criterion = criterion, family = family, control = gllvmTMBcontrol(se = FALSE)
+    criterion = criterion, folds = folds, family = family, control = gllvmTMBcontrol(se = FALSE)
   ))
 
   for (link in c("probit", "cloglog")) {
@@ -40,12 +40,45 @@ test_that("structured binomial information criteria keep non-logit links and tri
     expect_equal(grouped$table$nobs, length(n))
     expect_equal(grouped$table$npar, 9L)
     expect_equal(grouped$table$bic, -2 * grouped$table$loglik + log(length(n)) * grouped$table$npar)
-    expect_error(select(f_group, data, family, "blocked_cv"), "Blocked CV is unavailable for these links")
+    expect_error(select(f_group, data, family, "blocked_cv"), "Supply one nonmissing fold label")
     data$s1[1L] <- NA_integer_
     expect_error(select(f_group, data, family), "requires complete responses and trial counts")
-    single <- select(f_single, data.frame(unit, t1 = binary[, 1L], t2 = binary[, 2L], t3 = binary[, 3L]), family)
+    binary_data <- data.frame(unit, t1 = binary[, 1L], t2 = binary[, 2L], t3 = binary[, 3L])
+    single <- select(f_single, binary_data, family)
     expect_true(single$complete, info = single$table$message)
     expect_equal(single$selected_fit$tmb_data$n_trials, rep.int(1, length(n)))
     expect_equal(single$table$npar, 9L)
+    if (link == "probit") {
+      folds <- (group - 1L) %/% 6L + 1L
+      binary_data$t1[folds != 1L] <- 0L
+      incomplete <- suppressWarnings(select(f_single, binary_data, family, "blocked_cv", folds))
+      held_first <- incomplete$folds[incomplete$folds$fold == 1L, ]
+      expect_equal(nrow(incomplete$folds), 4L)
+      expect_true(is.na(held_first$log_score))
+      expect_match(held_first$message, "success|outcome")
+      expect_false(incomplete$complete)
+      expect_false(incomplete$provisional)
+      expect_null(incomplete$selected_fit)
+    }
+  }
+})
+
+test_that("non-logit binomial block likelihood preserves held denominators", {
+  groups <- rep(1:2, c(4L, 3L))
+  means <- rep(0.22, length(groups))
+  sd <- sqrt(c(0.58, 0.77))
+  covariance <- ((sd %o% sd) * matrix(c(1, 0.45, 0.45, 1), 2L))[groups, groups]
+  successes <- c(0L, 3L, 1L, 4L, 2L, 0L, 3L)
+  trials <- c(2L, 4L, 3L, 6L, 5L, 3L, 4L)
+  expected <- c(probit = -5.43185135565103, cloglog = -5.44499099375624)
+  changed <- c(probit = -5.81251108991290, cloglog = -5.86735699150529)
+  for (link in names(expected)) {
+    density <- function(i, n = trials) .lv_binomial_link_laplace(
+      successes[i], n[i], means[i], covariance[i, i, drop = FALSE], link
+    )
+    expect_equal(density(seq_along(trials)) - density(1:4), expected[[link]], tolerance = 1e-9)
+    modified <- replace(trials, 5L, 7L)
+    expect_identical(density(1:4), density(1:4, modified))
+    expect_equal(density(seq_along(trials), modified) - density(1:4), changed[[link]], tolerance = 1e-9)
   }
 })

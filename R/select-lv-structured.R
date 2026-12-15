@@ -778,16 +778,12 @@
     stop("For fixed Student-t degrees of freedom, supply one finite number greater than 1 with student(df = ...).",
          call. = FALSE)
   }
-  if (binomial_nonlogit && criterion == "blocked_cv") {
-    stop("Structured binomial probit and cloglog rank selection supports information criteria. Blocked CV is unavailable for these links.",
-         call. = FALSE)
-  }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
       !gamma_cv && !beta_cv && !student_cv && !ordinal_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
                "right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "NB1 log, NB2 log, Gamma log, Student-t identity, ordinal probit or logit,",
-               "Beta logit, Bernoulli or grouped binomial logit, grouped beta-binomial logit,",
+               "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog, grouped beta-binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
@@ -1023,7 +1019,15 @@
     }
     if (mixed) .lv_check_mixed_rank_fit(fit, fit_expected)
     if (binomial) {
-      screen <- .gllvmTMB_binomial_prevalence_loading_row(fit)
+      # These independent sources retain separate trait SDs at rank zero.
+      # Their relative sizes do not measure a shared loading running away.
+      diagonal_only <- binomial_nonlogit && isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B)
+      screen <- if (diagonal_only) {
+        .gllvmTMB_binomial_prevalence_loading_row(fit, loading_relative_thresh = Inf,
+                                               loading_runaway_thresh = Inf)
+      } else {
+        .gllvmTMB_binomial_prevalence_loading_row(fit)
+      }
       if (!identical(as.character(screen$status), "PASS")) {
         diagnostic <- paste(c("Binomial prevalence, loading and saturation screen did not pass.",
                               as.character(screen$message),
@@ -1185,6 +1189,7 @@
         } else if (binomial_cv) {
           expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing, trial_family,
                                                    blocked = TRUE, training_fold = TRUE)
+          if (binomial_nonlogit) expected_train$link_id <- expected$link_id
           index <- cbind(which(training)[expected_train$source_rows],
                          match(expected_train$trait, expected$traits))
           if (!identical(responses[index], expected_train$values) ||
@@ -1232,6 +1237,9 @@
         if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
         if (censored_poisson_cv) {
           .lv_censored_poisson_blocked_log_score(result, expected, training, kernel)
+        } else if (binomial_cv && binomial_nonlogit) {
+          .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials,
+                                      binomial_link = family$link)
         } else if (binomial_cv) {
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
         } else if (count_cv) {
@@ -2081,8 +2089,63 @@
   score
 }
 
+.lv_binomial_link_laplace <- function(y, trials, mean, covariance, link) {
+  failures <- trials - y
+  normalizer <- sum(lchoose(trials, y))
+  a <- which(y > 0L)
+  b <- which(failures > 0L)
+  probit_leg <- function(eta) {
+    logp <- stats::pnorm(eta, log.p = TRUE)
+    score <- exp(stats::dnorm(eta, log = TRUE) - logp)
+    weight <- score * (eta + score)
+    # The inverse Mills ratio and its derivative avoid subtracting
+    # quantities that approach the same magnitude in the left tail.
+    tail <- which(eta <= -32)
+    t <- 1 / eta[tail]^2
+    score[tail] <- -eta[tail] - (1 + t * (-2 + t * (10 + t * (-74 + 706 * t)))) / eta[tail]
+    weight[tail] <- 1 + t * (-1 + t * (6 + t * (-50 + t * (518 - 6354 * t))))
+    list(logp = logp, score = score, weight = weight)
+  }
+  terms <- function(eta) {
+    if (any(!is.finite(eta))) return(list(loglik = -Inf))
+    score <- weight <- numeric(length(y))
+    if (identical(link, "probit")) {
+      yes <- probit_leg(eta[a])
+      no <- probit_leg(-eta[b])
+      score[a] <- y[a] * yes$score
+      score[b] <- score[b] - failures[b] * no$score
+      weight[a] <- y[a] * yes$weight
+      weight[b] <- weight[b] + failures[b] * no$weight
+      loglik <- normalizer + sum(y[a] * yes$logp) + sum(failures[b] * no$logp)
+    } else {
+      if (any(eta > 700)) return(list(loglik = -Inf))
+      rate <- exp(eta)
+      success_rate <- rate[a]
+      small <- success_rate < 0.01
+      upper <- success_rate > log(2)
+      logp <- log(-expm1(-success_rate))
+      logp[upper] <- log1p(-exp(-success_rate[upper]))
+      t <- success_rate[small]
+      logp[small] <- eta[a][small] + log1p(t * (-1/2 + t * (1/6 + t * (-1/24 +
+                                                      t * (1/120 + t * (-1/720 + t/5040))))))
+      log_score <- eta[a] - success_rate - logp
+      yes_score <- exp(log_score)
+      yes_weight <- exp(log_score + log(ifelse(small, 1, success_rate + yes_score - 1)))
+      yes_score[small] <- 1 - t / 2 + t^2 * (1/12 + t^2 * (-1/720 + t^2/30240))
+      yes_weight[small] <- t / 2 + t^2 * (-1/6 + t^2 * (1/180 - t^2/5040))
+      score[a] <- y[a] * yes_score
+      score[b] <- score[b] - failures[b] * rate[b]
+      weight[a] <- y[a] * yes_weight
+      weight[b] <- weight[b] + failures[b] * rate[b]
+      loglik <- normalizer + sum(y[a] * logp) - sum(failures[b] * rate[b])
+    }
+    list(loglik = loglik, score = score, curvature = weight)
+  }
+  .lv_joint_laplace(mean, covariance, paste("binomial", link), terms, signed_curvature = TRUE)
+}
+
 .lv_count_blocked_log_score <- function(result, responses, training, groups, kernel, label,
-                                        trials = NULL) {
+                                        trials = NULL, binomial_link = "logit") {
   fit <- result$fit
   tmb <- fit$tmb_data
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
@@ -2094,10 +2157,11 @@
   beta_binomial <- identical(label, "Beta-binomial")
   family_id <- switch(label, Binomial = 1L, `Beta-binomial` = 8L, NB1 = 15L, NB2 = 5L,
                       Poisson = 2L, `Zero-truncated Poisson` = 10L, `Zero-truncated NB2` = 11L)
+  link_id <- switch(binomial_link, logit = 0L, probit = 1L, cloglog = 2L)
   if (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(units))) ||
-      !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(units))) ||
+      !identical(as.integer(tmb$link_id_vec), rep.int(link_id, length(units))) ||
       !identical(units, groups[training][source_rows])) {
-    link <- if (identical(label, "Binomial") || beta_binomial) "logit" else "log"
+    link <- if (identical(label, "Binomial") || beta_binomial) binomial_link else "log"
     stop("Training fit did not use the expected ", label, " ", link, " model and unit groups.",
          call. = FALSE)
   }
@@ -2125,6 +2189,7 @@
     if (nbinom1) return(.lv_nb1_laplace(y[i], eta, cov, dispersion[i]))
     if (truncated_nb2) return(.lv_truncnb2_laplace(y[i], eta, cov, size[i]))
     if (beta_binomial) return(.lv_betabinomial_laplace(y[i], trials[i], eta, cov, precision[i]))
+    if (link_id != 0L) return(.lv_binomial_link_laplace(y[i], trials[i], eta, cov, binomial_link))
     .lv_count_laplace(y[i], eta, cov, size[i], trials[i], truncated)
   }
   train_ll <- density(which(train))
@@ -2132,7 +2197,11 @@
     stop("Training fit and joint predictive model have different ", label, " likelihoods.", call. = FALSE)
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
-  density(seq_along(y)) - train_ll
+  score <- density(seq_along(y)) - train_ll
+  if (link_id != 0L && (!is.finite(score) || score > 0)) {
+    stop("Binomial held-group log probability is nonfinite or positive.", call. = FALSE)
+  }
+  score
 }
 
 .lv_censored_poisson_blocked_log_score <- function(result, expected, training, kernel) {

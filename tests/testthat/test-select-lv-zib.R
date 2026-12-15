@@ -28,10 +28,13 @@ test_that("structured zero-inflated binomial keeps every success and trial count
     latent(0 + trait | group, unique = TRUE)
   ranks <- list(phy = 0L, tip = 0L)
   control <- gllvmTMBcontrol(se = FALSE)
-  select <- function(data, criterion = "bic") suppressMessages(select_lv(
-    model, data, unit = "group", cluster = "group", ranks = ranks, criterion = criterion,
-    family = zi_binomial(), control = control
-  ))
+  select <- function(data, criterion = "bic", folds = NULL) {
+    set.seed(121479)
+    suppressMessages(select_lv(
+      model, data, unit = "group", cluster = "group", ranks = ranks, criterion = criterion,
+      folds = folds, family = zi_binomial(), control = control
+    ))
+  }
   score <- select(data)
   expect_true(score$complete, info = score$table$message)
   fit <- score$selected_fit
@@ -53,7 +56,52 @@ test_that("structured zero-inflated binomial keeps every success and trial count
   missing <- data
   missing$n2[1L] <- NA_integer_
   expect_error(select(missing), "requires complete successes and failures")
-  expect_error(select(data, "blocked_cv"), "Blocked CV is unavailable")
+
+  folds <- (index - 1L) %/% 6L + 1L
+  training_fit <- NULL
+  score_fold <- .lv_count_blocked_log_score
+  local_mocked_bindings(.lv_count_blocked_log_score = function(result, responses, training,
+                                                              groups, kernel, label, ...) {
+    if (identical(training, folds != 1L)) {
+      fit <- result$fit
+      training_fit <<- list(par = fit$opt$par, y = fit$tmb_data$y, trials = fit$tmb_data$n_trials,
+                             loglik = result$loglik, nobs = result$nobs)
+    }
+    score_fold(result, responses, training, groups, kernel, label, ...)
+  })
+  blocked <- select(data, "blocked_cv", folds)
+  first <- training_fit
+  expect_true(blocked$complete, info = paste(blocked$folds$message, collapse = "\n"))
+  expect_equal(first$nobs, 324L)
+  expect_true(all(is.finite(blocked$folds$log_score) & blocked$folds$log_score < 0))
+  expect_equal(nobs(blocked$selected_fit), length(count))
+
+  changed <- data
+  changed$n2[1L] <- changed$n2[1L] + 6L
+  shifted <- select(changed, "blocked_cv", folds)
+  expect_identical(training_fit, first)
+  expect_gt(abs(blocked$folds$log_score[1L] - shifted$folds$log_score[1L]), 1e-3)
+
+  set.seed(121479)
+  shortcut <- suppressMessages(gllvmTMB(model, data, unit = "group", cluster = "group",
+    family = zi_binomial(), rank_candidates = ranks, rank_criterion = "blocked_cv",
+    rank_folds = folds, control = control))
+  expect_identical(shortcut$select_lv$folds, blocked$folds)
+  expect_identical(shortcut$opt$par, blocked$selected_fit$opt$par)
+
+  invalid <- data
+  invalid$n2[folds != 1L] <- 1L
+  invalid$s2[folds != 1L] <- as.integer(invalid$s2[folds != 1L] > 0L)
+  failed <- select(invalid, "blocked_cv", folds)
+  expect_false(failed$complete)
+  expect_null(failed$selected_fit)
+  expect_match(failed$folds$message[1L], "two or more trials per trait")
+  set.seed(121479)
+  no_fit <- tryCatch(suppressMessages(gllvmTMB(model, invalid, unit = "group", cluster = "group",
+    family = zi_binomial(), rank_candidates = ranks, rank_criterion = "blocked_cv",
+    rank_folds = folds, control = control)), gllvmTMB_rank_selection_no_fit = identity)
+  expect_s3_class(no_fit, "gllvmTMB_rank_selection_no_fit")
+  expect_identical(no_fit$rank_selection$folds, failed$folds)
 })
 
 test_that("zero-inflated binomial checks only provably independent blocks", {
@@ -88,6 +136,11 @@ test_that("zero-inflated binomial checks only provably independent blocks", {
   })
   expect_match(.lv_zib_block_diagnostic(fit, kernel, sum(component_scores)),
                "independent block Laplace log mass is positive")
+  expect_error(.lv_zib_predictive_loglik(counts, rep(beta, 2L), diag(variance, 2L),
+                                       trials, c(0, 0), 1:2, 1:2),
+               "independent block Laplace log mass is positive")
   kernel[1L, 2L] <- kernel[2L, 1L] <- 1e-14
   expect_null(.lv_zib_block_diagnostic(fit, kernel, sum(component_scores)))
+  expect_lt(.lv_zib_predictive_loglik(counts, rep(beta, 2L), variance * kernel,
+                                    trials, c(0, 0), 1:2, c(1L, 1L)), 0)
 })

@@ -212,7 +212,7 @@
   zib <- identical(family, "zero-inflated binomial")
   paired <- function(expr) is.call(expr) && identical(.traits_call_name(expr), "cbind")
   if (!length(pairs) || !all(vapply(pairs, paired, logical(1L)))) {
-    if (blocked && !beta_binomial) {
+    if (blocked && !beta_binomial && !zib) {
       stop(paste("Binomial blocked CV requires either plain zero/one columns or",
                  "cbind(successes, failures) for every trait."), call. = FALSE)
     }
@@ -263,8 +263,7 @@
   }
   cells <- .lv_rank_cells(rewrite, observed, long$.succ_wide_)
   cells$trials <- unname(trials)
-  if (zib) cells$family_id <- 19L
-  if (blocked) cells$family_id <- if (beta_binomial) 8L else 1L
+  if (zib || blocked) cells$family_id <- if (zib) 19L else if (beta_binomial) 8L else 1L
   cells
 }
 
@@ -758,6 +757,14 @@
   component
 }
 
+.lv_zib_blocks <- function(fit, kernel, group, trait) {
+  blocks <- .lv_zib_kernel_components(kernel)[group]
+  if (isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B)) {
+    blocks <- blocks + (trait - 1L) * nrow(kernel)
+  }
+  blocks
+}
+
 .lv_zib_block_mass <- function(terms, deviation, cell, covariance) {
   # Replicates share a latent predictor. Accumulate curvature in that
   # predictor basis and use the prior factor for the log determinant.
@@ -780,11 +787,7 @@
   kernel <- kernel[groups, groups, drop = FALSE]
   trait_names <- levels(fit$data[[fit$trait_col]])
   trait <- tmb$trait_id + 1L
-  components <- .lv_zib_kernel_components(kernel)
-  blocks <- components[group]
-  if (isTRUE(fit$use$phylo_indep) && isTRUE(fit$use$indep_B)) {
-    blocks <- blocks + (trait - 1L) * length(groups)
-  }
+  blocks <- .lv_zib_blocks(fit, kernel, group, trait)
   if (length(unique(blocks)) < 2L) return(NULL)
   values <- tryCatch({
     effective <- solve(as.matrix(tmb$Ainv_phy_rr))
@@ -974,12 +977,12 @@
   beta_cv <- beta && criterion == "blocked_cv"
   student_cv <- student && criterion == "blocked_cv"
   ordinal_cv <- ordinal && criterion == "blocked_cv"
-  binomial_cv <- (binomial || beta_binomial) && criterion == "blocked_cv"
+  binomial_cv <- (binomial || beta_binomial || zib) && criterion == "blocked_cv"
   count_cv <- poisson_cv || zi_count_cv || nbinom1_cv || nbinom2_cv || truncated_cv
   count_label <- if (truncated_cv) {
     if (truncated_nb2) "Zero-truncated NB2" else "Zero-truncated Poisson"
   } else if (binomial_cv) {
-    if (beta_binomial) "Beta-binomial" else "Binomial"
+    if (zib) "Zero-inflated binomial" else if (beta_binomial) "Beta-binomial" else "Binomial"
   } else if (zi_count_cv) {
     if (zinb2) "Zero-inflated NB2" else "Zero-inflated Poisson"
   } else if (negative_binomial) {
@@ -994,10 +997,6 @@
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
-  if (zib && criterion == "blocked_cv") {
-    stop("Zero-inflated binomial rank selection supports information criteria. Blocked CV is unavailable.",
-         call. = FALSE)
-  }
   fixed_df <- if (student) family[["df"]]
   if (student && !is.null(fixed_df) &&
       (!is.numeric(fixed_df) || length(fixed_df) != 1L || !is.null(dim(fixed_df)) ||
@@ -1010,7 +1009,8 @@
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log, zero-inflated Poisson log,",
                "zero-inflated NB2 log, right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "NB1 log, NB2 log, Gamma log, Student-t identity, ordinal probit or logit,",
-               "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog, grouped beta-binomial logit,",
+               "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog,",
+               "grouped beta-binomial or zero-inflated binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
   }
@@ -1566,7 +1566,7 @@
   poisson <- identical(family, "poisson")
   zi_count <- family %in% c("zi_poisson", "zi_nbinom2")
   negative_binomial <- family %in% c("nbinom1", "nbinom2", "truncated_nbinom2")
-  binomial <- family %in% c("binomial", "betabinomial")
+  binomial <- family %in% c("binomial", "betabinomial", "zi_binomial")
   gamma <- identical(family, "Gamma")
   beta <- family %in% c("Beta", "beta")
   student <- identical(family, "student")
@@ -1578,6 +1578,7 @@
   reject <- function() {
     if (replicated) {
       label <- switch(family, binomial = "Binomial", betabinomial = "Beta-binomial",
+                      zi_binomial = "Zero-inflated binomial",
                       nbinom1 = "NB1", nbinom2 = "NB2", truncated_nbinom2 = "Zero-truncated NB2",
                       zi_poisson = "Zero-inflated Poisson", zi_nbinom2 = "Zero-inflated NB2",
                       Gamma = "Gamma", Beta = "Beta", beta = "Beta",
@@ -1706,7 +1707,8 @@
   train_cells <- training[rows]
   geometry <- .lv_blocked_group_geometry(fit, groups[rows], trait, colnames(responses), kernel)
   list(y = values[observed_cells], mean = geometry$mean,
-       covariance = geometry$covariance, train_cells = train_cells, trait = trait)
+       covariance = geometry$covariance, train_cells = train_cells,
+       trait = trait, group = groups[rows])
 }
 
 .lv_blocked_group_geometry <- function(fit, group, trait, trait_names, kernel) {
@@ -2113,7 +2115,7 @@
 }
 
 .lv_joint_laplace <- function(mean, covariance, label, log_kernel, signed_curvature = FALSE,
-                              probe_directions = NULL, prior_floor = NULL) {
+                              probe_directions = NULL, prior_floor = NULL, validate_mode = NULL) {
   n <- length(mean)
   if (!n || any(!is.finite(mean)) || !identical(dim(covariance), c(n, n)) ||
       any(!is.finite(covariance)) || !isSymmetric(unname(covariance), tol = 1e-12)) {
@@ -2134,7 +2136,10 @@
     at
   }
   at <- evaluate(z)
-  if (!length(z) && is.finite(at$joint)) return(at$joint)
+  if (!length(z) && is.finite(at$joint)) {
+    if (!is.null(validate_mode)) validate_mode(at, numeric(n), at$joint)
+    return(at$joint)
+  }
   strict_mode <- !is.null(probe_directions)
   gradient_tolerance <- if (strict_mode) 1e-12 else 1e-10
   for (iteration in seq_len(100L)) {
@@ -2188,7 +2193,9 @@
           }
         }
       }
-      return(at$joint - sum(log(diag(factor))))
+      value <- at$joint - sum(log(diag(factor)))
+      if (!is.null(validate_mode)) validate_mode(at, drop(loading %*% z), value)
+      return(value)
     }
     # A positive-curvature step can recover from an indefinite Hessian during
     # mode search. Only the observed Hessian above enters the final determinant.
@@ -2465,6 +2472,42 @@
   density
 }
 
+.lv_zib_predictive_loglik <- function(y, mean, covariance, trials, zero_logit, cells, blocks) {
+  # Replicate counts share a group-by-trait predictor but have their own trials.
+  distinct <- which(!duplicated(cells))
+  index <- match(cells, cells[distinct])
+  covariance <- covariance[distinct, distinct, drop = FALSE]
+  blocks <- blocks[distinct]
+  terms <- function(eta) {
+    by_cell <- .lv_zib_terms(y, trials, eta[index], zero_logit)
+    totals <- rowsum(do.call(cbind, by_cell), index, reorder = FALSE)
+    list(loglik = sum(totals[, "logmass"]), logmass = totals[, "logmass"],
+         score = totals[, "score"], curvature = totals[, "weight"])
+  }
+  validate <- NULL
+  if (length(unique(blocks)) > 1L) {
+    groups <- split(seq_along(blocks), blocks)
+    validate <- function(at, deviation, value) {
+      masses <- vapply(groups, function(i) {
+        component <- list(logmass = at$logmass[i], score = at$score[i], weight = at$curvature[i])
+        .lv_zib_block_mass(component, deviation[i], i, covariance[i, i, drop = FALSE])
+      }, numeric(1L))
+      if (any(!is.finite(masses)) || abs(sum(masses) - value) > 1e-6) {
+        stop("Zero-inflated binomial independent block scores did not reproduce the joint likelihood.",
+             call. = FALSE)
+      }
+      if (any(masses > 0)) {
+        stop("Zero-inflated binomial independent block Laplace log mass is positive.", call. = FALSE)
+      }
+    }
+  }
+  loglik <- .lv_joint_laplace(mean[distinct], covariance, "zero-inflated binomial",
+                              terms, signed_curvature = TRUE, prior_floor = 0.1,
+                              validate_mode = validate)
+  if (loglik > 0) stop("Zero-inflated binomial joint Laplace log mass is positive.", call. = FALSE)
+  loglik
+}
+
 .lv_count_blocked_log_score <- function(result, responses, training, groups, kernel, label,
                                         trials = NULL, binomial_link = "logit") {
   fit <- result$fit
@@ -2477,15 +2520,17 @@
   truncated <- identical(label, "Zero-truncated Poisson")
   beta_binomial <- identical(label, "Beta-binomial")
   zinb2 <- identical(label, "Zero-inflated NB2")
-  zi_count <- identical(label, "Zero-inflated Poisson") || zinb2
+  zib <- identical(label, "Zero-inflated binomial")
+  zero_inflated <- identical(label, "Zero-inflated Poisson") || zinb2 || zib
   family_id <- switch(label, Binomial = 1L, `Beta-binomial` = 8L, NB1 = 15L, NB2 = 5L,
                       Poisson = 2L, `Zero-inflated Poisson` = 17L, `Zero-inflated NB2` = 18L,
+                      `Zero-inflated binomial` = 19L,
                       `Zero-truncated Poisson` = 10L, `Zero-truncated NB2` = 11L)
   link_id <- switch(binomial_link, logit = 0L, probit = 1L, cloglog = 2L)
   if (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(units))) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(link_id, length(units))) ||
       !identical(units, groups[training][source_rows])) {
-    link <- if (identical(label, "Binomial") || beta_binomial) binomial_link else "log"
+    link <- if (identical(label, "Binomial") || beta_binomial || zib) binomial_link else "log"
     stop("Training fit did not use the expected ", label, " ", link, " model and unit groups.",
          call. = FALSE)
   }
@@ -2498,13 +2543,25 @@
   covariance <- distribution$covariance
   dispersion <- NULL
   size <- NULL
-  if (nbinom1 || nbinom2 || truncated_nb2 || beta_binomial || zi_count) {
-    trait <- match(colnames(responses), levels(fit$data[[fit$trait_col]]))[distribution$trait]
+  fitted_traits <- levels(fit$data[[fit$trait_col]])
+  if (zib) {
+    native_cells <- cbind(which(training)[source_rows], match(fitted_traits[tmb$trait_id + 1L], colnames(responses)))
+    if (!identical(as.numeric(tmb$y), as.numeric(responses[native_cells])) ||
+        !identical(as.numeric(tmb$n_trials), as.numeric(trials[native_cells]))) {
+      stop("Zero-inflated binomial training fit did not preserve the expected successes and trial counts.",
+           call. = FALSE)
+    }
+    group <- match(distribution$group, rownames(kernel))
+    cells <- group + (distribution$trait - 1L) * nrow(kernel)
+    blocks <- .lv_zib_blocks(fit, kernel, group, distribution$trait)
+  }
+  if (nbinom1 || nbinom2 || truncated_nb2 || beta_binomial || zero_inflated) {
+    trait <- match(colnames(responses), fitted_traits)[distribution$trait]
     if (nbinom1) dispersion <- fit$report$phi_nbinom1[trait]
     if (nbinom2 || zinb2) size <- fit$report$phi_nbinom2[trait]
     if (truncated_nb2) size <- fit$report$phi_truncnb2[trait]
     if (beta_binomial) precision <- fit$report$phi_betabinom[trait]
-    if (zi_count) zero_logit <- fit$opt$par[names(fit$opt$par) == "logit_zi"][trait]
+    if (zero_inflated) zero_logit <- fit$opt$par[names(fit$opt$par) == "logit_zi"][trait]
   }
   # The distribution extracts observed cells in column order.
   trials <- trials[!is.na(as.matrix(responses))]
@@ -2514,7 +2571,10 @@
     if (nbinom1) return(.lv_nb1_laplace(y[i], eta, cov, dispersion[i]))
     if (truncated_nb2) return(.lv_truncnb2_laplace(y[i], eta, cov, size[i]))
     if (beta_binomial) return(.lv_betabinomial_laplace(y[i], trials[i], eta, cov, precision[i]))
-    if (zi_count) return(.lv_zip_laplace(y[i], eta, cov, zero_logit[i], size = size[i]))
+    if (zib) {
+      return(.lv_zib_predictive_loglik(y[i], eta, cov, trials[i], zero_logit[i], cells[i], blocks[i]))
+    }
+    if (zero_inflated) return(.lv_zip_laplace(y[i], eta, cov, zero_logit[i], size = size[i]))
     if (link_id != 0L) return(.lv_binomial_link_laplace(y[i], trials[i], eta, cov, binomial_link))
     .lv_count_laplace(y[i], eta, cov, size[i], trials[i], truncated)
   }
@@ -2524,8 +2584,8 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  if ((zi_count || link_id != 0L) && (!is.finite(score) || score > 0)) {
-    stop(if (zi_count) label else "Binomial", " held-group log probability is nonfinite or positive.", call. = FALSE)
+  if ((zero_inflated || link_id != 0L) && (!is.finite(score) || score > 0)) {
+    stop(if (zero_inflated) label else "Binomial", " held-group log probability is nonfinite or positive.", call. = FALSE)
   }
   score
 }

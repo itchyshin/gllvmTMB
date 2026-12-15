@@ -687,6 +687,7 @@
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
   gamma_cv <- gamma && criterion == "blocked_cv"
   beta_cv <- beta && criterion == "blocked_cv"
+  student_cv <- student && criterion == "blocked_cv"
   binomial_cv <- (binomial || beta_binomial) && criterion == "blocked_cv"
   count_cv <- poisson_cv || nbinom1_cv || nbinom2_cv || truncated_cv
   count_label <- if (truncated_cv) {
@@ -712,15 +713,11 @@
     stop("For fixed Student-t degrees of freedom, supply one finite number greater than 1 with student(df = ...).",
          call. = FALSE)
   }
-  if (student && criterion == "blocked_cv") {
-    stop("Student-t rank selection currently supports information criteria. Its blocked CV scorer is unavailable.",
-         call. = FALSE)
-  }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
-      !gamma_cv && !beta_cv && !mixed_cv) {
+      !gamma_cv && !beta_cv && !student_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log,",
                "right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
-               "NB1 log, NB2 log, Gamma log,",
+               "NB1 log, NB2 log, Gamma log, Student-t identity,",
                "Beta logit, Bernoulli or grouped binomial logit, grouped beta-binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
          call. = FALSE)
@@ -838,8 +835,8 @@
       }
     }
     measured <- !is.na(data[responses])
-    if ((count_cv || gamma_cv || beta_cv || mixed_cv) && !all(measured)) {
-      stop(if (gamma_cv || beta_cv || mixed_cv) label else count_label,
+    if ((count_cv || gamma_cv || beta_cv || student_cv || mixed_cv) && !all(measured)) {
+      stop(if (gamma_cv || beta_cv || student_cv || mixed_cv) label else count_label,
            " blocked CV requires complete responses.", call. = FALSE)
     }
     if (beta_cv && !all(.lv_beta_score_support(as.matrix(data[responses])))) {
@@ -1018,7 +1015,7 @@
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
     kernel <- if (mixed_cv) mixed_kernel else .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
-    if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv || mixed_cv) {
+    if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv || student_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
       if (binomial_cv) {
         responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
@@ -1045,6 +1042,13 @@
         if (mixed_cv && (length(train_groups) < 2L || any(colSums(train_data[count_traits]) == 0))) {
           stop(paste("Each mixed Gaussian-Poisson training fold requires at least two units",
                      "and a positive count for every Poisson trait."), call. = FALSE)
+        }
+        if (student_cv) {
+          nonconstant <- vapply(train_data[responses], function(y) any(y != y[1L]), logical(1L))
+          if (length(train_groups) < 2L || !all(nonconstant)) {
+            stop(paste("Each Student-t training fold requires at least two units",
+                       "and a nonconstant response for every trait."), call. = FALSE)
+          }
         }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(train_groups) < 2L) {
@@ -1078,6 +1082,7 @@
           if (beta_cv) expected_train$family_id <- 7L
           if (truncated_poisson_cv) expected_train$family_id <- 10L
           if (truncated_nb2_cv) expected_train$family_id <- 11L
+          if (student_cv) expected_train$family_id <- 9L
           if (mixed_cv) {
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
@@ -1105,6 +1110,9 @@
         } else if (beta_cv) {
           .lv_beta_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                      training, groups, kernel)
+        } else if (student_cv) {
+          .lv_student_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
+                                        training, groups, kernel)
         } else if (mixed_cv) {
           .lv_mixed_blocked_log_score(result, data[responses], training, groups, kernel, family_ids == 0L)
         } else {
@@ -1146,15 +1154,17 @@
   binomial <- family %in% c("binomial", "betabinomial")
   gamma <- identical(family, "Gamma")
   beta <- family %in% c("Beta", "beta")
+  student <- identical(family, "student")
   censored_poisson <- identical(family, "censored_poisson")
   truncated_poisson <- identical(family, "truncated_poisson")
-  replicated <- lognormal || negative_binomial || binomial || gamma || beta ||
+  replicated <- lognormal || negative_binomial || binomial || gamma || beta || student ||
     truncated_poisson || censored_poisson
   reject <- function() {
     if (replicated) {
       label <- switch(family, binomial = "Binomial", betabinomial = "Beta-binomial",
                       nbinom1 = "NB1", nbinom2 = "NB2", truncated_nbinom2 = "Zero-truncated NB2",
                       Gamma = "Gamma", Beta = "Beta", beta = "Beta",
+                      student = "Student-t",
                       censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
                       "Lognormal")
       stop(paste(label, "blocked CV currently requires trait intercepts,",
@@ -1685,7 +1695,8 @@
   .lv_joint_laplace(mean, covariance, label, log_kernel)
 }
 
-.lv_joint_laplace <- function(mean, covariance, label, log_kernel, signed_curvature = FALSE) {
+.lv_joint_laplace <- function(mean, covariance, label, log_kernel, signed_curvature = FALSE,
+                              strict_mode = FALSE) {
   n <- length(mean)
   if (!n || any(!is.finite(mean)) || !identical(dim(covariance), c(n, n)) ||
       any(!is.finite(covariance)) || !isSymmetric(unname(covariance), tol = 1e-12)) {
@@ -1707,19 +1718,38 @@
   }
   at <- evaluate(z)
   if (!length(z) && is.finite(at$joint)) return(at$joint)
+  gradient_tolerance <- if (strict_mode) 1e-12 else 1e-10
   for (iteration in seq_len(100L)) {
     if (!is.finite(at$joint)) break
     gradient <- drop(crossprod(loading, at$score)) - z
-    factor <- if (signed_curvature) {
-      tryCatch(chol(identity + crossprod(loading, at$curvature * loading)),
-               error = function(err) NULL)
+    factor <- if (signed_curvature || strict_mode) {
+      precision <- identity + crossprod(loading, at$curvature * loading)
+      tryCatch(chol(precision), error = function(err) NULL)
     } else {
       chol(identity + crossprod(sqrt(at$curvature) * loading))
     }
-    if (max(abs(gradient)) <= 1e-10) {
+    gradient_norm <- max(abs(gradient))
+    if (gradient_norm <= gradient_tolerance) {
       if (is.null(factor)) {
         stop("The conditional Hessian for the joint ", label, " score is not positive definite.",
              call. = FALSE)
+      }
+      if (strict_mode) {
+        resolution <- sqrt(.Machine$double.eps) * max(1, norm(precision, "I"))
+        resolved <- tryCatch({
+          chol(precision - resolution * identity)
+          TRUE
+        }, error = function(err) FALSE)
+        if (!resolved) {
+          stop("The conditional precision for the joint ", label, " score is numerically unresolved.",
+               call. = FALSE)
+        }
+        refined <- evaluate(z + backsolve(factor, forwardsolve(t(factor), gradient)))
+        updated <- tryCatch(chol(identity + crossprod(loading, refined$curvature * loading)),
+                            error = function(err) NULL)
+        if (is.null(updated) || 2 * abs(sum(log(diag(updated)) - log(diag(factor)))) > 1e-7) {
+          stop("The conditional log determinant for the joint ", label, " score is unstable.", call. = FALSE)
+        }
       }
       return(at$joint - sum(log(diag(factor))))
     }
@@ -1733,17 +1763,69 @@
     for (fraction in 2^-(0:30)) {
       proposal <- z + fraction * step
       candidate <- evaluate(proposal)
-      if (is.finite(candidate$joint) &&
-          candidate$joint >= at$joint + 1e-4 * fraction * increase - objective_roundoff) {
+      accepted <- is.finite(candidate$joint) &&
+        if (strict_mode) {
+          candidate$joint > at$joint ||
+            (candidate$joint >= at$joint - objective_roundoff &&
+               max(abs(drop(crossprod(loading, candidate$score)) - proposal)) < gradient_norm)
+        } else {
+          candidate$joint >= at$joint + 1e-4 * fraction * increase - objective_roundoff
+        }
+      if (accepted) {
         z <- proposal
         at <- candidate
-        accepted <- TRUE
         break
       }
     }
     if (!accepted) break
   }
   stop("The conditional mode for the joint ", label, " score did not converge.", call. = FALSE)
+}
+
+.lv_student_laplace <- function(y, mean, covariance, scale, df) {
+  n <- length(y)
+  if (length(mean) != n || length(scale) != n || length(df) != n ||
+      any(!is.finite(y)) || any(!is.finite(scale) | scale <= 0) || any(!is.finite(df) | df <= 1)) {
+    stop("The joint Student-t score requires a finite response, positive scale and df above one for each cell.",
+         call. = FALSE)
+  }
+  a <- df * scale^2
+  kernel <- function(eta) {
+    residual <- y - eta
+    squared <- residual^2
+    denominator <- a + squared
+    if (any(!is.finite(denominator) | denominator <= 0)) return(list(loglik = -Inf))
+    list(loglik = sum(stats::dt(residual / scale, df, log = TRUE) - log(scale)),
+         score = (df + 1) * (residual / denominator),
+         curvature = (df + 1) / denominator * (a / denominator - squared / denominator))
+  }
+  .lv_joint_laplace(mean, covariance, "Student-t", kernel, strict_mode = TRUE)
+}
+
+.lv_student_blocked_log_score <- function(result, responses, training, groups, kernel) {
+  fit <- result$fit
+  tmb <- fit$tmb_data
+  observed <- which(tmb$is_y_observed == 1L)
+  units <- levels(fit$data[[fit$unit_col]])[tmb$site_id[observed] + 1L]
+  if (!identical(units, groups[training][fit$traits_meta$source_row[observed]])) {
+    stop("Training fit did not use the expected Student-t unit groups.", call. = FALSE)
+  }
+  distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
+  fitted_traits <- levels(fit$data[[fit$trait_col]])
+  trait <- match(colnames(responses), fitted_traits)[distribution$trait]
+  scale <- fit$report$sigma_student[trait]
+  df <- fit$report$df_student[trait]
+  training_cells <- which(distribution$train_cells)
+  density <- function(i) {
+    .lv_student_laplace(distribution$y[i], distribution$mean[i],
+                        distribution$covariance[i, i, drop = FALSE], scale[i], df[i])
+  }
+  training_score <- density(training_cells)
+  if (!isTRUE(result$nobs == length(training_cells)) || !is.finite(result$loglik) ||
+      !is.finite(training_score) || abs(training_score - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different Student-t likelihoods.", call. = FALSE)
+  }
+  density(seq_along(distribution$y)) - training_score
 }
 
 .lv_count_blocked_log_score <- function(result, responses, training, groups, kernel, label,

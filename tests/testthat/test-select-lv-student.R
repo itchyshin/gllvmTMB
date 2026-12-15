@@ -13,10 +13,54 @@ test_that("structured Student-t selection validates degrees of freedom and respo
     expect_error(run(data, malformed), "supply one finite number")
   }
   expect_error(run(data, suppressMessages(student(link = "log", df = 7))), "Student-t identity")
-  expect_error(run(data, criterion = "blocked_cv"), "Student-t.*blocked CV scorer is unavailable")
+  expect_error(run(data, criterion = "blocked_cv"), "Student-t blocked CV requires complete responses")
   expect_error(run(data, known_sigma_eps = 0.1), "Student-t rank selection cannot use known_sigma_eps")
   expect_error(run(transform(data, y2 = c(1, Inf, 0))), "finite observed values")
   expect_error(run(transform(data, y2 = as.character(y2))), "must be numeric")
+})
+
+test_that("Student-t joint scores retain signed and numerically resolved curvature", {
+  df <- 7
+  y <- c(sqrt(3 * df), -sqrt(3 * df))
+  weight <- -(df + 1) / (8 * df)
+  evaluate <- function(gap) {
+    covariance <- matrix((1 - gap) / (-2 * weight), 2L, 2L)
+    .lv_student_laplace(y, c(0, 0), covariance, c(1, 1), rep(df, 2))
+  }
+  expect_equal(evaluate(1e-4), sum(stats::dt(y, df, log = TRUE)) - log(1e-4) / 2, tolerance = 1e-10)
+  expect_error(evaluate(1e-12), "conditional precision.*numerically unresolved")
+
+  # The held block is independent of the training block at zero group correlation.
+  y <- c(0.2, -0.7, 1.3, 0.25, 2.7)
+  mean <- rep(0, length(y))
+  scale <- rep(c(0.75, 0.55), c(3L, 2L))
+  dfs <- rep(c(4, 5), c(3L, 2L))
+  loading <- rbind(cbind(rep(0.7, 3L), 0), cbind(0, rep(0.8, 2L)))
+  cov <- tcrossprod(loading)
+  evaluate <- function(i) .lv_student_laplace(y[i], mean[i], cov[i, i], scale[i], dfs[i])
+  expect_equal(evaluate(1:5) - evaluate(1:3), evaluate(4:5), tolerance = 1e-10)
+})
+
+test_that("Student-t selection keeps failed training folds and withholds a winner", {
+  labels <- letters[1:4]
+  species <- factor(rep(labels, each = 2L))
+  kernel <- 0.4^abs(outer(seq_along(labels), seq_along(labels), "-"))
+  dimnames(kernel) <- list(labels, labels)
+  data <- data.frame(species, y1 = rep(c(1, 2), each = 4L), y2 = seq_along(species))
+  f <- traits(y1, y2) ~ 1 + phylo_latent(0 + trait | species, vcv = kernel, unique = TRUE) +
+    latent(0 + trait | species, unique = TRUE)
+  run <- function(folds) suppressMessages(select_lv(
+    f, data, unit = "species", cluster = "species", ranks = list(phy = 0L, tip = 0L),
+    criterion = "blocked_cv", folds = folds, family = student(), control = gllvmTMBcontrol(se = FALSE)
+  ))
+  expect_error(run(rep(1:2, 4L)), "Assign every row of a unit group to the same fold")
+  selected <- run(rep(1:2, each = 4L))
+  expect_false(selected$complete)
+  expect_null(selected$winner)
+  expect_null(selected$selected_fit)
+  expect_equal(nrow(selected$folds), 2L)
+  expect_true(all(is.na(selected$folds$log_score)))
+  expect_true(all(grepl("nonconstant response for every trait", selected$folds$message)))
 })
 
 test_that("estimated Student-t ranks audit one df per trait and the Gaussian limit", {

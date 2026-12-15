@@ -551,20 +551,6 @@ each unit to the same fold. Each trait needs both outcomes in every
 training fold. Check `grid$folds` for failed fits and `grid$refit_message`
 if the comparison finishes but the selected fit is unavailable.
 
-For right-censored Poisson responses, use long data with
-`cbind(y, censored)` and `family = censored_poisson()`. Record an exact
-count, including zero, with `censored = 0`. Record the smallest possible
-count with `censored = 1`. A missing count or indicator omits the
-whole cell. For blocked CV, pass the grouping column to both `unit` and
-`cluster` and assign all observations in a group to the same fold.
-Every training fold needs two observed groups, an exact count and a
-positive count or censoring limit for each response. With missing
-cells, the two covariance kernels must stay distinct on each
-response's observed training groups. Check `grid$folds` for failed
-folds and the numbers of measured training and held cells.
-The joint held score uses the exact count mass or
-the probability of a count at or above the recorded limit.
-
 When traits can covary at both a phylogenetic and a nonphylogenetic level,
 the two ranks answer different questions. This synthetic example has five
 traits measured on 24 units. We use a fixed phylogenetic kernel and an
@@ -740,6 +726,76 @@ poisson_cv$selected_ranks
 Each training fold needs a positive count for every trait. Inspect
 the fold counts and messages if a full comparison is unavailable.
 For observed-cell BIC, use `criterion = "bic"` and omit `folds`.
+
+## Compare right-censored Poisson ranks with missing counts
+
+This example compares four rank pairs on the same five-response, 40-group
+fixture used in the Julia tutorial. Two measurements from each group stay
+together in one of four folds. The phylogenetic rank-zero candidate
+retains a phylogenetic variance for each response.
+
+In the long-format model, `cbind(y, censored)` records an exact count
+when `censored = FALSE`. When `censored = TRUE`, `y` is the smallest
+possible count. A missing count or indicator omits the whole cell.
+Each training fold needs two observed groups, an exact count and a
+positive count or censoring limit for each response. The two covariance
+kernels must stay distinct on each response's observed training groups.
+
+```{r censored-poisson-rank-grid, eval=FALSE}
+library(gllvmTMB)
+
+counts <- read.csv(system.file(
+  "extdata", "examples", "structured-rank-censored-poisson.csv", package = "gllvmTMB"
+))
+responses <- paste0("t", seq_len(5L))
+labels <- paste0("u", seq_len(40L))
+as_cells <- function(prefix) {
+  as.vector(t(as.matrix(counts[paste0(prefix, seq_along(responses))])))
+}
+dat <- data.frame(
+  species = factor(rep(labels[counts$group], each = length(responses)), levels = labels),
+  trait = factor(rep(responses, times = nrow(counts)), levels = responses),
+  y = as_cells("count"),
+  censored = as_cells("limit") > 0
+)
+dat$y[as_cells("measured") == 0L] <- NA_integer_
+folds <- rep(counts$fold, each = length(responses))
+index <- seq_along(labels)
+K <- 0.65^abs(outer(index, index, "-"))
+dimnames(K) <- list(labels, labels)
+
+model <- cbind(y, censored) ~ 0 + trait +
+  phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+  latent(0 + trait | species, unique = TRUE)
+ranks <- list(phy = 0:1, tip = 1:2)
+control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121402L)
+grid <- select_lv(model, dat, unit = "species", cluster = "species",
+                  family = censored_poisson(), control = control,
+                  ranks = ranks, criterion = "blocked_cv", folds = folds)
+grid$selected_ranks
+grid$table[, c("phy", "tip", "blocked_cv", "status")]
+grid$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+```
+
+The recorded run selected `phy = 1` and `tip = 1`. All 16 fold
+scores used 294 measured training cells and 98 measured held cells
+per fit. The held score uses exact count probabilities and the
+probability of observing at least each recorded limit. A failed required
+fold leaves a message in the table and withholds the winner.
+
+Use `grid$selected_fit` to work with the full-data refit. You can also
+request that refit directly with the same ranks and folds.
+The example disables standard errors. To compute intervals, refit the
+selected numeric ranks with `gllvmTMBcontrol(se = TRUE)` and inspect the
+fit diagnostics. Those intervals are conditional on the selected ranks.
+
+```{r censored-poisson-rank-shortcut, eval=FALSE}
+set.seed(121402L)
+fit <- gllvmTMB(model, dat, unit = "species", cluster = "species",
+                family = censored_poisson(), control = control,
+                rank_candidates = ranks, rank_criterion = "blocked_cv", rank_folds = folds)
+```
 
 ## Compare ranks for grouped binomial responses
 

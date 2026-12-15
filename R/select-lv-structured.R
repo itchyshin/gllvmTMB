@@ -825,7 +825,7 @@
   beta_binomial <- inherits(family, "family") && identical(family$family, "betabinomial") &&
     identical(family$link, "logit")
   poisson_cv <- poisson && criterion == "blocked_cv"
-  zip_cv <- zip && criterion == "blocked_cv"
+  zi_count_cv <- zi_count && criterion == "blocked_cv"
   censored_poisson_cv <- censored_poisson && criterion == "blocked_cv"
   truncated_poisson_cv <- truncated_poisson && criterion == "blocked_cv"
   truncated_nb2_cv <- truncated_nb2 && criterion == "blocked_cv"
@@ -837,13 +837,13 @@
   student_cv <- student && criterion == "blocked_cv"
   ordinal_cv <- ordinal && criterion == "blocked_cv"
   binomial_cv <- (binomial || beta_binomial) && criterion == "blocked_cv"
-  count_cv <- poisson_cv || zip_cv || nbinom1_cv || nbinom2_cv || truncated_cv
+  count_cv <- poisson_cv || zi_count_cv || nbinom1_cv || nbinom2_cv || truncated_cv
   count_label <- if (truncated_cv) {
     if (truncated_nb2) "Zero-truncated NB2" else "Zero-truncated Poisson"
   } else if (binomial_cv) {
     if (beta_binomial) "Beta-binomial" else "Binomial"
-  } else if (zip_cv) {
-    "Zero-inflated Poisson"
+  } else if (zi_count_cv) {
+    if (zinb2) "Zero-inflated NB2" else "Zero-inflated Poisson"
   } else if (negative_binomial) {
     if (nbinom1) "NB1" else "NB2"
   } else "Poisson"
@@ -856,9 +856,6 @@
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
-  if (zinb2 && criterion == "blocked_cv") {
-    stop("Zero-inflated NB2 rank selection supports information criteria. Blocked CV is unavailable.", call. = FALSE)
-  }
   fixed_df <- if (student) family[["df"]]
   if (student && !is.null(fixed_df) &&
       (!is.numeric(fixed_df) || length(fixed_df) != 1L || !is.null(dim(fixed_df)) ||
@@ -869,7 +866,7 @@
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
       !gamma_cv && !beta_cv && !student_cv && !ordinal_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log, zero-inflated Poisson log,",
-               "right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
+               "zero-inflated NB2 log, right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "NB1 log, NB2 log, Gamma log, Student-t identity, ordinal probit or logit,",
                "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog, grouped beta-binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
@@ -1014,7 +1011,7 @@
     measured <- !is.na(data[responses])
     if (zi_count) {
       if (!all(measured)) stop(label, " rank selection requires complete counts.", call. = FALSE)
-      if (!zip_cv && !.lv_zip_has_both_outcomes(data[responses])) {
+      if (!zi_count_cv && !.lv_zip_has_both_outcomes(data[responses])) {
         stop(label, " rank selection requires zeros and positive counts for every trait.",
              call. = FALSE)
       }
@@ -1263,10 +1260,11 @@
             stop("Each ", family_name,
                  " training fold requires at least two units and a count above one for every trait.", call. = FALSE)
           }
-        } else if (zip_cv) {
+        } else if (zi_count_cv) {
           if (length(train_groups) < 2L || !.lv_zip_has_both_outcomes(train_data[responses])) {
-            stop(paste("Each zero-inflated Poisson training fold requires at least two units",
-                       "and zeros and positive counts for every trait."), call. = FALSE)
+            family_name <- if (zinb2) "zero-inflated NB2" else "zero-inflated Poisson"
+            stop("Each ", family_name, " training fold requires at least two units",
+                 " and zeros and positive counts for every trait.", call. = FALSE)
           }
         } else if (count_cv && (length(train_groups) < 2L || any(colSums(train_data[responses]) == 0))) {
           stop("Each ", count_label, " training fold requires at least two units and a positive count for every trait.",
@@ -1313,7 +1311,7 @@
           rewrite <- rewrite_traits_lhs(formula, train_data, missing = dots$missing %||% miss_control())
           y <- rewrite$data_long$.y_wide_
           expected_train <- .lv_rank_cells(rewrite, !is.na(y), y)
-          if (zip_cv) {
+          if (zi_count_cv) {
             expected_train$family_id <- expected$family_id
             expected_train$link_id <- expected$link_id
           }
@@ -1360,7 +1358,7 @@
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
         } else if (count_cv) {
           count_responses <- data[responses]
-          if (zip_cv || nbinom1_cv || truncated_cv) names(count_responses) <- expected$traits
+          if (zi_count_cv || nbinom1_cv || truncated_cv) names(count_responses) <- expected$traits
           .lv_count_blocked_log_score(result, count_responses, training, groups, kernel, count_label)
         } else if (gamma_cv) {
           .lv_gamma_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
@@ -1384,7 +1382,7 @@
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
         if ((negative_binomial || binomial_cv || gamma_cv || beta_cv || ordinal_cv || mixed_cv ||
-             truncated_cv || censored_poisson_cv || zip_cv) &&
+             truncated_cv || censored_poisson_cv || zi_count_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
           stop("Full-data ", if (gamma_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
@@ -1412,7 +1410,7 @@
 .lv_blocked_kernel <- function(formula, terms, data, unit, dots, family = "gaussian") {
   lognormal <- identical(family, "lognormal")
   poisson <- identical(family, "poisson")
-  zip <- identical(family, "zi_poisson")
+  zi_count <- family %in% c("zi_poisson", "zi_nbinom2")
   negative_binomial <- family %in% c("nbinom1", "nbinom2", "truncated_nbinom2")
   binomial <- family %in% c("binomial", "betabinomial")
   gamma <- identical(family, "Gamma")
@@ -1421,13 +1419,13 @@
   ordinal <- family %in% c("ordinal_probit", "ordinal_logit")
   censored_poisson <- identical(family, "censored_poisson")
   truncated_poisson <- identical(family, "truncated_poisson")
-  replicated <- lognormal || zip || negative_binomial || binomial || gamma || beta || student || ordinal ||
+  replicated <- lognormal || zi_count || negative_binomial || binomial || gamma || beta || student || ordinal ||
     truncated_poisson || censored_poisson
   reject <- function() {
     if (replicated) {
       label <- switch(family, binomial = "Binomial", betabinomial = "Beta-binomial",
                       nbinom1 = "NB1", nbinom2 = "NB2", truncated_nbinom2 = "Zero-truncated NB2",
-                      zi_poisson = "Zero-inflated Poisson",
+                      zi_poisson = "Zero-inflated Poisson", zi_nbinom2 = "Zero-inflated NB2",
                       Gamma = "Gamma", Beta = "Beta", beta = "Beta",
                       student = "Student-t", ordinal_probit = "Ordinal probit", ordinal_logit = "Ordinal logit",
                       censored_poisson = "Censored Poisson", truncated_poisson = "Zero-truncated Poisson",
@@ -2272,13 +2270,30 @@
   .lv_joint_laplace(mean, covariance, paste("binomial", link), terms, signed_curvature = TRUE)
 }
 
-.lv_zip_laplace <- function(y, mean, covariance, zero_logit) {
+.lv_zip_laplace <- function(y, mean, covariance, zero_logit, size = NULL) {
   zero <- y == 0L
+  nb2 <- !is.null(size)
+  label <- if (nb2) "Zero-inflated NB2" else "Zero-inflated Poisson"
   log_structural <- stats::plogis(zero_logit[zero], log.p = TRUE)
   log_count <- stats::plogis(zero_logit, lower.tail = FALSE, log.p = TRUE)
   kernel <- function(eta) {
     rate <- exp(eta)
     if (any(!is.finite(rate))) return(list(loglik = -Inf))
+    if (nb2) {
+      count_mass <- stats::dnbinom(y, mu = rate, size = size, log = TRUE)
+      log_mass <- log_count + count_mass
+      count_zero <- log_mass[zero]
+      log_mass[zero] <- pmax(log_structural, count_zero) + log1p(exp(-abs(log_structural - count_zero)))
+      fraction <- stats::plogis(eta - log(size))
+      complement <- stats::plogis(log(size) - eta)
+      score <- y * complement - size * fraction
+      curvature <- (y + size) * fraction * complement
+      structural_log_odds <- zero_logit[zero] - count_mass[zero]
+      share <- stats::plogis(-structural_log_odds)
+      curvature[zero] <- share * (curvature[zero] - stats::plogis(structural_log_odds) * score[zero]^2)
+      score[zero] <- share * score[zero]
+      return(list(loglik = sum(log_mass), score = score, curvature = curvature))
+    }
     log_mass <- log_count + stats::dpois(y, rate, log = TRUE)
     count_zero <- log_count[zero] - rate[zero]
     log_mass[zero] <- pmax(log_structural, count_zero) + log1p(exp(-abs(log_structural - count_zero)))
@@ -2290,9 +2305,9 @@
     curvature[zero] <- count_rate * (1 - rate[zero] * stats::plogis(structural_log_odds))
     list(loglik = sum(log_mass), score = score, curvature = curvature)
   }
-  density <- .lv_joint_laplace(mean, covariance, "Zero-inflated Poisson", kernel,
+  density <- .lv_joint_laplace(mean, covariance, label, kernel,
                                signed_curvature = TRUE, prior_floor = 0.1)
-  if (density > 0) stop("Zero-inflated Poisson joint Laplace log mass is positive.", call. = FALSE)
+  if (density > 0) stop(label, " joint Laplace log mass is positive.", call. = FALSE)
   density
 }
 
@@ -2307,9 +2322,10 @@
   truncated_nb2 <- identical(label, "Zero-truncated NB2")
   truncated <- identical(label, "Zero-truncated Poisson")
   beta_binomial <- identical(label, "Beta-binomial")
-  zip <- identical(label, "Zero-inflated Poisson")
+  zinb2 <- identical(label, "Zero-inflated NB2")
+  zi_count <- identical(label, "Zero-inflated Poisson") || zinb2
   family_id <- switch(label, Binomial = 1L, `Beta-binomial` = 8L, NB1 = 15L, NB2 = 5L,
-                      Poisson = 2L, `Zero-inflated Poisson` = 17L,
+                      Poisson = 2L, `Zero-inflated Poisson` = 17L, `Zero-inflated NB2` = 18L,
                       `Zero-truncated Poisson` = 10L, `Zero-truncated NB2` = 11L)
   link_id <- switch(binomial_link, logit = 0L, probit = 1L, cloglog = 2L)
   if (!identical(as.integer(tmb$family_id_vec), rep.int(family_id, length(units))) ||
@@ -2328,13 +2344,13 @@
   covariance <- distribution$covariance
   dispersion <- NULL
   size <- NULL
-  if (nbinom1 || nbinom2 || truncated_nb2 || beta_binomial || zip) {
+  if (nbinom1 || nbinom2 || truncated_nb2 || beta_binomial || zi_count) {
     trait <- match(colnames(responses), levels(fit$data[[fit$trait_col]]))[distribution$trait]
     if (nbinom1) dispersion <- fit$report$phi_nbinom1[trait]
-    if (nbinom2) size <- fit$report$phi_nbinom2[trait]
+    if (nbinom2 || zinb2) size <- fit$report$phi_nbinom2[trait]
     if (truncated_nb2) size <- fit$report$phi_truncnb2[trait]
     if (beta_binomial) precision <- fit$report$phi_betabinom[trait]
-    if (zip) zero_logit <- fit$opt$par[names(fit$opt$par) == "logit_zi"][trait]
+    if (zi_count) zero_logit <- fit$opt$par[names(fit$opt$par) == "logit_zi"][trait]
   }
   # The distribution extracts observed cells in column order.
   trials <- trials[!is.na(as.matrix(responses))]
@@ -2344,7 +2360,7 @@
     if (nbinom1) return(.lv_nb1_laplace(y[i], eta, cov, dispersion[i]))
     if (truncated_nb2) return(.lv_truncnb2_laplace(y[i], eta, cov, size[i]))
     if (beta_binomial) return(.lv_betabinomial_laplace(y[i], trials[i], eta, cov, precision[i]))
-    if (zip) return(.lv_zip_laplace(y[i], eta, cov, zero_logit[i]))
+    if (zi_count) return(.lv_zip_laplace(y[i], eta, cov, zero_logit[i], size = size[i]))
     if (link_id != 0L) return(.lv_binomial_link_laplace(y[i], trials[i], eta, cov, binomial_link))
     .lv_count_laplace(y[i], eta, cov, size[i], trials[i], truncated)
   }
@@ -2354,8 +2370,8 @@
   }
   # Reintegrate the full data at the same fitted parameters with its own mode.
   score <- density(seq_along(y)) - train_ll
-  if ((zip || link_id != 0L) && (!is.finite(score) || score > 0)) {
-    stop(if (zip) label else "Binomial", " held-group log probability is nonfinite or positive.", call. = FALSE)
+  if ((zi_count || link_id != 0L) && (!is.finite(score) || score > 0)) {
+    stop(if (zi_count) label else "Binomial", " held-group log probability is nonfinite or positive.", call. = FALSE)
   }
   score
 }

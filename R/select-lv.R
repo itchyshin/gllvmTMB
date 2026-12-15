@@ -360,7 +360,7 @@
 #' For mixed responses, supply a `family` list named by all response
 #' columns in `traits()`. Choose at least two families from Gaussian
 #' identity, Poisson log, Exponential log and Bernoulli logit. Use
-#' [exponential()][families] for finite positive measured amounts
+#' [exponential()] for finite positive measured amounts
 #' with a log mean and shape fixed at one. A Bernoulli trait uses
 #' `binomial(link = "logit")`
 #' on a scalar zero-or-one response column. The fitter uses one trial
@@ -524,7 +524,7 @@
 #' training likelihood against the native fit, retains failed fold rows,
 #' and requires a finite score for every candidate and fold. Predictive
 #' calibration of the approximation remains unverified.
-#' [exponential()][families] uses the same family layout and observed curvature, with
+#' [exponential()] uses the same family layout and observed curvature, with
 #' the Gamma shape fixed at one for each trait. The fixed shape contributes
 #' zero free parameters to AIC or BIC.
 #' Beta logit blocked CV uses trait intercepts and the same fixed

@@ -227,7 +227,7 @@ transformation from the log scale to the observed response scale.
 For mixed responses, supply a \code{family} list named by all response
 columns in \code{traits()}. Choose at least two families from Gaussian
 identity, Poisson log, Exponential log and Bernoulli logit. Use
-\link[=families]{exponential()} for finite positive measured amounts
+\code{\link[=exponential]{exponential()}} for finite positive measured amounts
 with a log mean and shape fixed at one. A Bernoulli trait uses
 \code{binomial(link = "logit")}
 on a scalar zero-or-one response column. The fitter uses one trial
@@ -391,7 +391,7 @@ conditional mode and observed Gamma Hessian. The selector checks the
 training likelihood against the native fit, retains failed fold rows,
 and requires a finite score for every candidate and fold. Predictive
 calibration of the approximation remains unverified.
-\link[=families]{exponential()} uses the same family layout and observed curvature, with
+\code{\link[=exponential]{exponential()}} uses the same family layout and observed curvature, with
 the Gamma shape fixed at one for each trait. The fixed shape contributes
 zero free parameters to AIC or BIC.
 Beta logit blocked CV uses trait intercepts and the same fixed

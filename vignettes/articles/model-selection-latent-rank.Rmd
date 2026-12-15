@@ -698,10 +698,27 @@ binomial_grid$table[c("phy", "tip", "nobs", "status", "message", "bic")]
 binomial_grid$selected_ranks
 ```
 
-Use `binomial(link = "probit")` for probit. Both links use
-information criteria in this workflow. Cell BIC counts each
-measured successes-and-trials pair once. Binomial blocked CV
-requires the logit link.
+Use `binomial(link = "probit")` for probit. Cell BIC counts
+each measured successes-and-trials pair once. Both links also
+support blocked CV in this model. Give every row from a unit
+the same fold label in `binomial_fold`.
+
+```{r structured-binomial-cloglog-blocked-ranks, eval=FALSE}
+binomial_cv <- select_lv(binomial_model, data = binomial_data,
+                         unit = "unit", cluster = "unit",
+                         ranks = list(phy = 0:1, tip = 0:1),
+                         criterion = "blocked_cv", folds = binomial_fold,
+                         family = binomial(link = "cloglog"),
+                         control = gllvmTMBcontrol(se = FALSE))
+binomial_cv$folds
+binomial_cv$selected_ranks
+```
+
+The selector fits on the training units in each fold. It
+uses the held trial totals in the approximate joint log
+probability of the held units. If a fold cannot be fitted
+or scored, its row carries a message and selection returns
+without a winner.
 
 ## Compare ranks for Student-t measurements
 

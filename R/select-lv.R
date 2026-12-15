@@ -306,7 +306,7 @@
 #' of at least `1e4` flags the binomial limit and excludes the candidate
 #' from selection.
 #' Probit and complementary log-log rank comparisons require complete
-#' responses and use information criteria. Use replicated measurements
+#' responses for information criteria and blocked CV. Use replicated measurements
 #' within units when estimating trait-specific unit variances for
 #' single-trial responses.
 #' NB1 uses variance `mu * (1 + phi)` and estimates one dispersion
@@ -466,6 +466,7 @@
 #' this approximation remains unverified.
 #' Bernoulli and grouped binomial blocked CV use the same two covariance
 #' sources and trait intercepts, with `cluster` set to the unit column.
+#' Supported links are logit, probit and complementary log-log.
 #' For Bernoulli responses, supply complete zero/one or logical columns
 #' in `traits()`. For grouped binomial responses, supply complete
 #' `traits(cbind(successes, failures), ...)` responses with at least two
@@ -473,11 +474,14 @@
 #' Every training fold needs at least two units and both outcomes for each
 #' Bernoulli trait or both successes and failures for each grouped trait.
 #' Each training fit and the full-data refit must pass the binomial
-#' prevalence, loading, and fitted-probability saturation screen. The
-#' selector compares full-data and training Laplace log likelihoods at
+#' prevalence, loading, and fitted-probability saturation screen. With
+#' probit or complementary log-log Bernoulli responses and two diagonal
+#' sources, the selector checks the largest projected latent SD on the
+#' link scale (limit 8) and omits the shared-loading ratio checks.
+#' The selector compares full-data and training Laplace log likelihoods at
 #' the training estimates, using each cell's trial total and the observed
-#' logistic Hessian. It verifies the training likelihood against the native
-#' fit. The fold table retains training or scoring failures, and selection
+#' curvature for the chosen link. It verifies the training likelihood against
+#' the native fit. The fold table retains training or scoring failures, and selection
 #' requires a finite score for every candidate and fold. Predictive
 #' calibration of the approximation remains unverified.
 #'

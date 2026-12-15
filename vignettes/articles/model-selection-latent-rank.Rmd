@@ -864,8 +864,8 @@ without a winner.
 Use `zi_poisson()` when the model has structural zeros in addition
 to zeros that occur in the Poisson count process. Each trait has
 its own probability of a structural zero. The two covariance
-ranks act on the count predictor. Supply complete counts with
-zeros and positive observations for every trait.
+ranks act on the count predictor. Use `NA` for unmeasured cells
+and retain observed zeros and positive counts for every response.
 
 ```{r structured-zip-ranks, eval=FALSE}
 zip_data <- read.csv(system.file("extdata", "examples",
@@ -898,10 +898,12 @@ zip_cv$selected_ranks
 ```
 
 Each training fit estimates the count predictor and the structural-zero
-probabilities. The selector uses those estimates for the approximate
-joint log probability of the held groups. Inspect the fold messages
-and compare close scores before interpreting the selected model. Any
-required fold failure leaves the grid without a winner.
+probabilities using measured training responses. Each response needs
+observed zeros and positive counts in every training fold. When the
+data have missing counts, the fold table reports measured cell and
+group counts. Inspect the fold messages and compare close scores
+before interpreting the selected model. Any required fold failure
+leaves the grid without a winner.
 
 ## Compare ranks for zero-inflated NB2 counts
 

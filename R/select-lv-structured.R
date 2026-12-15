@@ -677,7 +677,9 @@
 }
 
 .lv_zip_has_both_outcomes <- function(responses) {
-  all(vapply(responses, function(y) any(y == 0L) && any(y > 0L), logical(1L)))
+  all(vapply(responses, function(y) {
+    any(y == 0L, na.rm = TRUE) && any(y > 0L, na.rm = TRUE)
+  }, logical(1L)))
 }
 
 .lv_zero_inflation_rank_diagnostic <- function(fit, expected, loglik, label) {
@@ -1333,7 +1335,7 @@
       }
     }
     if (zi_count) {
-      if (!all(measured)) stop(label, " rank selection requires complete counts.", call. = FALSE)
+      if (zinb2 && !all(measured)) stop(label, " rank selection requires complete counts.", call. = FALSE)
       if (!zi_count_cv && !.lv_zip_has_both_outcomes(data[responses])) {
         stop(label, " rank selection requires zeros and positive counts for every trait.",
              call. = FALSE)
@@ -1415,18 +1417,19 @@
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_beta_binomial <- beta_binomial && !all(measured)
   masked_truncated <- truncated_count && !all(measured)
+  masked_zip <- zip && !all(measured)
   masked_censored <- censored_poisson_cv && cells < nrow(data)
   masked_counts <- masked_binomial || masked_beta_binomial ||
-    masked_truncated || ((poisson || negative_binomial) && !all(measured))
+    masked_truncated || masked_zip || ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || gamma || beta || masked_truncated) {
+  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zip) {
     label
   } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
-  diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_truncated) {
+  diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_truncated || masked_zip) {
     dots$species %||% dots$cluster %||% unit
   } else dots$cluster
   free_diagonals <- (masked_counts || gamma || beta || mixed) &&
@@ -1676,7 +1679,8 @@
                  " training fold requires at least two units and a count above one for every trait.", call. = FALSE)
           }
         } else if (zi_count_cv) {
-          if (length(train_groups) < 2L || !.lv_zip_has_both_outcomes(train_data[responses])) {
+          observed_groups <- unique(groups[training & rowSums(measured) > 0L])
+          if (length(observed_groups) < 2L || !.lv_zip_has_both_outcomes(train_data[responses])) {
             family_name <- if (zinb2) "zero-inflated NB2" else "zero-inflated Poisson"
             stop("Each ", family_name, " training fold requires at least two units",
                  " and zeros and positive counts for every trait.", call. = FALSE)

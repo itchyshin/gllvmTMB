@@ -69,8 +69,39 @@ test_that("structured zero-inflated Poisson rank selection keeps the native mode
   expect_null(failed$selected_fit)
   expect_match(failed$folds$message[1L], "requires.*zeros and positive counts")
   expect_error(select(transform(data, t1 = t1 + 1L)), "requires zeros and positive counts")
-  data$t1[1L] <- NA_integer_
-  expect_error(select(data), "requires complete counts")
+  masked <- data
+  masked$t1[36L * (0:3) + 1L] <- NA_integer_
+  masked$t3[36L * (0:3) + 2L] <- NA_integer_
+  observed <- select(masked)
+  expect_true(observed$complete, info = observed$table$message)
+  expect_equal(observed$table$nobs, 424L)
+  expect_equal(observed$table$npar, 12L)
+  expect_equal(observed$table$bic, -2 * observed$table$loglik + log(424) * 12)
+  expect_equal(observed$table$bic_sites, -2 * observed$table$loglik + log(24) * 12)
+  masked_fit <- observed$selected_fit
+  native_rows <- masked_fit$traits_meta$source_row
+  native_traits <- levels(masked_fit$data[[masked_fit$trait_col]])[masked_fit$tmb_data$trait_id + 1L]
+  response_cols <- paste0("t", 1:3)
+  native_cells <- cbind(native_rows, match(native_traits, response_cols))
+  expect_equal(as.numeric(masked_fit$tmb_data$y), as.numeric(as.matrix(masked[response_cols])[native_cells]))
+  masked_blocked <- select(masked, "blocked_cv", folds)
+  expect_true(masked_blocked$complete, info = paste(masked_blocked$folds$message, collapse = "\n"))
+  expect_equal(masked_blocked$folds$n_train, rep(318L, 4L))
+  expect_equal(masked_blocked$folds$n_held, rep(106L, 4L))
+  expect_equal(masked_blocked$folds$groups_train, rep(18L, 4L))
+  expect_equal(masked_blocked$folds$groups_held, rep(6L, 4L))
+  masked_shortcut <- suppressMessages(gllvmTMB(model, masked, unit = "group", cluster = "group",
+    family = zi_poisson(), control = control, rank_candidates = ranks,
+    rank_criterion = "blocked_cv", rank_folds = folds))
+  expect_identical(masked_blocked$folds, masked_shortcut$select_lv$folds)
+  expect_identical(masked_blocked$selected_fit$opt$par, masked_shortcut$opt$par)
+  mask_without_zeros <- transform(masked, t1 = t1 + 1L)
+  expect_error(select(mask_without_zeros), "requires zeros and positive counts")
+  masked_failed <- select(mask_without_zeros, "blocked_cv", folds)
+  expect_false(masked_failed$complete)
+  expect_null(masked_failed$selected_fit)
+  expect_true(all(is.na(masked_failed$folds$log_score)))
+  expect_true(all(grepl("requires.*zeros and positive counts", masked_failed$folds$message)))
   expect_match(.lv_zip_rank_diagnostic(NULL, NULL, 0.1), "nonpositive joint log mass")
 })
 

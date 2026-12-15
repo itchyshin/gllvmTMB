@@ -58678,3 +58678,15 @@ fixtures each qualify all four information-criterion fits and all
 16 blocked folds on 392 measured observations. Both blocked grids
 select (0,2). All held scores agree with the grouped reference at
 their fitted parameters.
+
+## 2026-12-15 Measured zero-inflated Poisson ranks
+
+Named information-criterion and blocked comparisons use measured
+counts with zeros and positive outcomes in every training response.
+The ZIP and adjacent ZINB2 files pass 71 assertions. The generated help
+section matches the roxygen source. All four information-criterion
+fits qualify on 424 cells. Default blocked selection scores 15 folds
+and both entry points withhold the winner. With explicit BFGS
+controls the fixture scores all 16 folds and both entry points
+return the same (0,0) refit. The reported support is specific to
+the replicated two-source fixture.

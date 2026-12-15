@@ -146,16 +146,19 @@ Estimated degrees of freedom at or above the native Gaussian-limit
 diagnostic threshold make the candidate ineligible. The selector
 checks the conditional mode and signed Hessian for Student-t fits.
 Every Poisson, NB1, or NB2 trait must have at least one observed positive
-count. For \code{zi_poisson()}, supply complete counts with at least one zero
-and one positive count per trait. The count predictor carries the ranks
-and each trait has one structural-zero intercept. The selector checks the
-observed conditional curvature standardized by the Gaussian prior.
+count. For \code{zi_poisson()}, use \code{NA} for unmeasured responses and retain
+at least one observed zero and one observed positive count per trait.
+The count predictor carries the ranks. Each trait has one structural-zero
+intercept. The selector checks the observed conditional curvature
+standardized by the Gaussian prior.
 Zero-inflated Poisson supports information criteria and whole-group
 blocked CV. For blocked CV, use trait intercepts and the same unit
 grouping for the phylogenetic and nonphylogenetic sources.
-Each training fold needs at least two units, with zeros and positive
-counts for each trait. The joint and training likelihoods use the
-training fit's count parameters and structural-zero logits. The
+Each training fold needs at least two observed units, with zeros and
+positive counts for each trait. With missing counts, the fold table
+reports measured training and held cells and groups. The joint and
+training likelihoods use the training fit's count parameters and
+structural-zero logits. The
 selector requires finite nonpositive held scores for every fold
 and candidate.
 The same information criteria and whole-group blocked workflow apply

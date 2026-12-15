@@ -932,6 +932,41 @@ from the joint Laplace log likelihood at the training estimates.
 A positive amount contributes a density, so its log density can
 be positive. A missing required fold score withholds the winner.
 
+## Compare ranks for Tweedie measurements
+
+Use a Tweedie log-link model for nonnegative measurements with a
+point mass at zero and a continuous distribution above zero. Hold
+the power fixed across all rank candidates, or estimate one power
+per trait in every candidate. Both comparisons estimate one
+dispersion per trait.
+
+```{r tweedie-rank-grid, eval=FALSE}
+tweedie_data <- read.csv(system.file("extdata", "structured-rank-tweedie.csv",
+                                    package = "gllvmTMB"))
+tweedie_kernel_file <- system.file("extdata", "structured-rank-tweedie-kernel.csv",
+                                   package = "gllvmTMB")
+K_tweedie <- as.matrix(read.csv(tweedie_kernel_file, row.names = 1, check.names = FALSE))
+tweedie_formula <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_tweedie, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+tweedie_grid <- function(family) {
+  select_lv(tweedie_formula, tweedie_data, unit = "group", cluster = "group",
+            family = family, ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+            control = gllvmTMBcontrol(se = FALSE))
+}
+tweedie_fixed <- tweedie_grid(tweedie(p = 1.5))
+tweedie_estimated <- tweedie_grid(tweedie())
+tweedie_fixed$table[, c("phy", "tip", "status", "message", "npar", "aic", "bic", "bic_sites")]
+tweedie_estimated$table[, c("phy", "tip", "status", "message", "npar", "aic", "bic", "bic_sites")]
+```
+
+Estimating the power adds one free parameter per trait. Measured
+zeros count toward BIC, and `bic_sites` counts groups. Read the
+status and message alongside the scores, especially if estimated
+powers approach a likelihood boundary. Intervals from a selected fit
+condition on its ranks. The Tweedie workflow compares information
+criteria for complete replicated data.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

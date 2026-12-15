@@ -1,4 +1,4 @@
-test_that("structured Student-t selection requires a fixed df and finite data", {
+test_that("structured Student-t selection validates degrees of freedom and responses", {
   f <- traits(y1, y2) ~ latent(0 + trait | species)
   data <- data.frame(species = letters[1:3], y1 = c(NA, -1, 2), y2 = c(1, -2, 0))
   fixed <- suppressMessages(student(df = 7))
@@ -6,17 +6,33 @@ test_that("structured Student-t selection requires a fixed df and finite data", 
     select_lv(f, data, unit = "species", ranks = list(tip = 3L),
               criterion = criterion, family = family, ...)
   }
-  expect_error(run(data, suppressMessages(student())), "requires fixed degrees of freedom")
+  expect_error(run(data, suppressMessages(student())), "Invalid candidate rank vector")
   for (bad_df in list(Inf, 1, "7", c(5, 7))) {
     malformed <- fixed
     malformed$df <- bad_df
     expect_error(run(data, malformed), "Supply one finite number")
   }
   expect_error(run(data, suppressMessages(student(link = "log", df = 7))), "Student-t identity")
-  expect_error(run(data, criterion = "blocked_cv"), "Blocked CV currently requires Gaussian")
+  expect_error(run(data, criterion = "blocked_cv"), "Student-t.*blocked CV scorer is unavailable")
   expect_error(run(data, known_sigma_eps = 0.1), "Student-t rank selection cannot use known_sigma_eps")
   expect_error(run(transform(data, y2 = c(1, Inf, 0))), "finite observed values")
   expect_error(run(transform(data, y2 = as.character(y2))), "must be numeric")
+})
+
+test_that("estimated Student-t ranks audit one df per trait and the Gaussian limit", {
+  trait <- c("y1", "y2")
+  scale <- c(0.4, 0.6)
+  df <- c(3, 12)
+  report <- list(sigma_student = scale, df_student = df)
+  fitted <- c(stats::setNames(log(scale), rep("log_sigma_student", 2)),
+              stats::setNames(log(df - 1), rep("log_df_student", 2)))
+  expect_null(.lv_student_rank_diagnostic(report, fitted, trait, NULL))
+  expect_match(.lv_student_rank_diagnostic(report, fitted[-4L], trait, NULL), "one estimated degree")
+  expect_match(.lv_student_rank_diagnostic(modifyList(report, list(df_student = c(3, 13))),
+                                           fitted, trait, NULL), "one estimated degree")
+  report$df_student[2L] <- 1000
+  fitted[4L] <- log(999)
+  expect_match(.lv_student_rank_diagnostic(report, fitted, trait, NULL), "Gaussian-limit diagnostic.*y2")
 })
 
 test_that("structured Student-t candidates retain their scale and fixed df contract", {

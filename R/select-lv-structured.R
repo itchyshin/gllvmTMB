@@ -485,6 +485,21 @@
                                                     "Student-t", "scale")
   if (!is.null(diagnostic)) return(diagnostic)
   df <- report$df_student
+  if (is.null(fixed_df)) {
+    fitted_log_df <- fitted[names(fitted) == "log_df_student"]
+    if (length(fitted_log_df) != length(traits) || any(!is.finite(fitted_log_df)) ||
+        length(df) != length(traits) || any(!is.finite(df) | df <= 1) ||
+        !isTRUE(all.equal(as.numeric(df), 1 + exp(as.numeric(fitted_log_df))))) {
+      return("Student-t rank selection requires one estimated degree of freedom greater than 1 per trait.")
+    }
+    ceiling <- formals(check_gllvmTMB)$df_student_ceiling_thresh
+    limiting <- traits[df >= ceiling]
+    if (length(limiting)) {
+      return(paste0("Student-t degrees of freedom reached the Gaussian-limit diagnostic (df >= ",
+                    ceiling, ") for ", paste(limiting, collapse = ", "), "."))
+    }
+    return(NULL)
+  }
   if ("log_df_student" %in% names(fitted) || length(df) != length(traits) ||
       any(!is.finite(df) | df <= 1) ||
       !isTRUE(all.equal(as.numeric(df), rep(as.numeric(fixed_df), length(traits))))) {
@@ -513,16 +528,16 @@
   if (length(messages)) paste(messages, collapse = " ") else NULL
 }
 
-.lv_truncnb2_laplace_diagnostic <- function(fit) {
+.lv_native_laplace_rank_diagnostic <- function(fit, label) {
   gradient_tol <- formals(check_gllvmTMB)$gradient_thresh
   gradient <- fit$fit_health$max_gradient
   # The relative summary is unavailable if any outer gradient coordinate is nonfinite.
   finite_gradient <- isTRUE(is.finite(fit$fit_health$relative_gradient))
   if (length(gradient) != 1L || !is.finite(gradient) || !finite_gradient) {
-    return("Zero-truncated NB2 fit did not report a finite outer gradient.")
+    return(paste(label, "fit did not report a finite outer gradient."))
   }
   if (gradient >= gradient_tol) {
-    return(paste0("Zero-truncated NB2 outer gradient reached the diagnostic limit (",
+    return(paste0(label, " outer gradient reached the diagnostic limit (",
                   signif(gradient, 4), " >= ", gradient_tol, ")."))
   }
   env <- fit$tmb_obj$env
@@ -533,16 +548,16 @@
       any(random < 1L | random > length(mode)) || anyDuplicated(random) ||
       !isTRUE(all.equal(as.numeric(mode[fixed]), as.numeric(fit$opt$par),
                        tolerance = 64 * .Machine$double.eps))) {
-    return("Zero-truncated NB2 fit did not retain a conditional mode at the selected parameters.")
+    return(paste(label, "fit did not retain a conditional mode at the selected parameters."))
   }
   if (!length(random)) return(NULL)
   gradient <- tryCatch(env$f(mode, order = 0L, type = "ADGrad"), error = function(e) NULL)
   if (length(gradient) != length(mode) || any(!is.finite(gradient[random]))) {
-    return("Zero-truncated NB2 conditional gradient is unavailable or nonfinite.")
+    return(paste(label, "conditional gradient is unavailable or nonfinite."))
   }
   conditional_gradient <- max(abs(gradient[random]))
   if (conditional_gradient >= gradient_tol) {
-    return(paste0("Zero-truncated NB2 conditional gradient reached the diagnostic limit (",
+    return(paste0(label, " conditional gradient reached the diagnostic limit (",
                   signif(conditional_gradient, 4), " >= ", gradient_tol, ")."))
   }
   # This is the signed conditional Hessian in native TMB random-effect coordinates.
@@ -550,14 +565,18 @@
   if (!inherits(hessian, "sparseMatrix") || !inherits(hessian, "dMatrix") ||
       any(dim(hessian) != length(random)) ||
       any(!is.finite(hessian@x)) || !isTRUE(Matrix::isSymmetric(hessian, tol = 1e-10))) {
-    return("Zero-truncated NB2 conditional Hessian is unavailable, nonfinite, or nonsymmetric.")
+    return(paste(label, "conditional Hessian is unavailable, nonfinite, or nonsymmetric."))
   }
   positive <- tryCatch({
     Matrix::Cholesky(hessian, LDL = FALSE, perm = TRUE)
     TRUE
   }, warning = function(w) FALSE, error = function(e) FALSE)
-  if (!positive) return("Zero-truncated NB2 conditional Hessian is not positive-definite.")
+  if (!positive) return(paste(label, "conditional Hessian is not positive-definite."))
   NULL
+}
+
+.lv_truncnb2_laplace_diagnostic <- function(fit) {
+  .lv_native_laplace_rank_diagnostic(fit, "Zero-truncated NB2")
 }
 
 .lv_betabinomial_rank_diagnostic <- function(precisions, fitted_log_precisions, traits) {
@@ -682,14 +701,19 @@
     stop(paste("Structured rank selection supports Gaussian identity, Poisson log,",
                "censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "Bernoulli and multi-trial binomial logit, NB1 log, NB2 log,",
-               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, fixed-df Student-t identity,",
+               "Gamma log, Beta logit, lognormal log, multi-trial beta-binomial logit, Student-t identity,",
                "and a named list mixing Gaussian identity and Poisson log."),
          call. = FALSE)
   }
   fixed_df <- if (student) family[["df"]]
-  if (student && (!is.numeric(fixed_df) || length(fixed_df) != 1L || !is.null(dim(fixed_df)) ||
-                  !is.finite(fixed_df) || fixed_df <= 1)) {
-    stop("Student-t rank selection requires fixed degrees of freedom greater than 1. Supply one finite number with student(df = ...).",
+  if (student && !is.null(fixed_df) &&
+      (!is.numeric(fixed_df) || length(fixed_df) != 1L || !is.null(dim(fixed_df)) ||
+       !is.finite(fixed_df) || fixed_df <= 1)) {
+    stop("For fixed Student-t degrees of freedom, supply one finite number greater than 1 with student(df = ...).",
+         call. = FALSE)
+  }
+  if (student && criterion == "blocked_cv") {
+    stop("Student-t rank selection currently supports information criteria. Its blocked CV scorer is unavailable.",
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
@@ -954,6 +978,9 @@
     } else if (student) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       diagnostic <- .lv_student_rank_diagnostic(fit$report, fit$opt$par, fitted_traits, fixed_df)
+      if (is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
+        diagnostic <- .lv_native_laplace_rank_diagnostic(fit, "Student-t")
+      }
     } else if (gamma) {
       shapes <- .gllvmTMB_gamma_shapes(fit)
       diagnostic <- if (gamma_cv) {

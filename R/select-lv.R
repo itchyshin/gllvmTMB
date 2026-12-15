@@ -264,10 +264,13 @@
 #' zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli logit,
 #' multi-trial binomial logit,
 #' multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
-#' one-part lognormal log and fixed-df Student-t identity responses.
-#' For Student-t, supply a finite degree of freedom greater than one with
-#' `student(df = ...)`. The selector estimates one response scale per
-#' trait and checks that the fit retained the fixed degrees of freedom.
+#' one-part lognormal log and Student-t identity responses.
+#' For Student-t, `student()` estimates one degree of freedom and one
+#' response scale per trait. Supply a finite degree of freedom greater
+#' than one with `student(df = ...)` to fix it across traits.
+#' Estimated degrees of freedom at or above the native Gaussian-limit
+#' diagnostic threshold make the candidate ineligible. The selector
+#' checks the conditional mode and signed Hessian for Student-t fits.
 #' Every Poisson, NB1, or NB2 trait must have at least one observed positive
 #' count. For information criteria, zero-truncated Poisson and NB2 require
 #' positive integer counts and at least one observed count above one per trait

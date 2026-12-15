@@ -636,6 +636,68 @@ and the same labels as `rank_folds` to `gllvmTMB()`. The comparison in
 For a single ordinary latent term, `latent(d = "auto")` searches positive
 ranks using site-based BIC and also stores the comparison in `fit$select_lv`.
 
+## Compare Gaussian ranks with missing responses
+
+Hold out blocks of six units from the same Gaussian example. This
+version has one missing response. Each fit uses the observed training
+cells, and each score uses the joint conditional density of the observed
+held cells. A required fold without a score leaves the comparison
+without a winner.
+
+```{r masked-gaussian-ranks}
+masked_gaussian <- dat
+masked_gaussian$t4[8L] <- NA_real_
+gaussian_folds <- rep(1:4, each = 6L)
+gaussian_cv <- select_lv(f, data = masked_gaussian, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 1:2), criterion = "blocked_cv",
+                        folds = gaussian_folds, known_sigma_eps = 0.1,
+                        missing = miss_control(response = "include"),
+                        control = gllvmTMBcontrol(se = FALSE))
+gaussian_cv$table
+subset(gaussian_cv$folds, phy == 1 & tip == 2,
+       select = c(fold, n_train, n_held, log_score, message))
+```
+
+Each candidate uses the same 119 observed cells. The second fold
+holds out 29 observations and the other three hold out 30 each.
+Lower `blocked_cv` means higher total held log density.
+
+
+## Compare Lognormal ranks with missing measurements
+
+This synthetic example measures three positive traits twice in each of
+16 groups. Four responses are missing. Give both measurements from a
+group the same fold label. Each training fold needs two observed groups
+and a measured response from every trait. The fit estimates the log-scale
+residual SD. The held score conditions the measured log responses
+jointly and includes the change of variables to the original scale.
+
+```{r masked-lognormal-ranks}
+positive <- rank_data("structured-rank-lognormal.csv")
+group_ids <- paste0("g", seq_len(16L))
+group <- rep(group_ids, each = 2L)
+positive_data <- data.frame(group = factor(group, levels = group_ids), positive)
+positive_folds <- rep(1:4, each = 8L)
+positive_K <- 0.6 ^ abs(outer(seq_along(group_ids), seq_along(group_ids), "-"))
+dimnames(positive_K) <- list(group_ids, group_ids)
+positive_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = positive_K, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+
+positive_cv <- select_lv(positive_model, positive_data, unit = "group", cluster = "group",
+                         family = lognormal(link = "log"),
+                         ranks = list(phy = 0:1, tip = 0L), criterion = "blocked_cv",
+                         folds = positive_folds, missing = miss_control(response = "include"),
+                         control = gllvmTMBcontrol(se = FALSE))
+positive_cv$table
+positive_cv$folds
+```
+
+Each fold uses 69 measured responses from 12 training groups and 23
+measured responses from four held groups. Examine the fold scores
+before interpreting a close comparison. Separate optimizers can reach
+different estimates on the same training data.
+
 ## Compare Poisson ranks with missing counts
 
 Use `NA` for missing counts. The selector keeps observed zeros and

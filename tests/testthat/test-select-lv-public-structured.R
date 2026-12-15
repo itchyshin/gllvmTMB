@@ -163,6 +163,46 @@ test_that("the fit shortcut delegates blocked scores and failure diagnostics", {
   expect_null(unsupported$selected_fit)
 })
 
+test_that("masked Lognormal folds report measured cells and whole-group support", {
+  y <- read.csv(system.file("extdata", "examples", "structured-rank-lognormal.csv",
+                            package = "gllvmTMB"))
+  labels <- paste0("g", seq_len(16L))
+  group <- rep(labels, each = 2L)
+  folds <- rep(seq_len(4L), each = 8L)
+  kernel <- 0.6 ^ abs(outer(seq_along(labels), seq_along(labels), "-"))
+  dimnames(kernel) <- list(labels, labels)
+  f <- traits(t1, t2, t3) ~ 1 +
+    phylo_latent(0 + trait | group, vcv = kernel, unique = TRUE) +
+    latent(0 + trait | group, unique = TRUE)
+  data <- data.frame(group = factor(group, levels = labels), y)
+  run <- function(data, control) {
+    suppressMessages(select_lv(
+      f, data, unit = "group", cluster = "group", family = lognormal(link = "log"),
+      ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv", folds = folds,
+      missing = miss_control(response = "include"), control = control
+    ))
+  }
+  fitted <- run(data, gllvmTMBcontrol(se = FALSE))
+  expect_true(fitted$complete)
+  expect_equal(nobs(fitted$selected_fit), 92L)
+  expect_equal(fitted$folds$n_train, rep(69L, 4L))
+  expect_equal(fitted$folds$n_held, rep(23L, 4L))
+  expect_equal(fitted$folds$groups_train, rep(12L, 4L))
+  expect_equal(fitted$folds$groups_held, rep(4L, 4L))
+
+  data[!(data$group %in% labels[c(1L, 5L)]), names(y)] <- NA_real_
+  incomplete <- run(data, gllvmTMBcontrol(se = FALSE))
+  unsupported <- subset(incomplete$folds, fold <= 2L)
+  expect_equal(unsupported$groups_train, c(1L, 1L))
+  expect_match(unsupported$message, "at least two observed groups", all = TRUE)
+  empty <- subset(incomplete$folds, fold > 2L)
+  expect_equal(empty$n_held, c(0L, 0L))
+  expect_equal(empty$groups_held, c(0L, 0L))
+  expect_match(empty$message, "hold out observed responses", all = TRUE)
+  expect_false(incomplete$complete)
+  expect_null(incomplete$selected_fit)
+})
+
 test_that("the fit shortcut normalizes aliases and forwards supplied fit arguments", {
   f <- traits(a, b) ~ 1 + latent(0 + trait | unit)
   data <- data.frame(unit = letters[1:4], a = c(1, 2, 3, 4), b = c(4, 1, 2, 1))

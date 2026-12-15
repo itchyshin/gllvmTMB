@@ -1282,6 +1282,35 @@ training and 106 measured held cells. In the checked run, one rank
 pair failed to fit in fold 4. The fold table retained the message,
 and `selected_ranks` returned `NULL`.
 
+### Missing amounts with a Gamma positive component
+
+Use the Gamma fixture with the same groups, kernel and omission
+positions. Its positive amounts follow a Gamma distribution.
+
+```{r measured-delta-gamma-ranks, eval=FALSE}
+delta_gamma_measured <- read.csv(system.file(
+  "extdata", "structured-rank-delta-gamma.csv", package = "gllvmTMB"
+))
+stopifnot(identical(delta_gamma_measured$group, delta_data$group),
+          identical(delta_gamma_measured$fold, delta_data$fold))
+for (fold in sort(unique(delta_gamma_measured$fold))) {
+  rows <- which(delta_gamma_measured$fold == fold)
+  delta_gamma_measured$t1[rows[1L]] <- NA_real_
+  delta_gamma_measured$t3[rows[2L]] <- NA_real_
+}
+delta_gamma_cv <- select_lv(
+  delta_formula, delta_gamma_measured, unit = "group", cluster = "group",
+  family = delta_gamma(), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "blocked_cv", folds = delta_gamma_measured$fold,
+  control = gllvmTMBcontrol(se = FALSE)
+)
+delta_gamma_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+delta_gamma_cv$selected_ranks
+```
+
+All 16 held comparisons scored in the Linux check. R selected
+`phy = 1` and `tip = 0` by blocked CV on this fixture.
+
 ## Compare ranks for Tweedie measurements
 
 Use a Tweedie log-link model for nonnegative measurements with a
@@ -1299,8 +1328,8 @@ K_tweedie <- as.matrix(read.csv(tweedie_kernel_file, row.names = 1, check.names 
 tweedie_formula <- traits(t1, t2, t3) ~ 1 +
   phylo_latent(0 + trait | group, vcv = K_tweedie, unique = TRUE) +
   latent(0 + trait | group, unique = TRUE)
-tweedie_grid <- function(family, criterion = "bic", folds = NULL) {
-  select_lv(tweedie_formula, tweedie_data, unit = "group", cluster = "group",
+tweedie_grid <- function(family, criterion = "bic", folds = NULL, data = tweedie_data) {
+  select_lv(tweedie_formula, data, unit = "group", cluster = "group",
             family = family, ranks = list(phy = 0:1, tip = 0:1), criterion = criterion, folds = folds,
             control = gllvmTMBcontrol(se = FALSE))
 }
@@ -1346,21 +1375,26 @@ for (fold in sort(unique(tweedie_data$fold))) {
   tweedie_measured$t1[rows[1L]] <- NA_real_
   tweedie_measured$t3[rows[2L]] <- NA_real_
 }
-tweedie_measured_cv <- select_lv(
-  tweedie_formula, tweedie_measured, unit = "group", cluster = "group",
-  family = tweedie(p = 1.5), ranks = list(phy = 0:1, tip = 0:1),
-  criterion = "blocked_cv", folds = tweedie_data$fold,
-  control = gllvmTMBcontrol(se = FALSE)
+tweedie_measured_cv <- tweedie_grid(
+  tweedie(p = 1.5), "blocked_cv", tweedie_measured$fold, data = tweedie_measured
 )
-tweedie_measured_cv$table
-tweedie_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held",
-                              "zeros_train", "zeros_held", "log_score", "message")]
-tweedie_measured_cv$selected_ranks
+tweedie_measured_cv_free <- tweedie_grid(
+  tweedie(), "blocked_cv", tweedie_measured$fold, data = tweedie_measured
+)
+fold_columns <- c("phy", "tip", "fold", "n_train", "n_held",
+                  "zeros_train", "zeros_held", "log_score", "message")
+tweedie_measured_cv$folds[, fold_columns]
+tweedie_measured_cv_free$folds[, fold_columns]
+list(fixed = tweedie_measured_cv$selected_ranks,
+     estimated = tweedie_measured_cv_free$selected_ranks)
 ```
 
 The example has 424 measured cells. Each fold uses 318 for training
-and 106 for scoring. The checked fixed-power comparison selects
-`phy = 0` and `tip = 1` by blocked CV.
+and 106 for scoring. Both checked power comparisons select
+`phy = 0` and `tip = 1` by blocked CV. The checked fixed-power
+grid and its fitting shortcut emitted intermediate
+`NA/NaN function evaluation` warnings. All 16 held scores were
+available. Read the warnings alongside the fold and candidate tables.
 
 ## Compare ranks for Student-t measurements
 

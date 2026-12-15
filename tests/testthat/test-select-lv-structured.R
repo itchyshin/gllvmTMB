@@ -372,7 +372,7 @@ test_that("censored Poisson rank selection audits exact zeros, limits and missin
   expect_identical(partial$selected_ranks, list(tip = 0L))
 })
 
-test_that("censored Poisson blocked CV uses complete long rows and keeps unit groups together", {
+test_that("censored Poisson blocked CV keeps long rows in unit groups and audits fold support", {
   groups <- rep(letters[1:4], each = 6L)
   d <- data.frame(species = groups, trait = rep(letters[1:3], 8L),
                   y = rep(c(0, 2, 3, 5, 5, 5), 4L), censored = rep(c(0, 0, 0, 1, 1, 1), 4L))
@@ -386,8 +386,6 @@ test_that("censored Poisson blocked CV uses complete long rows and keeps unit gr
     select_lv(formula, data, unit = "species", cluster = "species", ranks = list(phy = 0L, tip = 0:1),
               family = censored_poisson(), criterion = "blocked_cv", folds = labels)
   }
-  expect_error(run(transform(d, y = replace(y, 1L, NA))), "requires complete counts")
-  expect_error(run(transform(d, censored = replace(censored, 1L, NA))), "requires complete counts")
   expect_error(run(transform(d, y = replace(y, 4L, 0))), "limits must be positive integers")
   with_predictor <- with_intercept <- f
   with_predictor[[3L]] <- call("+", f[[3L]], quote(y))
@@ -417,6 +415,16 @@ test_that("censored Poisson blocked CV uses complete long rows and keeps unit gr
   absent <- run(transform(degenerate, trait = ifelse(species %in% c("a", "b") & trait == "a", "d", trait)))
   expect_true(all(is.na(absent$folds$log_score)))
   expect_true(all(grepl("requires an exact count", absent$folds$message)))
+
+  masked <- degenerate
+  masked$y[2L] <- NA
+  masked$censored[16L] <- NA
+  masked_bad <- run(masked)
+  expect_false(masked_bad$complete)
+  expect_null(masked_bad$selected_fit)
+  expect_true(all(grepl("requires an exact count", masked_bad$folds$message)))
+  expect_equal(masked_bad$folds$n_train, rep(11L, 4L))
+  expect_equal(masked_bad$folds$n_held, rep(11L, 4L))
 })
 
 test_that("censored Poisson tails use inclusive probabilities and observed derivatives", {
@@ -493,6 +501,31 @@ test_that("censored Poisson blocked CV matches the native long training model an
   expect_equal(fit$tmb_data$cens_limit, ifelse(d$censored, d$y, 0))
   expect_equal(fit$tmb_data$y[1L], 0)
   expect_true(all(fit$tmb_data$is_y_observed == 1L))
+
+  absent_count <- which(!d$censored & folds == 1L)[2L]
+  absent_flag <- which(d$censored & folds == 2L)[1L]
+  d$y[absent_count] <- NA
+  d$censored[absent_flag] <- NA
+  measured <- suppressMessages(select_lv(
+    f, d, unit = "species", cluster = "species", trait = "taxon",
+    ranks = list(phy = 0L, tip = 0L), criterion = "blocked_cv", folds = folds,
+    family = censored_poisson(), control = control
+  ))
+  expect_true(measured$complete, info = paste(measured$folds$message, collapse = " "))
+  expect_true(all(measured$folds$log_score <= 0))
+  expect_equal(measured$folds$n_train, rep(59L, 2L))
+  expect_equal(measured$folds$n_held, rep(59L, 2L))
+  expect_equal(nobs(measured$selected_fit), nrow(d) - 2L)
+
+  included <- suppressMessages(gllvmTMB(
+    f, d, unit = "species", cluster = "species", trait = "taxon",
+    rank_candidates = list(phy = 0L, tip = 0L), rank_criterion = "blocked_cv", rank_folds = folds,
+    family = censored_poisson(), missing = miss_control(response = "include"), control = control
+  ))
+  expect_true(included$select_lv$complete)
+  expect_equal(included$select_lv$folds, measured$folds, tolerance = 1e-6)
+  expect_equal(which(included$tmb_data$is_y_observed == 0L), sort(c(absent_count, absent_flag)))
+  expect_equal(included$tmb_data$y[1L], 0)
 })
 
 test_that("zero-truncated Poisson rank selection requires positive counts above the zero-rate limit", {

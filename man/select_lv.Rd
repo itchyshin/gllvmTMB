@@ -256,13 +256,16 @@ rows include observed-cell and unit counts.
 The selector checks the training score against the native fit's likelihood
 and withholds selection if any candidate fold fails. Predictive calibration
 of the Poisson approximation remains unverified.
-Right-censored Poisson blocked CV requires complete long responses and
-trait intercepts with the same fixed phylogenetic and ordinary latent
+Right-censored Poisson blocked CV uses long responses and trait
+intercepts with the same fixed phylogenetic and ordinary latent
 sources, both with \code{unique = TRUE}. Set \code{cluster} to the unit column.
 Give all rows from the same unit one fold label, including repeated
-measurements. Every training fold needs at least two units and an exact
-count and a positive count or limit for each trait. An invalid training
-fold is recorded in the fold table and prevents rank selection.
+measurements. A missing count or censoring indicator omits the cell.
+Every training fold needs at least two observed units and an exact count
+and a positive count or limit for each trait. The two covariance kernels
+must remain distinct on the observed training units of each masked trait.
+An invalid training fold is recorded in the fold table and prevents rank
+selection.
 The selector scores exact counts and events \code{Y >= y} jointly by subtracting
 the training Laplace log likelihood from the full-data Laplace log likelihood
 at the native training estimates. Each likelihood uses its own conditional

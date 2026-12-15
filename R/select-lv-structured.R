@@ -302,10 +302,6 @@
     stop("Censored Poisson responses require a numeric count and limit column.", call. = FALSE)
   }
   observed <- !is.na(y) & !is.na(flag)
-  if (blocked && !all(observed)) {
-    stop("Censored Poisson blocked CV requires complete counts, limits, and censoring indicators.",
-         call. = FALSE)
-  }
   counts <- y[observed]
   if (any(!is.finite(counts) | counts < 0 | counts != floor(counts) | counts > 2^53)) {
     stop("Censored Poisson counts and limits must be finite nonnegative integers at most 2^53.",
@@ -1224,6 +1220,12 @@
     ntraits <- length(expected$traits)
     cells <- length(expected$values)
     sites <- length(unique(expected$groups[expected$observed]))
+    if (censored_poisson_cv) {
+      measured <- matrix(FALSE, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
+      index <- cbind(expected$rows[expected$observed],
+                     match(expected$trait[expected$observed], expected$traits))
+      measured[index] <- TRUE
+    }
   } else if (binomial_trials) {
     trial_family <- if (zib) "zero-inflated binomial" else if (beta_binomial) "beta-binomial" else "binomial"
     allow_missing_binomial <- (binomial && !binomial_nonlogit) || beta_binomial
@@ -1413,6 +1415,7 @@
   masked_binomial <- binomial && !binomial_nonlogit && !all(measured)
   masked_beta_binomial <- beta_binomial && !all(measured)
   masked_truncated <- truncated_count && !all(measured)
+  masked_censored <- censored_poisson_cv && cells < nrow(data)
   masked_counts <- masked_binomial || masked_beta_binomial ||
     masked_truncated || ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
@@ -1722,7 +1725,8 @@
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
         }
-        groups_for_support <- if (masked_binomial || masked_beta_binomial || masked_gamma || masked_beta) {
+        groups_for_support <- if (censored_poisson_cv || masked_binomial ||
+                                  masked_beta_binomial || masked_gamma || masked_beta) {
           unique(groups[training & rowSums(measured) > 0L])
         } else train_groups
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(groups_for_support) < 2L) {
@@ -1735,10 +1739,16 @@
         }
         if (censored_poisson_cv) {
           expected_train <- .lv_censored_poisson_rank_data(formula, train_data, unit, dots, blocked = TRUE)
-          if (!all(expected$traits %in% expected_train$trait[expected_train$censor_flags == 0L]) ||
-              !all(expected$traits %in% expected_train$trait[expected_train$values > 0])) {
+          measured_traits <- expected_train$trait[expected_train$observed]
+          flags <- expected_train$censor_flags[expected_train$observed]
+          if (!all(expected$traits %in% measured_traits[flags == 0L]) ||
+              !all(expected$traits %in% measured_traits[expected_train$values > 0])) {
             stop(paste("Each Censored Poisson training fold requires an exact count and",
                        "a positive count or censoring limit for every trait."), call. = FALSE)
+          }
+          if (masked_censored) {
+            .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
+                                             train_kernel, FALSE, "Censored Poisson training fold")
           }
         } else if (binomial_cv) {
           expected_train <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing, trial_family,
@@ -1851,9 +1861,9 @@
         full
       }
       # Each long row is one cell. Check trait support inside the fold audit.
-      if (censored_poisson_cv) measured <- matrix(expected$observed, ncol = 1L)
-      return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
-                                     audit_support = masked_counts || masked_gamma || masked_beta ||
+      fold_measurements <- if (censored_poisson_cv) matrix(rowSums(measured) > 0L, ncol = 1L) else measured
+      return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
+                                     audit_support = masked_censored || masked_counts || masked_gamma || masked_beta ||
                                        masked_lognormal || masked_mixed,
                                      binomial_counts = if (masked_binomial || masked_beta_binomial) {
                                        list(trials = trials, successes = responses)
@@ -2924,34 +2934,43 @@
 .lv_censored_poisson_blocked_log_score <- function(result, expected, training, kernel) {
   fit <- result$fit
   tmb <- fit$tmb_data
-  rows <- which(training)[fit$missing_data$original_row]
+  fit_observed <- tmb$is_y_observed == 1L
+  fit_rows <- which(training)[fit$missing_data$original_row[fit_observed]]
+  observed_rows <- expected$rows[expected$observed]
+  train_cells <- which(training[observed_rows])
+  groups <- expected$groups[expected$observed]
+  traits <- expected$trait[expected$observed]
+  limits <- expected$censor_limits[expected$observed]
   fitted_groups <- levels(fit$data[[fit$species_col]])
   fitted_traits <- levels(fit$data[[fit$trait_col]])[tmb$trait_id + 1L]
-  if (!identical(rows, which(training)) || !all(tmb$is_y_observed == 1L) ||
-      !identical(fitted_groups[tmb$species_id + 1L], expected$groups[rows]) ||
-      !identical(fitted_traits, expected$trait[rows]) ||
-      !identical(as.numeric(tmb$y), expected$values[rows]) ||
-      !identical(as.numeric(tmb$cens_limit), expected$censor_limits[rows])) {
+  if (!identical(fit_rows, observed_rows[train_cells]) ||
+      !identical(fitted_groups[tmb$species_id[fit_observed] + 1L], groups[train_cells]) ||
+      !identical(fitted_traits[fit_observed], traits[train_cells]) ||
+      !identical(as.numeric(tmb$y[fit_observed]), expected$values[train_cells]) ||
+      !identical(as.numeric(tmb$cens_limit[fit_observed]), limits[train_cells])) {
     stop("Training rows did not match the intended counts, limits, traits, and groups.",
          call. = FALSE)
   }
-  if (!isTRUE(result$nobs == length(rows)) || !is.finite(result$loglik)) {
+  if (!isTRUE(result$nobs == length(train_cells)) || !is.finite(result$loglik)) {
     stop("Training fit did not return a comparable censored Poisson likelihood and observation count.",
          call. = FALSE)
   }
-  geometry <- .lv_blocked_group_geometry(fit, expected$groups, match(expected$trait, expected$traits),
+  geometry <- .lv_blocked_group_geometry(fit, groups, match(traits, expected$traits),
                                          expected$traits, kernel)
   covariance <- geometry$covariance
   train_ll <- .lv_censored_poisson_laplace(
-    expected$values[rows], expected$censor_limits[rows], geometry$mean[rows],
-    covariance[rows, rows, drop = FALSE]
+    expected$values[train_cells], limits[train_cells], geometry$mean[train_cells],
+    covariance[train_cells, train_cells, drop = FALSE]
   )
   if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
     stop("Training fit and joint predictive model have different censored Poisson likelihoods.",
          call. = FALSE)
   }
-  .lv_censored_poisson_laplace(expected$values, expected$censor_limits, geometry$mean, covariance) -
-    train_ll
+  score <- .lv_censored_poisson_laplace(expected$values, limits, geometry$mean, covariance) - train_ll
+  if (!is.finite(score) || score > 0) {
+    stop("Censored Poisson held-group log probability is nonfinite or positive.", call. = FALSE)
+  }
+  score
 }
 
 .lv_gamma_blocked_log_score <- function(result, responses, training, groups, kernel) {

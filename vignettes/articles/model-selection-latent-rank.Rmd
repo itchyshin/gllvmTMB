@@ -554,11 +554,15 @@ if the comparison finishes but the selected fit is unavailable.
 For right-censored Poisson responses, use long data with
 `cbind(y, censored)` and `family = censored_poisson()`. Record an exact
 count, including zero, with `censored = 0`. Record the smallest possible
-count with `censored = 1`. For blocked CV, use complete count and
-indicator columns. Pass the grouping column to both `unit` and
+count with `censored = 1`. A missing count or indicator omits the
+whole cell. For blocked CV, pass the grouping column to both `unit` and
 `cluster` and assign all observations in a group to the same fold.
-Each training trait needs an exact count and a positive count or
-censoring limit. The joint held score uses the exact count mass or
+Every training fold needs two observed groups, an exact count and a
+positive count or censoring limit for each response. With missing
+cells, the two covariance kernels must stay distinct on each
+response's observed training groups. Check `grid$folds` for failed
+folds and the numbers of measured training and held cells.
+The joint held score uses the exact count mass or
 the probability of a count at or above the recorded limit.
 
 When traits can covary at both a phylogenetic and a nonphylogenetic level,

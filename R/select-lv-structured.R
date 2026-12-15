@@ -529,11 +529,11 @@
 .lv_ordinal_rank_codes <- function(y, trait) {
   declared <- if (is.ordered(y)) nlevels(y)
   if (!is.null(declared)) y <- as.integer(y)
-  if (!is.numeric(y) || !is.null(dim(y)) || any(!is.finite(y))) {
-    stop("Structured ordinal rank selection requires complete numeric codes or an ordered factor for ", trait,
+  if (!is.numeric(y) || !is.null(dim(y)) || any(!is.finite(y[!is.na(y)]))) {
+    stop("Structured ordinal rank selection requires finite measured numeric codes or an ordered factor for ", trait,
          ".", call. = FALSE)
   }
-  observed <- sort(unique(y))
+  observed <- sort(unique(y[!is.na(y)]))
   if (length(observed) < 2L || !all(observed == seq_along(observed)) ||
       (!is.null(declared) && length(observed) != declared)) {
     stop("Ordinal trait ", trait,
@@ -544,10 +544,11 @@
 }
 
 .lv_ordinal_training_categories <- function(data, declared) {
-  counts <- vapply(data, function(y) as.integer(max(y)), integer(1L))
-  for (trait in names(data)) {
+  categories <- lapply(data, function(y) sort(unique(y[!is.na(y)])))
+  counts <- lengths(categories)
+  for (trait in names(categories)) {
     count <- counts[[trait]]
-    if (count < 2L || length(unique(data[[trait]])) != count ||
+    if (count < 2L || !all(categories[[trait]] == seq_len(count)) ||
         (declared[[trait]] > 0L && count != declared[[trait]])) {
       stop("Ordinal training fold does not contain every required category for ", trait, ".",
            call. = FALSE)
@@ -1401,8 +1402,9 @@
       if (student) expected$family_id <- 9L
       if (ordinal) {
         expected$family_id <- if (ordinal_probit) 14L else 20L
+        observed_traits <- expected$trait[expected$observed]
         expected$categories <- stats::setNames(
-          vapply(expected$traits, function(trait) as.integer(max(expected$values[expected$trait == trait])),
+          vapply(expected$traits, function(trait) as.integer(max(expected$values[observed_traits == trait])),
                  integer(1L)), expected$traits
         )
       }
@@ -1428,15 +1430,17 @@
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count || masked_amounts) {
+  masked_ordinal <- ordinal && !all(measured)
+  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count || masked_amounts ||
+                        masked_ordinal) {
     label
   } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
   diagonal_cluster <- if (gamma || beta || masked_beta_binomial || masked_zib ||
-                           masked_truncated || masked_zi_count) {
+                           masked_truncated || masked_zi_count || masked_ordinal) {
     dots$species %||% dots$cluster %||% unit
   } else dots$cluster
-  free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed) &&
+  free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed || masked_ordinal) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
@@ -1719,8 +1723,8 @@
                        "and a nonconstant response for every trait."), call. = FALSE)
           }
         }
-        if (ordinal_cv && length(train_groups) < 2L) {
-          stop("Each ordinal training fold requires at least two units.", call. = FALSE)
+        if (ordinal_cv && length(unique(groups[training & rowSums(measured) > 0L])) < 2L) {
+          stop("Each ordinal training fold requires at least two observed units.", call. = FALSE)
         }
         if (delta_cv) {
           observed_groups <- unique(groups[training & rowSums(measured) > 0L])
@@ -1882,7 +1886,7 @@
       fold_measurements <- if (censored_poisson_cv) matrix(rowSums(measured) > 0L, ncol = 1L) else measured
       return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
                                      audit_support = masked_censored || masked_counts || masked_gamma || masked_beta ||
-                                       masked_lognormal || masked_mixed || masked_amounts,
+                                       masked_lognormal || masked_mixed || masked_amounts || masked_ordinal,
                                      cell_counts = if (masked_binomial || masked_beta_binomial || masked_zib) {
                                        list(trials = trials, successes = responses)
                                      } else if (masked_amounts) {

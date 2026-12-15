@@ -1435,28 +1435,33 @@ Intervals from the selected fit are conditional on those ranks.
 
 ## Compare ranks for ordinal responses
 
-For three traits with replicated measurements within each unit, use
-the same two-source structure. Here `ordinal_data` contains `unit`,
-`t1`, `t2` and `t3`, and `K_ordinal` is the phylogenetic kernel with
-rows and columns named by unit. Each response column contains an
-ordered factor or consecutive category codes starting at one. All
-categories must appear and all cells must be observed. Traits can
-have different numbers of categories.
+The example has three responses with replicated measurements in 24
+units. Each response uses consecutive category codes starting at one.
+Ordered factors also work. Each declared category needs at least one
+measured observation. Use `NA` for unmeasured cells.
 
 ```{r structured-ordinal-ranks, eval=FALSE}
+ordinal_data <- read.csv(system.file("extdata", "structured-rank-ordinal-responses.csv",
+                                     package = "gllvmTMB"))
+ordinal_kernel <- system.file("extdata", "structured-rank-ordinal-kernel.csv", package = "gllvmTMB")
+K_ordinal <- as.matrix(read.csv(ordinal_kernel, check.names = FALSE))
+ordinal_units <- sort(unique(ordinal_data$group))
+dimnames(K_ordinal) <- rep(list(as.character(ordinal_units)), 2L)
+ordinal_data$unit <- factor(ordinal_data$group, levels = ordinal_units)
+ordinal_folds <- (ordinal_data$group - 1L) %/% 6L + 1L
 ordinal_model <- traits(t1, t2, t3) ~ 1 +
   phylo_latent(0 + trait | unit, vcv = K_ordinal, unique = TRUE) +
   latent(0 + trait | unit, unique = TRUE)
 ordinal_grid <- select_lv(ordinal_model, data = ordinal_data, unit = "unit", cluster = "unit",
                           ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
-                          family = ordinal_probit(),
+                          family = ordinal_logit(),
                           control = gllvmTMBcontrol(se = FALSE))
 ordinal_grid$table[c("phy", "tip", "status", "message", "npar", "bic")]
 ordinal_grid$table[ordinal_grid$ties, ]
 ordinal_grid$selected_ranks
 ```
 
-Use `ordinal_logit()` for cumulative logit. Keep the link fixed
+Use `ordinal_probit()` for cumulative probit. Keep the link fixed
 across candidates. Each trait has a fitted intercept and its first
 finite cutpoint fixed at zero. Rank zero retains trait-specific
 variances. Repeated measurements help estimate these variances,
@@ -1472,7 +1477,7 @@ without a score.
 ordinal_cv <- select_lv(ordinal_model, data = ordinal_data, unit = "unit", cluster = "unit",
                         ranks = list(phy = 0:1, tip = 0:1),
                         criterion = "blocked_cv", folds = ordinal_folds,
-                        family = ordinal_probit(), control = gllvmTMBcontrol(se = FALSE))
+                        family = ordinal_logit(), control = gllvmTMBcontrol(se = FALSE))
 ordinal_cv$table
 ordinal_cv$folds[is.na(ordinal_cv$folds$log_score), ]
 ordinal_cv$selected_ranks
@@ -1482,6 +1487,31 @@ The fold score approximates the joint log probability of all
 held categories using the training fit. An incomplete fold table
 withholds the selected ranks. Intervals from the selected fit
 are conditional on those ranks.
+
+### Missing ordinal measurements
+
+Omit the first response in the first row and the third response in the
+second row of each fold. The same omitted cells apply to every rank.
+The measured fold table reports observations and groups.
+
+```{r structured-measured-ordinal-ranks, eval=FALSE}
+ordinal_measured <- ordinal_data
+for (fold in unique(ordinal_folds)) {
+  rows <- which(ordinal_folds == fold)
+  ordinal_measured$t1[rows[1L]] <- NA_integer_
+  ordinal_measured$t3[rows[2L]] <- NA_integer_
+}
+ordinal_measured_cv <- select_lv(
+  ordinal_model, data = ordinal_measured, unit = "unit", cluster = "unit",
+  ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+  folds = ordinal_folds, family = ordinal_logit(),
+  control = gllvmTMBcontrol(se = FALSE)
+)
+ordinal_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+ordinal_measured_cv$selected_ranks
+```
+
+Each fold uses 426 measured training and 142 measured held categories.
 
 ## Compare ranks for Gaussian and Poisson traits together
 

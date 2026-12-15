@@ -268,9 +268,11 @@
 #' multi-trial binomial with logit, probit or complementary log-log links,
 #' multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
 #' one-part lognormal log, shared-predictor delta lognormal and delta Gamma,
-#' Tweedie log, Student-t identity, and complete ordinal logit
+#' Tweedie log, Student-t identity, and ordinal logit
 #' or probit responses. For ordinal responses, supply consecutive codes
 #' starting at one or ordered factors with every declared level observed.
+#' Use NA for unmeasured cells. A held category outside the training
+#' category map leaves that fold without a score.
 #' Replicate measurements within units to estimate the trait-specific
 #' diagonals. The first finite cutpoint is fixed at zero for each trait.
 #' For Student-t, `student()` estimates one degree of freedom and one

@@ -821,6 +821,40 @@ run the prior-scaled precision remained positive and the held
 score agreed with Julia at the same fitted parameters. Check
 warnings alongside the fold table on your own data.
 
+## Compare ranks for zero-inflated binomial counts
+
+Use `zi_binomial()` when each cell counts successes from a known
+number of trials and a structural-zero component is part of the
+model. Supply complete responses, with zeros and positive counts
+for each trait. Each trait needs at least one cell with two or
+more trials. The rank acts on the binomial success predictor.
+Each trait also has a structural-zero intercept.
+
+```{r structured-zib-ranks, eval=FALSE}
+zib_data <- read.csv(system.file("extdata", "examples",
+                                "structured-rank-zib.csv", package = "gllvmTMB"))
+units <- sort(unique(zib_data$group))
+zib_data$group <- factor(zib_data$group, levels = units)
+K_zib <- 0.48^abs(outer(units, units, "-"))
+dimnames(K_zib) <- list(as.character(units), as.character(units))
+zib_model <- traits(t1 = cbind(t1, t1_trials - t1),
+                    t2 = cbind(t2, t2_trials - t2),
+                    t3 = cbind(t3, t3_trials - t3)) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_zib, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+set.seed(121479)
+zib_grid <- select_lv(zib_model, zib_data, unit = "group", cluster = "group",
+                      ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                      family = zi_binomial(), control = gllvmTMBcontrol(se = FALSE))
+zib_grid$table[c("phy", "tip", "status", "message", "aic", "bic", "bic_sites")]
+zib_grid$selected_ranks
+```
+
+The paired columns hold successes and failures. BIC counts the
+observed trait cells, and `bic_sites` counts groups. Read the
+diagnostics alongside the scores before using the selected fit.
+Intervals from that fit are conditional on the selected ranks.
+
 ## Compare ranks for Student-t measurements
 
 Use complete numeric trait columns and the same two covariance

@@ -130,7 +130,7 @@ when no fit is eligible or all eligible scores are unavailable.
 With \code{ranks}, pass the unit column name through \code{unit} in \code{...}.
 Supported structured information criteria use unweighted TMB Laplace
 likelihoods for Gaussian identity, Poisson log, zero-inflated Poisson log,
-zero-inflated NB2 log, right-censored Poisson log,
+zero-inflated NB2 log, zero-inflated binomial logit, right-censored Poisson log,
 zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli and
 multi-trial binomial with logit, probit or complementary log-log links,
 multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
@@ -162,6 +162,10 @@ The same information criteria and whole-group blocked workflow apply
 to complete \code{zi_nbinom2()} counts. Each training fit also estimates
 one NB2 size per trait and uses those sizes to score the held block.
 A size at or below \code{1e-6} or at or above \code{1e4} makes the fit ineligible.
+For \code{zi_binomial()} information criteria, supply complete successes and
+failures in \code{cbind(successes, failures)} for each trait in \code{traits()}.
+Every trait needs a zero, a positive count and a cell with at least
+two trials. The fit uses each cell's own trial count.
 For information criteria, zero-truncated Poisson and NB2 require
 positive integer counts and at least one observed count above one per trait
 to distinguish the zero-rate limit. A zero or nonfinite underlying rate

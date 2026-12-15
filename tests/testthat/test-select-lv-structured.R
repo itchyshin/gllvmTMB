@@ -1156,10 +1156,25 @@ test_that("Gamma blocked CV validates data, geometry, and fold accounting", {
   expect_null(failed$selected_ranks)
   expect_null(failed$selected_fit)
 
+  informative <- K
   K[] <- diag(nrow(K))
-  aliased <- select_lv(f, d, ranks = list(phy = 0L, tip = 0L), criterion = "bic",
-                       family = stats::Gamma(link = "log"), unit = "species", cluster = "species")
-  expect_match(aliased$table$message, "Gamma rank comparison needs distinct phylogenetic and ordinary kernels")
+  run_ic <- function(formula = f, data = d, ...) {
+    select_lv(formula, data, ranks = list(phy = 0L, tip = 0L), criterion = "bic",
+              family = stats::Gamma(link = "log"), unit = "species", ...)
+  }
+  alias_message <- "Gamma rank comparison needs distinct phylogenetic and ordinary kernels"
+  expect_match(run_ic(cluster = "species")$table$message, alias_message)
+  expect_match(run_ic()$table$message, alias_message)
+  expect_match(run_ic(cluster = NULL)$table$message, alias_message)
+  expect_match(run_ic(species = "species")$table$message, alias_message)
+  expect_match(run_ic(with_predictor, cluster = "species")$table$message, alias_message)
+  expect_match(run_ic(data = transform(d, y1 = replace(y1, 1L, NA_real_)))$table$message, alias_message)
+
+  K <- informative
+  before_fit <- gllvmTMB
+  body(before_fit) <- quote(stop("Reached the optimizer"))
+  local_mocked_bindings(gllvmTMB = before_fit, .package = "gllvmTMB")
+  expect_match(run_ic(with_predictor)$table$message, "Reached the optimizer")
 })
 
 test_that("Gamma blocked CV checks the reported shape against the per-trait fit", {

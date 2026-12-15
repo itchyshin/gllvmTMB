@@ -1417,6 +1417,8 @@
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
   diagonal_label <- if (mixed || gamma) label else if (masked_binomial) "Binomial" else count_label
+  # An omitted grouping follows the aligned phylogenetic term in the native Gamma fit.
+  diagonal_cluster <- if (gamma) dots$species %||% dots$cluster %||% unit else dots$cluster
   free_diagonals <- (masked_counts || gamma || mixed) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie) {
@@ -1441,10 +1443,11 @@
   diagonal_ic_kernel <- if (free_diagonals && criterion != "blocked_cv") {
     if (mixed) {
       mixed_kernel
-    } else if (identical(dots$cluster, unit) && (!poisson || !anyDuplicated(data[[unit]]))) {
+    } else if (identical(diagonal_cluster, unit) && (!poisson || !anyDuplicated(data[[unit]]))) {
       labels <- unique(as.character(data[[unit]]))
       tryCatch(
-        .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout")),
+        .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout"),
+                                  intercepts_only = !gamma),
         error = function(err) NULL
       )
     }
@@ -1913,7 +1916,7 @@
 }
 
 .lv_aligned_phy_tip_kernel <- function(formula, terms, unit, labels, reject, trait = "trait",
-                                       long = FALSE) {
+                                       long = FALSE, intercepts_only = TRUE) {
   if (!identical(sort(names(terms)), c("phy", "tip"))) reject()
   phy <- terms$phy$matched
   tip <- terms$tip$matched
@@ -1930,7 +1933,9 @@
     if (length(rhs) != 4L || !any(vapply(rhs, identical, logical(1L), 0)) ||
         !any(vapply(rhs, identical, logical(1L), as.name(trait))) ||
         !terms$phy$unique || !terms$tip$unique || terms$tip$common) reject()
-  } else if (length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1))) reject()
+  } else if (intercepts_only && (length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1)))) {
+    reject()
+  }
   K <- eval(phy[["vcv"]], environment(formula))
   if (!is.matrix(K) || !all(labels %in% rownames(K)) || !all(labels %in% colnames(K))) reject()
   K[labels, labels, drop = FALSE]

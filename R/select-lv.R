@@ -267,7 +267,8 @@
 #' zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli and
 #' multi-trial binomial with logit, probit or complementary log-log links,
 #' multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
-#' one-part lognormal log, Student-t identity, and complete ordinal logit
+#' one-part lognormal log, shared-predictor delta lognormal and delta Gamma,
+#' Student-t identity, and complete ordinal logit
 #' or probit responses. For ordinal responses, supply consecutive codes
 #' starting at one or ordered factors with every declared level observed.
 #' Replicate measurements within units to estimate the trait-specific
@@ -382,6 +383,14 @@
 #' Each training fit must converge and each fold must return a finite
 #' score. Evidence for the lognormal score is limited to this two-source
 #' structure. Predictive calibration remains unverified.
+#' Shared-predictor delta lognormal and delta Gamma use repeated measurements
+#' within units, trait intercepts and both covariance sources. Use `NA` for
+#' unmeasured amounts. Measured zeros still contribute to the likelihood.
+#' Assign each unit to one fold for blocked CV and set `cluster` to the
+#' unit column. Each training response needs measured zeros and at least
+#' two distinct positive amounts. The fold table reports measured counts
+#' and groups. Both likelihoods in the held score use the training
+#' parameters and the original amount scale.
 #' Poisson blocked CV uses the same two covariance sources, trait intercepts,
 #' one response row per unit, and a fold label for each unit.
 #' Set `cluster` to the unit column. Missing response cells are excluded.

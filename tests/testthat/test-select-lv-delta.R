@@ -25,9 +25,10 @@ test_that("shared-predictor Delta ranks preserve the covariance and response dim
   ranks <- list(phy = 0:1, tip = 0:1)
   control <- gllvmTMBcontrol(se = FALSE)
   compare <- function(data, family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
-                      criterion = "bic", folds = NULL) {
+                      criterion = "bic", folds = NULL, missing = miss_control()) {
     suppressMessages(select_lv(model, data, ranks = ranks, criterion = criterion, folds = folds,
-                               unit = "group", cluster = "group", family = family, control = control))
+                               unit = "group", cluster = "group", family = family, control = control,
+                               missing = missing))
   }
 
   result <- compare(data)
@@ -53,8 +54,8 @@ test_that("shared-predictor Delta ranks preserve the covariance and response dim
   expect_identical(shortcut$opt$par, fit$opt$par)
 
   invalid <- data
-  invalid$t1[1L] <- NA_real_
-  expect_error(compare(invalid), "complete nonnegative responses")
+  invalid$t1[1L] <- -1
+  expect_error(compare(invalid), "nonnegative measured responses")
   expect_error(compare(transform(data, t1 = as.numeric(t1 > 0))), "two distinct positive amounts")
   expect_error(compare(data, delta_gamma(link1 = "probit")), "standard shared predictor")
   folds <- (index - 1L) %% 4L + 1L
@@ -91,6 +92,60 @@ test_that("shared-predictor Delta ranks preserve the covariance and response dim
   expect_match(failed$folds$message[1L], "two distinct positive amounts")
   expect_error(compare(data, ranks = ranks_zero, criterion = "blocked_cv",
                        folds = replace(folds, 1L, 2L)), "same fold")
+
+  omit_counts <- function(input) {
+    for (f in 1:4) {
+      rows <- which(folds == f)
+      input$t1[rows[1L]] <- NA_real_
+      input$t3[rows[2L]] <- NA_real_
+    }
+    input
+  }
+  masked <- omit_counts(data)
+  measured <- compare(masked, ranks = ranks_zero)
+  expect_true(measured$complete, info = measured$table$message)
+  expect_equal(measured$table$nobs, 424L)
+  expect_equal(measured$table$npar, 12L)
+  expect_equal(measured$table$bic, -2 * measured$table$loglik + log(424) * 12)
+  masked_cv <- cv(masked)
+  masked_training <- training_fit
+  expect_true(masked_cv$complete, info = paste(masked_cv$folds$message, collapse = "\n"))
+  expect_equal(masked_cv$folds$n_train, rep(318L, 4L))
+  expect_equal(masked_cv$folds$n_held, rep(106L, 4L))
+  expect_equal(masked_cv$folds$groups_train, rep(18L, 4L))
+  expect_equal(masked_cv$folds$groups_held, rep(6L, 4L))
+  held_positive <- which(folds == 1L & !is.na(masked$t1) & masked$t1 > 0)[1L]
+  changed <- masked
+  changed$t1[held_positive] <- 3 * changed$t1[held_positive]
+  shifted <- cv(changed)
+  expect_identical(training_fit, masked_training)
+  expect_gt(abs(shifted$folds$log_score[1L] - masked_cv$folds$log_score[1L]), 1e-3)
+  shortcut <- suppressMessages(gllvmTMB(model, masked, unit = "group", cluster = "group",
+    family = delta_lognormal(), control = control, rank_candidates = ranks_zero,
+    rank_criterion = "blocked_cv", rank_folds = folds))
+  expect_identical(shortcut$select_lv$folds, masked_cv$folds)
+  expect_identical(shortcut$opt$par, masked_cv$selected_fit$opt$par)
+  retained <- compare(masked, ranks = ranks_zero, criterion = "blocked_cv", folds = folds,
+                      missing = miss_control(response = "include"))
+  expect_true(retained$complete, info = paste(retained$folds$message, collapse = "\n"))
+  expect_equal(retained$folds$log_score, masked_cv$folds$log_score, tolerance = 1e-6)
+  invalid <- masked
+  invalid$t1[folds != 1L & !is.na(invalid$t1) & invalid$t1 > 0] <- 1
+  masked_failed <- cv(invalid)
+  expect_false(masked_failed$complete)
+  expect_null(masked_failed$selected_fit)
+  expect_match(masked_failed$folds$message[1L], "two distinct positive amounts")
+
+  shape <- rep(c(0.49, 0.67, 0.78)^-2, each = nrow(eta))
+  gamma_y <- matrix(rgamma(length(eta), shape = shape, scale = exp(eta) / shape), nrow(eta), 3L)
+  gamma_y[!present] <- 0
+  gamma_data <- omit_counts(transform(data, t1 = gamma_y[, 1L], t2 = gamma_y[, 2L], t3 = gamma_y[, 3L]))
+  gamma_cv <- compare(gamma_data, family = delta_gamma(), ranks = ranks_zero,
+                      criterion = "blocked_cv", folds = folds)
+  expect_true(gamma_cv$complete, info = paste(gamma_cv$folds$message, collapse = "\n"))
+  expect_equal(gamma_cv$folds$n_held, rep(106L, 4L))
+  expect_equal(nobs(gamma_cv$selected_fit), 424L)
+  expect_length(gamma_cv$selected_fit$report$phi_gamma_delta, 3L)
 
   # Cross-fold correlation can disappear completely in each training subset.
   group_fold <- seq_len(groups) %% 2L + 1L

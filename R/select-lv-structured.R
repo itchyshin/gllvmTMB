@@ -919,6 +919,7 @@
 }
 
 .lv_delta_amounts_vary <- function(y) {
+  y <- y[!is.na(y)]
   any(y == 0) && length(unique(y[y > 0])) >= 2L
 }
 
@@ -1315,11 +1316,12 @@
     measured <- !is.na(data[responses])
     if (delta) {
       valid <- vapply(data[responses], function(y) {
-        is.numeric(y) && is.null(dim(y)) && all(is.finite(y) & y >= 0) &&
+        observed <- y[!is.na(y)]
+        is.numeric(y) && is.null(dim(y)) && all(is.finite(observed) & observed >= 0) &&
           .lv_delta_amounts_vary(y)
       }, logical(1L))
       if (!all(valid)) {
-        stop(label, " rank selection needs complete nonnegative responses, with zeros and at least two distinct positive amounts per trait.",
+        stop(label, " rank selection needs nonnegative measured responses, with zeros and at least two distinct positive amounts per trait.",
              call. = FALSE)
       }
     }
@@ -1417,14 +1419,16 @@
   masked_zib <- zib && !all(measured)
   masked_truncated <- truncated_count && !all(measured)
   masked_zi_count <- zi_count && !all(measured)
+  masked_delta <- delta && !all(measured)
   masked_censored <- censored_poisson_cv && cells < nrow(data)
   masked_counts <- masked_binomial || masked_beta_binomial || masked_zib ||
-    masked_truncated || masked_zi_count || ((poisson || negative_binomial) && !all(measured))
+    masked_truncated || masked_zi_count || masked_delta ||
+    ((poisson || negative_binomial) && !all(measured))
   masked_gamma <- gamma && !all(measured)
   masked_beta <- beta && !all(measured)
   masked_lognormal <- lognormal && !all(measured)
   masked_mixed <- mixed && !all(measured)
-  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count) {
+  diagonal_label <- if (mixed || gamma || beta || masked_truncated || masked_zi_count || masked_delta) {
     label
   } else if (masked_binomial) "Binomial" else count_label
   # An omitted grouping follows the aligned phylogenetic term in the native fit.
@@ -1456,6 +1460,8 @@
   diagonal_ic_kernel <- if (free_diagonals && criterion != "blocked_cv") {
     if (mixed) {
       mixed_kernel
+    } else if (masked_delta) {
+      replicated_kernel
     } else if (identical(diagonal_cluster, unit) && (!poisson || !anyDuplicated(data[[unit]]))) {
       labels <- unique(as.character(data[[unit]]))
       tryCatch(
@@ -1715,10 +1721,13 @@
         if (ordinal_cv && length(train_groups) < 2L) {
           stop("Each ordinal training fold requires at least two units.", call. = FALSE)
         }
-        if (delta_cv && (length(train_groups) < 2L ||
-            !all(vapply(train_data[responses], .lv_delta_amounts_vary, logical(1L))))) {
-          stop("Each ", label, " training fold requires at least two units, zeros and two distinct positive amounts per trait.",
-               call. = FALSE)
+        if (delta_cv) {
+          observed_groups <- unique(groups[training & rowSums(measured) > 0L])
+          if (length(observed_groups) < 2L ||
+              !all(vapply(train_data[responses], .lv_delta_amounts_vary, logical(1L)))) {
+            stop("Each ", label, " training fold requires at least two observed units, zeros and two distinct positive amounts per trait.",
+                 call. = FALSE)
+          }
         }
         if (tweedie_cv && (length(train_groups) < 2L ||
             !all(vapply(train_data[responses], .lv_tweedie_amounts_vary, logical(1L))))) {
@@ -1870,8 +1879,10 @@
       return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
                                      audit_support = masked_censored || masked_counts || masked_gamma || masked_beta ||
                                        masked_lognormal || masked_mixed,
-                                     binomial_counts = if (masked_binomial || masked_beta_binomial || masked_zib) {
+                                     cell_counts = if (masked_binomial || masked_beta_binomial || masked_zib) {
                                        list(trials = trials, successes = responses)
+                                     } else if (masked_delta) {
+                                       list(zeros = as.matrix(data[responses]) == 0)
                                      }))
     }
     score <- function(configuration, training) {
@@ -3177,7 +3188,7 @@
 }
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL,
-                                   audit_support = FALSE, binomial_counts = NULL) {
+                                   audit_support = FALSE, cell_counts = NULL) {
   if (length(folds) != nrow(measured) || anyNA(folds) || length(unique(folds)) < 2L) {
     label_for <- if (is.null(groups)) "unit" else "data row"
     stop("Supply one nonmissing fold label per ", label_for, " and at least two folds.", call. = FALSE)
@@ -3200,8 +3211,8 @@
                            n_held = sum(measured[!train, , drop = FALSE]),
                            groups_train = length(unique(group_labels[train & observed_unit])),
                            groups_held = length(unique(group_labels[!train & observed_unit])))
-      for (name in names(binomial_counts)) {
-        values <- binomial_counts[[name]]
+      for (name in names(cell_counts)) {
+        values <- cell_counts[[name]]
         counts[[paste0(name, "_train")]] <- sum(values[train, , drop = FALSE], na.rm = TRUE)
         counts[[paste0(name, "_held")]] <- sum(values[!train, , drop = FALSE], na.rm = TRUE)
       }

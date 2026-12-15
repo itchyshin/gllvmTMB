@@ -1220,8 +1220,9 @@ delta_grid$selected_ranks
 ```
 
 Use `delta_gamma()` for positive amounts with a Gamma distribution.
-The information-criterion comparison requires complete repeated
-measurements, zeros and at least two distinct positive amounts per trait.
+The information-criterion comparison uses repeated measurements,
+zeros and at least two distinct positive amounts per trait. Use
+`NA` for unmeasured amounts.
 Both sources retain a diagonal variance term per trait at rank zero.
 BIC counts zeros as observed cells, and `bic_sites` counts groups.
 Inspect each candidate's status and score before using the selected
@@ -1245,6 +1246,31 @@ The held score subtracts the training Laplace log likelihood
 from the joint Laplace log likelihood at the training estimates.
 A positive amount contributes a density, so its log density can
 be positive. A missing required fold score withholds the winner.
+
+### Missing amounts in the delta model
+
+Omit two measurements in each fold of the same example. Observed
+zeros still inform the occurrence part of the model.
+
+```{r measured-delta-ranks, eval=FALSE}
+delta_measured <- delta_data
+for (fold in sort(unique(delta_data$fold))) {
+  rows <- which(delta_data$fold == fold)
+  delta_measured$t1[rows[1L]] <- NA_real_
+  delta_measured$t3[rows[2L]] <- NA_real_
+}
+delta_measured_cv <- select_lv(
+  delta_formula, delta_measured, unit = "group", cluster = "group",
+  family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "blocked_cv", folds = delta_data$fold,
+  control = gllvmTMBcontrol(se = FALSE)
+)
+delta_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+delta_measured_cv$selected_ranks
+```
+
+Each fold uses 318 measured training and 106 measured held
+cells. Read the fold messages before using the full-data refit.
 
 ## Compare ranks for Tweedie measurements
 

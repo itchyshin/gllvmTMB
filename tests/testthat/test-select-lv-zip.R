@@ -105,6 +105,34 @@ test_that("structured zero-inflated Poisson rank selection keeps the native mode
   expect_match(.lv_zip_rank_diagnostic(NULL, NULL, 0.1), "nonpositive joint log mass")
 })
 
+test_that("masked ZIP checks diagonal identifiability with either kernel argument", {
+  groups <- letters[1:3]
+  data <- data.frame(
+    group = rep(groups, each = 3L), x = rep(-1:1, 3L),
+    t1 = c(0L, 1L, 2L, 0L, 2L, 3L, NA_integer_, NA_integer_, NA_integer_),
+    t2 = rep(c(0L, 1L, 3L), 3L), t3 = rep(c(0L, 2L, 5L), 3L)
+  )
+  K <- matrix(c(1, 0, 0.2, 0, 1, 0.2, 0.2, 0.2, 1), 3L, 3L,
+              dimnames = list(groups, groups))
+  formulas <- list(
+    traits(t1, t2, t3) ~ 1 + phylo_latent(0 + trait | group, vcv = K, unique = TRUE) +
+      latent(0 + trait | group, unique = TRUE),
+    traits(t1, t2, t3) ~ 1 + phylo_latent(0 + trait | group, A = K, unique = TRUE) +
+      latent(0 + trait | group, unique = TRUE),
+    traits(t1, t2, t3) ~ 1 + x + phylo_latent(0 + trait | group, vcv = K, unique = TRUE) +
+      latent(0 + trait | group, unique = TRUE)
+  )
+  fitter <- gllvmTMB
+  body(fitter) <- quote(stop("Entered the fitter before checking source diagonals"))
+  local_mocked_bindings(gllvmTMB = fitter)
+  for (formula in formulas) {
+    result <- select_lv(formula, data, unit = "group", cluster = "group",
+      ranks = list(phy = 0L, tip = 0L), criterion = "bic", family = zi_poisson())
+    expect_null(result$selected_fit)
+    expect_match(result$table$message, "distinct phylogenetic and ordinary kernels for trait t1")
+  }
+})
+
 test_that("ZIP held scoring uses signed curvature and rejects invalid mass", {
   y <- c(0L, 1L, 3L, 0L, 4L, 0L, 2L, 3L, 0L)
   sd <- sqrt(c(0.24, 0.31))

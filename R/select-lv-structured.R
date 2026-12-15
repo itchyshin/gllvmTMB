@@ -1460,7 +1460,8 @@
       labels <- unique(as.character(data[[unit]]))
       tryCatch(
         .lv_aligned_phy_tip_kernel(formula, terms, unit, labels, function() stop("different source layout"),
-                                  intercepts_only = !(gamma || beta || masked_beta_binomial || masked_truncated)),
+                                  intercepts_only = !(gamma || beta || masked_beta_binomial ||
+                                                      masked_truncated || masked_zip)),
         error = function(err) NULL
       )
     }

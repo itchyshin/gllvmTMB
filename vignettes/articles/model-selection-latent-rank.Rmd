@@ -517,6 +517,12 @@ group the same fold. Every training set needs a count above one for
 each trait. The score compares joint held masses conditional on
 positive counts.
 
+Use `family = truncated_nbinom2()` to estimate a separate NB2 size for
+each trait while conditioning on positive counts. The same whole-group
+folds and training count requirements apply. At each pair of ranks, the
+held score uses the sizes estimated from that fold's training groups.
+Use `grid$folds` to inspect scores and any failed diagnostics.
+
 For beta-binomial logit responses, use `family = betabinomial()`
 and `criterion = "blocked_cv"`. Write each trait as
 `cbind(successes, failures)` in `traits()` and give each group one fold.

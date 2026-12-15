@@ -56,5 +56,56 @@ test_that("structured Tweedie compares fixed and trait-specific free powers", {
   expect_error(compare(transform(data, t2 = 1), tweedie()), "two distinct positive amounts")
   expect_error(compare(data, tweedie(p = 1.000001)), "inside the native power interval")
   expect_error(compare(data, tweedie(link = "identity")), "requires the log link")
-  expect_error(compare(data, tweedie(), "blocked_cv", (unit - 1L) %% 4L + 1L), "Blocked CV is unavailable")
+  folds <- (unit - 1L) %% 4L + 1L
+  blocked <- function(data, labels = folds) {
+    suppressMessages(select_lv(model, data, ranks = list(phy = 0L, tip = 0L),
+                               criterion = "blocked_cv", folds = labels, unit = "group",
+                               cluster = "group", family = tweedie(), control = control))
+  }
+  trained <- NULL
+  score_fold <- .lv_tweedie_blocked_log_score
+  local_mocked_bindings(.lv_tweedie_blocked_log_score = function(result, responses, training, groups, kernel) {
+    if (identical(training, folds != 1L)) {
+      fit <- result$fit
+      trained <<- list(par = fit$opt$par, power = fit$report$p_tweedie, phi = fit$report$phi_tweedie,
+                       cells = result$nobs, likelihood = result$loglik)
+    }
+    score_fold(result, responses, training, groups, kernel)
+  })
+  baseline <- blocked(data)
+  training <- trained
+  expect_true(baseline$complete, info = paste(baseline$folds$message, collapse = "\n"))
+  expect_equal(training$cells, 324L)
+  expect_equal(nobs(baseline$selected_fit), 432L)
+
+  changed <- data
+  i <- which(folds == 1L)[1L]
+  changed$t1[i] <- changed$t1[i] + 0.4
+  perturbation <- blocked(changed)
+  expect_identical(trained, training)
+  expect_gt(abs(perturbation$folds$log_score[1L] - baseline$folds$log_score[1L]), 1e-3)
+
+  insufficient <- data
+  insufficient$t1[folds != 1L & insufficient$t1 > 0] <- 1
+  incomplete <- blocked(insufficient)
+  expect_false(incomplete$complete)
+  expect_null(incomplete$selected_fit)
+  expect_match(incomplete$folds$message[1L], "two distinct positive amounts")
+  expect_error(blocked(data, replace(folds, 1L, 2L)), "same fold")
+})
+
+test_that("Tweedie held score distinguishes mass from positive density", {
+  beta <- rep(-2.2, 2L)
+  covariance <- matrix(0.45 * 0.06^2, 2L, 2L)
+  diag(covariance) <- 0.06^2 + 0.04^2
+  phi <- 0.43
+  p <- 1.5
+  point <- function(y, C) {
+    use <- seq_along(y)
+    normalizer <- vapply(y, .lv_tweedie_log_normalizer, numeric(1L), phi = phi, power = p)
+    .lv_tweedie_predictive_loglik(y, beta[use], C, rep(phi, length(y)), rep(p, length(y)), use, normalizer)
+  }
+  training <- point(0.07, covariance[1L, 1L, drop = FALSE])
+  expect_lt(point(c(0.07, 0), covariance) - training, 0)
+  expect_equal(point(c(0.07, 0.025), covariance) - training, 1.435873, tolerance = 1e-5)
 })

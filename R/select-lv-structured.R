@@ -922,6 +922,10 @@
   any(y == 0) && length(unique(y[y > 0])) >= 2L
 }
 
+.lv_tweedie_amounts_vary <- function(y) {
+  length(unique(y[y > 0])) >= 2L
+}
+
 .lv_distinct_group_kernels <- function(kernel) {
   coordinates <- cbind(as.numeric(kernel), as.numeric(diag(nrow(kernel))))
   singular <- svd(coordinates, nu = 0L, nv = 0L)$d
@@ -1050,10 +1054,6 @@
   if (tweedie && !identical(family$link, "log")) {
     stop("Structured Tweedie rank selection requires the log link.", call. = FALSE)
   }
-  if (tweedie && criterion == "blocked_cv") {
-    stop("Structured Tweedie rank selection currently supports information criteria. Blocked CV is unavailable.",
-         call. = FALSE)
-  }
   fixed_power <- if (tweedie) family[["p"]]
   if (!is.null(fixed_power)) {
     bounds <- .gllvmTMB_tweedie_p_bounds()
@@ -1098,6 +1098,7 @@
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
   gamma_cv <- gamma && criterion == "blocked_cv"
   delta_cv <- delta && criterion == "blocked_cv"
+  tweedie_cv <- tweedie && criterion == "blocked_cv"
   beta_cv <- beta && criterion == "blocked_cv"
   student_cv <- student && criterion == "blocked_cv"
   ordinal_cv <- ordinal && criterion == "blocked_cv"
@@ -1131,10 +1132,10 @@
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
-      !gamma_cv && !delta_cv && !beta_cv && !student_cv && !ordinal_cv && !mixed_cv) {
+      !gamma_cv && !delta_cv && !tweedie_cv && !beta_cv && !student_cv && !ordinal_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log, zero-inflated Poisson log,",
                "zero-inflated NB2 log, right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
-               "NB1 log, NB2 log, Gamma log, shared-predictor delta lognormal and Gamma,",
+               "NB1 log, NB2 log, Gamma log, shared-predictor delta lognormal and Gamma, Tweedie log,",
                "Student-t identity, ordinal probit or logit,",
                "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog,",
                "grouped beta-binomial or zero-inflated binomial logit,",
@@ -1294,7 +1295,7 @@
     if (tweedie) {
       valid <- vapply(data[responses], function(y) {
         is.numeric(y) && is.null(dim(y)) && all(is.finite(y) & y >= 0) &&
-          length(unique(y[y > 0])) >= 2L
+          .lv_tweedie_amounts_vary(y)
       }, logical(1L))
       if (!all(valid)) {
         stop("Tweedie rank selection needs complete nonnegative responses and at least two distinct positive amounts per trait.",
@@ -1577,7 +1578,7 @@
     if (!is.null(settings$start_from)) {
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
-    kernel <- if (delta_cv) {
+    kernel <- if (delta_cv || tweedie_cv) {
       replicated_kernel
     } else if (mixed_cv) {
       mixed_kernel
@@ -1585,7 +1586,7 @@
       .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
     }
     if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv ||
-        delta_cv || student_cv || ordinal_cv || mixed_cv) {
+        delta_cv || tweedie_cv || student_cv || ordinal_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
       if (binomial_cv) {
         responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
@@ -1634,8 +1635,13 @@
           stop("Each ", label, " training fold requires at least two units, zeros and two distinct positive amounts per trait.",
                call. = FALSE)
         }
+        if (tweedie_cv && (length(train_groups) < 2L ||
+            !all(vapply(train_data[responses], .lv_tweedie_amounts_vary, logical(1L))))) {
+          stop("Each Tweedie training fold requires at least two units and two distinct positive amounts per trait.",
+               call. = FALSE)
+        }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
-        if (delta_cv && !.lv_distinct_group_kernels(train_kernel)) {
+        if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
         }
@@ -1672,7 +1678,7 @@
           if (nbinom1_cv) expected_train$family_id <- 15L
           if (nbinom2_cv) expected_train$family_id <- 5L
           if (gamma_cv) expected_train$family_id <- 4L
-          if (delta_cv) {
+          if (delta_cv || tweedie_cv) {
             expected_train$family_id <- expected$family_id
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
           }
@@ -1724,6 +1730,9 @@
         } else if (delta_cv) {
           .lv_delta_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                       training, groups, kernel, delta_gamma)
+        } else if (tweedie_cv) {
+          .lv_tweedie_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
+                                        training, groups, kernel)
         } else if (beta_cv) {
           .lv_beta_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                      training, groups, kernel)
@@ -1742,10 +1751,10 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || beta_cv || ordinal_cv || mixed_cv ||
+        if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || tweedie_cv || beta_cv || ordinal_cv || mixed_cv ||
              truncated_cv || censored_poisson_cv || zi_count_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data ", if (gamma_cv || delta_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
+          stop("Full-data ", if (gamma_cv || delta_cv || tweedie_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
@@ -2909,6 +2918,76 @@
   train_ll <- at(train)
   if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
     stop("Training fit and joint predictive model have different delta likelihoods.", call. = FALSE)
+  }
+  at(rep(TRUE, length(train))) - train_ll
+}
+
+.lv_tweedie_log_normalizer <- function(y, phi, power) {
+  if (y == 0) return(0)
+  # The positive-response series is independent of the conditional mean.
+  nu <- (2 - power) / (power - 1)
+  coefficient <- nu * (log(y) - log(power - 1) - log(phi)) - log(phi) - log(2 - power)
+  log_term <- function(j) j * coefficient - lgamma(j + 1) - lgamma(j * nu)
+  peak <- max(1, round(exp((2 - power) * log(y) - log(phi) - log(2 - power))))
+  if (!is.finite(peak) || peak >= 2^52) stop("The Tweedie density series is out of range.", call. = FALSE)
+  height <- log_term(peak)
+  limit <- 5000L
+  for (step in seq_len(limit)) {
+    above <- log_term(peak + 1)
+    below <- if (peak > 1) log_term(peak - 1) else -Inf
+    if (max(above, below) <= height) break
+    peak <- peak + if (above >= below) 1 else -1
+    height <- max(above, below)
+  }
+  if (step == limit) stop("Could not locate the mode of the Tweedie density series.", call. = FALSE)
+  total <- 1
+  for (direction in c(-1, 1)) {
+    for (step in seq_len(limit)) {
+      j <- peak + direction * step
+      if (j < 1) break
+      relative <- log_term(j) - height
+      total <- total + exp(relative)
+      if (relative < -37) break
+    }
+    if (step == limit) stop("Could not resolve a tail of the Tweedie density series.", call. = FALSE)
+  }
+  height + log(total) - log(y)
+}
+
+.lv_tweedie_predictive_loglik <- function(y, mean, covariance, phi, power, cells, normalizer) {
+  distinct <- which(!duplicated(cells))
+  index <- match(cells, cells[distinct])
+  log_kernel <- function(predictor) {
+    eta <- predictor[index]
+    mu <- exp(eta)
+    scale <- exp((1 - power) * eta) / phi
+    loglik <- normalizer + scale * (y / (1 - power) - mu / (2 - power))
+    score <- scale * (y - mu)
+    curvature <- scale * ((power - 1) * y + (2 - power) * mu)
+    totals <- rowsum(cbind(score, curvature), index, reorder = FALSE)
+    list(loglik = sum(loglik), score = totals[, "score"], curvature = totals[, "curvature"])
+  }
+  .lv_joint_laplace(mean[distinct], covariance[distinct, distinct, drop = FALSE], "Tweedie", log_kernel)
+}
+
+.lv_tweedie_blocked_log_score <- function(result, responses, training, groups, kernel) {
+  fit <- result$fit
+  distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
+  train <- distribution$train_cells
+  if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
+    stop("Training fit did not return a comparable Tweedie likelihood and observation count.", call. = FALSE)
+  }
+  phi <- fit$report$phi_tweedie[distribution$trait]
+  power <- fit$report$p_tweedie[distribution$trait]
+  cells <- match(distribution$group, rownames(kernel)) + nrow(kernel) * (distribution$trait - 1L)
+  normalizer <- mapply(.lv_tweedie_log_normalizer, distribution$y, phi, power)
+  at <- function(use) {
+    .lv_tweedie_predictive_loglik(distribution$y[use], distribution$mean[use],
+      distribution$covariance[use, use, drop = FALSE], phi[use], power[use], cells[use], normalizer[use])
+  }
+  train_ll <- at(train)
+  if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different Tweedie likelihoods.", call. = FALSE)
   }
   at(rep(TRUE, length(train))) - train_ll
 }

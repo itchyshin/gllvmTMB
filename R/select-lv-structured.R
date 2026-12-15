@@ -918,6 +918,10 @@
   NULL
 }
 
+.lv_delta_amounts_vary <- function(y) {
+  any(y == 0) && length(unique(y[y > 0])) >= 2L
+}
+
 .lv_delta_rank_diagnostic <- function(fit, expected, label, gamma) {
   parameters <- fit$opt$par
   traits <- expected$traits
@@ -989,10 +993,6 @@
     stop("Structured delta rank selection requires the standard shared predictor with logit and log links.",
          call. = FALSE)
   }
-  if (delta && criterion == "blocked_cv") {
-    stop("Structured delta rank selection currently supports information criteria. Blocked CV is unavailable.",
-         call. = FALSE)
-  }
   beta <- inherits(family, "family") && isTRUE(family$family %in% c("Beta", "beta")) &&
     identical(family$link, "logit")
   lognormal <- inherits(family, "family") && identical(family$family, "lognormal") &&
@@ -1020,6 +1020,7 @@
   nbinom1_cv <- nbinom1 && criterion == "blocked_cv"
   nbinom2_cv <- nbinom2 && criterion == "blocked_cv"
   gamma_cv <- gamma && criterion == "blocked_cv"
+  delta_cv <- delta && criterion == "blocked_cv"
   beta_cv <- beta && criterion == "blocked_cv"
   student_cv <- student && criterion == "blocked_cv"
   ordinal_cv <- ordinal && criterion == "blocked_cv"
@@ -1052,10 +1053,11 @@
          call. = FALSE)
   }
   if (criterion == "blocked_cv" && !gaussian && !lognormal && !count_cv && !censored_poisson_cv && !binomial_cv &&
-      !gamma_cv && !beta_cv && !student_cv && !ordinal_cv && !mixed_cv) {
+      !gamma_cv && !delta_cv && !beta_cv && !student_cv && !ordinal_cv && !mixed_cv) {
     stop(paste("Blocked CV currently requires Gaussian identity, lognormal log, Poisson log, zero-inflated Poisson log,",
                "zero-inflated NB2 log, right-censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
-               "NB1 log, NB2 log, Gamma log, Student-t identity, ordinal probit or logit,",
+               "NB1 log, NB2 log, Gamma log, shared-predictor delta lognormal and Gamma,",
+               "Student-t identity, ordinal probit or logit,",
                "Beta logit, Bernoulli or grouped binomial with logit, probit or cloglog,",
                "grouped beta-binomial or zero-inflated binomial logit,",
                "or mixed Gaussian identity and Poisson log responses."),
@@ -1204,7 +1206,7 @@
     if (delta) {
       valid <- vapply(data[responses], function(y) {
         is.numeric(y) && is.null(dim(y)) && all(is.finite(y) & y >= 0) &&
-          any(y == 0) && length(unique(y[y > 0])) >= 2L
+          .lv_delta_amounts_vary(y)
       }, logical(1L))
       if (!all(valid)) {
         stop(label, " rank selection needs complete nonnegative responses, with zeros and at least two distinct positive amounts per trait.",
@@ -1300,10 +1302,11 @@
     groups <- as.character(data[[unit]])
     if (!identical(dots$cluster, unit) || any(table(groups) < 2L) ||
         !all(names(dots) %in% c("cluster", "control", "missing", "silent"))) reject()
-    K <- .lv_aligned_phy_tip_kernel(formula, terms, unit, unique(groups), reject)
+    delta_kernel <- .lv_aligned_phy_tip_kernel(formula, terms, unit, unique(groups), reject)
     if (!terms$phy$unique || !terms$tip$unique || terms$tip$common ||
-        !is.numeric(K) || any(!is.finite(K)) || !isSymmetric(unname(K), tol = 1e-12) ||
-        !any(K[row(K) != col(K)] != 0)) reject()
+        !is.numeric(delta_kernel) || any(!is.finite(delta_kernel)) ||
+        !isSymmetric(unname(delta_kernel), tol = 1e-12) ||
+        !any(delta_kernel[row(delta_kernel) != col(delta_kernel)] != 0)) reject()
   }
   zib_kernel <- NULL
   if (zib && identical(dots$cluster %||% unit, unit)) {
@@ -1472,9 +1475,15 @@
     if (!is.null(settings$start_from)) {
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
-    kernel <- if (mixed_cv) mixed_kernel else .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
+    kernel <- if (delta_cv) {
+      delta_kernel
+    } else if (mixed_cv) {
+      mixed_kernel
+    } else {
+      .lv_blocked_kernel(formula, terms, data, unit, dots, family$family)
+    }
     if (lognormal || count_cv || censored_poisson_cv || binomial_cv || gamma_cv || beta_cv ||
-        student_cv || ordinal_cv || mixed_cv) {
+        delta_cv || student_cv || ordinal_cv || mixed_cv) {
       groups <- as.character(data[[unit]])
       if (binomial_cv) {
         responses <- matrix(NA_real_, nrow(data), ntraits, dimnames = list(NULL, expected$traits))
@@ -1518,6 +1527,11 @@
         if (ordinal_cv && length(train_groups) < 2L) {
           stop("Each ordinal training fold requires at least two units.", call. = FALSE)
         }
+        if (delta_cv && (length(train_groups) < 2L ||
+            !all(vapply(train_data[responses], .lv_delta_amounts_vary, logical(1L))))) {
+          stop("Each ", label, " training fold requires at least two units, zeros and two distinct positive amounts per trait.",
+               call. = FALSE)
+        }
         train_kernel <- kernel[train_groups, train_groups, drop = FALSE]
         if ((binomial_cv || gamma_cv || beta_cv || censored_poisson_cv) && length(train_groups) < 2L) {
           stop("Each ", if (gamma_cv || beta_cv || censored_poisson_cv) label else count_label,
@@ -1552,6 +1566,10 @@
           if (nbinom1_cv) expected_train$family_id <- 15L
           if (nbinom2_cv) expected_train$family_id <- 5L
           if (gamma_cv) expected_train$family_id <- 4L
+          if (delta_cv) {
+            expected_train$family_id <- expected$family_id
+            expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
+          }
           if (beta_cv) expected_train$family_id <- 7L
           if (truncated_poisson_cv) expected_train$family_id <- 10L
           if (truncated_nb2_cv) expected_train$family_id <- 11L
@@ -1597,6 +1615,9 @@
         } else if (gamma_cv) {
           .lv_gamma_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                       training, groups, kernel)
+        } else if (delta_cv) {
+          .lv_delta_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
+                                      training, groups, kernel, delta_gamma)
         } else if (beta_cv) {
           .lv_beta_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                      training, groups, kernel)
@@ -1615,10 +1636,10 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration, phy_kernel = kernel)
-        if ((negative_binomial || binomial_cv || gamma_cv || beta_cv || ordinal_cv || mixed_cv ||
+        if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || beta_cv || ordinal_cv || mixed_cv ||
              truncated_cv || censored_poisson_cv || zi_count_cv) &&
             (!is.finite(full$loglik) || !isTRUE(full$nobs == cells))) {
-          stop("Full-data ", if (gamma_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
+          stop("Full-data ", if (gamma_cv || delta_cv || beta_cv || ordinal_cv || mixed_cv || censored_poisson_cv) label else count_label,
                " refit did not return a comparable likelihood and observation count.",
                call. = FALSE)
         }
@@ -2726,6 +2747,64 @@
   }
   # Held responses enter only this evaluation, at a separately solved conditional mode.
   .lv_gamma_laplace(y, mean, covariance, shape) - train_ll
+}
+
+.lv_delta_predictive_loglik <- function(y, mean, covariance, dispersion, cells, gamma) {
+  # Replicates share a predictor while each observation contributes its own likelihood.
+  distinct <- which(!duplicated(cells))
+  index <- match(cells, cells[distinct])
+  positive <- y > 0
+  log_y <- log(y[positive])
+  amount_dispersion <- dispersion[positive]
+  amount_precision <- amount_dispersion^-2
+  gamma_constant <- if (gamma) {
+    amount_precision * (log(amount_precision) - 1) - lgamma(amount_precision) - log_y
+  }
+  log_kernel <- function(predictor) {
+    eta <- predictor[index]
+    p <- stats::plogis(eta)
+    absence <- stats::plogis(-eta)
+    loglik <- stats::plogis(ifelse(positive, eta, -eta), log.p = TRUE)
+    score <- ifelse(positive, absence, -p)
+    curvature <- p * absence
+    log_ratio <- log_y - eta[positive]
+    if (gamma) {
+      excess <- expm1(log_ratio)
+      loglik[positive] <- loglik[positive] + gamma_constant + amount_precision * (log_ratio - excess)
+      score[positive] <- score[positive] + amount_precision * excess
+      curvature[positive] <- curvature[positive] + amount_precision * exp(log_ratio)
+    } else {
+      loglik[positive] <- loglik[positive] +
+        stats::dnorm(log_ratio, sd = amount_dispersion, log = TRUE) - log_y
+      score[positive] <- score[positive] + log_ratio * amount_precision
+      curvature[positive] <- curvature[positive] + amount_precision
+    }
+    totals <- rowsum(cbind(score, curvature), index, reorder = FALSE)
+    list(loglik = sum(loglik), score = totals[, "score"], curvature = totals[, "curvature"])
+  }
+  .lv_joint_laplace(mean[distinct], covariance[distinct, distinct, drop = FALSE],
+                    if (gamma) "delta Gamma" else "delta lognormal", log_kernel)
+}
+
+.lv_delta_blocked_log_score <- function(result, responses, training, groups, kernel, gamma) {
+  fit <- result$fit
+  distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
+  train <- distribution$train_cells
+  if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
+    stop("Training fit did not return a comparable delta likelihood and observation count.", call. = FALSE)
+  }
+  dispersion <- if (gamma) fit$report$phi_gamma_delta else fit$report$sigma_lognormal_delta
+  dispersion <- dispersion[distribution$trait]
+  cells <- match(distribution$group, rownames(kernel)) + nrow(kernel) * (distribution$trait - 1L)
+  at <- function(use) {
+    .lv_delta_predictive_loglik(distribution$y[use], distribution$mean[use],
+      distribution$covariance[use, use, drop = FALSE], dispersion[use], cells[use], gamma)
+  }
+  train_ll <- at(train)
+  if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
+    stop("Training fit and joint predictive model have different delta likelihoods.", call. = FALSE)
+  }
+  at(rep(TRUE, length(train))) - train_ll
 }
 
 .lv_beta_blocked_log_score <- function(result, responses, training, groups, kernel) {

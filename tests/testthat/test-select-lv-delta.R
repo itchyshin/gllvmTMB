@@ -57,6 +57,55 @@ test_that("shared-predictor Delta ranks preserve the covariance and response dim
   expect_error(compare(invalid), "complete nonnegative responses")
   expect_error(compare(transform(data, t1 = as.numeric(t1 > 0))), "two distinct positive amounts")
   expect_error(compare(data, delta_gamma(link1 = "probit")), "standard shared predictor")
-  expect_error(compare(data, criterion = "blocked_cv", folds = (index - 1L) %% 4L + 1L),
-               "Blocked CV is unavailable")
+  folds <- (index - 1L) %% 4L + 1L
+  ranks_zero <- list(phy = 0L, tip = 0L)
+  cv <- function(data) compare(data, ranks = ranks_zero, criterion = "blocked_cv", folds = folds)
+  training_fit <- NULL
+  score_fold <- .lv_delta_blocked_log_score
+  local_mocked_bindings(.lv_delta_blocked_log_score = function(result, responses, training,
+                                                              groups, kernel, gamma) {
+    if (identical(training, folds != 1L)) {
+      fit <- result$fit
+      training_fit <<- list(par = fit$opt$par, y = fit$tmb_data$y, likelihood = result$loglik)
+    }
+    score_fold(result, responses, training, groups, kernel, gamma)
+  })
+  blocked <- cv(data)
+  first <- training_fit
+  expect_true(blocked$complete, info = paste(blocked$folds$message, collapse = "\n"))
+  expect_length(first$y, 324L)
+  expect_equal(nobs(blocked$selected_fit), 432L)
+
+  changed <- data
+  first_held <- which(folds == 1L)[1L]
+  changed$t1[first_held] <- changed$t1[first_held] + 0.47
+  perturbed <- cv(changed)
+  expect_identical(training_fit, first)
+  expect_gt(abs(perturbed$folds$log_score[1L] - blocked$folds$log_score[1L]), 1e-3)
+
+  invalid <- data
+  invalid$t1[folds != 1L & invalid$t1 > 0] <- 1
+  failed <- cv(invalid)
+  expect_false(failed$complete)
+  expect_null(failed$selected_fit)
+  expect_match(failed$folds$message[1L], "two distinct positive amounts")
+  expect_error(compare(data, ranks = ranks_zero, criterion = "blocked_cv",
+                       folds = replace(folds, 1L, 2L)), "same fold")
+})
+
+test_that("delta held scores accept a finite positive density and use observed Gamma curvature", {
+  mean <- rep(log(0.08), 2L)
+  covariance <- matrix(0.45 * 0.06^2, 2L, 2L)
+  diag(covariance) <- 0.06^2 + 0.04^2
+  for (gamma in c(FALSE, TRUE)) {
+    dispersion <- if (gamma) 0.14 else 0.12
+    training <- .lv_delta_predictive_loglik(0.09, mean[1L], covariance[1L, 1L, drop = FALSE],
+                                           dispersion, 1L, gamma)
+    score <- function(held) {
+      .lv_delta_predictive_loglik(c(0.09, held), mean, covariance, rep(dispersion, 2L), 1:2, gamma) -
+        training
+    }
+    expect_lt(score(0), 0)
+    expect_equal(score(0.08), if (gamma) 0.86102199359 else 0.97952144577, tolerance = 1e-9)
+  }
 })

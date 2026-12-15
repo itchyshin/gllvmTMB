@@ -489,6 +489,14 @@ log density of the held observations at those estimates. Inspect `grid$folds`
 for fold scores and messages. If any required fold fails, the grid has no
 winner.
 
+For complete NB1 counts, use `family = nbinom1()` and
+`criterion = "blocked_cv"`. Use the grouping column for both `unit`
+and `cluster`, and assign each group to one fold. Each training set
+needs at least two groups and a positive count for each trait.
+The joint held score uses the trait-specific dispersions from that
+training fit. Inspect `grid$folds` for the score and diagnostic for
+each rank pair and fold.
+
 For complete positive Gamma responses, use `family = Gamma(link = "log")`
 and `criterion = "blocked_cv"`. Assign each unit to one fold and retain
 at least two units for training. Each training fit estimates a shape per

@@ -38,7 +38,9 @@ stored on the output for downstream consumers.}
 A data.frame of class \code{profile_loadings} with columns:
 \code{trait}, \code{axis}, \code{i}, \code{k}, \code{profile_value}, \code{objective}
 (the negative log-likelihood evaluated at that value),
-\code{delta_deviance} (= 2 * (objective - min(objective))),
+\code{delta_deviance} (= 2 * (objective - reference), where the reference is
+the fitted model's objective, or the lowest grid objective if a refit
+beats it),
 \code{estimate}, \code{conf_level}. Pinned entries do not appear in the
 output.
 }

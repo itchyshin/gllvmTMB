@@ -2103,11 +2103,18 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
     known_error_kernel_split <- FALSE
     # The log-Poisson model has no free observation-error variance.
-    poisson_kernel_split <- !crossed_kernels && all(family_id_vec == 2L & link_id_vec == 0L) &&
-      identical(estimator, "ml") && !isTRUE(REML) && identical(engine, "tmb") &&
-      is.null(control$kernel_psi_sd_prior) && is.null(control$loading_ridge) &&
-      is.null(control$fixed_effect_priors) &&
-      (is.null(weights) || all(weights == 1))
+    log_poisson <- all(family_id_vec == 2L & link_id_vec == 0L)
+    poisson_kernel_split <- FALSE
+    if (log_poisson && !crossed_kernels && all(named_kernel) &&
+        identical(estimator, "ml") && !isTRUE(REML) && identical(engine, "tmb") &&
+        identical(control$integration, "laplace") && is.null(known_V) &&
+        is.null(control$kernel_psi_sd_prior) && is.null(control$loading_ridge) &&
+        is.null(control$fixed_effect_priors) &&
+        (is.null(weights) || all(weights == 1))) {
+      poisson_kernel_split <- all(vapply(parsed$covstructs[kernel_latent_idx], function(cs) {
+        isTRUE(as.numeric(cs$extra$d %||% 1L) == 1)
+      }, logical(1L)))
+    }
     if (!is.null(known_sigma_eps) || poisson_kernel_split) {
       if (length(kernel_tier_idx) == 2L && length(kernel_names) == 2L &&
           (crossed_kernels || (!is.null(species) && species %in% names(data)))) {
@@ -2150,7 +2157,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           kernel_matrices <- lapply(kernel_tier_idx, function(i) {
             parsed$covstructs[[i]]$extra$vcv
           })
-          if (length(declared_traits) > 0L &&
+          minimum_traits <- if (poisson_kernel_split && length(kernel_latent_idx)) 3L else 1L
+          if (length(declared_traits) >= minimum_traits &&
               all(vapply(kernel_matrices, function(K) {
                 is.matrix(K) && !is.null(rownames(K)) &&
                   !is.null(colnames(K))
@@ -2190,6 +2198,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           }
         }
       }
+    }
+    if ((!known_error_kernel_split || sum(is_kernel_unique) != 2L) && log_poisson) {
+      cli::cli_abort(c(
+        "The requested multi-kernel uniqueness terms cannot be fitted under this design.",
+        "i" = "Log-Poisson ML requires two separable named kernels on the same grouping with ranks zero or one.",
+        ">" = "Use unit weights and at least three measured traits for a positive rank."
+      ))
     }
     if (!known_error_kernel_split || sum(is_kernel_unique) != 2L) {
       cli::cli_abort(c(

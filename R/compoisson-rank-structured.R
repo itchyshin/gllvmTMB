@@ -135,6 +135,7 @@ logLik.gllvmTMB_compoisson_rank_fit <- function(object, ...) {
 
 #' @rdname COMPoisson
 #' @method nobs gllvmTMB_compoisson_rank_fit
+#' @importFrom stats nobs
 #' @export
 nobs.gllvmTMB_compoisson_rank_fit <- function(object, ...) {
   object$nobs

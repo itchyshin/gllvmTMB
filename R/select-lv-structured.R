@@ -380,16 +380,20 @@
     if (identical(spec$family, "binomial") && identical(spec$link, "logit")) return(1L)
     if (identical(spec$family, "poisson") && identical(spec$link, "log")) return(2L)
     if (identical(spec$family, "Gamma") && identical(spec$link, "log")) return(4L)
+    if (identical(spec$family, "nbinom2") && identical(spec$link, "log")) return(5L)
     NA_integer_
   }, integer(1L))
   if (anyNA(ids)) {
     stop(paste("Mixed rank selection supports Gaussian identity, Poisson log,",
-               "Exponential log, Bernoulli logit, and Poisson-Gamma log mixtures."),
+               "Exponential log, Bernoulli logit, Poisson-Gamma log, and Poisson-NB2 log mixtures."),
          call. = FALSE)
   }
   gamma <- ids == 4L & !vapply(family[responses], inherits, logical(1L), what = "gllvmTMB_exponential")
   if (any(gamma) && any(!(gamma | ids == 2L))) {
     stop("Mixed Gamma rank selection requires Gamma log and Poisson log traits.", call. = FALSE)
+  }
+  if (any(ids == 5L) && any(!(ids %in% c(2L, 5L)))) {
+    stop("Mixed NB2 rank selection requires NB2 log and Poisson log traits.", call. = FALSE)
   }
   if (all(ids == 0L)) {
     stop("Supply a single Gaussian family for homogeneous response traits.", call. = FALSE)
@@ -400,9 +404,10 @@
   ids
 }
 
-.lv_mixed_rank_label <- function(gaussian, exponential, bernoulli, poisson, gamma = FALSE) {
-  families <- c("Gaussian", "Poisson", "Exponential", "Bernoulli", "Gamma")[
-    c(any(gaussian), any(poisson), any(exponential), any(bernoulli), any(gamma))]
+.lv_mixed_rank_label <- function(gaussian, exponential, bernoulli, poisson,
+                                 gamma = FALSE, nb2 = FALSE) {
+  families <- c("Gaussian", "Poisson", "Exponential", "Bernoulli", "Gamma", "NB2")[
+    c(any(gaussian), any(poisson), any(exponential), any(bernoulli), any(gamma), any(nb2))]
   last <- length(families)
   if (last <= 2L) return(paste("mixed", paste(families, collapse = "-")))
   paste("mixed", paste(families[-last], collapse = ", "), "and", families[[last]])
@@ -454,7 +459,7 @@
   if (!identical(as.integer(tmb$family_id_vec), expected$family_ids) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(expected$family_ids)))) {
     label <- .lv_mixed_rank_label(expected$family_ids == 0L, exponential, bernoulli,
-                                 expected$family_ids == 2L, gamma)
+                                 expected$family_ids == 2L, gamma, expected$family_ids == 5L)
     stop("Fit did not use the expected ", label, " responses and links.", call. = FALSE)
   }
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
@@ -530,6 +535,12 @@
                   paste(near_zero, collapse = ", "), "."))
   }
   NULL
+}
+
+.lv_mixed_nb2_sizes <- function(fit) {
+  traits <- levels(fit$data[[fit$trait_col]])
+  nb2 <- vapply(fit$family_input[traits], function(f) identical(f$family, "nbinom2"), logical(1L))
+  stats::setNames(fit$report$phi_nbinom2[which(nb2)], traits[nb2])
 }
 
 .lv_nb1_rank_diagnostic <- function(dispersions, fitted_log, traits) {
@@ -1121,7 +1132,7 @@
   hurdle_cv <- hurdle && criterion == "blocked_cv"
   mixed_cv <- mixed && criterion == "blocked_cv"
   bernoulli_traits <- character()
-  mixed_gamma_traits <- character()
+  mixed_gamma_traits <- mixed_nb2_traits <- character()
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
@@ -1355,14 +1366,16 @@
         stop("Mixed rank selection requires response columns without renaming in traits().", call. = FALSE)
       }
       family_ids <- .lv_mixed_rank_families(family, responses)
-      count_traits <- responses[family_ids == 2L]
+      count_traits <- responses[family_ids %in% c(2L, 5L)]
+      mixed_nb2_traits <- responses[family_ids == 5L]
       bernoulli_traits <- responses[family_ids == 1L]
       exponential <- family_ids == 4L &
         vapply(family[responses], inherits, logical(1L), what = "gllvmTMB_exponential")
       regular_gamma <- family_ids == 4L & !exponential
       mixed_gamma_traits <- responses[regular_gamma]
       mixed_label <- .lv_mixed_rank_label(family_ids == 0L, exponential,
-                                        family_ids == 1L, family_ids == 2L, regular_gamma)
+                                        family_ids == 1L, family_ids == 2L, regular_gamma,
+                                        family_ids == 5L)
       label <- paste0("M", substring(mixed_label, 2L))
       if (!all(vapply(data[bernoulli_traits], function(y) {
         is.numeric(y) && is.null(dim(y)) && all(y[!is.na(y)] %in% c(0, 1))
@@ -1478,7 +1491,8 @@
     if (poisson || (mixed && !mixed_cv)) {
       positive <- vapply(data[count_traits], function(y) any(y > 0, na.rm = TRUE), logical(1L))
       if (!all(positive)) {
-        stop("Every Poisson trait must have at least one observed positive count. Check ",
+        family_label <- if (length(mixed_nb2_traits)) "Poisson and NB2" else "Poisson"
+        stop("Every ", family_label, " trait must have at least one observed positive count. Check ",
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
       }
     }
@@ -1825,7 +1839,19 @@
         fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_gamma"]
         diagnostic <- .lv_gamma_blocked_shape_diagnostic(shapes, fitted_log, mixed_gamma_traits, label)
       }
-      if (mixed && any(family_ids %in% c(1L, 4L)) &&
+      if (length(mixed_nb2_traits) && is.null(diagnostic)) {
+        sizes <- .lv_mixed_nb2_sizes(fit)
+        fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_nbinom2"]
+        if (!setequal(names(sizes), mixed_nb2_traits)) {
+          diagnostic <- "The mixed fit did not report one NB2 size for every NB2 trait."
+        } else {
+          diagnostic <- .lv_nb2_blocked_size_diagnostic(sizes, fitted_log, names(sizes))
+        }
+        if (is.null(diagnostic)) diagnostic <- .lv_truncated_rank_rate_diagnostic(
+          fit$report$eta, fit_expected$observed, label
+        )
+      }
+      if (mixed && any(family_ids %in% c(1L, 4L, 5L)) &&
           is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
         diagnostic <- .lv_native_laplace_rank_diagnostic(fit, label)
       }
@@ -1933,7 +1959,9 @@
           if (length(observed_groups) < 2L || !all(positive)) {
             stop("Each ", mixed_label,
                  " training fold requires at least two units with observed responses",
-                 " and a positive count for every Poisson trait.", call. = FALSE)
+                 " and a positive count for every ",
+                 if (length(mixed_nb2_traits)) "Poisson and NB2 trait." else "Poisson trait.",
+                 call. = FALSE)
           }
         }
         if (student_cv) {
@@ -2466,6 +2494,14 @@
   .lv_count_laplace(y, mean, covariance)
 }
 
+.lv_nb2_cell_terms <- function(y, eta, size, log_size) {
+  p <- stats::plogis(eta - log_size)
+  q <- stats::plogis(log_size - eta)
+  # Observed curvature depends on the realized count.
+  list(density = stats::dnbinom(y, size = size, mu = exp(eta), log = TRUE),
+       score = y * q - size * p, curvature = (y + size) * p * q)
+}
+
 .lv_count_laplace <- function(y, mean, covariance, size = NULL, trials = NULL,
                               truncated = FALSE) {
   n <- length(y)
@@ -2505,14 +2541,11 @@
       score <- y * q - failures * p
       curvature <- trials * p * q
     } else if (nbinom2) {
-      rate <- exp(eta)
-      if (any(!is.finite(rate))) return(list(loglik = -Inf))
-      p <- stats::plogis(eta - log_size)
-      q <- stats::plogis(log_size - eta)
-      ll <- sum(stats::dnbinom(y, size = size, mu = rate, log = TRUE))
-      # Use the observed curvature, which depends on the realised count.
-      score <- y * q - size * p
-      curvature <- (y + size) * p * q
+      if (any(!is.finite(exp(eta)))) return(list(loglik = -Inf))
+      terms <- .lv_nb2_cell_terms(y, eta, size, log_size)
+      ll <- sum(terms$density)
+      score <- terms$score
+      curvature <- terms$curvature
     } else if (truncated) {
       rate <- exp(eta)
       if (any(!is.finite(eta) | !is.finite(rate))) return(list(loglik = -Inf))
@@ -2792,8 +2825,15 @@
 .lv_mixed_laplace <- function(y, mean, covariance, gaussian, sigma,
                              exponential = rep(FALSE, length(y)),
                              bernoulli = rep(FALSE, length(y)),
-                             gamma_shape = rep(NA_real_, length(y))) {
+                             gamma_shape = rep(NA_real_, length(y)),
+                             nb2_size = rep(NA_real_, length(y))) {
   gamma <- !is.na(gamma_shape)
+  nb2 <- !is.na(nb2_size)
+  sizes <- nb2_size[nb2]
+  if (!is.numeric(nb2_size) || length(nb2_size) != length(y) ||
+      any(!is.finite(sizes) | sizes <= 0)) {
+    stop("The joint mixed score requires a finite positive size for each NB2 cell.", call. = FALSE)
+  }
   if (!is.numeric(gamma_shape) || length(gamma_shape) != length(y) ||
       any(!is.finite(gamma_shape[gamma]) | gamma_shape[gamma] <= 0)) {
     stop("The joint mixed score requires a finite positive shape for each Gamma cell.", call. = FALSE)
@@ -2803,16 +2843,21 @@
       !is.logical(bernoulli) || length(bernoulli) != length(y) || anyNA(bernoulli) ||
       any(gaussian & exponential) || any(bernoulli & (gaussian | exponential)) ||
       any(gamma & (gaussian | exponential | bernoulli)) ||
+      any(nb2 & (gaussian | exponential | bernoulli | gamma)) ||
       length(mean) != length(y) || any(!is.finite(y))) {
     stop("Invalid responses, families, or means for the joint mixed score.", call. = FALSE)
   }
-  poisson <- !(gaussian | exponential | bernoulli | gamma)
-  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson, gamma)
+  poisson <- !(gaussian | exponential | bernoulli | gamma | nb2)
+  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson, gamma, nb2)
   counts <- y[poisson]
   amounts <- y[exponential]
   binary <- y[bernoulli]
   if (any(counts < 0 | counts != floor(counts))) {
     stop("The joint ", label, " score requires nonnegative integer Poisson counts.", call. = FALSE)
+  }
+  nb2_counts <- y[nb2]
+  if (any(nb2_counts < 0 | nb2_counts != floor(nb2_counts))) {
+    stop("The joint ", label, " score requires nonnegative integer NB2 counts.", call. = FALSE)
   }
   if (any(amounts <= 0)) {
     stop("The joint ", label, " score requires strictly positive Exponential responses.", call. = FALSE)
@@ -2834,6 +2879,7 @@
   log_gamma <- log(y[gamma])
   shape <- gamma_shape[gamma]
   gamma_constant <- stats::dgamma(1, shape = shape, rate = shape, log = TRUE) - log_gamma
+  log_size <- log(sizes)
   log_kernel <- function(eta) {
     if (any(!is.finite(eta))) return(list(loglik = -Inf))
     log_rate <- eta[poisson]
@@ -2845,7 +2891,9 @@
     residual <- y[gaussian] - eta[gaussian]
     gaussian_ll <- if (has_gaussian) sum(stats::dnorm(residual, sd = sigma, log = TRUE)) else 0
     gamma_terms <- .lv_gamma_cell_terms(eta[gamma], shape, log_gamma, gamma_constant)
-    ll <- gaussian_ll + sum(gamma_terms$density) +
+    if (any(eta[nb2] > log(.Machine$double.xmax))) return(list(loglik = -Inf))
+    nb2_terms <- .lv_nb2_cell_terms(nb2_counts, eta[nb2], sizes, log_size)
+    ll <- gaussian_ll + sum(gamma_terms$density) + sum(nb2_terms$density) +
       sum(counts * log_rate - rate - normalizer) - sum(log_mean + amount_weight) +
       sum(ifelse(binary == 1, stats::plogis(logit, log.p = TRUE),
                  stats::plogis(logit, lower.tail = FALSE, log.p = TRUE)))
@@ -2860,6 +2908,8 @@
     curvature[bernoulli] <- probability * stats::plogis(logit, lower.tail = FALSE)
     score[gamma] <- gamma_terms$score
     curvature[gamma] <- gamma_terms$curvature
+    score[nb2] <- nb2_terms$score
+    curvature[nb2] <- nb2_terms$curvature
     list(loglik = ll, score = score, curvature = curvature)
   }
   .lv_joint_laplace(mean, covariance, label, log_kernel)
@@ -3570,8 +3620,11 @@
   bernoulli <- vapply(families, function(f) identical(f$family, "binomial"), logical(1L))
   poisson <- vapply(families, function(f) identical(f$family, "poisson"), logical(1L))
   gamma <- !exponential & vapply(families, function(f) identical(f$family, "Gamma"), logical(1L))
-  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson, gamma)
+  nb2 <- vapply(families, function(f) identical(f$family, "nbinom2"), logical(1L))
+  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson, gamma, nb2)
   shape <- rep(NA_real_, length(families))
+  size <- rep(NA_real_, length(families))
+  if (any(nb2)) size[nb2] <- .lv_mixed_nb2_sizes(fit)[names(families)[nb2]]
   if (any(gamma)) {
     shapes <- .gllvmTMB_gamma_shapes(fit)
     diagnostic <- .lv_gamma_rank_diagnostic(shapes, names(families)[gamma])
@@ -3591,14 +3644,21 @@
   exponential <- exponential[distribution$trait]
   bernoulli <- bernoulli[distribution$trait]
   shape <- shape[distribution$trait]
+  size <- size[distribution$trait]
   sigma <- if (any(gaussian)) as.numeric(fit$report$sigma_eps)
   train_ll <- .lv_mixed_laplace(y[train], mean[train], covariance[train, train, drop = FALSE],
-                               gaussian[train], sigma, exponential[train], bernoulli[train], shape[train])
+                               gaussian[train], sigma, exponential[train], bernoulli[train],
+                               shape[train], size[train])
   if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
     stop("Training fit and joint predictive model have different ", label, " likelihoods.",
          call. = FALSE)
   }
-  .lv_mixed_laplace(y, mean, covariance, gaussian, sigma, exponential, bernoulli, shape) - train_ll
+  score <- .lv_mixed_laplace(y, mean, covariance, gaussian, sigma, exponential, bernoulli, shape, size) -
+    train_ll
+  if (any(nb2) && is.finite(score) && score > 0) {
+    stop("The joint held Poisson-NB2 log mass is positive.", call. = FALSE)
+  }
+  score
 }
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL,

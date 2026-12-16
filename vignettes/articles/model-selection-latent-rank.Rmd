@@ -1241,6 +1241,53 @@ candidates and scored all 16 held folds. Cell BIC and blocked CV
 selected `(phy = 0, tip = 0)`.
 Inspect failed fold messages before using `zib_measured_cv$selected_fit`.
 
+## Compare ranks for hurdle Poisson counts
+
+Use `hurdle_poisson()` when you want occurrence and positive counts
+to have separate predictors. The occurrence component estimates one
+logit intercept per trait. The zero-truncated Poisson component
+uses the two covariance sources on its log mean. Measured zeros
+inform occurrence and count toward cell BIC. Positive counts
+inform both components.
+
+```{r measured-hurdle-poisson-ranks, eval=FALSE}
+library(gllvmTMB)
+
+hurdle_data <- read.csv(system.file("extdata", "structured-rank-hurdle-poisson.csv",
+                                    package = "gllvmTMB"))
+hurdle_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-exponential-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(nrow(hurdle_kernel))
+dimnames(hurdle_kernel) <- rep(list(as.character(units)), 2L)
+hurdle_data$unit <- factor(hurdle_data$unit, levels = units)
+hurdle_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = hurdle_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+hurdle_ranks <- list(phy = 0:1, tip = 1:2)
+hurdle_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(2915)
+hurdle_bic <- select_lv(hurdle_model, hurdle_data, unit = "unit", cluster = "unit",
+                        family = hurdle_poisson(), ranks = hurdle_ranks,
+                        criterion = "bic", control = hurdle_control)
+set.seed(2915)
+hurdle_cv <- select_lv(hurdle_model, hurdle_data, unit = "unit", cluster = "unit",
+                       family = hurdle_poisson(), ranks = hurdle_ranks,
+                       criterion = "blocked_cv", folds = hurdle_data$fold,
+                       control = hurdle_control)
+hurdle_bic$table
+hurdle_cv$folds[is.na(hurdle_cv$folds$log_score), ]
+hurdle_cv$selected_ranks
+```
+
+The table contains 392 measured outcomes, of which 219 are positive.
+Each blocked fold trains on 294 outcomes and scores 98 held outcomes.
+Cell BIC selects (0,1) and blocked CV selects (0,2) on this R fixture.
+The selected fit stores the occurrence estimates and the native
+positive-count fit in `count_fit`. If a required fold has no score,
+inspect its message in `hurdle_cv$folds`.
+
 ## Compare ranks for delta responses
 
 Use a standard delta model for nonnegative measurements with genuine

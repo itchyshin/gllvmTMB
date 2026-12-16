@@ -296,6 +296,7 @@ reference:
     - isdm_source
     - isdm_sources
     - Beta
+    - COMPoisson
     - lognormal
     - gamma_mix
     - lognormal_mix

@@ -875,6 +875,15 @@ gllvmTMB <- function(
   ## stays as a no-op on an already-resolved family (#1781).
   family <- .gllvmTMB_resolve_family_constructors(family)
   family_objects <- if (inherits(family, "family")) list(family) else family
+  is_rank_compoisson <- function(x) inherits(x, "gllvmTMB_compoisson_rank_family")
+  if (is.list(family_objects) && any(vapply(family_objects, is_rank_compoisson, logical(1L)))) {
+    if (!is_rank_compoisson(family) || is.null(rank_candidates)) {
+      cli::cli_abort(c(
+        "The COM-Poisson family uses the named blocked rank selection route.",
+        ">" = "Supply a single {.fn COMPoisson} family, named {.arg rank_candidates}, and {.code rank_criterion = 'blocked_cv'}."
+      ), class = "gllvmTMB_rank_selection_bad_args")
+    }
+  }
   uses_hurdle <- is.list(family_objects) &&
     any(vapply(family_objects, .lv_is_hurdle_rank_family, logical(1L)))
   if (uses_hurdle && (is.null(rank_candidates) || !.lv_is_hurdle_rank_family(family))) {

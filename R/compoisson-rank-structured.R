@@ -1,4 +1,26 @@
-.compoisson_rank_family <- function() {
+#' COM-Poisson family for named blocked rank selection
+#'
+#' Use this family with [select_lv()] or the `rank_candidates` shortcut
+#' in [gllvmTMB()]. The predictor is the log rate. Each training fit
+#' estimates one dispersion exponent shared by all traits.
+#'
+#' @details Use a wide [traits()] formula with trait intercepts, two
+#'   fixed named kernels on a common grouping column, and ranks zero
+#'   or one with trait-specific variances. Choose `"blocked_cv"` and
+#'   assign every measurement in a group to the same fold. The
+#'   information-criterion penalty at an exact zero variance is
+#'   unverified; the selected fit reports its likelihood without an
+#'   information-criterion degrees-of-freedom value.
+#'
+#' @param object A selected COM-Poisson fit.
+#' @param ... Additional arguments reserved for the generic.
+#' @return `COMPoisson()` returns a family specification. The fit methods
+#'   return the approximate marginal log likelihood, the number of
+#'   measured responses, or the estimated log-rate intercepts.
+#' @examples
+#' COMPoisson()
+#' @export
+COMPoisson <- function() {
   structure(list(family = "compoisson_rate", link = "log"),
             class = c("gllvmTMB_compoisson_rank_family", "family"))
 }
@@ -86,9 +108,33 @@
       labels[repeated] <- paste0(labels[repeated], "_", index[repeated])
       names(result$fit$parameters) <- labels
       result$fit$attempts <- result$attempts
+      class(result$fit) <- "gllvmTMB_compoisson_rank_fit"
     }
     result
   }
   .lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
                           audit_support = TRUE)
+}
+
+
+#' @rdname COMPoisson
+#' @method logLik gllvmTMB_compoisson_rank_fit
+#' @export
+logLik.gllvmTMB_compoisson_rank_fit <- function(object, ...) {
+  structure(object$loglik, df = NA_integer_, nobs = object$nobs, class = "logLik")
+}
+
+#' @rdname COMPoisson
+#' @method nobs gllvmTMB_compoisson_rank_fit
+#' @export
+nobs.gllvmTMB_compoisson_rank_fit <- function(object, ...) {
+  object$nobs
+}
+
+#' @rdname COMPoisson
+#' @method coef gllvmTMB_compoisson_rank_fit
+#' @export
+coef.gllvmTMB_compoisson_rank_fit <- function(object, ...) {
+  stats::setNames(unname(object$parameters[startsWith(names(object$parameters), "intercept_")]),
+                  object$traits)
 }

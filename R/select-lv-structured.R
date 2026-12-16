@@ -1097,12 +1097,12 @@
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
   mixed <- is.list(family) && !inherits(family, "family")
-  hurdle <- inherits(family, "gllvmTMB_hurdle_poisson_family")
-  if (mixed && any(vapply(family, inherits, logical(1L), what = "gllvmTMB_hurdle_poisson_family"))) {
-    stop("Hurdle Poisson rank selection requires a single family specification.", call. = FALSE)
+  hurdle <- .lv_is_hurdle_rank_family(family)
+  if (mixed && any(vapply(family, .lv_is_hurdle_rank_family, logical(1L)))) {
+    stop("Hurdle rank selection requires a single family specification.", call. = FALSE)
   }
   hurdle_family <- if (hurdle) family
-  if (hurdle) family <- truncated_poisson()
+  if (hurdle) family <- if (.lv_hurdle_is_nb2(family)) truncated_nbinom2() else truncated_poisson()
   mixed_cv <- mixed && criterion == "blocked_cv"
   bernoulli_traits <- character()
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
@@ -1243,7 +1243,7 @@
     dots$control$.structured_rank_keep_diagonals <- TRUE
   }
   label <- if (hurdle) {
-    "Hurdle Poisson"
+    .lv_hurdle_label(hurdle_family)
   } else if (mixed) {
     "Mixed response"
   } else if (binomial_nonlogit) {
@@ -1369,7 +1369,7 @@
           all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
       if (!all(valid)) {
-        if (hurdle) stop("Hurdle Poisson responses must be finite nonnegative integer counts.", call. = FALSE)
+        if (hurdle) stop(label, " responses must be finite nonnegative integer counts.", call. = FALSE)
         if (truncated_count) {
           stop(label, " responses must be finite positive integer counts.", call. = FALSE)
         }
@@ -1395,12 +1395,12 @@
     }
     if (hurdle) {
       if (any(nzchar(names(responses)) & names(responses) != responses) || unit %in% responses) {
-        stop("Hurdle Poisson needs separate unit and response columns and no renaming in traits().",
+        stop(label, " needs separate unit and response columns and no renaming in traits().",
              call. = FALSE)
       }
       hurdle_y <- as.matrix(data[responses])
       hurdle_measured <- !is.na(hurdle_y)
-      hurdle_occurrence <- if (!truncated_cv) .lv_hurdle_occurrence(hurdle_y, "Hurdle Poisson")
+      hurdle_occurrence <- if (!truncated_cv) .lv_hurdle_occurrence(hurdle_y, label)
       for (response in responses) {
         y <- data[[response]]
         y[which(y == 0L)] <- NA
@@ -1825,7 +1825,7 @@
         train_groups <- unique(groups[training])
         if (hurdle) {
           train_hurdle_y <- hurdle_y[training, , drop = FALSE]
-          train_occurrence <- .lv_hurdle_occurrence(train_hurdle_y, "Each Hurdle Poisson training fold")
+          train_occurrence <- .lv_hurdle_occurrence(train_hurdle_y, paste("Each", label, "training fold"))
         }
         if (truncated_cv) {
           observed_groups <- unique(groups[training & rowSums(measured) > 0L])
@@ -2034,7 +2034,7 @@
         full <- if (hurdle) {
           .lv_check_observed_rank_diagonals(measured, groups, kernel, FALSE, label)
           fit_candidate(configuration, phy_kernel = kernel,
-                        occurrence = .lv_hurdle_occurrence(hurdle_y, "Hurdle Poisson"))
+                        occurrence = .lv_hurdle_occurrence(hurdle_y, label))
         } else {
           fit_candidate(configuration, phy_kernel = kernel)
         }

@@ -91,9 +91,10 @@ objects that succeeded; \code{NULL} for \code{d} that failed.}
 }
 With \code{ranks}, the result contains the full candidate \code{table}, the
 \code{selected_ranks}, \code{selected_fit}, tie indices, and completeness flags.
-The \code{\link[=hurdle_poisson]{hurdle_poisson()}} family supports structured AIC, cell BIC, group
-BIC and blocked CV. The selected fit contains both the Bernoulli
-occurrence estimates and the native positive-count fit.
+The \code{\link[=hurdle_poisson]{hurdle_poisson()}} and \code{\link[=hurdle_nbinom2]{hurdle_nbinom2()}} families support
+structured AIC, cell BIC, group BIC and blocked CV. The selected fit
+contains both the Bernoulli occurrence estimates and the native
+positive-count fit.
 For information criteria, an eligible choice from an incomplete grid
 is marked \code{provisional}. A required fold failure withholds the
 blocked CV choice. If the full-data refit fails after blocked CV,

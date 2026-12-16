@@ -9,6 +9,8 @@
 \alias{print.summary.gllvmTMB_multi}
 \alias{logLik.gllvmTMB_multi}
 \alias{nobs.gllvmTMB_multi}
+\alias{model.frame.gllvmTMB_multi}
+\alias{df.residual.gllvmTMB_multi}
 \title{Methods on a fitted gllvmTMB model}
 \usage{
 \method{AIC}{gllvmTMB_multi}(object, ..., k = 2)
@@ -24,6 +26,10 @@
 \method{logLik}{gllvmTMB_multi}(object, ...)
 
 \method{nobs}{gllvmTMB_multi}(object, ...)
+
+\method{model.frame}{gllvmTMB_multi}(formula, ...)
+
+\method{df.residual}{gllvmTMB_multi}(object, ...)
 }
 \arguments{
 \item{...}{Currently unused.}
@@ -84,4 +90,11 @@ the observed-response cells. This equals
 row is observed, so it equals \code{length(fit$tmb_data$y)}; under
 \code{response = "include"} the masked rows are excluded. Original-row counts
 live in \code{fit$missing_data}, never in \code{nobs()}.
+
+\code{model.frame()} rebuilds the fixed-effect model frame stored at fit time from
+\code{fit$formula} and \code{fit$data} (the same columns \code{predict()} uses for the
+training design). Random-effect terms are not part of \code{fit$formula}.
+
+\code{df.residual()} returns \verb{nobs(fit) - attr(logLik(fit), \\"df\\")}, matching the
+usual fitted-model contract where \code{logLik()} carries the parameter count.
 }

@@ -310,14 +310,14 @@ probability mass. Each training response for blocked CV needs at
 least two distinct positive amounts. Set \code{cluster} to the unit
 column. Use \code{tweedie(p = 1.5)} for fixed power or \code{tweedie()} to
 estimate a power per response in each training fit.
-Poisson blocked CV uses the same two covariance sources, trait intercepts,
-one response row per unit, and a fold label for each unit.
+Poisson blocked CV with phylogenetic and ordinary latent sources uses
+trait intercepts, one response row per unit, and a fold label for each unit.
 Two named \code{kernel_latent()} terms with distinct fixed matrices supplied
 through \code{K} also support log-Poisson information criteria and blocked CV.
-For this structure, use one row per common group, set \code{unit} and \code{cluster}
-to the grouping column, and keep \code{rho = 1} and \code{unique = TRUE} on both
-sources. Compare ranks zero and one, with at least three traits for
-rank one.
+For named kernels, set \code{unit} and \code{cluster} to the common grouping column.
+Repeated rows in a group share both latent effects and must use the same
+fold label. Keep \code{rho = 1} and \code{unique = TRUE} on both sources and compare
+ranks zero and one, with at least three traits for rank one.
 Set \code{cluster} to the unit column. Missing response cells are excluded.
 Each fold needs at least two observed training units, a positive training
 count for every trait and an observed held response. The approximate

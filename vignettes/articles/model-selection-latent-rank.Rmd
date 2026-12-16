@@ -868,6 +868,37 @@ The training and joint likelihoods use the same training estimates,
 including each trait's fitted size. Any intervals from the final fit
 are conditional on the selected ranks.
 
+### Use the same repeated-group design for Poisson counts
+
+The Poisson example uses the same group order, kernels and row layout
+as the NB2 example. Load the Poisson counts and reuse the formula,
+candidate ranks and fold assignments.
+
+```{r repeated-poisson-rank-selection, eval=FALSE}
+poisson_data <- read.csv(asset("structured-rank-repeated-poisson.csv"))
+stopifnot(identical(poisson_data$group, as.character(data$group)))
+poisson_data$group <- factor(poisson_data$group, levels = labels)
+
+set.seed(4315)
+poisson_ic <- select_lv(formula, poisson_data, ranks = ranks, criterion = "bic",
+                        family = poisson(), unit = "group", cluster = "group",
+                        missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+poisson_cv <- select_lv(formula, poisson_data, ranks = ranks, criterion = "blocked_cv",
+                        family = poisson(), unit = "group", cluster = "group",
+                        folds = poisson_data$fold,
+                        missing = miss_control(response = "include"), control = control)
+
+print(poisson_ic$table)
+print(poisson_cv$table)
+```
+
+This Poisson example also has 396 measured counts from 40 groups.
+On these counts AIC, cell BIC, group BIC and blocked CV all favor
+ranks (0,1). The selected ranks depend on both the responses and the
+criterion. Check held cell counts, finite scores and any fold messages
+before interpreting the selected fit.
+
 ## Compare Lognormal ranks with missing measurements
 
 This synthetic example measures three positive traits twice in each of

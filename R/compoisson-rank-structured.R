@@ -1,0 +1,82 @@
+.compoisson_rank_family <- function() {
+  structure(list(family = "compoisson_rate", link = "log"),
+            class = c("gllvmTMB_compoisson_rank_family", "family"))
+}
+
+.lv_compoisson_rank_selection <- function(formula, data, ranks, criterion, unit, dots,
+                                         tie_atol, folds) {
+  if (!identical(criterion, "blocked_cv")) {
+    cli::cli_abort(c("COM-Poisson named rank selection currently requires blocked CV.",
+                     "i" = "Information-criterion penalties at zero source variance are unverified.",
+                     ">" = "Use {.code criterion = 'blocked_cv'} with group-aligned folds."))
+  }
+  if (!inherits(formula, "formula") || length(formula) != 3L ||
+      !is.call(formula[[2L]]) || !identical(formula[[2L]][[1L]], quote(traits))) {
+    cli::cli_abort("Supply a wide {.fn traits} formula for COM-Poisson rank selection.")
+  }
+  lhs <- as.list(formula[[2L]])[-1L]
+  if (length(lhs) < 2L || !all(vapply(lhs, is.name, logical(1L)))) {
+    cli::cli_abort("Supply at least two measured count columns by name in {.fn traits}.")
+  }
+  responses <- vapply(lhs, as.character, character(1L))
+  if (!is.data.frame(data) || anyDuplicated(responses) ||
+      !is.character(unit) || length(unit) != 1L || is.na(unit) ||
+      !all(c(unit, responses) %in% names(data)) ||
+      !all(vapply(data[responses], function(x) is.numeric(x) && is.null(dim(x)), logical(1L)))) {
+    cli::cli_abort("Supply distinct numeric count columns and an existing unit column.")
+  }
+  if (!is.numeric(tie_atol) || length(tie_atol) != 1L || !is.finite(tie_atol) || tie_atol < 0) {
+    cli::cli_abort("The rank tie tolerance must be a finite nonnegative number.")
+  }
+  if (length(dots) != length(names(dots)) ||
+      !all(names(dots) %in% c("cluster", "missing", "silent")) ||
+      any(!nzchar(names(dots))) ||
+      (!is.null(dots$missing) && !identical(dots$missing, miss_control()))) {
+    cli::cli_abort("COM-Poisson rank selection uses the default fitting and missing-data controls.")
+  }
+  groups <- as.character(data[[unit]])
+  if (anyNA(groups) || any(!nzchar(groups))) {
+    cli::cli_abort("Supply a nonmissing unit group for every measurement row.")
+  }
+  terms <- .lv_rank_terms(formula, length(responses), fixed_kernel_diagonals = TRUE)
+  grid <- .lv_rank_grid(ranks, terms, length(responses))
+  kernels <- .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots,
+    grouped_counts = TRUE, grouped_count_family = "COM-Poisson", kernel_jitter = 0)
+  values <- as.matrix(data[responses])
+  measured <- !is.na(values)
+  if (any(!is.finite(values[measured])) || any(values[measured] < 0 |
+                                             values[measured] != floor(values[measured]))) {
+    cli::cli_abort("Measured COM-Poisson responses must be finite nonnegative integer counts.")
+  }
+  y <- as.vector(t(values))
+  group <- rep(match(groups, rownames(kernels[[1L]])), each = ncol(values))
+  trait <- rep(seq_len(ncol(values)), times = nrow(values))
+  full <- .compoisson_rank_data(y, group, trait, kernels)
+  ranks_for <- function(configuration) {
+    vapply(names(terms), function(name) {
+      term <- terms[[name]]$matched
+      rank <- if (identical(term[[1L]], quote(kernel_indep))) 0L else {
+        configuration[[name]] %||% eval(term$d %||% 1L, environment(formula))
+      }
+      as.integer(rank)
+    }, integer(1L))
+  }
+
+  score <- function(configuration, training) {
+    data_train <- .compoisson_rank_data(y, group, trait, kernels, rep(training, each = ncol(values)))
+    result <- .compoisson_rank_fit(data_train, ranks_for(configuration))
+    if (!result$converged) stop(result$diagnostic, call. = FALSE)
+    .compoisson_rank_held_score(result$fit, full)$log_score
+  }
+  refit <- function(configuration) {
+    result <- .compoisson_rank_fit(full, ranks_for(configuration))
+    if (result$converged) {
+      result$fit$formula <- .lv_rank_formula(formula, terms, configuration)
+      result$fit$traits <- responses
+      result$fit$attempts <- result$attempts
+    }
+    result
+  }
+  .lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol, groups,
+                          audit_support = TRUE)
+}

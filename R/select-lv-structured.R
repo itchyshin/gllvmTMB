@@ -1119,6 +1119,10 @@
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
+  if (inherits(family, "gllvmTMB_compoisson_rank_family")) {
+    return(.lv_compoisson_rank_selection(formula, data, ranks, criterion, unit, list(...),
+                                          tie_atol, folds))
+  }
   mixed <- is.list(family) && !inherits(family, "family")
   hurdle_beta <- .lv_hurdle_is_beta(family)
   hurdle <- hurdle_beta || .lv_is_hurdle_rank_family(family)
@@ -2442,7 +2446,7 @@
 .lv_named_blocked_kernels <- function(formula, terms, grid, data, unit, dots,
                                       crossed_columns = NULL, poisson = FALSE, grouped_counts = FALSE,
                                       grouped_count_family = if (poisson) "Poisson" else "NB2",
-                                      grouped_gaussian = FALSE) {
+                                      grouped_gaussian = FALSE, kernel_jitter = 1e-8) {
   grouped <- grouped_counts || grouped_gaussian
   reject <- function() {
     if (grouped) {
@@ -2517,7 +2521,7 @@
     if (max(abs(K - t(K))) > 1e-8) reject()
     K <- (K + t(K)) / 2
     # Mirror the covariance factored by the native kernel path.
-    diag(K) <- diag(K) + 1e-8
+    diag(K) <- diag(K) + kernel_jitter
     if (grouped) return(K)
     K <- K[labels, labels, drop = FALSE]
     dimnames(K) <- list(unit_labels, unit_labels)

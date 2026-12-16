@@ -1,0 +1,42 @@
+test_that("COM-Poisson blocked routing audits unsupported folds through the normal entry points", {
+  d <- data.frame(site = rep(letters[1:4], each = 2),
+                  y1 = c(1L, 2L, 3L, 1L, NA, NA, NA, NA),
+                  y2 = c(NA, NA, NA, NA, 1L, 2L, 2L, 4L),
+                  y3 = rep(c(2L, 1L), 4))
+  fold <- rep(1:2, each = 4)
+  labels <- unique(d$site)
+  K <- 0.4 ^ abs(outer(seq_along(labels), seq_along(labels), "-"))
+  dimnames(K) <- list(labels, labels)
+  I <- diag(length(labels))
+  dimnames(I) <- dimnames(K)
+  form <- traits(y1, y2, y3) ~ 1 +
+    kernel_latent(0 + trait | site, K = K, unique = TRUE, name = "phy") +
+    kernel_latent(0 + trait | site, K = I, unique = TRUE, name = "tip")
+  ranks <- list(phy = 0L, tip = 0L)
+  family <- .compoisson_rank_family()
+
+  rejected <- select_lv(form, d, unit = "site", family = family, ranks = ranks,
+                        criterion = "blocked_cv", folds = fold)
+  expect_false(rejected$complete)
+  expect_null(rejected$selected_fit)
+  expect_equal(rejected$folds$n_train, c(8, 8))
+  expect_equal(rejected$folds$n_held, c(8, 8))
+  expect_true(all(is.na(rejected$folds$log_score)))
+  expect_match(rejected$folds$message[1L], "retain every training trait")
+
+  shortcut <- tryCatch(gllvmTMB(form, d, family = family, unit = "site",
+                               rank_candidates = ranks, rank_criterion = "blocked_cv",
+                               rank_folds = fold),
+                       gllvmTMB_rank_selection_no_fit = identity)
+  expect_s3_class(shortcut, "gllvmTMB_rank_selection_no_fit")
+  expect_identical(shortcut$rank_selection$table, rejected$table)
+  expect_identical(shortcut$rank_selection$folds, rejected$folds)
+
+  expect_error(select_lv(form, d, unit = "site", family = family, ranks = ranks,
+                         criterion = "bic"), "currently requires blocked CV")
+  expect_error(select_lv(form, d, unit = "site", family = family, ranks = ranks,
+                         criterion = "blocked_cv", folds = rep(1:2, 4)),
+               "same fold")
+  expect_error(select_lv(form, d, "ignored", unit = "site", family = family, ranks = ranks,
+                         criterion = "blocked_cv", folds = fold), "default fitting")
+})

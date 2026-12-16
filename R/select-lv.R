@@ -624,6 +624,9 @@
 #' }
 #' With `ranks`, the result contains the full candidate `table`, the
 #' `selected_ranks`, `selected_fit`, tie indices, and completeness flags.
+#' The [hurdle_poisson()] family supports structured AIC, cell BIC, group
+#' BIC and blocked CV. The selected fit contains both the Bernoulli
+#' occurrence estimates and the native positive-count fit.
 #' For information criteria, an eligible choice from an incomplete grid
 #' is marked `provisional`. A required fold failure withholds the
 #' blocked CV choice. If the full-data refit fails after blocked CV,

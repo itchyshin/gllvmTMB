@@ -1097,6 +1097,12 @@
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
   mixed <- is.list(family) && !inherits(family, "family")
+  hurdle <- inherits(family, "gllvmTMB_hurdle_poisson_family")
+  if (mixed && any(vapply(family, inherits, logical(1L), what = "gllvmTMB_hurdle_poisson_family"))) {
+    stop("Hurdle Poisson rank selection requires a single family specification.", call. = FALSE)
+  }
+  hurdle_family <- if (hurdle) family
+  if (hurdle) family <- truncated_poisson()
   mixed_cv <- mixed && criterion == "blocked_cv"
   bernoulli_traits <- character()
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
@@ -1236,7 +1242,9 @@
     dots$control <- dots$control %||% gllvmTMBcontrol()
     dots$control$.structured_rank_keep_diagonals <- TRUE
   }
-  label <- if (mixed) {
+  label <- if (hurdle) {
+    "Hurdle Poisson"
+  } else if (mixed) {
     "Mixed response"
   } else if (binomial_nonlogit) {
     paste("Binomial", family$link)
@@ -1354,13 +1362,14 @@
       if (!all(valid)) stop("Mixed responses must be numeric with finite observed values.", call. = FALSE)
     }
     if (length(count_traits)) {
-      minimum <- if (truncated_count) 1L else 0L
+      minimum <- if (truncated_count && !hurdle) 1L else 0L
       valid <- vapply(data[count_traits], function(y) {
         observed <- y[!is.na(y)]
-        is.numeric(y) && (!(zi_count || truncated_cv || nbinom1_cv) || is.null(dim(y))) &&
+        is.numeric(y) && (!(zi_count || truncated_cv || nbinom1_cv || hurdle) || is.null(dim(y))) &&
           all(is.finite(observed) & observed >= minimum & observed == floor(observed))
       }, logical(1L))
       if (!all(valid)) {
+        if (hurdle) stop("Hurdle Poisson responses must be finite nonnegative integer counts.", call. = FALSE)
         if (truncated_count) {
           stop(label, " responses must be finite positive integer counts.", call. = FALSE)
         }
@@ -1382,6 +1391,20 @@
       if (!all(valid)) {
         range_message <- if (beta) "finite and strictly between zero and one" else "finite and strictly positive"
         stop(label, " responses must be ", range_message, ".", call. = FALSE)
+      }
+    }
+    if (hurdle) {
+      if (any(nzchar(names(responses)) & names(responses) != responses) || unit %in% responses) {
+        stop("Hurdle Poisson needs separate unit and response columns and no renaming in traits().",
+             call. = FALSE)
+      }
+      hurdle_y <- as.matrix(data[responses])
+      hurdle_measured <- !is.na(hurdle_y)
+      hurdle_occurrence <- if (!truncated_cv) .lv_hurdle_occurrence(hurdle_y, "Hurdle Poisson")
+      for (response in responses) {
+        y <- data[[response]]
+        y[which(y == 0L)] <- NA
+        data[[response]] <- y
       }
     }
     measured <- !is.na(data[responses])
@@ -1417,7 +1440,8 @@
       stop("Beta blocked CV requires responses between 1e-12 and 1 - 1e-12, inclusive.",
            call. = FALSE)
     }
-    if (any(colSums(measured) == 0L)) {
+    measured_for_criterion <- if (hurdle) hurdle_measured else measured
+    if (any(colSums(measured_for_criterion) == 0L) && !(hurdle && truncated_cv)) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
     }
     if (poisson || (mixed && !mixed_cv)) {
@@ -1427,7 +1451,7 @@
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
       }
     }
-    if (truncated_count && !truncated_cv) {
+    if (truncated_count && !truncated_cv && !hurdle) {
       above_one <- vapply(data[responses], function(y) any(y > 1L, na.rm = TRUE), logical(1L))
       if (!all(above_one)) {
         name <- if (truncated_poisson) "zero-truncated Poisson" else "zero-truncated NB2"
@@ -1437,8 +1461,8 @@
       }
     }
     ntraits <- length(responses)
-    cells <- sum(measured)
-    sites <- length(unique(data[[unit]][rowSums(measured) > 0L]))
+    cells <- sum(measured_for_criterion)
+    sites <- length(unique(data[[unit]][rowSums(measured_for_criterion) > 0L]))
     if (mixed || poisson || zi_count || truncated_count || negative_binomial || gamma || delta || tweedie ||
         beta || lognormal || student || ordinal) {
       rewrite <- rewrite_traits_lhs(formula, data, column_data = dots$column_data,
@@ -1515,7 +1539,7 @@
   free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed || masked_ordinal ||
                        masked_student_cv) &&
     isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
-  if (delta || tweedie) {
+  if (delta || tweedie || hurdle) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
   }
   zib_kernel <- NULL
@@ -1535,7 +1559,9 @@
     mixed_kernel <- .lv_mixed_rank_kernel(formula, terms, data, unit, dots)
   }
   diagonal_ic_kernel <- if (free_diagonals && criterion != "blocked_cv") {
-    if (mixed) {
+    if (hurdle) {
+      replicated_kernel
+    } else if (mixed) {
       mixed_kernel
     } else if (masked_amounts) {
       replicated_kernel
@@ -1558,7 +1584,7 @@
     }
   }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
-                            fit_args = dots) {
+                            fit_args = dots, occurrence = hurdle_occurrence, original = hurdle_y) {
     if (!is.null(diagonal_ic_kernel)) {
       .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), diagonal_ic_kernel,
                                        terms$tip$common, paste(diagonal_label, "rank comparison"))
@@ -1767,14 +1793,23 @@
         diagnostic <- .lv_native_laplace_rank_diagnostic(fit, label)
       }
     }
+    converged <- fit$opt$convergence == 0L
+    if (hurdle) {
+      if (is.null(diagnostic)) {
+        fit_expected$groups <- as.character(fit_data[[unit]][fit_expected$rows])
+        diagnostic <- .lv_replicated_rank_diagnostic(fit, fit_expected, label)
+      }
+      fit <- .lv_hurdle_fit(hurdle_family, fit, occurrence, original, as.character(fit_data[[unit]]))
+      ll <- stats::logLik(fit)
+    }
     list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
-         converged = fit$opt$convergence == 0L, diagnostic = diagnostic, fit = fit)
+         converged = converged, diagnostic = diagnostic, fit = fit)
   }
   if (criterion == "blocked_cv") {
     if (!is.null(settings$start_from)) {
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
-    kernel <- if (delta_cv || tweedie_cv) {
+    kernel <- if (delta_cv || tweedie_cv || hurdle) {
       replicated_kernel
     } else if (mixed_cv) {
       mixed_kernel
@@ -1788,6 +1823,10 @@
       score <- function(configuration, training) {
         train_data <- droplevels(data[training, , drop = FALSE])
         train_groups <- unique(groups[training])
+        if (hurdle) {
+          train_hurdle_y <- hurdle_y[training, , drop = FALSE]
+          train_occurrence <- .lv_hurdle_occurrence(train_hurdle_y, "Each Hurdle Poisson training fold")
+        }
         if (truncated_cv) {
           observed_groups <- unique(groups[training & rowSums(measured) > 0L])
           above_one <- vapply(train_data[responses], function(y) any(y > 1L, na.rm = TRUE), logical(1L))
@@ -1937,7 +1976,12 @@
             }
           }
         }
-        result <- fit_candidate(configuration, train_data, expected_train, train_kernel)
+        result <- if (hurdle) {
+          fit_candidate(configuration, train_data, expected_train, train_kernel,
+                        occurrence = train_occurrence, original = train_hurdle_y)
+        } else {
+          fit_candidate(configuration, train_data, expected_train, train_kernel)
+        }
         if (ordinal_cv && !isTRUE(result$converged) && !isTRUE(settings$optimizer_explicit) &&
             !length(settings$optArgs)) {
           retry <- dots
@@ -1948,7 +1992,9 @@
         }
         if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
         if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
-        if (censored_poisson_cv) {
+        if (hurdle) {
+          .lv_hurdle_blocked_score(result$fit, hurdle_y, data[responses], training, groups, kernel)
+        } else if (censored_poisson_cv) {
           .lv_censored_poisson_blocked_log_score(result, expected, training, kernel)
         } else if (binomial_cv && binomial_nonlogit) {
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials,
@@ -1985,7 +2031,13 @@
         }
       }
       refit <- function(configuration) {
-        full <- fit_candidate(configuration, phy_kernel = kernel)
+        full <- if (hurdle) {
+          .lv_check_observed_rank_diagonals(measured, groups, kernel, FALSE, label)
+          fit_candidate(configuration, phy_kernel = kernel,
+                        occurrence = .lv_hurdle_occurrence(hurdle_y, "Hurdle Poisson"))
+        } else {
+          fit_candidate(configuration, phy_kernel = kernel)
+        }
         if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || tweedie_cv || beta_cv || student_cv ||
              ordinal_cv || mixed_cv ||
              truncated_cv || censored_poisson_cv || zi_count_cv || poisson_cv) &&
@@ -1998,12 +2050,18 @@
         full
       }
       # Each long row is one cell. Check trait support inside the fold audit.
-      fold_measurements <- if (censored_poisson_cv) matrix(rowSums(measured) > 0L, ncol = 1L) else measured
+      fold_measurements <- if (hurdle) {
+        hurdle_measured
+      } else if (censored_poisson_cv) {
+        matrix(rowSums(measured) > 0L, ncol = 1L)
+      } else measured
       return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
-                                     audit_support = masked_censored || masked_counts || masked_gamma || masked_beta ||
+                                     audit_support = hurdle || masked_censored || masked_counts || masked_gamma || masked_beta ||
                                        masked_lognormal || masked_mixed || masked_amounts || masked_ordinal ||
                                        masked_student_cv,
-                                     cell_counts = if (masked_binomial || masked_beta_binomial || masked_zib) {
+                                     cell_counts = if (hurdle) {
+                                       list(positive = measured, zeros = hurdle_y == 0L, missing = !hurdle_measured)
+                                     } else if (masked_binomial || masked_beta_binomial || masked_zib) {
                                        list(trials = trials, successes = responses)
                                      } else if (masked_amounts) {
                                        list(zeros = as.matrix(data[responses]) == 0)

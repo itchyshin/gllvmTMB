@@ -443,6 +443,8 @@ A \code{gllvmTMB} object. Every native fit, with or without
 covariance-structure terms in the formula, has class
 \code{c("gllvmTMB_multi", "gllvmTMB")}. \code{integration = "va"} returns class
 \code{c("gllvmTMB_va", "gllvmTMB")} instead.
+Rank selection with \code{\link[=hurdle_poisson]{hurdle_poisson()}} returns its dedicated hurdle fit
+with the occurrence estimates and native positive-count fit.
 S3 methods are registered on the \strong{subclasses}, not on bare
 \code{gllvmTMB}: for a multi-trait fit (\code{gllvmTMB_multi}), \code{tidy()},
 \code{predict()}, \code{summary()}, \code{confint()} and \code{logLik()} are available, and

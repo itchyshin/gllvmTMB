@@ -1292,6 +1292,51 @@ candidates and scored all 16 held folds. Cell BIC and blocked CV
 selected `(phy = 0, tip = 0)`.
 Inspect failed fold messages before using `zib_measured_cv$selected_fit`.
 
+## Compare ranks for Poisson counts and Gamma amounts
+
+Use a family list named by trait to compare ranks for counts and
+positive amounts in the same model. The Poisson traits use a log rate.
+The Gamma traits use a log mean and each estimates its own shape.
+
+```{r measured-poisson-gamma-ranks, eval=FALSE}
+library(gllvmTMB)
+
+pg_data <- read.csv(system.file("extdata", "structured-rank-mixed-poisson-gamma.csv",
+                                package = "gllvmTMB"))
+pg_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-poisson-gamma-kernel.csv", package = "gllvmTMB"
+), header = FALSE))
+units <- seq_len(nrow(pg_kernel))
+dimnames(pg_kernel) <- rep(list(as.character(units)), 2L)
+pg_data$group <- factor(pg_data$group, levels = units)
+pg_families <- list(t1 = Gamma(link = "log"), t2 = Gamma(link = "log"),
+                    t3 = poisson(), t4 = poisson(), t5 = poisson())
+pg_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = pg_kernel, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+pg_ranks <- list(phy = 0:1, tip = 1:2)
+pg_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(3615)
+pg_bic <- select_lv(pg_model, pg_data, unit = "group", cluster = "group",
+                    family = pg_families, ranks = pg_ranks, criterion = "bic",
+                    control = pg_control, missing = miss_control(response = "include"))
+set.seed(3615)
+pg_cv <- select_lv(pg_model, pg_data, unit = "group", cluster = "group",
+                   family = pg_families, ranks = pg_ranks, criterion = "blocked_cv",
+                   folds = pg_data$fold, control = pg_control,
+                   missing = miss_control(response = "include"))
+pg_bic$table
+pg_cv$folds[is.na(pg_cv$folds$log_score), ]
+pg_cv$selected_ranks
+```
+
+The fixture has 392 measured outcomes across 40 groups. There are
+two Gamma traits and three Poisson traits. Each fold estimates the
+model on 30 groups (294 measured outcomes) and scores the other ten
+groups (98 outcomes). On this fixture, cell BIC and blocked CV select
+(1,1). A required fold without a score leaves the CV winner undecided.
+
 ## Compare ranks for hurdle Poisson counts
 
 Use `hurdle_poisson()` when you want occurrence and positive counts

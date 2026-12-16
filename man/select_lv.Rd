@@ -59,8 +59,8 @@ Student-t, or the mixed response families described below).}
 \item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
 \code{kernel_latent()}. Omitted terms keep their specified ranks. Each
-term using \code{d = "auto"} needs a candidate vector. Rank zero retains
-a diagonal trait covariance for a term with \code{unique = TRUE}.}
+term using \code{d = "auto"} needs a candidate vector. Where supported,
+rank zero retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
 
 \item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
 favor the lower total rank, then the ranks in model term order.}
@@ -261,11 +261,20 @@ keeps available scores even when convergence or family diagnostics
 fail. Use \code{status} to determine eligibility and \code{message} for available
 diagnostic details.
 
-The Gaussian blocked score uses one row per unit, phylogenetic and
-ordinary latent terms, a fixed phylogenetic kernel, trait intercepts,
-and a positive fixed observation SD. Lognormal blocked CV uses the
-same two covariance sources and trait intercepts. Set \code{cluster} to
-the unit grouping column. It holds out entire groups, including any
+Gaussian blocked CV uses one row per unit, trait intercepts, and a
+positive fixed \code{known_sigma_eps}. Use either a fixed phylogenetic
+kernel with ordinary latent effects or two \code{kernel_latent()} terms
+with distinct names and fixed matrices supplied through \code{K}. For two
+named kernels, use the same grouping column in both terms and set
+\code{unit} and \code{cluster} to that column. Keep the default \code{rho = 1} in both
+terms and use positive ranks.
+Each fold fits the training groups and scores the joint Gaussian
+density of the measured held responses conditional on the measured
+training responses. Use \code{NA} for unmeasured responses.
+
+Lognormal blocked CV uses phylogenetic and ordinary latent effects
+with a fixed phylogenetic kernel and trait intercepts. Set \code{cluster}
+to the unit grouping column. It holds out entire groups, including any
 repeated measurements, and estimates a shared log-scale residual SD
 from training groups. The held log score is joint on the original
 response scale and includes the log transformation's Jacobian.

@@ -7,7 +7,10 @@ the same coordinates as the standalone compiled comparison.
 
 ## Implemented
 
-Work in progress on the private branch from `9468069a`.
+The private package branch adds a grouped COM-Poisson objective to
+TMBad and an internal R fitter and held-block scorer. The objective
+requires an explicit internal data flag. The regular package dispatch
+continues through the same code when the flag is absent.
 
 ## Mathematical Contract
 
@@ -27,36 +30,64 @@ normalized count partition.
 
 ## Files Changed
 
-Record the isolated objective and focused checks as they are added.
+`src/gllvmTMB.cpp` contains the dispatcher. The normalized count
+objective is in `src/gllvmTMB_compoisson_rank.h`. R uses
+`R/compoisson-rank-native.R` and `R/compoisson-rank-fit.R`.
+Two focused test files exercise the compiled objective and scoring.
 
 ## Checks Run
 
-The source baseline `9468069a` passed the previously recorded exact
-package suite. New compiled checks are pending.
+The package installed from `16b8a840a` under Apple clang 21.0.0 and
+TMBad in 96.72 seconds. The final installed R source at `24c9a5995`
+uses the byte-identical DLL. Twenty focused assertions passed across
+five tests, including ordinary Poisson dispatch. The three frozen
+boundary points agree with the independent observed-data reference
+in likelihood, held score and mapped gradients within `6.78e-10`.
+
+Two fresh training starts took 10.42 seconds through the installed
+R package. Both raw PORT attempts returned code 1. Refinement
+qualifies two distinct local solutions, with right-source trait 2
+and trait 1 variances at zero. Start 2 gains 0.03444 in training log
+likelihood and is selected. Its held score is `-438.11871512006`
+on 286 counts after training on 858. It agrees with the earlier
+independent R fit within `1.84e-8`.
 
 ## Tests Of The Tests
 
-Pending.
+The malformed-count, missing-trait and singular-kernel tests refuse
+their inputs. The partition check flags a deliberately short support.
+The Poisson-limit test compares the normalized likelihood directly
+with `dpois()`. A nonpositive exponent and an empty held set are refused.
 
 ## Consistency Audit
 
 The intercept-only #2078 and AGHQ #2127 have distinct implementation
 scopes. The exact package draft is the private branch baseline.
+Gauss and Noether independently checked the data masks, likelihood
+constants, source match, native gradients, constrained fits and
+training-only comparison of the competing starts.
 
 ## What Did Not Go Smoothly
 
-Pending.
+The initial Poisson-limit test compared the scalar likelihood and its
+TMB `logarithm` attribute together. The corrected test compares the
+scalar values. Both original optimizer codes remain in the receipts.
 
 ## Team Learning
 
-Pending.
+A zero derivative in standard-deviation coordinates is expected at
+a zero variance. The optimizer checks the natural-coordinate score
+using two inward extrapolations and verifies the free information.
+Training likelihood distinguishes the two qualified local solutions.
 
 ## Known Limitations
 
-This branch starts with an internal objective. User-facing family
-admission and selected-model methods require separate fitting checks.
+The objective and one training fold are verified through the internal
+installed package path. The finite partition check is at reported
+modes. Public family admission, selected-model methods, full-grid
+fitting and package-wide checks remain open.
 
 ## Next Actions
 
-Compile the source package and verify the fixed likelihood, boundary
-scores and unchanged ordinary objective dispatch.
+Connect the internal fit and held-block score to the existing named
+rank grid when the paired Julia package path qualifies.

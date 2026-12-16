@@ -2490,7 +2490,7 @@ test_that("Poisson structured ranks compare the same observed cells", {
   expect_equal(BIC(result$selected_fit), result$table$bic[result$winner])
 })
 
-test_that("named NB2 blocked kernels apply the ridge before expanding repeated rows", {
+test_that("named count blocked kernels apply the ridge before expanding repeated rows", {
   groups <- c("g2", "g1", "g3")
   data <- data.frame(group = factor(rep(groups, each = 2L)),
                      t1 = 1:6, t2 = 2:7, t3 = 3:8)
@@ -2505,8 +2505,11 @@ test_that("named NB2 blocked kernels apply the ridge before expanding repeated r
   terms <- .lv_rank_terms(formula, 3L)
   grid <- list(left = 0:1, right = 0:1)
   kernels <- .lv_named_blocked_kernels(formula, terms, grid, data, "group",
-                                       list(cluster = "group"), nbinom2 = TRUE)
+                                       list(cluster = "group"), grouped_counts = TRUE)
 
+  poisson <- .lv_named_blocked_kernels(formula, terms, grid, data, "group",
+                                        list(cluster = "group"), poisson = TRUE, grouped_counts = TRUE)
+  expect_identical(poisson, kernels)
   expect_identical(rownames(kernels$left), groups)
   expect_equal(kernels$left, left[groups, groups] + diag(1e-8, 3L), tolerance = 1e-14)
   expect_equal(kernels$right, right[groups, groups] + diag(1e-8, 3L), tolerance = 1e-14)
@@ -2516,6 +2519,6 @@ test_that("named NB2 blocked kernels apply the ridge before expanding repeated r
                                          list(cluster = "group"), poisson = TRUE),
                "one row per unit")
   expect_error(.lv_named_blocked_kernels(formula, terms, list(left = 0:2, right = 0:1),
-                                         data, "group", list(cluster = "group"), nbinom2 = TRUE),
+                                         data, "group", list(cluster = "group"), grouped_counts = TRUE),
                "ranks zero or one")
 })

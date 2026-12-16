@@ -1566,7 +1566,9 @@
     stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
          call. = FALSE)
   }
-  terms <- .lv_rank_terms(formula, ntraits, fixed_kernel_diagonals = crossed_terms || nbinom2_cv)
+  repeated_poisson_cv <- poisson_cv && anyDuplicated(data[[unit]]) > 0L
+  terms <- .lv_rank_terms(formula, ntraits,
+                          fixed_kernel_diagonals = crossed_terms || nbinom2_cv || repeated_poisson_cv)
   masked_binomial <- binomial && !all(measured)
   masked_binomial_rank_zero_screen <- masked_binomial &&
     (!binomial_nonlogit || all(expected$trials == 1L))
@@ -1906,10 +1908,11 @@
     if (!is.null(settings$start_from)) {
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
-    named_kernel_cv <- (gaussian || poisson_cv) && any(vapply(terms, function(term) {
+    has_named_kernel <- any(vapply(terms, function(term) {
       identical(term$matched[[1L]], quote(kernel_latent))
     }, logical(1L)))
-    if (named_kernel_cv) {
+    named_count_cv <- has_named_kernel && (nbinom2_cv || repeated_poisson_cv)
+    if (has_named_kernel && (gaussian || poisson_cv) && !named_count_cv) {
       kernels <- if (is.null(crossed)) {
         .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv)
       } else crossed$kernels
@@ -1976,11 +1979,9 @@
       return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol,
                                      groups, audit_support = TRUE))
     }
-    named_nb2_cv <- nbinom2_cv && any(vapply(terms, function(term) {
-      identical(term$matched[[1L]], quote(kernel_latent))
-    }, logical(1L)))
-    kernel <- if (named_nb2_cv) {
-      .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, nbinom2 = TRUE)
+    kernel <- if (named_count_cv) {
+      .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv,
+                                grouped_counts = TRUE)
     } else if (delta_cv || tweedie_cv || hurdle) {
       replicated_kernel
     } else if (mixed_cv) {
@@ -2068,7 +2069,7 @@
                  call. = FALSE)
           }
         }
-        train_kernel <- if (!named_nb2_cv) kernel[train_groups, train_groups, drop = FALSE]
+        train_kernel <- if (!named_count_cv) kernel[train_groups, train_groups, drop = FALSE]
         if ((delta_cv || tweedie_cv) && !.lv_distinct_group_kernels(train_kernel)) {
           stop("Each ", label, " training fold requires distinct phylogenetic and ordinary group kernels.",
                call. = FALSE)
@@ -2081,7 +2082,7 @@
           stop("Each ", if (gamma_cv || beta_cv || censored_poisson_cv) label else count_label,
                " training fold requires at least two units.", call. = FALSE)
         }
-        if (free_diagonals && !mixed_cv && !named_nb2_cv) {
+        if (free_diagonals && !mixed_cv && !named_count_cv) {
           .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
                                            train_kernel, terms$tip$common, paste(diagonal_label, "training fold"))
         }
@@ -2188,9 +2189,9 @@
                                       binomial_link = family$link)
         } else if (binomial_cv) {
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
-        } else if (named_nb2_cv) {
+        } else if (named_count_cv) {
           .lv_count_blocked_log_score(result, data[responses], training, groups, kernel, count_label,
-                                      named_nb2 = TRUE)
+                                      named_counts = TRUE)
         } else if (count_cv) {
           count_responses <- data[responses]
           if (zi_count_cv || nbinom1_cv || truncated_cv) names(count_responses) <- expected$traits
@@ -2226,7 +2227,7 @@
           fit_candidate(configuration, phy_kernel = kernel,
                         occurrence = .lv_hurdle_occurrence(hurdle_y, label, count = !hurdle_beta))
         } else {
-          fit_candidate(configuration, phy_kernel = if (!named_nb2_cv) kernel)
+          fit_candidate(configuration, phy_kernel = if (!named_count_cv) kernel)
         }
         if ((negative_binomial || binomial_cv || gamma_cv || delta_cv || tweedie_cv || beta_cv || student_cv ||
              ordinal_cv || mixed_cv ||
@@ -2246,7 +2247,7 @@
         matrix(rowSums(measured) > 0L, ncol = 1L)
       } else measured
       return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
-                                     audit_support = named_nb2_cv || hurdle || masked_censored || masked_counts || masked_gamma || masked_beta ||
+                                     audit_support = named_count_cv || hurdle || masked_censored || masked_counts || masked_gamma || masked_beta ||
                                        masked_lognormal || masked_mixed || masked_amounts || masked_ordinal ||
                                        masked_student_cv,
                                      cell_counts = if (hurdle) {
@@ -2425,10 +2426,11 @@
 }
 
 .lv_named_blocked_kernels <- function(formula, terms, grid, data, unit, dots,
-                                      crossed_columns = NULL, poisson = FALSE, nbinom2 = FALSE) {
+                                      crossed_columns = NULL, poisson = FALSE, grouped_counts = FALSE) {
   reject <- function() {
-    if (nbinom2) {
-      stop(paste("Named-kernel NB2 blocked CV requires exactly two fixed named kernel terms",
+    if (grouped_counts) {
+      family <- if (poisson) "Poisson" else "NB2"
+      stop(paste("Named-kernel", family, "blocked CV requires exactly two fixed named kernel terms",
                  "at the same unit grouping, trait intercepts, and ranks zero or one",
                  "with trait-specific variances."), call. = FALSE)
     }
@@ -2450,12 +2452,12 @@
   grouping_ok <- if (is.null(crossed_columns)) identical(dots$cluster %||% unit, unit) else {
     is.null(dots$cluster) && !unit %in% crossed_columns
   }
-  sigma_ok <- if (poisson || nbinom2) {
+  sigma_ok <- if (poisson || grouped_counts) {
     is.null(sigma)
   } else {
     is.numeric(sigma) && length(sigma) == 1L && is.null(dim(sigma)) && is.finite(sigma) && sigma > 0
   }
-  if (length(terms) != 2L || (!nbinom2 && anyDuplicated(data[[unit]])) || !grouping_ok || !sigma_ok ||
+  if (length(terms) != 2L || (!grouped_counts && anyDuplicated(data[[unit]])) || !grouping_ok || !sigma_ok ||
       !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent"))) reject()
   rhs <- list()
   .lv_map_terms(formula[[3L]], function(term) {
@@ -2469,12 +2471,12 @@
   kernels <- lapply(names(terms), function(name) {
     term <- terms[[name]]$matched
     column <- if (is.null(crossed_columns)) unit else crossed_columns[[name]]
-    diagonal <- (nbinom2 || !is.null(crossed_columns)) && identical(term[[1L]], quote(kernel_indep))
+    diagonal <- (grouped_counts || !is.null(crossed_columns)) && identical(term[[1L]], quote(kernel_indep))
     if ((!diagonal && !identical(term[[1L]], quote(kernel_latent))) ||
         !identical(term$unit, as.name(column)) ||
         ("rho" %in% names(term) && !isTRUE(eval(term$rho, env) == 1))) reject()
-    if ((poisson || nbinom2) && (!terms[[name]]$unique || any(grid[[name]] > 1L))) reject()
-    if (nbinom2 && terms[[name]]$common) reject()
+    if ((poisson || grouped_counts) && (!terms[[name]]$unique || any(grid[[name]] > 1L))) reject()
+    if (grouped_counts && terms[[name]]$common) reject()
     # Candidate ranks have already been checked by .lv_rank_grid() and a
     # candidate zero is rewritten to kernel_indep(). Fixed latent terms
     # retain their native positive-rank constraint.
@@ -2484,7 +2486,7 @@
           rank < 1L || rank != floor(rank)) {
         stop("A fixed kernel_latent() rank must be a positive integer.", call. = FALSE)
       }
-      if ((poisson || nbinom2) && rank != 1L) reject()
+      if ((poisson || grouped_counts) && rank != 1L) reject()
     }
 
     labels <- as.character(data[[column]])
@@ -2498,7 +2500,7 @@
     K <- (K + t(K)) / 2
     # Mirror the covariance factored by the native kernel path.
     diag(K) <- diag(K) + 1e-8
-    if (nbinom2) return(K)
+    if (grouped_counts) return(K)
     K <- K[labels, labels, drop = FALSE]
     dimnames(K) <- list(unit_labels, unit_labels)
     K
@@ -3512,11 +3514,11 @@
   loglik
 }
 
-.lv_named_nb2_distribution <- function(fit, responses, training, groups, kernels) {
+.lv_named_count_distribution <- function(fit, responses, training, groups, kernels, label) {
   tmb <- fit$tmb_data
   if ("log_sigma_eps" %in% names(fit$opt$par) ||
       !setequal(names(fit$kernel_matrices), names(kernels))) {
-    stop("Training NB2 fit did not retain both named latent kernels.", call. = FALSE)
+    stop("Training ", label, " fit did not retain both named latent kernels.", call. = FALSE)
   }
   values <- as.matrix(responses)
   traits <- colnames(values)
@@ -3535,7 +3537,7 @@
       !identical(unname(native_group), unname(groups[native_row])) ||
       !identical(sort(cell_id(native_row, native_trait)), sort(cell_id(rows[train], trait[train]))) ||
       !identical(as.numeric(tmb$y[observed]), as.numeric(values[cbind(native_row, native_trait)]))) {
-    stop("Training NB2 response mask or repeated-group map did not match the intended fold.",
+    stop("Training ", label, " response mask or repeated-group map did not match the intended fold.",
          call. = FALSE)
   }
 
@@ -3546,7 +3548,7 @@
     fitted <- fit$kernel_matrices[[name]]
     diag(fitted) <- diag(fitted) + 1e-8
     if (!identical(as.numeric(fitted), as.numeric(K[fitted_groups, fitted_groups, drop = FALSE]))) {
-      stop("Training NB2 kernel did not match the supplied kernel for ", name, ".", call. = FALSE)
+      stop("Training ", label, " kernel did not match the supplied kernel for ", name, ".", call. = FALSE)
     }
     B <- extract_Sigma(fit, level = name, part = "total", link_residual = "none")$Sigma[traits, traits]
     covariance <- covariance + K[group, group, drop = FALSE] * B[trait, trait, drop = FALSE]
@@ -3557,7 +3559,7 @@
 }
 
 .lv_count_blocked_log_score <- function(result, responses, training, groups, kernel, label,
-                                        trials = NULL, binomial_link = "logit", named_nb2 = FALSE) {
+                                        trials = NULL, binomial_link = "logit", named_counts = FALSE) {
   fit <- result$fit
   tmb <- fit$tmb_data
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
@@ -3582,8 +3584,8 @@
     stop("Training fit did not use the expected ", label, " ", link, " model and unit groups.",
          call. = FALSE)
   }
-  distribution <- if (named_nb2) {
-    .lv_named_nb2_distribution(fit, responses, training, groups, kernel)
+  distribution <- if (named_counts) {
+    .lv_named_count_distribution(fit, responses, training, groups, kernel, label)
   } else {
     .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
   }
@@ -3640,8 +3642,8 @@
   score <- density(seq_along(y)) - train_ll
   masked_counts <- (label %in% c("Poisson", "Binomial", "Beta-binomial", "NB1", "NB2") ||
                       truncated || truncated_nb2) && anyNA(responses)
-  if ((zero_inflated || link_id != 0L || masked_counts || named_nb2) && (!is.finite(score) || score > 0)) {
-    stop(if (zero_inflated || masked_counts || named_nb2) label else "Binomial",
+  if ((zero_inflated || link_id != 0L || masked_counts || named_counts) && (!is.finite(score) || score > 0)) {
+    stop(if (zero_inflated || masked_counts || named_counts) label else "Binomial",
          " held-group log probability is nonfinite or positive.", call. = FALSE)
   }
   score

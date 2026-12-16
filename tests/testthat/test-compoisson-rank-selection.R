@@ -39,4 +39,10 @@ test_that("COM-Poisson blocked routing audits unsupported folds through the norm
                "same fold")
   expect_error(select_lv(form, d, "ignored", unit = "site", family = family, ranks = ranks,
                          criterion = "blocked_cv", folds = fold), "default fitting")
+
+  fixed <- traits(y1, y2) ~ 1 +
+    kernel_latent(site, K = K, unique = TRUE, name = "phy") +
+    kernel_latent(site, K = I, d = 1L, unique = TRUE, name = "tip")
+  expect_error(select_lv(fixed, d, unit = "site", family = family, ranks = list(phy = 0L),
+                         criterion = "blocked_cv", folds = fold), "more free coordinates")
 })

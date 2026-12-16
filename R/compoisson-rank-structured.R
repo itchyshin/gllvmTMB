@@ -40,6 +40,13 @@
   }
   terms <- .lv_rank_terms(formula, length(responses), fixed_kernel_diagonals = TRUE)
   grid <- .lv_rank_grid(ranks, terms, length(responses))
+  for (name in setdiff(names(terms), names(grid))) {
+    term <- terms[[name]]$matched
+    if (identical(term[[1L]], quote(kernel_latent))) {
+      fixed <- eval(term$d %||% 1L, environment(formula))
+      .lv_rank_grid(stats::setNames(list(fixed), name), terms[name], length(responses))
+    }
+  }
   kernels <- .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots,
     grouped_counts = TRUE, grouped_count_family = "COM-Poisson", kernel_jitter = 0)
   values <- as.matrix(data[responses])
@@ -73,6 +80,11 @@
     if (result$converged) {
       result$fit$formula <- .lv_rank_formula(formula, terms, configuration)
       result$fit$traits <- responses
+      labels <- sub("^sd_", "variance_", names(result$fit$parameters))
+      index <- ave(seq_along(labels), labels, FUN = seq_along)
+      repeated <- labels != "log_exponent"
+      labels[repeated] <- paste0(labels[repeated], "_", index[repeated])
+      names(result$fit$parameters) <- labels
       result$fit$attempts <- result$attempts
     }
     result

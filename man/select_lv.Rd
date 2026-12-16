@@ -366,7 +366,10 @@ with nonnegative integer counts and whole-unit folds. Mark missing counts
 with \code{NA}. Replicate rows within each unit share a fold label,
 and \code{cluster} names the unit column. Each training fold needs
 at least two units and a positive count
-for each trait. Each fitted trait size must be greater than \code{1e-6} and
+for each trait. Two fixed named kernels can share the unit column.
+For this structure, compare ranks zero and one and retain a
+trait-specific variance at each source. Each fitted trait size must be
+greater than \code{1e-6} and
 below the native Poisson-limit diagnostic threshold (\code{1e4} by default).
 The full and training Laplace calculations use the native training
 estimates and their own conditional modes and observed Hessians. The

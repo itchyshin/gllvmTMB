@@ -70,11 +70,22 @@ expected_error <- function(expr, message) {
 }
 expected_error(select("bic_sites"), "no shared site count for BIC")
 expected_error(select("blocked_cv", seq_len(nrow(dat))), "whole groups of exactly one source")
+zero <- list(left = 0L, right = 0L)
+held_right <- select("blocked_cv", layout$right, grid = zero)
+stopifnot(held_right$complete, nrow(held_right$folds) == 4L,
+          all(held_right$folds$groups_train == 3L), all(held_right$folds$groups_held == 1L))
 unsupported <- dat
 unsupported[layout$right == 1L & layout$left != 1L, traits] <- NA_real_
-blocked <- select("blocked_cv", layout$left, unsupported, list(left = 0L, right = 0L))
+blocked <- select("blocked_cv", layout$left, unsupported, zero)
 stopifnot(!blocked$complete, is.null(blocked$winner),
           any(grepl("held companion-source group", blocked$folds$message, fixed = TRUE), na.rm = TRUE))
+failure_args <- fit_args
+failure_args$data <- unsupported
+bad_auto <- tryCatch(do.call(gllvmTMB, c(failure_args, list(rank_candidates = zero,
+  rank_criterion = "blocked_cv", rank_folds = layout$left))), gllvmTMB_rank_selection_no_fit = identity)
+stopifnot(inherits(bad_auto, "gllvmTMB_rank_selection_no_fit"),
+          identical(bad_auto$rank_selection$table, blocked$table),
+          identical(bad_auto$rank_selection$folds, blocked$folds))
 cat("R_CROSSED_PUBLIC_SHORTCUT_MATCH 4 IC fits, 20 held scores, and failure controls\n")
 
 # Export ordinary training fits built from their explicit kernel terms.

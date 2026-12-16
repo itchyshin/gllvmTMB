@@ -4691,8 +4691,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   positive_rows <- (family_id_vec %in% c(3L, 4L)) & !masked_response
   measured_exponential <- exponential_rows & !masked_response
   if (any(!is.finite(y[measured_exponential]) | y[measured_exponential] <= 0)) {
-    cli::cli_abort("Exponential measured responses must be finite and strictly positive.",
-                   class = "gllvmTMB_response_support")
+    cli::cli_abort(c(
+      "Exponential measured responses must be finite and strictly positive.",
+      ">" = "Check non-finite values, mark missing measurements with {.code NA}, and choose a family whose support includes any observed zeros or negative values."
+    ), class = "gllvmTMB_response_support")
   }
   if (any(positive_rows)) {
     if (any(y[positive_rows] <= 0))
@@ -7888,7 +7890,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (!is.null(m_nbinom1)) tmb_map$log_phi_nbinom1 <- m_nbinom1
   fixed_gamma_shape <- seq_len(n_traits) %in% (unique(trait_id[exponential_rows]) + 1L)
   if (any(family_id_vec == 4L & !exponential_rows & fixed_gamma_shape[trait_id + 1L])) {
-    cli::cli_abort("Assign a single shape convention to each trait using Gamma or Exponential responses.")
+    cli::cli_abort(c(
+      "Assign a single shape convention to each trait using Gamma or Exponential responses.",
+      ">" = "Use {.fn exponential} for every row of the trait to fix its shape at one, or {.fn Gamma} for every row to estimate its shape."
+    ))
   }
   m_gamma <- dispersion_trait_map(mask_gamma, fixed_gamma_shape)
   if (!is.null(m_gamma)) tmb_map$log_phi_gamma <- m_gamma

@@ -879,8 +879,10 @@ gllvmTMB <- function(
     any(vapply(family_objects, .lv_is_hurdle_rank_family, logical(1L)))
   if (uses_hurdle && (is.null(rank_candidates) || !.lv_is_hurdle_rank_family(family))) {
     constructor <- if (.lv_is_hurdle_rank_family(family)) family$family else "hurdle rank selection"
-    cli::cli_abort(
+    cli::cli_abort(c(
       "{.code {constructor}} requires a single family with {.arg rank_candidates} and {.arg rank_criterion}.",
+      ">" = "Pass one hurdle family directly, with named rank candidates such as {.code list(phy = 0:1, tip = 0:1)} and {.code rank_criterion = \"bic\"}."
+    ),
       class = "gllvmTMB_rank_selection_bad_args"
     )
   }
@@ -917,7 +919,10 @@ gllvmTMB <- function(
       (!identical(engine, "tmb") || !identical(estimator, "ml") ||
        !identical(control$integration %||% "laplace", "laplace") ||
        !isFALSE(control$aghq %||% FALSE) || isTRUE(REML))) {
-    cli::cli_abort("Exponential responses require native TMB maximum likelihood with Laplace integration.")
+    cli::cli_abort(c(
+      "Exponential responses require native TMB maximum likelihood with Laplace integration.",
+      ">" = "Set {.code engine = \"tmb\"}, {.code estimator = \"ml\"}, and {.code REML = FALSE}, with {.code gllvmTMBcontrol(integration = \"laplace\", aghq = FALSE)}."
+    ))
   }
   if (!is.null(known_sigma_eps) &&
       (!is.numeric(known_sigma_eps) || length(known_sigma_eps) != 1L ||

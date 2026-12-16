@@ -1231,7 +1231,14 @@
   if (!mixed && !gaussian && !poisson && !zi_count && !censored_poisson && !truncated_count &&
       !binomial && !zib && !beta_binomial && !negative_binomial && !gamma && !delta && !tweedie &&
       !beta && !lognormal && !student && !ordinal) {
-    stop(paste("Structured rank selection supports Gaussian identity, Poisson log, zero-inflated Poisson log,",
+    requested <- if (inherits(family, "family")) {
+      paste0(paste(family$family, collapse = " + "), " (link ",
+             paste(family$link, collapse = " + "), ")")
+    } else {
+      class(family)[[1L]]
+    }
+    stop(paste(sprintf("Named rank selection cannot score %s by %s.", requested, criterion),
+               "Structured rank selection supports Gaussian identity, Poisson log, zero-inflated Poisson log,",
                "zero-inflated NB2 log, censored Poisson log, zero-truncated Poisson log, zero-truncated NB2 log,",
                "Bernoulli and multi-trial binomial with logit, probit or cloglog, zero-inflated binomial logit, NB1 log, NB2 log,",
                "Gamma log, shared-predictor delta lognormal and Gamma, Tweedie log, Beta logit, lognormal log,",

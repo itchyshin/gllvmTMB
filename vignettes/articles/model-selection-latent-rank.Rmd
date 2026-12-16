@@ -932,6 +932,72 @@ training estimates produce the same held scores in both packages.
 The optimizers found different estimates for (1,1), especially in fold
 three. Inspect the fold scores and messages alongside the selected ranks.
 
+## Compare COM-Poisson ranks across clades
+
+Does allowing a shared axis across traits improve prediction for new
+clades? These simulated data contain three count traits measured six
+times in each of 64 groups. The COM-Poisson model uses a log-rate
+predictor and estimates one dispersion exponent shared across traits.
+The `phy` kernel links groups within clades. The `tip` kernel is the
+identity matrix, so its group effects are independent across groups.
+Rank zero keeps the trait-specific variance parameters for that
+kernel. Rank one adds a shared axis.
+
+Each of the four supplied folds holds out whole clades. The model
+estimates its parameters on the training groups and integrates over
+the held groups' effects at those estimates to score the measured
+counts. Run this optional example in R. The grid and final refit took
+about four minutes on one machine.
+
+```{r named-compoisson-rank-selection, eval=FALSE}
+cmp_data <- read.csv(system.file(
+  "extdata", "structured-rank-compoisson-responses.csv", package = "gllvmTMB"
+))
+cmp_phy <- unname(as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-compoisson-kernel.csv", package = "gllvmTMB"
+), header = FALSE)))
+cmp_tip <- diag(nrow(cmp_phy))
+cmp_groups <- as.character(sort(unique(cmp_data$group)))
+dimnames(cmp_phy) <- dimnames(cmp_tip) <- list(cmp_groups, cmp_groups)
+
+cmp_model <- traits(y1, y2, y3) ~ 1 +
+  kernel_latent(group, K = cmp_phy, name = "phy", d = 1, unique = TRUE) +
+  kernel_latent(group, K = cmp_tip, name = "tip", d = 1, unique = TRUE)
+
+cmp_cv <- select_lv(cmp_model, data = cmp_data, unit = "group",
+                    family = COMPoisson(), ranks = list(phy = 0:1, tip = 0:1),
+                    criterion = "blocked_cv", folds = cmp_data$fold)
+```
+
+Read the candidate scores and check the fold and refit messages before
+using the full-data refit. Lower blocked CV loss indicates better
+prediction on these folds. The score uses an approximate likelihood.
+Information criteria for this workflow are still unverified.
+
+```{r named-compoisson-rank-results, eval=FALSE}
+cmp_cv$table
+subset(cmp_cv$folds, !is.na(message))
+cmp_cv$selected_ranks
+cmp_cv$refit_message
+if (!is.null(cmp_cv$selected_fit)) {
+  print(nobs(cmp_cv$selected_fit))
+  print(coef(cmp_cv$selected_fit))  # Trait-specific log-rate intercepts
+}
+```
+
+On these data, each split scores 286 held counts after training on 858.
+The losses below come from a saved run of this example. The selected
+pair `(0,0)` keeps the trait-specific variances for both kernels and
+uses all 1,144 measured counts in the refit. Any subsequent intervals
+for that model would condition on the chosen ranks.
+
+| `phy` rank | `tip` rank | Blocked CV loss |
+|---:|---:|---:|
+| 0 | 0 | 1709.580 |
+| 0 | 1 | 1710.132 |
+| 1 | 0 | 1711.337 |
+| 1 | 1 | 1711.496 |
+
 ## Compare Gaussian ranks with repeated measurements
 
 Reuse the two named kernels and grouping column from the NB2 example.

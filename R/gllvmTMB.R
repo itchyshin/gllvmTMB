@@ -434,9 +434,10 @@
 #'   covariance-structure terms in the formula, has class
 #'   `c("gllvmTMB_multi", "gllvmTMB")`. `integration = "va"` returns class
 #'   `c("gllvmTMB_va", "gllvmTMB")` instead.
-#'   Rank selection with [hurdle_poisson()] or [hurdle_nbinom2()] returns a
+#'   Rank selection with [hurdle_poisson()], [hurdle_nbinom2()] or [delta_beta()] returns a
 #'   dedicated hurdle fit with the occurrence estimates and native
-#'   positive-count fit.
+#'   fit for the positive responses. The [delta_beta()] result exposes
+#'   the native Beta model in `positive_fit`.
 #'   S3 methods are registered on the **subclasses**, not on bare
 #'   `gllvmTMB`: for a multi-trait fit (`gllvmTMB_multi`), `tidy()`,
 #'   `predict()`, `summary()`, `confint()` and `logLik()` are available, and

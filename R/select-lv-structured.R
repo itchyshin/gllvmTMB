@@ -1097,12 +1097,24 @@
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
   mixed <- is.list(family) && !inherits(family, "family")
-  hurdle <- .lv_is_hurdle_rank_family(family)
-  if (mixed && any(vapply(family, .lv_is_hurdle_rank_family, logical(1L)))) {
+  hurdle_beta <- .lv_hurdle_is_beta(family)
+  hurdle <- hurdle_beta || .lv_is_hurdle_rank_family(family)
+  if (hurdle_beta && !identical(family$link, c("logit", "logit"))) {
+    stop("Hurdle Beta rank selection requires a logit occurrence link and a logit positive mean link.",
+         call. = FALSE)
+  }
+  if (mixed && any(vapply(family, function(f) {
+    .lv_is_hurdle_rank_family(f) || .lv_hurdle_is_beta(f)
+  }, logical(1L)))) {
     stop("Hurdle rank selection requires a single family specification.", call. = FALSE)
   }
   hurdle_family <- if (hurdle) family
-  if (hurdle) family <- if (.lv_hurdle_is_nb2(family)) truncated_nbinom2() else truncated_poisson()
+  if (hurdle_beta) {
+    family <- Beta()
+  } else if (hurdle) {
+    family <- if (.lv_hurdle_is_nb2(family)) truncated_nbinom2() else truncated_poisson()
+  }
+  hurdle_cv <- hurdle && criterion == "blocked_cv"
   mixed_cv <- mixed && criterion == "blocked_cv"
   bernoulli_traits <- character()
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
@@ -1381,7 +1393,16 @@
     }, logical(1L)))) {
       stop("Student-t responses must be numeric with finite observed values.", call. = FALSE)
     }
-    if (gamma || beta || lognormal) {
+    if (hurdle_beta) {
+      valid <- vapply(data[responses], function(y) {
+        observed <- y[!is.na(y)]
+        is.numeric(y) && is.null(dim(y)) && all(observed == 0 | .lv_beta_score_support(observed))
+      }, logical(1L))
+      if (!all(valid)) {
+        stop("Hurdle Beta responses must be zero or supported interior proportions between 1e-12 and 1 - 1e-12.",
+             call. = FALSE)
+      }
+    } else if (gamma || beta || lognormal) {
       upper <- if (beta) 1 else Inf
       valid <- vapply(data[responses], function(y) {
         observed <- y[!is.na(y)]
@@ -1400,7 +1421,7 @@
       }
       hurdle_y <- as.matrix(data[responses])
       hurdle_measured <- !is.na(hurdle_y)
-      hurdle_occurrence <- if (!truncated_cv) .lv_hurdle_occurrence(hurdle_y, label)
+      hurdle_occurrence <- if (!hurdle_cv) .lv_hurdle_occurrence(hurdle_y, label, count = !hurdle_beta)
       for (response in responses) {
         y <- data[[response]]
         y[which(y == 0L)] <- NA
@@ -1441,7 +1462,7 @@
            call. = FALSE)
     }
     measured_for_criterion <- if (hurdle) hurdle_measured else measured
-    if (any(colSums(measured_for_criterion) == 0L) && !(hurdle && truncated_cv)) {
+    if (any(colSums(measured_for_criterion) == 0L) && !hurdle_cv) {
       stop("Observe every response trait and at least two units.", call. = FALSE)
     }
     if (poisson || (mixed && !mixed_cv)) {
@@ -1825,7 +1846,8 @@
         train_groups <- unique(groups[training])
         if (hurdle) {
           train_hurdle_y <- hurdle_y[training, , drop = FALSE]
-          train_occurrence <- .lv_hurdle_occurrence(train_hurdle_y, paste("Each", label, "training fold"))
+          train_occurrence <- .lv_hurdle_occurrence(train_hurdle_y, paste("Each", label, "training fold"),
+                                                   count = !hurdle_beta)
         }
         if (truncated_cv) {
           observed_groups <- unique(groups[training & rowSums(measured) > 0L])
@@ -2034,7 +2056,7 @@
         full <- if (hurdle) {
           .lv_check_observed_rank_diagonals(measured, groups, kernel, FALSE, label)
           fit_candidate(configuration, phy_kernel = kernel,
-                        occurrence = .lv_hurdle_occurrence(hurdle_y, label))
+                        occurrence = .lv_hurdle_occurrence(hurdle_y, label, count = !hurdle_beta))
         } else {
           fit_candidate(configuration, phy_kernel = kernel)
         }

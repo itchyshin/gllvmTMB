@@ -629,6 +629,16 @@
 #' structured AIC, cell BIC, group BIC and blocked CV. The selected fit
 #' contains both the Bernoulli occurrence estimates and the native
 #' positive-count fit.
+#' The logit-logit [delta_beta()] family uses the same occurrence model
+#' with a Beta model for positive proportions. It supports the same
+#' replicated two-source design and criteria as [hurdle_poisson()].
+#' Use measured zeros and interior proportions from `1e-12` to
+#' `1 - 1e-12`, inclusive. Each training trait needs both outcomes.
+#' The selected `gllvmTMB_hurdle_beta` fit exposes the native model in
+#' `positive_fit`, the measured and positive masks in `observed` and
+#' `positive_observed`, and supports `logLik()`, `nobs()`,
+#' `family()` and printing. The native Beta model estimates its own
+#' precision for each trait and uses signed observed curvature.
 #' For information criteria, an eligible choice from an incomplete grid
 #' is marked `provisional`. A required fold failure withholds the
 #' blocked CV choice. If the full-data refit fails after blocked CV,

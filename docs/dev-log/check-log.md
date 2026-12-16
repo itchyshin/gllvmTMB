@@ -58716,3 +58716,7 @@ criteria qualify all four pairs on 424 cells. Default blocked
 selection scores all 16 folds. Both entry points refit
 (0,0) with 12 parameters. Removing measured multi-trial
 support withholds the selected fit through both entry points.
+
+## 2026-12-14 Package citation page
+
+Validated the package citation with `readCitationFile()` and DESCRIPTION metadata. Ran `pkgdown::check_pkgdown()` and rendered the authors page with `pkgdown:::build_citation_authors(pkgdown:::section_init("."))`. Checked `rg -n '@Manual|@Article' pkgdown-site/authors.html` and searched for `citation("gllvmTMB")` in README, R, man, vignettes, and tests. `git diff --check` passed. Model fits, simulations, and local full package checks were outside the scope of this citation edit.

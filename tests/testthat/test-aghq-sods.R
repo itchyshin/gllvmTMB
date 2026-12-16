@@ -18,6 +18,23 @@ test_that("rank-two adaptive gradients include motion of the nodes", {
   }
 })
 
+test_that("warm modes preserve the re-adapted rule across blocks", {
+  # At nine nodes and sixteen responses this crosses the evaluator's
+  # node-by-response memory limit, including a partial final block.
+  n <- 800L
+  p <- 16L
+  Y <- matrix(as.integer(seq_len(n * p) %% 7L < 2L), n)
+  base <- matrix(sin(seq_len(n * p)), n)
+  L <- cbind(seq(-2, 3, length.out = p), cos(seq_len(p)))
+  grid <- .gllvmTMB_aghq_grid(2L, 9L)
+  old <- .aghq_binary_eval(Y, base - 2, -L, grid)
+  cold <- .aghq_binary_eval(Y, base, L, grid)
+  warm <- .aghq_binary_eval(Y, base, L, grid, mode = old$mode)
+  expect_gt(max(abs(old$mode - cold$mode)), 1)
+  expect_equal(warm, cold, tolerance = 1e-9)
+  expect_error(.aghq_binary_eval(Y, base, L, grid, mode = old$mode[-1L, ]))
+})
+
 test_that("a reduced Bernoulli fit retains the native quadrature objective", {
   set.seed(341)
   n <- 100

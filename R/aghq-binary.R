@@ -2,7 +2,8 @@
 # complete Bernoulli-logit rows with two independent N(0,1) latent scores.
 # base[i,j] excludes the latent contribution. The returned base and L
 # derivatives use these same matrix coordinates, before any parameter maps.
-.aghq_binary_eval <- function(Y, base, L, grid) {
+# A supplied mode only initializes Newton's method at the current parameters.
+.aghq_binary_eval <- function(Y, base, L, grid, mode = NULL) {
   n <- nrow(Y)
   p <- ncol(Y)
   nodes <- as.matrix(grid$nodes)
@@ -12,6 +13,10 @@
             is.matrix(L), identical(dim(L), c(p, 2L)), all(is.finite(L)),
             q > 0L, ncol(nodes) == 2L, length(grid$logw) == q,
             all(is.finite(nodes)), all(is.finite(grid$logw)))
+  if (!is.null(mode)) {
+    stopifnot(is.matrix(mode), identical(dim(mode), c(n, 2L)),
+              all(is.finite(mode)))
+  }
 
   # Limit the size of each expanded node-by-trait matrix. Rows integrate
   # independently, so only the objective and loading gradient need summing.
@@ -20,15 +25,18 @@
     value <- 0
     dbase <- base
     dL <- 0 * L
+    modes <- matrix(0, n, 2L)
     for (start in seq.int(1L, n, by = block)) {
       rows <- seq.int(start, min(start + block - 1L, n))
+      block_mode <- if (!is.null(mode)) mode[rows, , drop = FALSE]
       part <- .aghq_binary_eval(Y[rows, , drop = FALSE],
-                                base[rows, , drop = FALSE], L, grid)
+                                base[rows, , drop = FALSE], L, grid, block_mode)
       value <- value + part$value
       dbase[rows, ] <- part$base
       dL <- dL + part$L
+      modes[rows, ] <- part$mode
     }
-    return(list(value = value, base = dbase, L = dL))
+    return(list(value = value, base = dbase, L = dL, mode = modes))
   }
 
   sign_y <- 1 - 2 * Y
@@ -41,7 +49,7 @@
     v2 <- (g[, 2] - b * y1) / c^2
     cbind((y1 - b * v2) / a, v2)
   }
-  m <- matrix(0, n, 2L)
+  m <- if (is.null(mode)) matrix(0, n, 2L) else mode
   for (iter in seq_len(80L)) {
     eta <- base + tcrossprod(m, L)
     r <- sign_y * stats::plogis(sign_y * eta)
@@ -121,5 +129,5 @@
     cbind(2 * curv[, 1] * L[, 1] + curv[, 2] * L[, 2],
           2 * curv[, 3] * L[, 2] + curv[, 2] * L[, 1])
   dimnames(dL) <- dimnames(L)
-  list(value = value, base = dbase, L = dL)
+  list(value = value, base = dbase, L = dL, mode = m)
 }

@@ -10,8 +10,8 @@ test_that("COM-Poisson blocked routing audits unsupported folds through the norm
   I <- diag(length(labels))
   dimnames(I) <- dimnames(K)
   form <- traits(y1, y2, y3) ~ 1 +
-    kernel_latent(0 + trait | site, K = K, unique = TRUE, name = "phy") +
-    kernel_latent(0 + trait | site, K = I, unique = TRUE, name = "tip")
+    kernel_latent(site, K = K, unique = TRUE, name = "phy") +
+    kernel_latent(site, K = I, unique = TRUE, name = "tip")
   ranks <- list(phy = 0L, tip = 0L)
   family <- .compoisson_rank_family()
 

@@ -2,12 +2,18 @@
                                  right_loading_sign = 1) {
   traits <- max(data$trait_index) + 1L
   if (length(ranks) != 2L || !all(ranks %in% 0:1)) {
-    cli::cli_abort("This COM-Poisson fitting route supports ranks zero and one for two sources.")
+    cli::cli_abort(c(
+      "This COM-Poisson fitting route supports ranks zero and one for two sources.",
+      ">" = "Use rank 0 or 1 for each of the two named kernels."
+    ))
   }
   totals <- rowsum(cbind(y = data$count_sum, n = data$observed_count), data$trait_index)
   totals <- totals[as.character(seq_len(traits) - 1L), , drop = FALSE]
   if (anyNA(totals) || any(totals[, "y"] <= 0)) {
-    cli::cli_abort("A training fit needs a positive measured count for each trait.")
+    cli::cli_abort(c(
+      "A training fit needs a positive measured count for each trait.",
+      ">" = "Check that each training split retains at least one positive observation per trait."
+    ))
   }
   initial_loading <- sqrt(scale) * rep_len(c(0.36, -0.24, 0.31), traits)
   right_loading <- initial_loading * rep_len(right_loading_sign, traits)
@@ -193,13 +199,19 @@
 .compoisson_rank_held_score <- function(fit, full_data) {
   tape <- .compoisson_rank_tape(full_data, fit$ranks)
   if (!identical(names(tape$par), names(fit$packed))) {
-    cli::cli_abort("The COM-Poisson training and scoring parameter orders differ.")
+    cli::cli_abort(c(
+      "The COM-Poisson training and scoring parameter orders differ.",
+      ">" = "Report this error with the model formula, kernel names, and fold assignment."
+    ))
   }
   n_held <- sum(full_data$observed_count) - fit$nobs
   joint <- .compoisson_rank_evaluate(tape, fit$packed, full_data)
   held <- -joint$loss - fit$loglik
   if (n_held <= 0 || !is.finite(held) || held > 0) {
-    cli::cli_abort("The COM-Poisson fit did not produce a valid held-block score.")
+    cli::cli_abort(c(
+      "The COM-Poisson fit did not produce a valid held-block score.",
+      ">" = "Check that the held groups contain observed counts. If they do, report the failing fold and model."
+    ))
   }
   list(log_score = held, n_train = fit$nobs, n_held = n_held, tail = joint$tail)
 }

@@ -19,7 +19,10 @@
 
   use <- keep & !is.na(y)
   if (!any(use) || any(!is.finite(y[use])) || any(y[use] < 0 | y[use] != floor(y[use]))) {
-    cli::cli_abort("The COM-Poisson objective needs measured nonnegative integer counts.")
+    cli::cli_abort(c(
+      "The COM-Poisson objective needs measured nonnegative integer counts.",
+      ">" = "Use the original counts, keep observed zeros, and retain at least one measured count in the split."
+    ))
   }
   traits <- sort(unique(trait))
   if (!all(traits == seq_along(traits)) || length(unique(trait[use])) != length(traits)) {
@@ -29,10 +32,16 @@
   roots <- lapply(kernels, function(kernel) {
     if (!is.matrix(kernel) || !is.numeric(kernel) || nrow(kernel) != ncol(kernel) ||
         nrow(kernel) < max(group) || any(!is.finite(kernel)) || !isSymmetric(kernel)) {
-      cli::cli_abort("Each kernel must be a finite symmetric matrix covering every group index.")
+      cli::cli_abort(c(
+        "Each kernel must be a finite symmetric matrix covering every group index.",
+        ">" = "Check that the row and column orders match the group indices and that every entry is finite."
+      ))
     }
     tryCatch(t(chol(kernel[groups, groups, drop = FALSE])), error = function(condition) {
-      cli::cli_abort("Each represented group kernel must be positive definite.", parent = condition)
+      cli::cli_abort(c(
+        "Each represented group kernel must be positive definite.",
+        ">" = "Check the kernel construction for duplicate group rows or invalid covariances."
+      ), parent = condition)
     })
   })
 
@@ -40,7 +49,10 @@
   first <- !duplicated(cell)
   log_factorial <- lgamma(y[use] + 1)
   if (any(!is.finite(log_factorial))) {
-    cli::cli_abort("A measured count is too large to represent its log factorial.")
+    cli::cli_abort(c(
+      "A measured count is too large to represent its log factorial.",
+      ">" = "Check the unusually large count against the original record and correct any data-entry error."
+    ))
   }
   stats <- rowsum(cbind(observed_count = 1, count_sum = y[use], log_factorial_sum = log_factorial),
                   cell, reorder = FALSE)

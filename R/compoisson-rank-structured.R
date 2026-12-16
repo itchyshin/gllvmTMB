@@ -48,13 +48,19 @@ COMPoisson <- function() {
     cli::cli_abort("Supply distinct numeric count columns and an existing unit column.")
   }
   if (!is.numeric(tie_atol) || length(tie_atol) != 1L || !is.finite(tie_atol) || tie_atol < 0) {
-    cli::cli_abort("The rank tie tolerance must be a finite nonnegative number.")
+    cli::cli_abort(c(
+      "The rank tie tolerance must be a finite nonnegative number.",
+      ">" = "Set {.arg tie_atol} to a single finite number greater than or equal to zero."
+    ))
   }
   if (length(dots) != length(names(dots)) ||
       !all(names(dots) %in% c("cluster", "missing", "silent")) ||
       any(!nzchar(names(dots))) ||
       (!is.null(dots$missing) && !identical(dots$missing, miss_control()))) {
-    cli::cli_abort("COM-Poisson rank selection uses the default fitting and missing-data controls.")
+    cli::cli_abort(c(
+      "COM-Poisson rank selection uses the default fitting and missing-data controls.",
+      ">" = "Remove extra fitting arguments and leave {.arg missing} at its default."
+    ))
   }
   groups <- as.character(data[[unit]])
   if (anyNA(groups) || any(!nzchar(groups))) {
@@ -75,7 +81,10 @@ COMPoisson <- function() {
   measured <- !is.na(values)
   if (any(!is.finite(values[measured])) || any(values[measured] < 0 |
                                              values[measured] != floor(values[measured]))) {
-    cli::cli_abort("Measured COM-Poisson responses must be finite nonnegative integer counts.")
+    cli::cli_abort(c(
+      "Measured COM-Poisson responses must be finite nonnegative integer counts.",
+      ">" = "Pass the original count columns and mark unmeasured responses as {.code NA}."
+    ))
   }
   y <- as.vector(t(values))
   group <- rep(match(groups, rownames(kernels[[1L]])), each = ncol(values))

@@ -704,6 +704,11 @@ parameters fitted to the training groups, so the held responses do not
 influence those estimates. All 16 fold scores are available and the
 example selects (1,1). A failed required fold leaves the grid undecided.
 
+To include diagonal-only trait covariances for either source, use
+`ranks = list(left = 0:1, right = 0:1)`. This four-candidate grid selects (0,0) on the same
+measured fixture. Each source retains one trait variance per trait
+and has no shared latent loadings at rank zero.
+
 ## Compare Lognormal ranks with missing measurements
 
 This synthetic example measures three positive traits twice in each of

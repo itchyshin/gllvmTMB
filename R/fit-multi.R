@@ -2102,7 +2102,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
     known_error_kernel_split <- FALSE
-    if (!is.null(known_sigma_eps)) {
+    # The log-Poisson model has no free observation-error variance.
+    poisson_kernel_split <- !crossed_kernels && all(family_id_vec == 2L & link_id_vec == 0L) &&
+      identical(estimator, "ml") && !isTRUE(REML) && identical(engine, "tmb") &&
+      is.null(control$kernel_psi_sd_prior) && is.null(control$loading_ridge) &&
+      is.null(control$fixed_effect_priors) &&
+      (is.null(weights) || all(weights == 1))
+    if (!is.null(known_sigma_eps) || poisson_kernel_split) {
       if (length(kernel_tier_idx) == 2L && length(kernel_names) == 2L &&
           (crossed_kernels || (!is.null(species) && species %in% names(data)))) {
         trait_col <- if (is.character(trait) && length(trait) == 1L &&

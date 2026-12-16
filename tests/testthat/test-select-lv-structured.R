@@ -1,3 +1,32 @@
+test_that("blocked rank selection prevents source names from replacing fold fields", {
+  measured <- matrix(TRUE, 4L, 2L)
+  folds <- rep(1:2, each = 2L)
+  counts <- list(positive = measured)
+  clean <- data.frame(left = 1:2)
+  eligible <- function(ranks, train) -20 * ranks$left
+  refit <- function(ranks) list(converged = TRUE, fit = ranks)
+  run <- function(grid, score = eligible) {
+    .lv_select_blocked_grid(grid, folds, measured, score, refit, 1e-8,
+                            audit_support = TRUE, cell_counts = counts)
+  }
+  fit <- run(clean)
+  expect_equal(fit$table$blocked_cv, c(40, 80))
+  expect_identical(fit$selected_ranks, list(left = 1L))
+  incomplete <- run(clean, function(...) stop("injected fold failure"))
+  expect_false(incomplete$complete)
+  expect_null(incomplete$winner)
+  expect_true(all(is.na(incomplete$folds$log_score)))
+  expect_true(all(incomplete$folds$message == "injected fold failure"))
+  forbidden <- c("fold", "log_score", "message", "n_train", "n_held",
+                 "groups_train", "groups_held", "positive_train", "positive_held")
+  for (name in forbidden) {
+    conflicting <- clean
+    names(conflicting) <- name
+    expect_error(run(conflicting, function(...) stop("score callback must stay unused")),
+                 paste0("conflicts with a blocked CV fold field.*", name))
+  }
+})
+
 test_that("structured rank candidates preserve environments and fixed terms", {
   K <- diag(4)
   f <- traits(y1, y2, y3, y4, y5) ~ size +

@@ -3551,6 +3551,16 @@
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL,
                                    audit_support = FALSE, cell_counts = NULL) {
+  fold_fields <- c("fold", "log_score", "message")
+  if (audit_support) {
+    fold_fields <- c(fold_fields, "n_train", "n_held", "groups_train", "groups_held",
+                     as.vector(outer(names(cell_counts), c("_train", "_held"), paste0)))
+  }
+  conflicts <- intersect(names(grid), fold_fields)
+  if (length(conflicts)) {
+    stop("Latent source name conflicts with a blocked CV fold field: ",
+         paste(conflicts, collapse = ", "), ".", call. = FALSE)
+  }
   if (length(folds) != nrow(measured) || anyNA(folds) || length(unique(folds)) < 2L) {
     label_for <- if (is.null(groups)) "unit" else "data row"
     stop("Supply one nonmissing fold label per ", label_for, " and at least two folds.", call. = FALSE)

@@ -306,6 +306,8 @@ reference:
     - truncated_poisson
     - truncated_nbinom2
     - truncated_nbinom1
+    - hurdle_poisson
+    - hurdle_nbinom2
     - student
     - tweedie
     - censored_poisson

@@ -1341,6 +1341,58 @@ A size near the Poisson limit can make a candidate ineligible. Inspect
 `nb2_bic$table` and `nb2_cv$folds` for the reason before using the
 selected fit. Inference from the selected fit is conditional on its ranks.
 
+## Compare ranks for hurdle Beta responses
+
+Use `delta_beta()` to fit a trait-specific logit intercept for occurrence
+and a Beta model for the positive proportions. Each trait has its own Beta
+precision. The two covariance ranks act on the logit mean of the positive
+part. Use zeros and proportions between `1e-12` and `1 - 1e-12`, inclusive.
+Missing measurements enter neither part of the likelihood.
+
+```{r measured-hurdle-beta-ranks, eval=FALSE}
+library(gllvmTMB)
+
+beta_data <- read.csv(system.file("extdata", "structured-rank-hurdle-beta.csv",
+                                  package = "gllvmTMB"))
+beta_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-hurdle-beta-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(nrow(beta_kernel))
+dimnames(beta_kernel) <- rep(list(as.character(units)), 2L)
+beta_data$unit <- factor(beta_data$unit, levels = units)
+beta_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = beta_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+beta_ranks <- list(phy = 0:1, tip = 1:2)
+beta_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(121402)
+beta_bic <- select_lv(beta_model, beta_data, unit = "unit", cluster = "unit",
+                      family = delta_beta(), ranks = beta_ranks,
+                      criterion = "bic", control = beta_control)
+set.seed(121402)
+beta_cv <- select_lv(beta_model, beta_data, unit = "unit", cluster = "unit",
+                     family = delta_beta(), ranks = beta_ranks,
+                     criterion = "blocked_cv", folds = beta_data$fold,
+                     control = beta_control)
+beta_bic$table
+beta_cv$folds[is.na(beta_cv$folds$log_score), ]
+beta_cv$selected_ranks
+```
+
+The table pairs 392 measured interior proportions with 392 measured
+zeros. Cell BIC counts all 784 measured outcomes. Keep each group in a
+single fold. Each fit trains on 30 groups (588 measured outcomes) and
+scores 10 held groups (196 outcomes). Each training trait needs measured
+zeros and positive proportions. A held block with zeros alone contributes
+occurrence mass. The Beta contribution is a density, so a held log score
+can be positive.
+
+Cell BIC and blocked CV both select (0,2) on this fixture. A missing
+required fold score leaves the CV winner undecided. The selected fit
+stores the Beta model in `positive_fit` and uses both components for
+`logLik()`. Inference is conditional on the selected ranks.
+
 ## Compare ranks for delta responses
 
 Use a standard delta model for nonnegative measurements with genuine

@@ -1,4 +1,19 @@
-# gllvmTMB 0.9.2
+# gllvmTMB 0.9.3
+
+* Adaptive Gauss–Hermite quadrature (AGHQ) uses a fully adapted gradient
+  for eligible complete rank-two Bernoulli logit panels with unpenalised
+  loadings. It warm-starts the latent mode solve within each optimiser
+  run and retries from zero if the warm solve errors (#2139, #2148).
+  The solver remains experimental. Reported Wald intervals use the
+  package's existing curvature, and inference calibration remains partial.
+
+* `simulate(newdata = ...)` draws Poisson counts for ordinary latent
+  Poisson fits and matches new-data traits by their fitted labels (#2031).
+
+* Wald intervals for phylogenetic signal include the shared phylogenetic
+  variance in paired latent and diagonal models (#2118).
+  `loading_profile()` references the fitted objective and reports an
+  unavailable bound when the profile grid does not bracket it (#2119).
 
 * Fit recorded cover proportions with `tab(delta)` or `zi_tab(delta)` in
   native TMB Laplace models. Both accept recorded zeros and ones and provide
@@ -8,6 +23,8 @@
   compatibility alias.
 
 * `confint()` now offers parametric bootstrap percentile limits for direct Psi variances on complete-data exact-zero paired Gaussian fits. It preserves zero draws and reports failed refits. Coverage remains unverified.
+
+# gllvmTMB 0.9.2
 
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the

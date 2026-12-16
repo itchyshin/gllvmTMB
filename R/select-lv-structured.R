@@ -2188,11 +2188,13 @@
                                       binomial_link = family$link)
         } else if (binomial_cv) {
           .lv_count_blocked_log_score(result, responses, training, groups, kernel, count_label, trials)
+        } else if (named_nb2_cv) {
+          .lv_count_blocked_log_score(result, data[responses], training, groups, kernel, count_label,
+                                      named_nb2 = TRUE)
         } else if (count_cv) {
           count_responses <- data[responses]
           if (zi_count_cv || nbinom1_cv || truncated_cv) names(count_responses) <- expected$traits
-          .lv_count_blocked_log_score(result, count_responses, training, groups, kernel, count_label,
-                                      named_nb2 = named_nb2_cv)
+          .lv_count_blocked_log_score(result, count_responses, training, groups, kernel, count_label)
         } else if (gamma_cv) {
           .lv_gamma_blocked_log_score(result, stats::setNames(data[responses], expected$traits),
                                       training, groups, kernel)

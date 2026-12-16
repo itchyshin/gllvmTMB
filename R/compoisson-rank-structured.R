@@ -112,7 +112,7 @@ COMPoisson <- function() {
       result$fit$formula <- .lv_rank_formula(formula, terms, configuration)
       result$fit$traits <- responses
       labels <- sub("^sd_", "variance_", names(result$fit$parameters))
-      index <- ave(seq_along(labels), labels, FUN = seq_along)
+      index <- stats::ave(seq_along(labels), labels, FUN = seq_along)
       repeated <- labels != "log_exponent"
       labels[repeated] <- paste0(labels[repeated], "_", index[repeated])
       names(result$fit$parameters) <- labels

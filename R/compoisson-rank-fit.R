@@ -98,7 +98,7 @@
     loss_score
   }
   solver <- tryCatch(
-    withCallingHandlers(nlminb(initial, objective, gradient, lower = lower,
+    withCallingHandlers(stats::nlminb(initial, objective, gradient, lower = lower,
       control = list(eval.max = 200L, iter.max = 120L, rel.tol = 1e-13, x.tol = 1e-12)),
       warning = function(condition) {
         messages <<- c(messages, conditionMessage(condition))

@@ -69,7 +69,7 @@
 .compoisson_rank_tail <- function(report, exponent, support_log_factorial) {
   support <- length(support_log_factorial) - 1L
   eta <- report$eta
-  log_last_mass <- support * eta - exponent * tail(support_log_factorial, 1L) -
+  log_last_mass <- support * eta - exponent * utils::tail(support_log_factorial, 1L) -
     report$log_partition
   if (!length(log_last_mass) || any(!is.finite(log_last_mass))) return(Inf)
   log_ratio <- outer(eta - exponent * log(support + 1L), 0:4 * log1p(1 / support), "+")

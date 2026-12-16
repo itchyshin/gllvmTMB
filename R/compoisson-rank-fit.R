@@ -1,4 +1,5 @@
-.compoisson_rank_tape <- function(data, ranks, exponent = 1, scale = 1) {
+.compoisson_rank_tape <- function(data, ranks, exponent = 1, scale = 1,
+                                 right_loading_sign = 1) {
   traits <- max(data$trait_index) + 1L
   if (length(ranks) != 2L || !all(ranks %in% 0:1)) {
     cli::cli_abort("This COM-Poisson fitting route supports ranks zero and one for two sources.")
@@ -9,13 +10,14 @@
     cli::cli_abort("A training fit needs a positive measured count for each trait.")
   }
   initial_loading <- sqrt(scale) * rep_len(c(0.36, -0.24, 0.31), traits)
+  right_loading <- initial_loading * rep_len(right_loading_sign, traits)
   parameters <- list(
     intercept = log((totals[, "y"] + 0.5) / (totals[, "n"] + 0.5)),
     log_exponent = log(exponent),
     sd_left = rep(0.55 * sqrt(scale), traits),
     sd_right = rep(0.55 * sqrt(scale), traits),
     loading_left = matrix(rep(initial_loading, ranks[1L]), nrow = traits, ncol = ranks[1L]),
-    loading_right = matrix(rep(initial_loading, ranks[2L]), nrow = traits, ncol = ranks[2L]),
+    loading_right = matrix(rep(right_loading, ranks[2L]), nrow = traits, ncol = ranks[2L]),
     latent_left = matrix(0, ncol(data$left_root), traits + ranks[1L]),
     latent_right = matrix(0, ncol(data$right_root), traits + ranks[2L])
   )
@@ -36,8 +38,8 @@
   list(loss = loss, tail = tail)
 }
 
-.compoisson_rank_fit_start <- function(data, ranks, exponent, scale) {
-  tape <- .compoisson_rank_tape(data, ranks, exponent, scale)
+.compoisson_rank_fit_start <- function(data, ranks, exponent, scale, right_loading_sign = 1) {
+  tape <- .compoisson_rank_tape(data, ranks, exponent, scale, right_loading_sign)
   sd <- names(tape$par) %in% c("sd_left", "sd_right")
   lower <- ifelse(sd, 0, -Inf)
   initial <- tape$par

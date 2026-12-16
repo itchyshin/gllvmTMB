@@ -1897,7 +1897,7 @@
                    converged = converged, diagnostic = diagnostic, fit = fit)
     if (!is.null(crossed) && criterion != "blocked_cv" && converged) {
       training <- as.character(data[[unit]]) %in% as.character(fit_data[[unit]])
-      .lv_named_gaussian_blocked_distribution(result, as.matrix(data[responses]), training,
+      .lv_named_blocked_distribution(result, as.matrix(data[responses]), training,
                                                crossed$kernels, dots$known_sigma_eps, crossed)
     }
     result
@@ -1906,15 +1906,15 @@
     if (!is.null(settings$start_from)) {
       stop("Blocked CV cannot use start_from. Fit each fold from training data only.", call. = FALSE)
     }
-    named_kernel_cv <- gaussian && any(vapply(terms, function(term) {
+    named_kernel_cv <- (gaussian || poisson_cv) && any(vapply(terms, function(term) {
       identical(term$matched[[1L]], quote(kernel_latent))
     }, logical(1L)))
     if (named_kernel_cv) {
       kernels <- if (is.null(crossed)) {
-        .lv_named_gaussian_blocked_kernels(formula, terms, grid, data, unit, dots)
+        .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv)
       } else crossed$kernels
       values <- as.matrix(data[responses])
-      if (!is.numeric(values) || any(!is.finite(values[measured]))) {
+      if (gaussian && (!is.numeric(values) || any(!is.finite(values[measured])))) {
         stop("Gaussian blocked CV requires finite numeric measured responses.", call. = FALSE)
       }
       groups <- if (is.null(crossed)) as.character(data[[unit]]) else {
@@ -1930,11 +1930,33 @@
             stop("Each held companion-source group must have measured responses in training.", call. = FALSE)
           }
         }
-        result <- fit_candidate(configuration, droplevels(data[training, , drop = FALSE]))
+        train_data <- droplevels(data[training, , drop = FALSE])
+        result <- if (poisson_cv) {
+          if (sum(rowSums(measured[training, , drop = FALSE]) > 0L) < 2L ||
+              any(colSums(train_data[responses], na.rm = TRUE) == 0)) {
+            stop(paste("Each named-kernel Poisson training fold requires at least two units",
+                       "and a positive count for every trait."), call. = FALSE)
+          }
+          rewrite <- rewrite_traits_lhs(formula, train_data, missing = dots$missing %||% miss_control())
+          y <- rewrite$data_long$.y_wide_
+          fit_expected <- .lv_rank_cells(rewrite, !is.na(y), y)
+          fit_expected$family_id <- 2L
+          fit_candidate(configuration, train_data, fit_expected)
+        } else {
+          fit_candidate(configuration, train_data)
+        }
         if (!isTRUE(result$converged)) {
           stop("Training fit did not converge. ", result$fit$opt$message, call. = FALSE)
         }
-        distribution <- .lv_named_gaussian_blocked_distribution(result, values, training, kernels, sigma, crossed)
+        distribution <- .lv_named_blocked_distribution(result, values, training, kernels, sigma, crossed)
+        if (poisson_cv) {
+          joint_ll <- .lv_poisson_laplace(distribution$y, distribution$mean, distribution$covariance)
+          held <- joint_ll - distribution$train_loglik
+          if (!is.finite(held) || held > 0) {
+            stop("Named-kernel Poisson held-group log probability is nonfinite or positive.", call. = FALSE)
+          }
+          return(held)
+        }
         train <- distribution$train_cells
         V <- distribution$covariance
         U <- chol(V[train, train, drop = FALSE])
@@ -1946,7 +1968,7 @@
       refit <- function(configuration) {
         full <- fit_candidate(configuration)
         if (isTRUE(full$converged)) {
-          .lv_named_gaussian_blocked_distribution(full, values, rep(TRUE, nrow(data)),
+          .lv_named_blocked_distribution(full, values, rep(TRUE, nrow(data)),
                                                    kernels, sigma, crossed)
         }
         full
@@ -2376,7 +2398,7 @@
            call. = FALSE)
     }
   }
-  kernels <- .lv_named_gaussian_blocked_kernels(formula, terms, grid, data, unit, dots, columns)
+  kernels <- .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, columns)
   list(kernels = kernels, groups = groups, columns = columns)
 }
 
@@ -2394,9 +2416,14 @@
   held
 }
 
-.lv_named_gaussian_blocked_kernels <- function(formula, terms, grid, data, unit, dots,
-                                               crossed_columns = NULL) {
+.lv_named_blocked_kernels <- function(formula, terms, grid, data, unit, dots,
+                                      crossed_columns = NULL, poisson = FALSE) {
   reject <- function() {
+    if (poisson) {
+      stop(paste("Named-kernel Poisson blocked CV requires exactly two fixed kernel_latent() terms",
+                 "at the same unit grouping, one row per unit, trait intercepts,",
+                 "and ranks zero or one with trait-specific variances."), call. = FALSE)
+    }
     if (is.null(crossed_columns)) {
       stop(paste("Named-kernel Gaussian blocked CV requires exactly two fixed kernel_latent() terms",
                  "at the same unit grouping, one row per unit, trait intercepts, and a fixed positive observation SD."),
@@ -2410,10 +2437,13 @@
   grouping_ok <- if (is.null(crossed_columns)) identical(dots$cluster %||% unit, unit) else {
     is.null(dots$cluster) && !unit %in% crossed_columns
   }
-  if (length(terms) != 2L || anyDuplicated(data[[unit]]) || !grouping_ok ||
-      !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent")) ||
-      !is.numeric(sigma) || length(sigma) != 1L || !is.null(dim(sigma)) ||
-      !is.finite(sigma) || sigma <= 0) reject()
+  sigma_ok <- if (poisson) {
+    is.null(sigma)
+  } else {
+    is.numeric(sigma) && length(sigma) == 1L && is.null(dim(sigma)) && is.finite(sigma) && sigma > 0
+  }
+  if (length(terms) != 2L || anyDuplicated(data[[unit]]) || !grouping_ok || !sigma_ok ||
+      !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent"))) reject()
   rhs <- list()
   .lv_map_terms(formula[[3L]], function(term) {
     if (!identical(term, 1)) rhs[[length(rhs) + 1L]] <<- term
@@ -2430,6 +2460,7 @@
     if ((!diagonal && !identical(term[[1L]], quote(kernel_latent))) ||
         !identical(term$unit, as.name(column)) ||
         ("rho" %in% names(term) && !isTRUE(eval(term$rho, env) == 1))) reject()
+    if (poisson && (!terms[[name]]$unique || any(grid[[name]] > 1L))) reject()
     # Candidate ranks have already been checked by .lv_rank_grid() and a
     # candidate zero is rewritten to kernel_indep(). Fixed latent terms
     # retain their native positive-rank constraint.
@@ -2439,6 +2470,7 @@
           rank < 1L || rank != floor(rank)) {
         stop("A fixed kernel_latent() rank must be a positive integer.", call. = FALSE)
       }
+      if (poisson && rank != 1L) reject()
     }
 
     labels <- as.character(data[[column]])
@@ -2450,7 +2482,7 @@
     K <- K[levels, levels, drop = FALSE]
     if (max(abs(K - t(K))) > 1e-8) reject()
     K <- (K + t(K)) / 2
-    # Mirror the covariance actually factored by the positive-SD native path.
+    # Mirror the covariance factored by the native kernel path.
     diag(K) <- diag(K) + 1e-8
     K <- K[labels, labels, drop = FALSE]
     dimnames(K) <- list(unit_labels, unit_labels)
@@ -2459,8 +2491,9 @@
   stats::setNames(kernels, names(terms))
 }
 
-.lv_named_gaussian_blocked_distribution <- function(result, responses, training, kernels, sigma,
-                                                    crossed = NULL) {
+.lv_named_blocked_distribution <- function(result, responses, training, kernels, sigma,
+                                           crossed = NULL) {
+  poisson <- is.null(sigma)
   fit <- result$fit
   cells <- which(!is.na(responses), arr.ind = TRUE)
   unit <- cells[, 1L]
@@ -2480,15 +2513,18 @@
   cell_id <- function(x) as.integer(x[, 1L] + nrow(responses) * (x[, 2L] - 1L))
   if (!isTRUE(result$nobs == sum(train)) || !all(fitted_groups %in% group_names[training]) ||
       !identical(sort(cell_id(fitted_cells)), sort(cell_id(cells[train, , drop = FALSE]))) ||
-      !identical(as.numeric(tmb$y[observed]), unname(responses[fitted_cells]))) {
+      !identical(as.numeric(tmb$y[observed]), as.numeric(responses[fitted_cells]))) {
     stop("Training response mask did not match the intended fold.", call. = FALSE)
   }
   if (!setequal(names(fit$kernel_matrices), names(kernels)) ||
-      !isTRUE(all.equal(as.numeric(fit$report$sigma_eps), sigma, tolerance = 1e-12))) {
+      (!poisson && !isTRUE(all.equal(as.numeric(fit$report$sigma_eps), sigma, tolerance = 1e-12)))) {
     stop("Training fit did not use the expected named kernels and observation SD.", call. = FALSE)
   }
+  if (poisson && "log_sigma_eps" %in% names(fit$opt$par)) {
+    stop("Named-kernel Poisson scores do not use an observation SD.", call. = FALSE)
+  }
   means <- .lv_blocked_trait_means(fit, observed, fitted_cells[, 2L], length(trait_names))
-  covariance <- diag(sigma^2, length(unit))
+  covariance <- diag((sigma %||% 0)^2, length(unit))
   if (!is.null(crossed)) {
     registry <- fit$kernel_levels
     tier_groups <- unname(crossed$columns[registry$name])
@@ -2517,15 +2553,26 @@
     if (!identical(as.numeric(fitted_K), as.numeric(K[native_order, native_order]))) {
       stop("Training kernel did not match the supplied kernel for ", name, ".", call. = FALSE)
     }
-    B <- extract_Sigma(fit, level = name, part = "total")$Sigma[trait_names, trait_names]
+    # Poisson link-scale reporting variance is outside the latent covariance.
+    B <- extract_Sigma(fit, level = name, part = "total",
+                       link_residual = if (poisson) "none" else "auto")$Sigma[trait_names, trait_names]
     covariance <- covariance + K[unit, unit] * B[trait, trait]
   }
-  centered <- responses[cells] - means[trait]
-  train_ll <- .lv_blocked_log_density(covariance[train, train, drop = FALSE], centered[train])
-  if (!is.finite(result$loglik) || abs(train_ll - result$loglik) > 1e-6) {
-    stop("Training fit and joint predictive model have different Gaussian likelihoods.", call. = FALSE)
+  y <- responses[cells]
+  mean <- means[trait]
+  centered <- y - mean
+  train_cov <- covariance[train, train, drop = FALSE]
+  train_ll <- if (poisson) {
+    .lv_poisson_laplace(y[train], mean[train], train_cov)
+  } else {
+    .lv_blocked_log_density(train_cov, centered[train])
   }
-  list(covariance = covariance, centered = centered, train_cells = train)
+  if (!is.finite(result$loglik) || !is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
+    family <- if (poisson) "Poisson" else "Gaussian"
+    stop("Training fit and joint predictive model have different ", family, " likelihoods.", call. = FALSE)
+  }
+  list(covariance = covariance, centered = centered, train_cells = train,
+       y = y, mean = mean, train_loglik = train_ll)
 }
 
 .lv_blocked_log_score <- function(result, responses, training, kernel, sigma) {

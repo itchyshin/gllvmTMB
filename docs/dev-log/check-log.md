@@ -58734,3 +58734,46 @@ qualified four information-criterion rows and all 16 held-group
 scores. The independent conditional calculation reproduced the
 16 training scores within `2.83e-9` log units and the held
 scores within `2.12e-11`.
+
+## 2026-12-15 — Private R named Poisson blocked-rank pilot
+
+Base `e65a34514b9c7b03c9373a282340aee27f0ef368`, selector R blob
+`87fdb8f2fbbe1f6e0d3cc152aa408076a4d275c9`. Mac R 4.6.0 with one
+Accelerate BLAS thread. The ignored DLL copied from identical tracked native
+source has SHA-256 `5806bf1bab6c12bdf9c7d27122fd4fbe1d5b406bb2b47619dcff775d3a49cba3`.
+
+Set `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+VECLIB_MAXIMUM_THREADS=1` and run
+`Rscript --vanilla dev/two-kernel-gaussian/check-named-poisson-blocked.R "$fixture" "$counts" "$receipts" "$mode"`.
+Use coevolution's `docs/dev-log/rank-selection/receipts/two-named-kernels/`
+for kernels and folds and the first 20 rows of
+`scripts/rank-selection/fixture/poisson/poisson-responses.csv` for counts.
+The omitted cells are (2,t1) and (13,t4). The `grid`, `shortcut`,
+`replay`, `failed` and `refusal` modes exited 0 in 20.52, 20.28, 18.51,
+13.56 and 2.97 seconds. At the base, `grid` exited 1 because the Poisson
+selector admitted only the phylogenetic-plus-iid layout.
+
+Coevolution's `probe_named_poisson_fixed_python.py "$fixture" "$counts" "$receipts/r-reference.csv" --cv-points "$receipts/r-points.csv"`
+regenerated the 16 R training and held scores within 5.36e-11. R's
+`fixed_points` mode takes an extra saved point CSV. It replayed 15 Julia
+default, 15 BFGS trial and 16 optimizer retry points within 1.84e-11 in held
+log units in 2.34, 2.21 and 2.36 seconds respectively. The fixed-point
+checks preserved each selector's reported fold eligibility.
+
+The focused regressions ran `test-select-lv-named-kernel-cv.R` and two
+`test-select-lv-structured.R` cases, “Poisson Laplace subtraction agrees with
+fixed-point and whole-block references” and “Poisson blocked CV scores
+whole units and retains failures”. They passed in 35.57 seconds. The
+first check caught an eager read of the Poisson-only training object in
+the Gaussian branch. After restoring the Gaussian fit call, the
+explicit Poisson grid and folds matched the initial output byte-for-byte.
+The crossed Gaussian rank-zero subset of
+`dev/two-kernel-gaussian/check-crossed-selection.R` reproduced all five
+archived fold scores to 4.27e-14 in 14.13 seconds.
+
+`rg -n 'named_(gaussian_)?blocked_(distribution|kernels)' R/select-lv-structured.R`
+confirmed the seven definitions and callers use the shared internal names.
+`git diff --check` passed. Check runners and exit codes are in the
+ignored local `tmp/named-poisson-blocked-r/`. The validation scope was the
+private pilot and focused regressions. Full package checks, a native
+rebuild and public documentation were outside this slice.

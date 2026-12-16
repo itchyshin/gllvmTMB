@@ -434,8 +434,9 @@
 #'   covariance-structure terms in the formula, has class
 #'   `c("gllvmTMB_multi", "gllvmTMB")`. `integration = "va"` returns class
 #'   `c("gllvmTMB_va", "gllvmTMB")` instead.
-#'   Rank selection with [hurdle_poisson()] returns its dedicated hurdle fit
-#'   with the occurrence estimates and native positive-count fit.
+#'   Rank selection with [hurdle_poisson()] or [hurdle_nbinom2()] returns a
+#'   dedicated hurdle fit with the occurrence estimates and native
+#'   positive-count fit.
 #'   S3 methods are registered on the **subclasses**, not on bare
 #'   `gllvmTMB`: for a multi-trait fit (`gllvmTMB_multi`), `tidy()`,
 #'   `predict()`, `summary()`, `confint()` and `logLik()` are available, and
@@ -873,12 +874,12 @@ gllvmTMB <- function(
   ## stays as a no-op on an already-resolved family (#1781).
   family <- .gllvmTMB_resolve_family_constructors(family)
   family_objects <- if (inherits(family, "family")) list(family) else family
-  uses_hurdle_poisson <- is.list(family_objects) &&
-    any(vapply(family_objects, inherits, logical(1L), what = "gllvmTMB_hurdle_poisson_family"))
-  if (uses_hurdle_poisson &&
-      (is.null(rank_candidates) || !inherits(family, "gllvmTMB_hurdle_poisson_family"))) {
+  uses_hurdle <- is.list(family_objects) &&
+    any(vapply(family_objects, .lv_is_hurdle_rank_family, logical(1L)))
+  if (uses_hurdle && (is.null(rank_candidates) || !.lv_is_hurdle_rank_family(family))) {
+    constructor <- if (.lv_is_hurdle_rank_family(family)) family$family else "hurdle rank selection"
     cli::cli_abort(
-      "{.fn hurdle_poisson} requires a single family with {.arg rank_candidates} and {.arg rank_criterion}.",
+      "{.code {constructor}} requires a single family with {.arg rank_candidates} and {.arg rank_criterion}.",
       class = "gllvmTMB_rank_selection_bad_args"
     )
   }

@@ -40,6 +40,43 @@ hurdle_poisson <- function() {
             class = c("gllvmTMB_hurdle_poisson_family", "family"))
 }
 
+#' Hurdle NB2 for structured rank selection
+#'
+#' Use this family with named ranks in [select_lv()] or with
+#' `rank_candidates` in [gllvmTMB()]. Each trait has an occurrence logit
+#' intercept and a positive-count [truncated_nbinom2()] model. The count
+#' model estimates a separate size parameter per trait and uses the log
+#' link and the two covariance sources in the formula.
+#'
+#' @details
+#' Use the replicated two-source design described in [hurdle_poisson()].
+#' A measured zero contributes to the Bernoulli part and to the BIC
+#' observation basis. A positive count also contributes to the count
+#' likelihood. For blocked cross-validation, every required training fit
+#' must pass the zero-truncated NB2 diagnostics, including the size limit.
+#' The held score uses the training occurrence rates and the native
+#' zero-truncated NB2 likelihood with signed observed curvature.
+#'
+#' @return A family specification. The selected fit has class
+#'   `gllvmTMB_hurdle_nbinom2` and the same component fields and methods as
+#'   [hurdle_poisson()]. Inspect the positive-count fit in `count_fit` for
+#'   the fitted sizes and covariance sources.
+#' @export
+#' @examples
+#' hurdle_nbinom2()
+hurdle_nbinom2 <- function() {
+  structure(list(family = "hurdle_nbinom2", link = c("logit", "log")),
+            class = c("gllvmTMB_hurdle_nbinom2_family", "family"))
+}
+
+.lv_is_hurdle_rank_family <- function(family) {
+  inherits(family, c("gllvmTMB_hurdle_poisson_family", "gllvmTMB_hurdle_nbinom2_family"))
+}
+
+.lv_hurdle_is_nb2 <- function(family) inherits(family, "gllvmTMB_hurdle_nbinom2_family")
+
+.lv_hurdle_label <- function(family) if (.lv_hurdle_is_nb2(family)) "Hurdle NB2" else "Hurdle Poisson"
+
 .lv_hurdle_occurrence <- function(responses, label) {
   measured <- colSums(!is.na(responses))
   positive <- colSums(responses > 0, na.rm = TRUE)
@@ -59,13 +96,14 @@ hurdle_poisson <- function() {
   observed <- !is.na(responses)
   positive <- observed & responses > 0
   if (!isTRUE(stats::nobs(count_fit) == sum(positive))) {
-    stop("Hurdle Poisson count fit did not retain the expected number of positive cells.", call. = FALSE)
+    stop(.lv_hurdle_label(family), " count fit did not retain the expected number of positive cells.",
+         call. = FALSE)
   }
   structure(
     list(family = family, count_fit = count_fit, occurrence = occurrence,
          observed = observed, count_observed = positive,
          n_groups = length(unique(groups[rowSums(observed) > 0L]))),
-    class = "gllvmTMB_hurdle_poisson"
+    class = if (.lv_hurdle_is_nb2(family)) "gllvmTMB_hurdle_nbinom2" else "gllvmTMB_hurdle_poisson"
   )
 }
 
@@ -73,8 +111,8 @@ hurdle_poisson <- function() {
   count_fit <- fit$count_fit
   count_result <- list(fit = count_fit, loglik = as.numeric(stats::logLik(count_fit)),
                        nobs = stats::nobs(count_fit))
-  count_score <- .lv_count_blocked_log_score(count_result, counts, training, groups, kernel,
-                                             "Zero-truncated Poisson")
+  count_label <- if (.lv_hurdle_is_nb2(fit$family)) "Zero-truncated NB2" else "Zero-truncated Poisson"
+  count_score <- .lv_count_blocked_log_score(count_result, counts, training, groups, kernel, count_label)
   held <- responses[!training, , drop = FALSE]
   measured <- colSums(!is.na(held))
   positive <- colSums(held > 0, na.rm = TRUE)
@@ -103,9 +141,21 @@ family.gllvmTMB_hurdle_poisson <- function(object, ...) {
 
 #' @export
 print.gllvmTMB_hurdle_poisson <- function(x, ...) {
-  cat("Hurdle Poisson rank fit\n")
+  cat(.lv_hurdle_label(x$family), " rank fit\n", sep = "")
   cat(stats::nobs(x), "measured cells in", x$n_groups, "groups,",
       stats::nobs(x$count_fit), "positive counts\n")
   cat("Log likelihood:", format(as.numeric(stats::logLik(x))), "\n")
   invisible(x)
 }
+
+#' @exportS3Method stats::logLik
+logLik.gllvmTMB_hurdle_nbinom2 <- logLik.gllvmTMB_hurdle_poisson
+
+#' @exportS3Method stats::nobs
+nobs.gllvmTMB_hurdle_nbinom2 <- nobs.gllvmTMB_hurdle_poisson
+
+#' @exportS3Method stats::family
+family.gllvmTMB_hurdle_nbinom2 <- family.gllvmTMB_hurdle_poisson
+
+#' @export
+print.gllvmTMB_hurdle_nbinom2 <- print.gllvmTMB_hurdle_poisson

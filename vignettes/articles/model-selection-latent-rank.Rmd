@@ -1288,6 +1288,55 @@ The selected fit stores the occurrence estimates and the native
 positive-count fit in `count_fit`. If a required fold has no score,
 inspect its message in `hurdle_cv$folds`.
 
+## Compare ranks for hurdle negative binomial counts
+
+Use `hurdle_nbinom2()` when the positive counts need an estimated
+negative binomial size. Each trait has its own size and occurrence
+intercept. The two covariance ranks act on the positive-count mean.
+Each measured zero contributes to occurrence and the cell BIC sample
+size. An unmeasured cell contributes to neither likelihood component.
+
+```{r measured-hurdle-nbinom2-ranks, eval=FALSE}
+library(gllvmTMB)
+
+nb2_data <- read.csv(system.file("extdata", "structured-rank-hurdle-nbinom2.csv",
+                                package = "gllvmTMB"))
+nb2_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-exponential-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(nrow(nb2_kernel))
+dimnames(nb2_kernel) <- rep(list(as.character(units)), 2L)
+nb2_data$unit <- factor(nb2_data$unit, levels = units)
+nb2_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = nb2_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+nb2_ranks <- list(phy = 0:1, tip = 1:2)
+nb2_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(2915)
+nb2_bic <- select_lv(nb2_model, nb2_data, unit = "unit", cluster = "unit",
+                     family = hurdle_nbinom2(), ranks = nb2_ranks,
+                     criterion = "bic", control = nb2_control)
+set.seed(2915)
+nb2_cv <- select_lv(nb2_model, nb2_data, unit = "unit", cluster = "unit",
+                    family = hurdle_nbinom2(), ranks = nb2_ranks,
+                    criterion = "blocked_cv", folds = nb2_data$fold,
+                    control = nb2_control)
+nb2_bic$table[, c("phy", "tip", "bic", "status", "message")]
+nb2_cv$folds[is.na(nb2_cv$folds$log_score), ]
+nb2_cv$selected_ranks
+```
+
+The example pairs each measured positive count with a zero in the
+same group. The 784 measured outcomes include 392 positives. Each
+fold fits 588 measured outcomes and scores 196 held outcomes. Cell BIC
+selects (0,1). All 16 held scores are finite, and blocked CV selects
+(0,2). The selected fit stores the positive-count model in `count_fit`.
+
+A size near the Poisson limit can make a candidate ineligible. Inspect
+`nb2_bic$table` and `nb2_cv$folds` for the reason before using the
+selected fit. Inference from the selected fit is conditional on its ranks.
+
 ## Compare ranks for delta responses
 
 Use a standard delta model for nonnegative measurements with genuine

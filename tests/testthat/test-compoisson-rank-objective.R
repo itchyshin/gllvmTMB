@@ -91,7 +91,7 @@ test_that("rank zero with zero diagonal variance gives the normalized Poisson li
   reversible <- .compoisson_rank_data(counts, f$group, f$trait, f$kernels)
   tape <- TMB::MakeADFun(reversible, p, random = c("latent_left", "latent_right"),
                         DLL = "gllvmTMB", silent = TRUE)
-  expect_equal(-tape$fn(), sum(dpois(counts, exp(p$intercept[f$trait]), log = TRUE)),
+  expect_equal(-as.numeric(tape$fn()), sum(dpois(counts, exp(p$intercept[f$trait]), log = TRUE)),
                tolerance = 1e-9)
   expect_equal(tape$report()$eta, p$intercept[reversible$trait_index + 1L],
                tolerance = 1e-10)
@@ -112,4 +112,16 @@ test_that("COM-Poisson preparation refuses malformed observed cells and kernels"
                "count for every trait")
   f$kernels[[2L]][] <- 1
   expect_error(.compoisson_rank_data(abs(y), f$group, f$trait, f$kernels), "positive definite")
+})
+
+test_that("ordinary Poisson fits still dispatch to the package's main objective", {
+  f <- compoisson_objective_fixture()
+  data <- data.frame(unit = factor(f$group), trait = factor(f$trait),
+                     value = rep(c(0L, 2L, 1L, 3L, 0L, 4L), times = 5L))
+  fit <- suppressMessages(gllvmTMB(value ~ 0 + trait, data = data, unit = "unit",
+                                   trait = "trait", family = stats::poisson(),
+                                   control = gllvmTMBcontrol(se = FALSE)))
+  mean <- ave(data$value, data$trait)
+  expect_equal(as.numeric(stats::logLik(fit)), sum(dpois(data$value, mean, log = TRUE)),
+               tolerance = 1e-8)
 })

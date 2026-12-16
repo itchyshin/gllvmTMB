@@ -1566,7 +1566,7 @@
     stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
          call. = FALSE)
   }
-  terms <- .lv_rank_terms(formula, ntraits, fixed_kernel_diagonals = crossed_terms)
+  terms <- .lv_rank_terms(formula, ntraits, fixed_kernel_diagonals = crossed_terms || nbinom2_cv)
   masked_binomial <- binomial && !all(measured)
   masked_binomial_rank_zero_screen <- masked_binomial &&
     (!binomial_nonlogit || all(expected$trials == 1L))
@@ -2081,7 +2081,7 @@
           stop("Each ", if (gamma_cv || beta_cv || censored_poisson_cv) label else count_label,
                " training fold requires at least two units.", call. = FALSE)
         }
-        if (free_diagonals && !mixed_cv) {
+        if (free_diagonals && !mixed_cv && !named_nb2_cv) {
           .lv_check_observed_rank_diagonals(measured[training, , drop = FALSE], groups[training],
                                            train_kernel, terms$tip$common, paste(diagonal_label, "training fold"))
         }
@@ -2474,6 +2474,7 @@
         !identical(term$unit, as.name(column)) ||
         ("rho" %in% names(term) && !isTRUE(eval(term$rho, env) == 1))) reject()
     if ((poisson || nbinom2) && (!terms[[name]]$unique || any(grid[[name]] > 1L))) reject()
+    if (nbinom2 && terms[[name]]$common) reject()
     # Candidate ranks have already been checked by .lv_rank_grid() and a
     # candidate zero is rewritten to kernel_indep(). Fixed latent terms
     # retain their native positive-rank constraint.

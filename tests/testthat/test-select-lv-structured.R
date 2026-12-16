@@ -2489,3 +2489,33 @@ test_that("Poisson structured ranks compare the same observed cells", {
   expect_equal(result$table$bic[result$winner], min(result$table$bic))
   expect_equal(BIC(result$selected_fit), result$table$bic[result$winner])
 })
+
+test_that("named NB2 blocked kernels apply the ridge before expanding repeated rows", {
+  groups <- c("g2", "g1", "g3")
+  data <- data.frame(group = factor(rep(groups, each = 2L)),
+                     t1 = 1:6, t2 = 2:7, t3 = 3:8)
+  levels <- sort(groups)
+  left <- matrix(c(1, .35, .12, .35, 1, .27, .12, .27, 1), 3L,
+                 dimnames = list(levels, levels))
+  right <- matrix(c(1, .11, .23, .11, 1, .31, .23, .31, 1), 3L,
+                  dimnames = list(levels, levels))
+  formula <- traits(t1, t2, t3) ~ 1 +
+    kernel_latent(group, K = left, name = "left", unique = TRUE) +
+    kernel_latent(group, K = right, name = "right", unique = TRUE)
+  terms <- .lv_rank_terms(formula, 3L)
+  grid <- list(left = 0:1, right = 0:1)
+  kernels <- .lv_named_blocked_kernels(formula, terms, grid, data, "group",
+                                       list(cluster = "group"), nbinom2 = TRUE)
+
+  expect_identical(rownames(kernels$left), groups)
+  expect_equal(kernels$left, left[groups, groups] + diag(1e-8, 3L), tolerance = 1e-14)
+  expect_equal(kernels$right, right[groups, groups] + diag(1e-8, 3L), tolerance = 1e-14)
+  expanded <- kernels$left[as.character(data$group), as.character(data$group)]
+  expect_equal(expanded[1L, 2L], 1 + 1e-8, tolerance = 1e-14)
+  expect_error(.lv_named_blocked_kernels(formula, terms, grid, data, "group",
+                                         list(cluster = "group"), poisson = TRUE),
+               "one row per unit")
+  expect_error(.lv_named_blocked_kernels(formula, terms, list(left = 0:2, right = 0:1),
+                                         data, "group", list(cluster = "group"), nbinom2 = TRUE),
+               "ranks zero or one")
+})

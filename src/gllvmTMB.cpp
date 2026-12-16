@@ -26,6 +26,7 @@
 #define TMB_LIB_INIT R_init_gllvmTMB
 #include "lane_b_jeffreys_maxvol_atomic_v8.h"
 #include "gllvmTMB_tab.h"
+#include "gllvmTMB_compoisson_rank.h"
 #include "../inst/include/gllvmTMB/detail/column_prior.hpp"
 
 // Independently implemented standard lower-triangular factor-loading unpack.
@@ -910,6 +911,15 @@ template <class Type>
 Type objective_function<Type>::operator()()
 {
   using namespace density;
+
+  if (!Rf_isNull(getListElement(TMB_OBJECTIVE_PTR->data, "compoisson_rank_objective"))) {
+    DATA_INTEGER(compoisson_rank_objective);
+    if (compoisson_rank_objective != 1) {
+      error("Invalid internal COM-Poisson objective selector");
+    }
+    return gll_compoisson_rank_objective(this);
+  }
+
 
   // -------- DATA --------------------------------------------------------
   DATA_VECTOR(y);                  // long-format response (n_obs)

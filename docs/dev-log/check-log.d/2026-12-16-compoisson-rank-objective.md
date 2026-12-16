@@ -14,7 +14,7 @@ The native build uses `16b8a840a` and the fitted check uses R source
   `verify_compoisson_package_r.R` checks three frozen boundary points
   through the installed DLL. `fit_compoisson_package_r.R` retains both
   trained starts and scores the selected fit on the held block.
-- The reviewer checked `rg -n 'compoisson_rank_objective|support_log_factorial'`
+- Source scan used `rg -n 'compoisson_rank_objective|support_log_factorial'`
   on the C++ and R files for the private dispatch and partition inputs.
 
 The branch has no public entry point at this checkpoint. Whole-package

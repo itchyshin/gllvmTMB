@@ -2630,49 +2630,52 @@ Type objective_function<Type>::operator()()
     int expected_diag = 0;
     for (int r = 0; r < n_kernel_tiers; r++) {
       int rank = kernel_rank(r);
-      if (rank < 1 || rank > n_traits)
+      if (rank < 0 || rank > n_traits)
         error("gllvmTMB_multi: invalid kernel rank");
-      int len_theta = n_traits * rank - rank * (rank - 1) / 2;
-      if (kernel_has_latent(r) != 1)
-        error("gllvmTMB_multi: multi-kernel first wave requires latent tiers");
+      if (kernel_has_latent(r) != (rank > 0 ? 1 : 0) ||
+          (rank == 0 && (kernel_has_diag(r) != 1 || use_exact_pair_marginal == 1)))
+        error("gllvmTMB_multi: inconsistent latent or diagonal kernel tier");
       if (use_exact_pair_marginal != 1 && kernel_g_offset(r) != expected_g)
         error("gllvmTMB_multi: kernel_g_offset mismatch");
-      if (theta_pos + len_theta > theta_rr_kernel.size())
-        error("gllvmTMB_multi: theta_rr_kernel has wrong length");
+      if (rank > 0) {
+        int len_theta = n_traits * rank - rank * (rank - 1) / 2;
+        if (theta_pos + len_theta > theta_rr_kernel.size())
+          error("gllvmTMB_multi: theta_rr_kernel has wrong length");
 
-      vector<Type> theta_r = theta_rr_kernel.segment(theta_pos, len_theta);
-      theta_pos += len_theta;
-      if (use_exact_pair_marginal != 1)
-        expected_g += n_kernel_levels * rank;
-      matrix<Type> loading_r =
-        gll_unpack_rr_loadings(theta_r, n_traits, rank);
-      for (int j = 0; j < rank; j++) {
-        for (int i = 0; i < n_traits; i++) {
-          Lambda_kernel(i, j, r) = loading_r(i, j);
-        }
-      }
-      for (int i = 0; i < n_traits; i++) {
-        for (int j = 0; j < n_traits; j++) {
-          Type s = 0;
-          for (int k = 0; k < rank; k++)
-            s += Lambda_kernel(i, k, r) * Lambda_kernel(j, k, r);
-          Sigma_kernel(i, j, r) = s;
-        }
-      }
-
-      if (use_exact_pair_marginal != 1) {
-        int goff = kernel_g_offset(r);
-        for (int k = 0; k < rank; k++) {
-          Type quad = 0;
-          for (int i = 0; i < n_kernel_levels; i++) {
-            Type gi = g_kernel(goff + i * rank + k);
-            for (int j = 0; j < n_kernel_levels; j++) {
-              Type gj = g_kernel(goff + j * rank + k);
-              quad += gi * Ainv_kernel(r, i, j) * gj;
-            }
+        vector<Type> theta_r = theta_rr_kernel.segment(theta_pos, len_theta);
+        theta_pos += len_theta;
+        if (use_exact_pair_marginal != 1)
+          expected_g += n_kernel_levels * rank;
+        matrix<Type> loading_r =
+          gll_unpack_rr_loadings(theta_r, n_traits, rank);
+        for (int j = 0; j < rank; j++) {
+          for (int i = 0; i < n_traits; i++) {
+            Lambda_kernel(i, j, r) = loading_r(i, j);
           }
-          nll += Type(0.5) * (Type(n_kernel_levels) * log(2.0 * M_PI)
-                              + log_det_A_kernel(r) + quad);
+        }
+        for (int i = 0; i < n_traits; i++) {
+          for (int j = 0; j < n_traits; j++) {
+            Type s = 0;
+            for (int k = 0; k < rank; k++)
+              s += Lambda_kernel(i, k, r) * Lambda_kernel(j, k, r);
+            Sigma_kernel(i, j, r) = s;
+          }
+        }
+
+        if (use_exact_pair_marginal != 1) {
+          int goff = kernel_g_offset(r);
+          for (int k = 0; k < rank; k++) {
+            Type quad = 0;
+            for (int i = 0; i < n_kernel_levels; i++) {
+              Type gi = g_kernel(goff + i * rank + k);
+              for (int j = 0; j < n_kernel_levels; j++) {
+                Type gj = g_kernel(goff + j * rank + k);
+                quad += gi * Ainv_kernel(r, i, j) * gj;
+              }
+            }
+            nll += Type(0.5) * (Type(n_kernel_levels) * log(2.0 * M_PI)
+                                + log_det_A_kernel(r) + quad);
+          }
         }
       }
 

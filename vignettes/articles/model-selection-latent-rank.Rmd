@@ -828,7 +828,7 @@ library(gllvmTMB)
 asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
 data <- read.csv(asset("structured-rank-named-nb2.csv"))
 labels <- unique(data$group)
-data$group <- factor(labels, levels = labels)
+data$group <- factor(data$group, levels = labels)
 
 kernel <- function(side) {
   K <- as.matrix(read.csv(asset(paste0("structured-rank-named-nb2-", side, ".csv")),

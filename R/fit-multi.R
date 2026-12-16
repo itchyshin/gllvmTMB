@@ -1984,6 +1984,85 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   kernel_tier_idx <- which(named_kernel &
     (kernel_source_modes == "latent" | standalone_indep))
   kernel_names <- unique(kernel_source_names[named_kernel])
+  kernel_columns <- vapply(parsed$covstructs[named_kernel], function(cs) {
+    columns <- all.vars(cs$lhs)
+    if (length(columns) == 1L) columns else NA_character_
+  }, character(1L))
+  crossed_kernels <- length(unique(stats::na.omit(kernel_columns))) > 1L
+  crossed_groups <- NULL
+  if (crossed_kernels) {
+    tier_names <- kernel_source_names[kernel_tier_idx]
+    tier_columns <- kernel_columns[match(kernel_tier_idx, which(named_kernel))]
+    same_source <- tier_columns[match(kernel_source_names[named_kernel], tier_names)]
+    psi_by_source <- table(factor(kernel_source_names[is_kernel_unique], levels = kernel_names))
+    bare_groups <- Map(function(cs, column) {
+      !is.na(column) && identical(cs$lhs, call("+", 0, as.name(column)))
+    }, parsed$covstructs[named_kernel], kernel_columns)
+    latent_ranks <- vapply(parsed$covstructs[kernel_latent_idx], function(cs) {
+      isTRUE(as.numeric(cs$extra$d %||% 1L) == 1)
+    }, logical(1L))
+    if (length(kernel_names) != 2L || length(kernel_tier_idx) != 2L ||
+        anyDuplicated(tier_names) || anyNA(same_source) ||
+        !identical(kernel_columns, same_source) || length(unique(tier_columns)) != 2L ||
+        !all(named_kernel) || !all(unlist(bare_groups)) || !all(psi_by_source == 1L) ||
+        any(is_kernel_unique & kernel_source_modes == "unique" & !is_auto_phylo_psi) ||
+        !all(latent_ranks)) {
+      cli::cli_abort(c(
+        "Crossed kernels require two distinctly named intercept-only kernel sources.",
+        ">" = "Use one {.fn kernel_indep} or {.code kernel_latent(d = 1, unique = TRUE)} per grouping column, with a different {.arg name} for each."
+      ), class = "gllvmTMB_crossed_kernel_unsupported")
+    }
+    fixed_terms <- stats::terms(parsed$fixed)
+    trait_means <- identical(attr(fixed_terms, "term.labels"), trait) ||
+      (length(attr(fixed_terms, "term.labels")) == 0L &&
+       attr(fixed_terms, "intercept") == 1L)
+    if (is.null(known_sigma_eps) || known_sigma_eps <= 0 ||
+        any(family_id_vec != 0L | link_id_vec != 0L) ||
+        !identical(estimator, "ml") || isTRUE(REML) ||
+        !identical(engine, "tmb") || !identical(control$integration, "laplace") ||
+        !is.null(control$loading_ridge) || !is.null(control$fixed_effect_priors) ||
+        !is.null(control$kernel_psi_sd_prior) || !is.null(control$residual_sd_prior) ||
+        (!is.null(weights) && (anyNA(weights) || any(weights != 1))) ||
+        !is.null(known_V) || !is.null(phylo_tree) || !is.null(phylo_vcv) ||
+        !is.null(lambda_constraint) || !is.null(Xcoef_fixed) ||
+        !is.null(parsed$offset_expr) || !is.null(parsed$structured_rho) || !trait_means) {
+      cli::cli_abort(c(
+        "Crossed kernels require native Gaussian identity ML with Laplace integration and positive fixed observation SD.",
+        ">" = "Supply positive {.arg known_sigma_eps} and intercept-only means. Omit REML, offsets, non-unit weights, priors, and extra covariance specifications."
+      ), class = "gllvmTMB_crossed_kernel_unsupported")
+    }
+    crossed_groups <- lapply(tier_columns, function(column) {
+      values <- data[[column]]
+      if (!(is.factor(values) || is.character(values)) || anyNA(values)) {
+        cli::cli_abort(c(
+          "Crossed kernel grouping {.field {column}} must be a complete factor or character column in {.arg data}.",
+          ">" = "Match the column's levels to the row and column names of its {.arg K}."
+        ), class = "gllvmTMB_crossed_kernel_grouping")
+      }
+      droplevels(as.factor(values))
+    })
+    names(crossed_groups) <- tier_names
+    group_pairs <- unique(as.data.frame(crossed_groups))
+    if (any(vapply(group_pairs, anyDuplicated, integer(1L)) == 0L)) {
+      cli::cli_abort(c(
+        "The two kernel groupings must cross in the fitted records.",
+        "i" = "At least one level in each grouping must occur with multiple levels of the other.",
+        ">" = "Use one grouping column for shared groups, or supply records with two crossed grouping columns."
+      ), class = "gllvmTMB_crossed_kernel_grouping")
+    }
+    for (r in seq_along(crossed_groups)) {
+      K <- parsed$covstructs[[kernel_tier_idx[[r]]]]$extra$vcv
+      levs <- levels(crossed_groups[[r]])
+      if (!is.matrix(K) || !all(levs %in% rownames(K)) ||
+          !all(levs %in% colnames(K)) || anyDuplicated(rownames(K)) ||
+          anyDuplicated(colnames(K))) {
+        cli::cli_abort(c(
+          "The kernel for {.field {tier_columns[[r]]}} must cover its observed groups with unique matrix row and column names.",
+          ">" = "Supply a square named covariance matrix for those levels in {.arg K}."
+        ), class = "gllvmTMB_crossed_kernel_grouping")
+      }
+    }
+  }
   exact_pair_marginal <- !is.null(known_sigma_eps) &&
     isTRUE(as.numeric(known_sigma_eps) == 0)
   if (exact_pair_marginal &&
@@ -2025,7 +2104,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     known_error_kernel_split <- FALSE
     if (!is.null(known_sigma_eps)) {
       if (length(kernel_tier_idx) == 2L && length(kernel_names) == 2L &&
-          !is.null(species) && species %in% names(data)) {
+          (crossed_kernels || (!is.null(species) && species %in% names(data)))) {
         trait_col <- if (is.character(trait) && length(trait) == 1L &&
                          trait %in% names(data)) trait else "trait"
         if (trait_col %in% names(data)) {
@@ -2041,11 +2120,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           }
           .abort_empty_trait_levels(empty_level_data, trait_col)
           trait_values <- as.character(data[[trait_col]])
-          species_values <- as.character(data[[species]])
-          species_levels <- if (is.factor(data[[species]])) {
-            levels(data[[species]])
-          } else {
-            levels(factor(data[[species]]))
+          source_groups <- if (crossed_kernels) crossed_groups else {
+            rep(list(as.factor(data[[species]])), length(kernel_tier_idx))
           }
           if (!is.null(is_y_observed) && length(is_y_observed) != nrow(data)) {
             cli::cli_abort(c(
@@ -2058,7 +2134,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             as.logical(is_y_observed)
           }
           observed[is.na(observed)] <- FALSE
-          eligible <- observed & !is.na(trait_values) & !is.na(species_values)
+          eligible <- observed & !is.na(trait_values) &
+            !is.na(source_groups[[1L]]) & !is.na(source_groups[[2L]])
           declared_traits <- if (is.factor(data[[trait_col]])) {
             levels(data[[trait_col]])
           } else {
@@ -2074,9 +2151,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
               }, logical(1L)))) {
             psi_pattern_ranks <- vapply(declared_traits, function(trait_value) {
               ids <- which(eligible & trait_values == trait_value)
-              species_rows <- species_values[ids]
-              if (length(species_rows) < 2L) return(1L)
-              kernel_columns <- lapply(kernel_matrices, function(K) {
+              if (length(ids) < 2L) return(1L)
+              kernel_columns <- Map(function(K, group) {
+                species_levels <- levels(group)
+                species_rows <- as.character(group[ids])
                 if (!all(species_levels %in% rownames(K)) ||
                     !all(species_levels %in% colnames(K))) return(NULL)
                 ## Match the species-level covariance used by the engine.
@@ -2088,7 +2166,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                   diag(K_used) <- diag(K_used) + 1e-8
                 }
                 as.numeric(K_used[species_rows, species_rows, drop = FALSE])
-              })
+              }, kernel_matrices, source_groups)
               if (!all(vapply(kernel_columns, length, integer(1L)) > 0L)) {
                 return(1L)
               }
@@ -5109,6 +5187,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## components can carry independent K_r, Lambda_r, and optional Psi_r.
   n_kernel_tiers <- 0L
   n_kernel_levels <- 1L
+  kernel_levels_by_tier <- 1L
+  kernel_group_id <- species_id
   max_kernel_rank <- 1L
   kernel_rank <- 1L
   kernel_has_latent <- 0L
@@ -5123,9 +5203,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   kernel_diagnostics <- NULL
   kernel_matrix_list <- NULL
   if (use_kernel_multi) {
-    levs <- levels(data[[species]])
     n_kernel_tiers <- length(unique_kernel_names)
-    n_kernel_levels <- length(levs)
+    groups_by_tier <- if (crossed_kernels) crossed_groups[unique_kernel_names] else {
+      rep(list(data[[species]]), n_kernel_tiers)
+    }
+    kernel_levels_by_tier <- unname(vapply(groups_by_tier, nlevels, integer(1L)))
+    n_kernel_levels <- max(kernel_levels_by_tier)
+    if (crossed_kernels) {
+      kernel_group_id <- unlist(lapply(groups_by_tier, as.integer), use.names = FALSE) - 1L
+    }
     kernel_rank <- integer(n_kernel_tiers)
     kernel_has_latent <- integer(n_kernel_tiers)
     kernel_has_diag <- integer(n_kernel_tiers)
@@ -5137,10 +5223,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       dim = c(n_kernel_tiers, n_kernel_levels, n_kernel_levels)
     )
     K_kernel_raw <- array(
-      0.0,
-      dim = c(n_kernel_tiers, n_kernel_levels, n_kernel_levels)
-    )
-    K_kernel <- array(
       0.0,
       dim = c(n_kernel_tiers, n_kernel_levels, n_kernel_levels)
     )
@@ -5180,13 +5262,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
       cs_kernel <- parsed$covstructs[[if (diagonal_only) diag_idx else latent_idx]]
       lhs_vars <- all.vars(cs_kernel$lhs)
-      if (!identical(lhs_vars, species)) {
+      if (!crossed_kernels && !identical(lhs_vars, species)) {
         cli::cli_abort(c(
           "Multi-kernel first wave requires all {.fn kernel_*} tiers to use the {.arg cluster} grouping.",
           "i" = "Expected grouping {.var {species}}; tier {.val {nm}} uses {.val {lhs_vars}}.",
-          ">" = "Crossed or different kernel groups are reserved for a later engine slice."
+          ">" = "For a shared group, match {.arg cluster} to that grouping column."
         ))
       }
+      group <- if (crossed_kernels) lhs_vars else species
+      levs <- levels(groups_by_tier[[r]])
+      n_levels <- kernel_levels_by_tier[[r]]
+      level_idx <- seq_len(n_levels)
 
       rank_r <- if (diagonal_only) 0L else as.integer(cs_kernel$extra$d %||% 1L)
       if (!diagonal_only && (length(rank_r) != 1L || is.na(rank_r) || rank_r < 1L)) {
@@ -5208,12 +5294,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       }
       if (is.null(rownames(K))) {
         cli::cli_abort(
-          "{.arg K} for named tier {.val {nm}} must have row names matching levels of {.var {species}}."
+          "{.arg K} for named tier {.val {nm}} must have row names matching levels of {.var {group}}."
         )
       }
       if (!all(levs %in% rownames(K))) {
         cli::cli_abort(c(
-          "{.arg K} for named tier {.val {nm}} does not cover all {.var {species}} levels.",
+          "{.arg K} for named tier {.val {nm}} does not cover all {.var {group}} levels.",
           "i" = "Missing levels: {.val {setdiff(levs, rownames(K))}}."
         ))
       }
@@ -5242,13 +5328,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         attr(K_stored, "gllvmTMB_cross_kernel") <- kernel_meta
       }
       K_jit <- if (exact_pair_marginal) K_stored else {
-        K_stored + diag(1e-8, n_kernel_levels)
+        K_stored + diag(1e-8, n_levels)
       }
-      K_kernel[r, , ] <- K_stored
-      K_kernel_raw[r, , ] <- K_stored
+      K_kernel_raw[r, level_idx, level_idx] <- K_stored
       kernel_matrix_list[[r]] <- K_stored
       if (!exact_pair_marginal) {
-        Ainv_kernel[r, , ] <- solve(K_jit)
+        Ainv_kernel[r, level_idx, level_idx] <- solve(K_jit)
         log_det_A_kernel[r] <- as.numeric(
           determinant(K_jit, logarithm = TRUE)$modulus
         )
@@ -5258,18 +5343,18 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       kernel_has_latent[r] <- as.integer(!diagonal_only)
       kernel_has_diag[r] <- as.integer(folded_psi || diagonal_only)
       kernel_g_offset[r] <- g_cursor
-      g_cursor <- g_cursor + n_kernel_levels * rank_r
+      g_cursor <- g_cursor + n_levels * rank_r
       if (kernel_has_diag[r] == 1L) {
         kernel_logsd_offset[r] <- logsd_cursor
         kernel_diag_offset[r] <- diag_cursor
         logsd_cursor <- logsd_cursor + n_traits
-        diag_cursor <- diag_cursor + n_kernel_levels * n_traits
+        diag_cursor <- diag_cursor + n_levels * n_traits
       }
       kernel_rows[[r]] <- data.frame(
         name = nm,
         internal_level = "kernel",
         index = r,
-        group = species,
+        group = group,
         rank = rank_r,
         has_latent = !diagonal_only,
         has_psi = folded_psi || diagonal_only,
@@ -5280,10 +5365,24 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     max_kernel_rank <- max(kernel_rank)
     kernel_multi_registry <- do.call(rbind, kernel_rows)
     names(kernel_matrix_list) <- unique_kernel_names
-    kernel_diagnostics <- .kernel_overlap_diagnostics(
-      K_kernel,
-      unique_kernel_names
-    )
+    overlap_kernels <- K_kernel_raw
+    if (crossed_kernels) {
+      ## Compare both kernels on the same distinct source-group pairs. Their
+      ## raw group-level matrices live on different axes.
+      n_pairs <- nrow(group_pairs)
+      overlap_kernels <- array(0, c(n_kernel_tiers, n_pairs, n_pairs))
+      for (r in seq_len(n_kernel_tiers)) {
+        idx <- as.integer(group_pairs[[unique_kernel_names[[r]]]])
+        overlap_kernels[r, , ] <- kernel_matrix_list[[r]][idx, idx, drop = FALSE]
+      }
+    }
+    kernel_diagnostics <- .kernel_overlap_diagnostics(overlap_kernels, unique_kernel_names)
+    if (crossed_kernels) {
+      kernel_diagnostics$note <- paste(
+        kernel_diagnostics$note,
+        "The crossed kernels are compared on distinct fitted source-group pairs."
+      )
+    }
     high_kernel_pairs <- kernel_diagnostics$pairs[
       kernel_diagnostics$pairs$overlap_class == "high",
       ,
@@ -6511,7 +6610,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     n_kernel_tiers   = as.integer(n_kernel_tiers),
     n_kernel_levels  = as.integer(n_kernel_levels),
     max_kernel_rank  = as.integer(max_kernel_rank),
-    kernel_group_id  = as.integer(species_id),
+    kernel_group_id  = as.integer(kernel_group_id),
     kernel_rank      = as.integer(kernel_rank),
     kernel_has_latent = as.integer(kernel_has_latent),
     kernel_has_diag  = as.integer(kernel_has_diag),
@@ -6585,6 +6684,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   )
 
   ## Phase 2a missing-predictor DATA slots (has_mi = 0 no-op when disabled).
+  if (crossed_kernels) tmb_data$kernel_levels_by_tier <- kernel_levels_by_tier
   if (length(tab_rows)) tmb_data$tab_delta <- tab_delta
   tmb_data <- c(tmb_data, gll_tmb_mi_data(mi_model, n_obs))
 
@@ -6816,14 +6916,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       }), use.names = FALSE
     )),
     g_kernel        = if (use_kernel_multi) {
-                        rep(0.0, sum(n_kernel_levels * kernel_rank))
+                        rep(0.0, sum(kernel_levels_by_tier * kernel_rank))
                       } else numeric(0L),
     log_sd_kernel_diag = if (use_kernel_multi && any(kernel_has_diag == 1L)) {
                            rep(0.0, sum(kernel_has_diag == 1L) * n_traits)
                          } else numeric(0L),
     g_kernel_diag   = if (use_kernel_multi && any(kernel_has_diag == 1L)) {
-                        rep(0.0, sum(kernel_has_diag == 1L) *
-                              n_kernel_levels * n_traits)
+                        rep(0.0, sum(kernel_levels_by_tier[kernel_has_diag == 1L]) *
+                              n_traits)
                       } else numeric(0L),
     psi_kernel_variance = if (exact_pair_marginal) {
       rep(0.1, n_kernel_tiers * n_traits)

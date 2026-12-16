@@ -1432,17 +1432,17 @@ gllvmTMB <- function(
   ## grouping. Otherwise the default `"species"` column is a placeholder
   ## and `K` is checked as if it were a phylogenetic VCV. An explicit
   ## `cluster` (the replicated `?kernel_latent` example) is left alone.
-  if (!cluster_supplied && !species_alias_supplied && is.data.frame(data)) {
+  if (((!cluster_supplied && !species_alias_supplied) || identical(engine, "julia")) &&
+      is.data.frame(data)) {
     kernel_groups <- .gllvmTMB_kernel_bare_groups(formula)
-    if (nrow(kernel_groups) > 0L) {
-      groups <- unique(kernel_groups$group)
-      if (length(groups) > 1L) {
-        cli::cli_abort(c(
-          "The {.fn kernel_*} terms name more than one grouping column ({.val {groups}}), and {.arg cluster} was not given.",
-          "i" = "{.arg K} is aligned to one grouping column.",
-          ">" = "Pass {.arg cluster} equal to the column whose levels match {.code rownames(K)}. Different kernel groupings in one fit are not supported."
-        ), class = "gllvmTMB_kernel_grouping")
-      }
+    groups <- unique(kernel_groups$group)
+    if (length(groups) > 1L && identical(engine, "julia")) {
+      cli::cli_abort(c(
+        "Named kernels on different grouping columns require the native TMB engine.",
+        ">" = "Use {.code engine = 'tmb'} with a fixed positive {.arg known_sigma_eps}."
+      ), class = "gllvmTMB_crossed_kernel_unsupported")
+    }
+    if (length(groups) == 1L && !cluster_supplied && !species_alias_supplied) {
       group <- groups[[1L]]
       if (!group %in% names(data)) {
         cli::cli_abort(c(

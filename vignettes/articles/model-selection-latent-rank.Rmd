@@ -932,6 +932,41 @@ training estimates produce the same held scores in both packages.
 The optimizers found different estimates for (1,1), especially in fold
 three. Inspect the fold scores and messages alongside the selected ranks.
 
+## Compare Gaussian ranks with repeated measurements
+
+Reuse the two named kernels and grouping column from the NB2 example.
+The repeated rows share their latent group effects. Two measurements
+of the same trait within a group differ because of observation error.
+The model can estimate a common observation SD when the measured
+cells separate both group covariance patterns and the observation variance.
+
+```{r repeated-gaussian-rank-selection, eval=FALSE}
+gaussian_data <- read.csv(asset("structured-rank-repeated-gaussian.csv"))
+stopifnot(identical(gaussian_data$group, as.character(data$group)),
+          identical(gaussian_data$fold, data$fold))
+gaussian_data$group <- factor(gaussian_data$group, levels = labels)
+
+set.seed(4315)
+gaussian_ic <- select_lv(formula, gaussian_data, ranks = ranks, criterion = "bic",
+                          family = gaussian(), unit = "group", cluster = "group",
+                          missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+gaussian_cv <- select_lv(formula, gaussian_data, ranks = ranks, criterion = "blocked_cv",
+                          family = gaussian(), unit = "group", cluster = "group",
+                          folds = gaussian_data$fold,
+                          missing = miss_control(response = "include"), control = control)
+
+print(gaussian_ic$table)
+print(gaussian_cv$table[order(gaussian_cv$table$blocked_cv), ])
+```
+
+Each fold holds out all rows of ten groups. The conditional Gaussian
+score uses that fold's training estimates, including its observation
+SD. AIC chooses (0,1), and cell BIC, group BIC and blocked CV choose
+(0,0) in both packages on this example. The two lowest blocked-CV
+losses differ by about 0.26. Inspect individual fold scores before
+interpreting a close comparison.
+
 ## Compare Lognormal ranks with missing measurements
 
 This synthetic example measures three positive traits twice in each of

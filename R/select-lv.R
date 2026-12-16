@@ -388,7 +388,7 @@
 #' fail. Use `status` to determine eligibility and `message` for available
 #' diagnostic details.
 #'
-#' Gaussian blocked CV uses one row per unit, trait intercepts, and a
+#' Gaussian blocked CV with one row per unit uses trait intercepts and a
 #' positive fixed `known_sigma_eps`. Use either a fixed phylogenetic
 #' kernel with ordinary latent effects or two `kernel_latent()` terms
 #' with distinct names and fixed matrices supplied through `K`. For two
@@ -402,6 +402,12 @@
 #' responses in the companion groups used by the held rows.
 #' Keep the default `rho = 1` in both terms. A candidate rank of zero retains
 #' that source's trait-specific diagonal.
+#' With two named kernels sharing the same grouping column, repeated rows
+#' can share both latent effects and retain a separate observation SD.
+#' Compare ranks zero and one, keep `unique = TRUE` on both sources, and
+#' assign each group to one fold. Omit `known_sigma_eps` to estimate a common
+#' observation SD when the training cells distinguish it from the source
+#' trait variances.
 #' Each fold fits the training groups and scores the joint Gaussian
 #' density of the measured held responses conditional on the measured
 #' training responses. Use `NA` for unmeasured responses.

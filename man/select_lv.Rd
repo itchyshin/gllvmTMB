@@ -269,7 +269,7 @@ keeps available scores even when convergence or family diagnostics
 fail. Use \code{status} to determine eligibility and \code{message} for available
 diagnostic details.
 
-Gaussian blocked CV uses one row per unit, trait intercepts, and a
+Gaussian blocked CV with one row per unit uses trait intercepts and a
 positive fixed \code{known_sigma_eps}. Use either a fixed phylogenetic
 kernel with ordinary latent effects or two \code{kernel_latent()} terms
 with distinct names and fixed matrices supplied through \code{K}. For two
@@ -283,6 +283,12 @@ CV, hold out whole groups of one source and retain measured training
 responses in the companion groups used by the held rows.
 Keep the default \code{rho = 1} in both terms. A candidate rank of zero retains
 that source's trait-specific diagonal.
+With two named kernels sharing the same grouping column, repeated rows
+can share both latent effects and retain a separate observation SD.
+Compare ranks zero and one, keep \code{unique = TRUE} on both sources, and
+assign each group to one fold. Omit \code{known_sigma_eps} to estimate a common
+observation SD when the training cells distinguish it from the source
+trait variances.
 Each fold fits the training groups and scores the joint Gaussian
 density of the measured held responses conditional on the measured
 training responses. Use \code{NA} for unmeasured responses.

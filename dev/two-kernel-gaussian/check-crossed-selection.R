@@ -70,6 +70,25 @@ expected_error <- function(expr, message) {
 }
 expected_error(select("bic_sites"), "no shared site count for BIC")
 expected_error(select("blocked_cv", seq_len(nrow(dat))), "whole groups of exactly one source")
+diagonal <- quote(kernel_indep(left_id, K = kernels[["left"]], name = "left"))
+latent_right <- quote(kernel_latent(right_id, K = kernels[["right"]], name = "right",
+                                    d = 1, unique = TRUE))
+for (terms in list(list(diagonal, latent_right), list(latent_right, diagonal))) {
+  fixed_args <- fit_args
+  fixed_args$formula[[3L]] <- call("+", call("+", 1, terms[[1L]]), terms[[2L]])
+  fixed_rank <- list(right = 0:1)
+  fixed_ic <- do.call(select_lv, c(fixed_args, list(ranks = fixed_rank, criterion = "bic")))
+  fixed_cv <- do.call(select_lv, c(fixed_args, list(ranks = fixed_rank, criterion = "blocked_cv",
+                                                  folds = layout$left)))
+  stopifnot(fixed_ic$complete, fixed_cv$complete, identical(fixed_ic$selected_ranks, list(right = 0L)),
+            identical(fixed_cv$selected_ranks, list(right = 0L)), all(is.na(fixed_ic$table$bic_sites)),
+            max(abs(fixed_ic$table$loglik - ic$table$loglik[ic$table$left == 0L])) < 1e-6,
+            max(abs(fixed_cv$folds$log_score - cv$folds$log_score[cv$folds$left == 0L])) < 1e-3)
+  expected_error(do.call(select_lv, c(fixed_args, list(ranks = fixed_rank, criterion = "bic_sites"))),
+                 "no shared site count for BIC")
+  expected_error(do.call(select_lv, c(fixed_args, list(ranks = ranks, criterion = "bic"))),
+                 "fixed at rank zero")
+}
 zero <- list(left = 0L, right = 0L)
 held_right <- select("blocked_cv", layout$right, grid = zero)
 stopifnot(held_right$complete, nrow(held_right$folds) == 4L,

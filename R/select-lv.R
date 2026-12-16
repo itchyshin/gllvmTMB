@@ -395,7 +395,8 @@
 #' named kernels on a shared grouping column, set `unit` and `cluster` to
 #' that column. For crossed named kernels, use a separate `unit` column
 #' identifying each observed group pair, omit `cluster`, and compare ranks
-#' zero and one with `unique = TRUE` on both terms. Crossed Gaussian
+#' zero and one with `unique = TRUE` on the latent terms. A named
+#' `kernel_indep()` can hold one source at rank zero. Crossed Gaussian
 #' comparisons support AIC, measured-cell BIC and blocked CV. For blocked
 #' CV, hold out whole groups of one source and retain measured training
 #' responses in the companion groups used by the held rows.

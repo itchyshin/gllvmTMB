@@ -276,7 +276,8 @@ with distinct names and fixed matrices supplied through \code{K}. For two
 named kernels on a shared grouping column, set \code{unit} and \code{cluster} to
 that column. For crossed named kernels, use a separate \code{unit} column
 identifying each observed group pair, omit \code{cluster}, and compare ranks
-zero and one with \code{unique = TRUE} on both terms. Crossed Gaussian
+zero and one with \code{unique = TRUE} on the latent terms. A named
+\code{kernel_indep()} can hold one source at rank zero. Crossed Gaussian
 comparisons support AIC, measured-cell BIC and blocked CV. For blocked
 CV, hold out whole groups of one source and retain measured training
 responses in the companion groups used by the held rows.

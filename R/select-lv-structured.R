@@ -8,10 +8,11 @@
   transform(rhs)
 }
 
-.lv_rank_terms <- function(formula, ntraits) {
+.lv_rank_terms <- function(formula, ntraits, fixed_kernel_diagonals = FALSE) {
   terms <- list()
   env <- environment(formula)
   signatures <- list(latent = latent, phylo_latent = phylo_latent, kernel_latent = kernel_latent)
+  if (fixed_kernel_diagonals) signatures$kernel_indep <- kernel_indep
   .lv_map_terms(formula[[3L]], function(term) {
     if (!is.call(term) || !is.symbol(term[[1L]])) return(term)
     head <- as.character(term[[1L]])
@@ -22,9 +23,10 @@
       if (name %in% names(matched)) return(eval(matched[[name]], env))
       formals(definition)[[name]]
     }
-    name <- switch(head, latent = "tip", phylo_latent = "phy", kernel_latent = value("name"))
-    unique <- value("unique")
-    common <- if (head == "latent") value("common") else FALSE
+    name <- switch(head, latent = "tip", phylo_latent = "phy",
+                   kernel_latent = value("name"), kernel_indep = value("name"))
+    unique <- if (head == "kernel_indep") TRUE else value("unique")
+    common <- if (head %in% c("latent", "kernel_indep")) value("common") else FALSE
     if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name) ||
         !is.logical(unique) || length(unique) != 1L || is.na(unique) ||
         !is.logical(common) || length(common) != 1L || is.na(common)) {
@@ -53,6 +55,10 @@
   for (name in names(ranks)) {
     values <- ranks[[name]]
     term <- terms[[name]]
+    if (identical(term$matched[[1L]], quote(kernel_indep))) {
+      stop("A supplied kernel_indep() term is fixed at rank zero. Use kernel_latent(unique = TRUE) to compare ranks for ",
+           name, ".", call. = FALSE)
+    }
     if (!is.numeric(values) || !is.null(dim(values)) || !length(values) ||
         anyNA(values) || any(!is.finite(values)) ||
         any(values != floor(values) | values < 0 | values > ntraits) ||
@@ -1553,7 +1559,12 @@
   if (sites < 2L) {
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
-  terms <- .lv_rank_terms(formula, ntraits)
+  crossed_terms <- gaussian && length(unique(.gllvmTMB_kernel_bare_groups(formula)$group)) > 1L
+  if (crossed_terms && criterion == "bic_sites") {
+    stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
+         call. = FALSE)
+  }
+  terms <- .lv_rank_terms(formula, ntraits, fixed_kernel_diagonals = crossed_terms)
   masked_binomial <- binomial && !all(measured)
   masked_binomial_rank_zero_screen <- masked_binomial &&
     (!binomial_nonlogit || all(expected$trials == 1L))
@@ -1630,20 +1641,19 @@
     }
   }
   crossed <- NULL
-  if (gaussian && length(terms) == 2L) {
+  if (crossed_terms) {
     columns <- vapply(terms, function(term) {
-      if (identical(term$matched[[1L]], quote(kernel_latent)) && is.symbol(term$matched$unit)) {
+      if (as.character(term$matched[[1L]]) %in% c("kernel_latent", "kernel_indep") &&
+          is.symbol(term$matched$unit)) {
         as.character(term$matched$unit)
       } else NA_character_
     }, character(1L))
-    if (!anyNA(columns) && !anyDuplicated(columns)) {
-      if (criterion == "bic_sites") {
-        stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
-             call. = FALSE)
-      }
-      sites <- NA_integer_
-      crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns)
+    if (length(terms) != 2L || anyNA(columns) || anyDuplicated(columns)) {
+      stop("Crossed Gaussian rank selection uses two named kernel sources on separate grouping columns.",
+           call. = FALSE)
     }
+    sites <- NA_integer_
+    crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns)
   }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots, occurrence = hurdle_occurrence, original = hurdle_y) {
@@ -2354,10 +2364,12 @@
   }
   groups <- stats::setNames(lapply(pair, as.character), names(columns))
   for (i in names(terms)) {
-    ranks <- if (i %in% names(grid)) grid[[i]] else {
+    ranks <- if (identical(terms[[i]]$matched[[1L]], quote(kernel_indep))) {
+      0L
+    } else if (i %in% names(grid)) grid[[i]] else {
       eval(terms[[i]]$matched$d %||% 1L, environment(formula))
     }
-    if (!isTRUE(all(ranks %in% 0:1)) || !isTRUE(terms[[i]]$unique)) {
+    if (!isTRUE(all(ranks %in% 0:1)) || !isTRUE(terms[[i]]$unique) || terms[[i]]$common) {
       stop("Crossed Gaussian rank selection supports ranks zero and one with trait-specific variances for both sources.",
            call. = FALSE)
     }
@@ -2388,7 +2400,7 @@
                  "at the same unit grouping, one row per unit, trait intercepts, and a fixed positive observation SD."),
            call. = FALSE)
     }
-    stop(paste("Crossed Gaussian rank selection requires exactly two named fixed kernel_latent() terms",
+    stop(paste("Crossed Gaussian rank selection requires exactly two named fixed kernel sources",
                "on separate grouping columns, trait intercepts, and a fixed positive observation SD.",
                "Omit cluster and supply a separate unit column."), call. = FALSE)
   }
@@ -2412,12 +2424,14 @@
   kernels <- lapply(names(terms), function(name) {
     term <- terms[[name]]$matched
     column <- if (is.null(crossed_columns)) unit else crossed_columns[[name]]
-    if (!identical(term[[1L]], quote(kernel_latent)) || !identical(term$unit, as.name(column)) ||
+    diagonal <- !is.null(crossed_columns) && identical(term[[1L]], quote(kernel_indep))
+    if ((!diagonal && !identical(term[[1L]], quote(kernel_latent))) ||
+        !identical(term$unit, as.name(column)) ||
         ("rho" %in% names(term) && !isTRUE(eval(term$rho, env) == 1))) reject()
     # Candidate ranks have already been checked by .lv_rank_grid() and a
     # candidate zero is rewritten to kernel_indep(). Fixed latent terms
     # retain their native positive-rank constraint.
-    if (!name %in% names(grid)) {
+    if (!diagonal && !name %in% names(grid)) {
       rank <- eval(term$d %||% 1L, env)
       if (!is.numeric(rank) || length(rank) != 1L || !is.finite(rank) ||
           rank < 1L || rank != floor(rank)) {

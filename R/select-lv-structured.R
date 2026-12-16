@@ -1629,6 +1629,22 @@
       stop("Supply candidate ranks for the d = 'auto' source ", name, ".", call. = FALSE)
     }
   }
+  crossed <- NULL
+  if (gaussian && length(terms) == 2L) {
+    columns <- vapply(terms, function(term) {
+      if (identical(term$matched[[1L]], quote(kernel_latent)) && is.symbol(term$matched$unit)) {
+        as.character(term$matched$unit)
+      } else NA_character_
+    }, character(1L))
+    if (!anyNA(columns) && !anyDuplicated(columns)) {
+      if (criterion == "bic_sites") {
+        stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
+             call. = FALSE)
+      }
+      sites <- NA_integer_
+      crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns)
+    }
+  }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots, occurrence = hurdle_occurrence, original = hurdle_y) {
     if (!is.null(diagonal_ic_kernel)) {
@@ -1865,8 +1881,14 @@
       fit <- .lv_hurdle_fit(hurdle_family, fit, occurrence, original, as.character(fit_data[[unit]]))
       ll <- stats::logLik(fit)
     }
-    list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
-         converged = converged, diagnostic = diagnostic, fit = fit)
+    result <- list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
+                   converged = converged, diagnostic = diagnostic, fit = fit)
+    if (!is.null(crossed) && criterion != "blocked_cv" && converged) {
+      training <- as.character(data[[unit]]) %in% as.character(fit_data[[unit]])
+      .lv_named_gaussian_blocked_distribution(result, as.matrix(data[responses]), training,
+                                               crossed$kernels, dots$known_sigma_eps, crossed)
+    }
+    result
   }
   if (criterion == "blocked_cv") {
     if (!is.null(settings$start_from)) {
@@ -1876,19 +1898,31 @@
       identical(term$matched[[1L]], quote(kernel_latent))
     }, logical(1L)))
     if (named_kernel_cv) {
-      kernels <- .lv_named_gaussian_blocked_kernels(formula, terms, grid, data, unit, dots)
+      kernels <- if (is.null(crossed)) {
+        .lv_named_gaussian_blocked_kernels(formula, terms, grid, data, unit, dots)
+      } else crossed$kernels
       values <- as.matrix(data[responses])
       if (!is.numeric(values) || any(!is.finite(values[measured]))) {
         stop("Gaussian blocked CV requires finite numeric measured responses.", call. = FALSE)
       }
-      groups <- as.character(data[[unit]])
+      groups <- if (is.null(crossed)) as.character(data[[unit]]) else {
+        blocked <- .lv_crossed_gaussian_folds(folds, crossed$groups)
+        crossed$groups[[blocked]]
+      }
       sigma <- dots$known_sigma_eps
       score <- function(configuration, training) {
+        if (!is.null(crossed)) {
+          companion <- crossed$groups[[3L - blocked]]
+          observed_units <- rowSums(measured) > 0L
+          if (!all(companion[!training & observed_units] %in% companion[training & observed_units])) {
+            stop("Each held companion-source group must have measured responses in training.", call. = FALSE)
+          }
+        }
         result <- fit_candidate(configuration, droplevels(data[training, , drop = FALSE]))
         if (!isTRUE(result$converged)) {
           stop("Training fit did not converge. ", result$fit$opt$message, call. = FALSE)
         }
-        distribution <- .lv_named_gaussian_blocked_distribution(result, values, training, kernels, sigma)
+        distribution <- .lv_named_gaussian_blocked_distribution(result, values, training, kernels, sigma, crossed)
         train <- distribution$train_cells
         V <- distribution$covariance
         U <- chol(V[train, train, drop = FALSE])
@@ -1900,7 +1934,8 @@
       refit <- function(configuration) {
         full <- fit_candidate(configuration)
         if (isTRUE(full$converged)) {
-          .lv_named_gaussian_blocked_distribution(full, values, rep(TRUE, nrow(data)), kernels, sigma)
+          .lv_named_gaussian_blocked_distribution(full, values, rep(TRUE, nrow(data)),
+                                                   kernels, sigma, crossed)
         }
         full
       }
@@ -2304,15 +2339,61 @@
   }, numeric(1L))
 }
 
-.lv_named_gaussian_blocked_kernels <- function(formula, terms, grid, data, unit, dots) {
-  reject <- function() {
-    stop(paste("Named-kernel Gaussian blocked CV requires exactly two fixed kernel_latent() terms",
-               "at the same unit grouping, one row per unit, trait intercepts, and a fixed positive observation SD."),
+.lv_crossed_gaussian_layout <- function(formula, terms, grid, data, unit, dots, columns) {
+  if (!all(columns %in% names(data))) {
+    stop("Crossed Gaussian rank selection needs both kernel grouping columns in data.", call. = FALSE)
+  }
+  pair <- data[unname(columns)]
+  if (anyNA(pair) || anyDuplicated(pair) || anyDuplicated(data[[unit]]) ||
+      !all(vapply(pair, function(x) is.factor(x) || is.character(x), logical(1L)))) {
+    stop("Crossed Gaussian rank selection needs complete factor or character groupings, unique units, and one row per source-group pair.",
          call. = FALSE)
   }
+  groups <- stats::setNames(lapply(pair, as.character), names(columns))
+  for (i in names(terms)) {
+    ranks <- if (i %in% names(grid)) grid[[i]] else {
+      eval(terms[[i]]$matched$d %||% 1L, environment(formula))
+    }
+    if (!isTRUE(all(ranks %in% 0:1)) || !isTRUE(terms[[i]]$unique)) {
+      stop("Crossed Gaussian rank selection supports ranks zero and one with trait-specific variances for both sources.",
+           call. = FALSE)
+    }
+  }
+  kernels <- .lv_named_gaussian_blocked_kernels(formula, terms, grid, data, unit, dots, columns)
+  list(kernels = kernels, groups = groups, columns = columns)
+}
+
+.lv_crossed_gaussian_folds <- function(folds, groups) {
+  if (length(folds) != length(groups[[1L]]) || anyNA(folds) || length(unique(folds)) < 2L) {
+    stop("Supply one nonmissing fold label per data row and at least two folds.", call. = FALSE)
+  }
+  held <- which(vapply(groups, function(x) {
+    all(vapply(split(folds, x), function(fold) length(unique(fold)) == 1L, logical(1L)))
+  }, logical(1L)))
+  if (length(held) != 1L) {
+    stop("Crossed Gaussian blocked CV must hold out whole groups of exactly one source.",
+         call. = FALSE)
+  }
+  held
+}
+
+.lv_named_gaussian_blocked_kernels <- function(formula, terms, grid, data, unit, dots,
+                                               crossed_columns = NULL) {
+  reject <- function() {
+    if (is.null(crossed_columns)) {
+      stop(paste("Named-kernel Gaussian blocked CV requires exactly two fixed kernel_latent() terms",
+                 "at the same unit grouping, one row per unit, trait intercepts, and a fixed positive observation SD."),
+           call. = FALSE)
+    }
+    stop(paste("Crossed Gaussian rank selection requires exactly two named fixed kernel_latent() terms",
+               "on separate grouping columns, trait intercepts, and a fixed positive observation SD.",
+               "Omit cluster and supply a separate unit column."), call. = FALSE)
+  }
   sigma <- dots$known_sigma_eps
-  if (length(terms) != 2L || anyDuplicated(data[[unit]]) ||
-      !identical(dots$cluster %||% unit, unit) ||
+  grouping_ok <- if (is.null(crossed_columns)) identical(dots$cluster %||% unit, unit) else {
+    is.null(dots$cluster) && !unit %in% crossed_columns
+  }
+  if (length(terms) != 2L || anyDuplicated(data[[unit]]) || !grouping_ok ||
       !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent")) ||
       !is.numeric(sigma) || length(sigma) != 1L || !is.null(dim(sigma)) ||
       !is.finite(sigma) || sigma <= 0) reject()
@@ -2323,11 +2404,12 @@
   })
   if (!identical(rhs, unname(lapply(terms, function(term) term$original)))) reject()
 
-  labels <- as.character(data[[unit]])
+  unit_labels <- as.character(data[[unit]])
   env <- environment(formula)
   kernels <- lapply(names(terms), function(name) {
     term <- terms[[name]]$matched
-    if (!identical(term[[1L]], quote(kernel_latent)) || !identical(term$unit, as.name(unit)) ||
+    column <- if (is.null(crossed_columns)) unit else crossed_columns[[name]]
+    if (!identical(term[[1L]], quote(kernel_latent)) || !identical(term$unit, as.name(column)) ||
         ("rho" %in% names(term) && !isTRUE(eval(term$rho, env) == 1))) reject()
     # Candidate ranks have already been checked by .lv_rank_grid() and a
     # candidate zero is rewritten to kernel_indep(). Fixed latent terms
@@ -2340,21 +2422,26 @@
       }
     }
 
+    labels <- as.character(data[[column]])
+    levels <- unique(labels)
     K <- eval(term$K, env)
     if (!is.matrix(K) || !is.numeric(K) || nrow(K) != ncol(K) || any(!is.finite(K)) ||
         anyDuplicated(rownames(K)) || anyDuplicated(colnames(K)) ||
-        !all(labels %in% rownames(K)) || !all(labels %in% colnames(K))) reject()
-    K <- K[labels, labels, drop = FALSE]
+        !all(levels %in% rownames(K)) || !all(levels %in% colnames(K))) reject()
+    K <- K[levels, levels, drop = FALSE]
     if (max(abs(K - t(K))) > 1e-8) reject()
     K <- (K + t(K)) / 2
     # Mirror the covariance actually factored by the positive-SD native path.
     diag(K) <- diag(K) + 1e-8
+    K <- K[labels, labels, drop = FALSE]
+    dimnames(K) <- list(unit_labels, unit_labels)
     K
   })
   stats::setNames(kernels, names(terms))
 }
 
-.lv_named_gaussian_blocked_distribution <- function(result, responses, training, kernels, sigma) {
+.lv_named_gaussian_blocked_distribution <- function(result, responses, training, kernels, sigma,
+                                                    crossed = NULL) {
   fit <- result$fit
   cells <- which(!is.na(responses), arr.ind = TRUE)
   unit <- cells[, 1L]
@@ -2364,9 +2451,12 @@
   observed <- which(tmb$is_y_observed == 1L)
   group_names <- rownames(kernels[[1L]])
   trait_names <- colnames(responses)
-  fitted_groups <- levels(fit$data[[fit$species_col]])
   fitted_traits <- levels(fit$data[[fit$trait_col]])
-  fitted_cells <- cbind(match(fitted_groups[tmb$kernel_group_id[observed] + 1L], group_names),
+  fitted_groups <- if (is.null(crossed)) levels(fit$data[[fit$species_col]]) else {
+    levels(fit$data[[fit$unit_col]])
+  }
+  fitted_index <- if (is.null(crossed)) tmb$kernel_group_id else tmb$site_id
+  fitted_cells <- cbind(match(fitted_groups[fitted_index[observed] + 1L], group_names),
                         match(fitted_traits[tmb$trait_id[observed] + 1L], trait_names))
   cell_id <- function(x) as.integer(x[, 1L] + nrow(responses) * (x[, 2L] - 1L))
   if (!isTRUE(result$nobs == sum(train)) || !all(fitted_groups %in% group_names[training]) ||
@@ -2380,11 +2470,32 @@
   }
   means <- .lv_blocked_trait_means(fit, observed, fitted_cells[, 2L], length(trait_names))
   covariance <- diag(sigma^2, length(unit))
+  if (!is.null(crossed)) {
+    registry <- fit$kernel_levels
+    tier_groups <- unname(crossed$columns[registry$name])
+    if (anyNA(tier_groups) || !identical(as.character(registry$group), tier_groups) ||
+        length(tmb$kernel_levels_by_tier) != length(kernels) ||
+        length(tmb$kernel_group_id) != length(tmb$site_id) * length(kernels)) {
+      stop("Training fit did not retain both crossed source mappings.", call. = FALSE)
+    }
+    source_index <- matrix(tmb$kernel_group_id + 1L, ncol = length(kernels))
+  }
   for (name in names(kernels)) {
     K <- kernels[[name]]
     fitted_K <- fit$kernel_matrices[[name]]
     diag(fitted_K) <- diag(fitted_K) + 1e-8
-    if (!identical(as.numeric(fitted_K), as.numeric(K[fitted_groups, fitted_groups]))) {
+    native_order <- if (is.null(crossed)) fitted_groups else {
+      source <- match(name, registry$name)
+      labels <- rownames(fitted_K)
+      groups <- crossed$groups[[name]]
+      if (!identical(tmb$kernel_levels_by_tier[[source]], length(labels)) ||
+          anyNA(match(labels, groups)) ||
+          !identical(unname(labels[source_index[observed, source]]), unname(groups[fitted_cells[, 1L]]))) {
+        stop("Training fit did not retain the expected group map for ", name, ".", call. = FALSE)
+      }
+      group_names[match(labels, groups)]
+    }
+    if (!identical(as.numeric(fitted_K), as.numeric(K[native_order, native_order]))) {
       stop("Training kernel did not match the supplied kernel for ", name, ".", call. = FALSE)
     }
     B <- extract_Sigma(fit, level = name, part = "total")$Sigma[trait_names, trait_names]

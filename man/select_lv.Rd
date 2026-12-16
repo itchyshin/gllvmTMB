@@ -273,9 +273,15 @@ Gaussian blocked CV uses one row per unit, trait intercepts, and a
 positive fixed \code{known_sigma_eps}. Use either a fixed phylogenetic
 kernel with ordinary latent effects or two \code{kernel_latent()} terms
 with distinct names and fixed matrices supplied through \code{K}. For two
-named kernels, use the same grouping column in both terms and set
-\code{unit} and \code{cluster} to that column. Keep the default \code{rho = 1} in both
-terms. A candidate rank of zero retains that source's trait-specific diagonal.
+named kernels on a shared grouping column, set \code{unit} and \code{cluster} to
+that column. For crossed named kernels, use a separate \code{unit} column
+identifying each observed group pair, omit \code{cluster}, and compare ranks
+zero and one with \code{unique = TRUE} on both terms. Crossed Gaussian
+comparisons support AIC, measured-cell BIC and blocked CV. For blocked
+CV, hold out whole groups of one source and retain measured training
+responses in the companion groups used by the held rows.
+Keep the default \code{rho = 1} in both terms. A candidate rank of zero retains
+that source's trait-specific diagonal.
 Each fold fits the training groups and scores the joint Gaussian
 density of the measured held responses conditional on the measured
 training responses. Use \code{NA} for unmeasured responses.

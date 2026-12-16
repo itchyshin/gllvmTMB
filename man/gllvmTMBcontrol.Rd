@@ -43,6 +43,7 @@ gllvmTMBcontrol(
   svd_start = TRUE,
   va_polish = TRUE,
   priors = NULL,
+  julia_bridge = FALSE,
   ...
 )
 }
@@ -489,6 +490,9 @@ for prior-table fits and replays the stored rows exactly. Other ordinary
 fits must be refit from their formula and data. Normal, Student-t and Gamma
 densities retain their normalizing constants; ridge rows reproduce the
 existing unnormalized quadratic penalty.}
+\item{julia_bridge}{If \code{TRUE}, \code{engine = "julia"} may route NB1 and per-trait
+ordinal fixed-effect \code{X} point fits (#488 steps 2–3). Default \code{FALSE} until
+twin CI has Julia. Ignored on \code{engine = "tmb"}.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning.}
 }

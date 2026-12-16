@@ -364,7 +364,8 @@
 #' estimated shape for each Gamma trait. A mixture of Poisson log and NB2 log
 #' estimates a separate size for every NB2 trait. With the default
 #' optimizer, a blocked training fit that reports singular convergence
-#' can retry with BFGS if the original gradient and curvature checks pass.
+#' can retry with BFGS from that fold's fitted parameters if the original
+#' gradient and curvature checks pass.
 #' The retry also has to pass the diagnostics and match or improve the
 #' training likelihood within numerical tolerance. Use
 #' [exponential()] for finite positive measured amounts

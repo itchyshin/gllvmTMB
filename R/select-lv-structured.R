@@ -2096,6 +2096,7 @@
           retry$control$optimizer <- "optim"
           retry$control$optimizer_explicit <- TRUE
           retry$control$optArgs <- list(method = "BFGS", control = list(reltol = 1e-12, maxit = 500L))
+          if (retry_mixed_nb2) retry$control$start_from <- result$fit
           restarted <- fit_candidate(configuration, train_data, expected_train, train_kernel, retry)
           if (!retry_mixed_nb2 || (isTRUE(restarted$converged) && is.null(restarted$diagnostic) &&
               is.finite(restarted$loglik) && restarted$loglik >= result$loglik - 1e-7)) {

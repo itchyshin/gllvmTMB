@@ -1297,6 +1297,7 @@ Inspect failed fold messages before using `zib_measured_cv$selected_fit`.
 Use a family list named by trait to compare ranks for counts and
 positive amounts in the same model. The Poisson traits use a log rate.
 The Gamma traits use a log mean and each estimates its own shape.
+The example loads the two CSV files bundled with gllvmTMB.
 
 ```{r measured-poisson-gamma-ranks, eval=FALSE}
 library(gllvmTMB)
@@ -1327,15 +1328,31 @@ pg_cv <- select_lv(pg_model, pg_data, unit = "group", cluster = "group",
                    folds = pg_data$fold, control = pg_control,
                    missing = miss_control(response = "include"))
 pg_bic$table
-pg_cv$folds[is.na(pg_cv$folds$log_score), ]
+pg_cv$table
+pg_cv$folds
+pg_bic$selected_ranks
 pg_cv$selected_ranks
 ```
 
 The fixture has 392 measured outcomes across 40 groups. There are
 two Gamma traits and three Poisson traits. Each fold estimates the
 model on 30 groups (294 measured outcomes) and scores the other ten
-groups (98 outcomes). On this fixture, cell BIC and blocked CV select
-(1,1). A required fold without a score leaves the CV winner undecided.
+groups (98 outcomes). Cell BIC uses the 392 measured outcomes and
+group BIC uses the 40 groups. Blocked CV loss is the negative sum
+of the held log scores. Use smaller values for each comparison.
+Set `criterion="bic_sites"` to select by group BIC.
+
+| Phylogenetic rank | Nonphylogenetic rank | AIC | Cell BIC | Group BIC | Blocked CV loss |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 1686.56 | 1773.93 | 1723.72 | 849.84 |
+| 0 | 2 | 1657.11 | 1760.37 | 1701.02 | 820.38 |
+| 1 | 1 | 1651.29 | 1758.51 | 1696.89 | 814.00 |
+| 1 | 2 | 1658.37 | 1781.48 | 1710.73 | 817.33 |
+
+All four criteria choose (1,1) on this fixture. For a missing held
+score, read the message in the fold table. One missing required
+score withholds the CV winner. Intervals from the selected fit
+are conditional on its chosen ranks.
 
 ## Compare ranks for hurdle Poisson counts
 

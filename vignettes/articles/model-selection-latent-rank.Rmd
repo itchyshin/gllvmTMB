@@ -899,6 +899,39 @@ ranks (0,1). The selected ranks depend on both the responses and the
 criterion. Check held cell counts, finite scores and any fold messages
 before interpreting the selected fit.
 
+### Compare ranks for repeated NB1 counts
+
+Reuse the formula and both group kernels from the NB2 example. NB1 models
+conditional variance proportional to the mean. Each trait has a dispersion
+parameter, estimated using only the training groups in each fold.
+
+```{r repeated-nb1-rank-selection, eval=FALSE}
+nb1_data <- read.csv(asset("structured-rank-repeated-nb1.csv"))
+stopifnot(identical(nb1_data$group, as.character(data$group)),
+          identical(nb1_data$fold, data$fold))
+nb1_data$group <- factor(nb1_data$group, levels = labels)
+
+set.seed(4315)
+nb1_ic <- select_lv(formula, nb1_data, ranks = ranks, criterion = "bic",
+                     family = nbinom1(), unit = "group", cluster = "group",
+                     missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+nb1_cv <- select_lv(formula, nb1_data, ranks = ranks, criterion = "blocked_cv",
+                     family = nbinom1(), unit = "group", cluster = "group",
+                     folds = nb1_data$fold,
+                     missing = miss_control(response = "include"), control = control)
+
+print(nb1_ic$table)
+print(nb1_cv$table)
+print(subset(nb1_cv$folds, left == 1 & right == 1))
+```
+
+On this example, AIC and both BIC conventions choose (0,0) in R and
+Julia. Blocked CV chooses (1,1) in R and (0,0) in Julia. The same
+training estimates produce the same held scores in both packages.
+The optimizers found different estimates for (1,1), especially in fold
+three. Inspect the fold scores and messages alongside the selected ranks.
+
 ## Compare Lognormal ranks with missing measurements
 
 This synthetic example measures three positive traits twice in each of

@@ -467,6 +467,10 @@
 #' fits and the full-data refit. Predictive calibration remains unverified.
 #' NB1 blocked CV uses trait intercepts with the same fixed phylogenetic
 #' and ordinary latent covariance sources. Set `cluster` to the unit column.
+#' NB1 also accepts two fixed named kernels on the same grouping column
+#' for information criteria and blocked CV. Use `unique = TRUE` and `rho = 1`
+#' on both sources, compare ranks zero and one, and use at least three traits
+#' for rank one.
 #' Supply nonnegative integer counts and mark missing cells with `NA`.
 #' Give all rows of each unit the same fold label. Every training fold
 #' needs at least two units and a positive count for each trait. The selector uses one

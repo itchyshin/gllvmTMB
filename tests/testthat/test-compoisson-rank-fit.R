@@ -23,3 +23,18 @@ test_that("the internal COM-Poisson scorer keeps the fitted parameters and measu
   par[names(par) == "log_exponent"] <- -1000
   expect_error(.compoisson_rank_evaluate(tape, par, train), "finite positive domain")
 })
+
+test_that("the alternate double-loading start changes only the right source signs", {
+  y <- rep(c(1L, 2L, 1L, 3L, 2L, 1L), times = 2)
+  groups <- rep(1:4, each = 3L)
+  traits <- rep(1:3, times = 4L)
+  kernels <- list(0.5 ^ abs(outer(1:4, 1:4, "-")), diag(4))
+  train <- .compoisson_rank_data(y, groups, traits, kernels)
+  ranks <- c(1L, 1L)
+  base <- .compoisson_rank_tape(train, ranks, exponent = 1.1, scale = 0.8)$par
+  alternate <- .compoisson_rank_tape(train, ranks, exponent = 1.1, scale = 0.8,
+                                     right_loading_sign = c(1, -1))$par
+  right <- names(base) == "loading_right"
+  expect_equal(alternate[right], base[right] * c(1, -1, 1))
+  expect_identical(alternate[!right], base[!right])
+})

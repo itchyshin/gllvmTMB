@@ -167,6 +167,11 @@
 .compoisson_rank_fit <- function(data, ranks) {
   attempts <- list(.compoisson_rank_fit_start(data, ranks, 0.85, 1),
                    .compoisson_rank_fit_start(data, ranks, 1.35, 0.6))
+  if (all(ranks == 1L)) {
+    # Give the two loading axes a different initial orientation as well.
+    attempts[[3L]] <- .compoisson_rank_fit_start(data, ranks, 1.1, 0.8,
+                                                right_loading_sign = c(1, -1))
+  }
   scores <- vapply(attempts, function(attempt) attempt$loglik, numeric(1L))
   eligible <- which(is.finite(scores))
   if (!length(eligible)) {

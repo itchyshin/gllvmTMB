@@ -34,8 +34,12 @@ test_that("temporal latent lifecycle retains public labels and guards", {
   expect_equal(ordination$row_index$pair_id, rownames(ordination$scores))
   expect_equal(rownames(ordination$loadings), levels(fit$data$trait))
   prediction <- predict(fit)
-  expect_equal(prediction[c("series", "occasion", "trait")],
-    fit$data[c("series", "occasion", "trait")])
+  expect_s3_class(prediction, "gllvmTMB_predict")
+  expect_equal(
+    prediction[c("series", "occasion", "trait")],
+    fit$data[c("series", "occasion", "trait")],
+    ignore_attr = TRUE
+  )
   expect_equal(dim(simulate(fit, nsim = 2, seed = 99)), c(nrow(dat), 2L))
   expect_s3_class(suppressWarnings(update(fit)), "gllvmTMB_multi")
   expect_error(predict(fit, newdata = dat), "newdata.*temporal")

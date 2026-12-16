@@ -155,8 +155,12 @@ test_that("temporal long and wide calls retain modes, labels, and lifecycle guar
       expect_null(getLV(long_fit))
     }
     prediction <- predict(long_fit)
-    expect_equal(prediction[c("series", "occasion", "trait")],
-      long_fit$data[c("series", "occasion", "trait")])
+    expect_s3_class(prediction, "gllvmTMB_predict")
+    expect_equal(
+      prediction[c("series", "occasion", "trait")],
+      long_fit$data[c("series", "occasion", "trait")],
+      ignore_attr = TRUE
+    )
     expect_equal(dim(simulate(long_fit, nsim = 2, seed = 19L)), c(nrow(long_fit$data), 2L))
     expect_s3_class(suppressWarnings(update(long_fit)), "gllvmTMB_multi")
     expect_error(predict(long_fit, newdata = long), "newdata.*temporal")

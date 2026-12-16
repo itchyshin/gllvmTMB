@@ -379,14 +379,17 @@
     if (identical(spec$family, "gaussian") && identical(spec$link, "identity")) return(0L)
     if (identical(spec$family, "binomial") && identical(spec$link, "logit")) return(1L)
     if (identical(spec$family, "poisson") && identical(spec$link, "log")) return(2L)
-    if (inherits(spec, "gllvmTMB_exponential") &&
-        identical(spec$family, "Gamma") && identical(spec$link, "log")) return(4L)
+    if (identical(spec$family, "Gamma") && identical(spec$link, "log")) return(4L)
     NA_integer_
   }, integer(1L))
   if (anyNA(ids)) {
     stop(paste("Mixed rank selection supports Gaussian identity, Poisson log,",
-               "Exponential log, and Bernoulli logit responses."),
+               "Exponential log, Bernoulli logit, and Poisson-Gamma log mixtures."),
          call. = FALSE)
+  }
+  gamma <- ids == 4L & !vapply(family[responses], inherits, logical(1L), what = "gllvmTMB_exponential")
+  if (any(gamma) && any(!(gamma | ids == 2L))) {
+    stop("Mixed Gamma rank selection requires Gamma log and Poisson log traits.", call. = FALSE)
   }
   if (all(ids == 0L)) {
     stop("Supply a single Gaussian family for homogeneous response traits.", call. = FALSE)
@@ -397,9 +400,9 @@
   ids
 }
 
-.lv_mixed_rank_label <- function(gaussian, exponential, bernoulli, poisson) {
-  families <- c("Gaussian", "Poisson", "Exponential", "Bernoulli")[
-    c(any(gaussian), any(poisson), any(exponential), any(bernoulli))]
+.lv_mixed_rank_label <- function(gaussian, exponential, bernoulli, poisson, gamma = FALSE) {
+  families <- c("Gaussian", "Poisson", "Exponential", "Bernoulli", "Gamma")[
+    c(any(gaussian), any(poisson), any(exponential), any(bernoulli), any(gamma))]
   last <- length(families)
   if (last <= 2L) return(paste("mixed", paste(families, collapse = "-")))
   paste("mixed", paste(families[-last], collapse = ", "), "and", families[[last]])
@@ -445,12 +448,13 @@
 
 .lv_check_mixed_rank_fit <- function(fit, expected) {
   tmb <- fit$tmb_data
-  exponential <- expected$family_ids == 4L
+  gamma <- expected$trait %in% expected$gamma_traits
+  exponential <- expected$family_ids == 4L & !gamma
   bernoulli <- expected$family_ids == 1L
   if (!identical(as.integer(tmb$family_id_vec), expected$family_ids) ||
       !identical(as.integer(tmb$link_id_vec), rep.int(0L, length(expected$family_ids)))) {
     label <- .lv_mixed_rank_label(expected$family_ids == 0L, exponential, bernoulli,
-                                 expected$family_ids == 2L)
+                                 expected$family_ids == 2L, gamma)
     stop("Fit did not use the expected ", label, " responses and links.", call. = FALSE)
   }
   units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
@@ -1117,6 +1121,7 @@
   hurdle_cv <- hurdle && criterion == "blocked_cv"
   mixed_cv <- mixed && criterion == "blocked_cv"
   bernoulli_traits <- character()
+  mixed_gamma_traits <- character()
   gaussian <- inherits(family, "family") && identical(family$family, "gaussian") &&
     identical(family$link, "identity")
   poisson <- inherits(family, "family") && identical(family$family, "poisson") &&
@@ -1352,8 +1357,12 @@
       family_ids <- .lv_mixed_rank_families(family, responses)
       count_traits <- responses[family_ids == 2L]
       bernoulli_traits <- responses[family_ids == 1L]
-      mixed_label <- .lv_mixed_rank_label(family_ids == 0L, family_ids == 4L,
-                                        family_ids == 1L, family_ids == 2L)
+      exponential <- family_ids == 4L &
+        vapply(family[responses], inherits, logical(1L), what = "gllvmTMB_exponential")
+      regular_gamma <- family_ids == 4L & !exponential
+      mixed_gamma_traits <- responses[regular_gamma]
+      mixed_label <- .lv_mixed_rank_label(family_ids == 0L, exponential,
+                                        family_ids == 1L, family_ids == 2L, regular_gamma)
       label <- paste0("M", substring(mixed_label, 2L))
       if (!all(vapply(data[bernoulli_traits], function(y) {
         is.numeric(y) && is.null(dim(y)) && all(y[!is.na(y)] %in% c(0, 1))
@@ -1365,7 +1374,8 @@
         values <- data[[response]]
         values <- values[!is.na(values)]
         if (!is.numeric(values) || !all(is.finite(values) & values > 0)) {
-          stop("Exponential responses must be finite and strictly positive in trait ", response, ".", call. = FALSE)
+          amount <- if (response %in% mixed_gamma_traits) "Gamma" else "Exponential"
+          stop(amount, " responses must be finite and strictly positive in trait ", response, ".", call. = FALSE)
         }
       }
       valid <- vapply(data[responses], function(y) {
@@ -1492,6 +1502,7 @@
       expected <- .lv_rank_cells(rewrite, !is.na(y), y)
       if (mixed) {
         expected$family_ids <- unname(family_ids[expected$trait])
+        expected$gamma_traits <- mixed_gamma_traits
         expected$groups <- as.character(data[[unit]][expected$rows])
       }
       if (negative_binomial && !nbinom1_cv &&
@@ -1809,6 +1820,11 @@
           }
         }
       }
+      if (length(mixed_gamma_traits) && is.null(diagnostic)) {
+        shapes <- .gllvmTMB_gamma_shapes(fit)
+        fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_gamma"]
+        diagnostic <- .lv_gamma_blocked_shape_diagnostic(shapes, fitted_log, mixed_gamma_traits, label)
+      }
       if (mixed && any(family_ids %in% c(1L, 4L)) &&
           is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
         diagnostic <- .lv_native_laplace_rank_diagnostic(fit, label)
@@ -2020,6 +2036,7 @@
           }
           if (mixed_cv) {
             expected_train$family_ids <- unname(family_ids[expected_train$trait])
+            expected_train$gamma_traits <- mixed_gamma_traits
             expected_train$groups <- as.character(train_data[[unit]][expected_train$rows])
             if (mixed_gaussian && !.lv_mixed_gaussian_replicated(expected_train)) {
               stop("Each ", mixed_label,
@@ -2676,6 +2693,13 @@
   .lv_joint_laplace(mean, covariance, "censored Poisson", log_kernel)
 }
 
+.lv_gamma_cell_terms <- function(eta, shape, log_y, constant) {
+  log_ratio <- log_y - eta
+  ratio_minus_one <- expm1(log_ratio)
+  list(density = constant - shape * (ratio_minus_one - log_ratio),
+       score = shape * ratio_minus_one, curvature = shape * exp(log_ratio))
+}
+
 .lv_gamma_laplace <- function(y, mean, covariance, shape) {
   if (length(y) != length(mean) || any(!is.finite(y) | y <= 0)) {
     stop("The joint Gamma score requires finite positive responses.", call. = FALSE)
@@ -2689,11 +2713,8 @@
   constant <- stats::dgamma(1, shape = shape, rate = shape, log = TRUE) - log_y
   log_kernel <- function(eta) {
     if (any(!is.finite(eta))) return(list(loglik = -Inf))
-    log_ratio <- log_y - eta
-    ratio_minus_one <- expm1(log_ratio)
-    curvature <- shape * exp(log_ratio)
-    list(loglik = sum(constant - shape * (ratio_minus_one - log_ratio)),
-         score = shape * ratio_minus_one, curvature = curvature)
+    terms <- .lv_gamma_cell_terms(eta, shape, log_y, constant)
+    list(loglik = sum(terms$density), score = terms$score, curvature = terms$curvature)
   }
   .lv_joint_laplace(mean, covariance, "Gamma", log_kernel)
 }
@@ -2770,16 +2791,23 @@
 
 .lv_mixed_laplace <- function(y, mean, covariance, gaussian, sigma,
                              exponential = rep(FALSE, length(y)),
-                             bernoulli = rep(FALSE, length(y))) {
+                             bernoulli = rep(FALSE, length(y)),
+                             gamma_shape = rep(NA_real_, length(y))) {
+  gamma <- !is.na(gamma_shape)
+  if (!is.numeric(gamma_shape) || length(gamma_shape) != length(y) ||
+      any(!is.finite(gamma_shape[gamma]) | gamma_shape[gamma] <= 0)) {
+    stop("The joint mixed score requires a finite positive shape for each Gamma cell.", call. = FALSE)
+  }
   if (!is.logical(gaussian) || length(gaussian) != length(y) || anyNA(gaussian) ||
       !is.logical(exponential) || length(exponential) != length(y) || anyNA(exponential) ||
       !is.logical(bernoulli) || length(bernoulli) != length(y) || anyNA(bernoulli) ||
       any(gaussian & exponential) || any(bernoulli & (gaussian | exponential)) ||
+      any(gamma & (gaussian | exponential | bernoulli)) ||
       length(mean) != length(y) || any(!is.finite(y))) {
     stop("Invalid responses, families, or means for the joint mixed score.", call. = FALSE)
   }
-  poisson <- !(gaussian | exponential | bernoulli)
-  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson)
+  poisson <- !(gaussian | exponential | bernoulli | gamma)
+  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson, gamma)
   counts <- y[poisson]
   amounts <- y[exponential]
   binary <- y[bernoulli]
@@ -2792,6 +2820,9 @@
   if (!all(binary %in% c(0, 1))) {
     stop("The joint ", label, " score requires Bernoulli responses of zero or one.", call. = FALSE)
   }
+  if (any(y[gamma] <= 0)) {
+    stop("The joint ", label, " score requires strictly positive Gamma responses.", call. = FALSE)
+  }
   has_gaussian <- any(gaussian)
   if (has_gaussian && (length(sigma) != 1L || !is.finite(sigma) || sigma <= 0)) {
     stop("The joint ", label, " score requires one finite positive Gaussian residual SD.",
@@ -2800,6 +2831,9 @@
   precision <- if (has_gaussian) 1 / sigma^2 else numeric()
   normalizer <- lgamma(counts + 1)
   log_amounts <- log(amounts)
+  log_gamma <- log(y[gamma])
+  shape <- gamma_shape[gamma]
+  gamma_constant <- stats::dgamma(1, shape = shape, rate = shape, log = TRUE) - log_gamma
   log_kernel <- function(eta) {
     if (any(!is.finite(eta))) return(list(loglik = -Inf))
     log_rate <- eta[poisson]
@@ -2810,7 +2844,8 @@
     probability <- stats::plogis(logit)
     residual <- y[gaussian] - eta[gaussian]
     gaussian_ll <- if (has_gaussian) sum(stats::dnorm(residual, sd = sigma, log = TRUE)) else 0
-    ll <- gaussian_ll +
+    gamma_terms <- .lv_gamma_cell_terms(eta[gamma], shape, log_gamma, gamma_constant)
+    ll <- gaussian_ll + sum(gamma_terms$density) +
       sum(counts * log_rate - rate - normalizer) - sum(log_mean + amount_weight) +
       sum(ifelse(binary == 1, stats::plogis(logit, log.p = TRUE),
                  stats::plogis(logit, lower.tail = FALSE, log.p = TRUE)))
@@ -2823,6 +2858,8 @@
     curvature[exponential] <- amount_weight
     score[bernoulli] <- binary - probability
     curvature[bernoulli] <- probability * stats::plogis(logit, lower.tail = FALSE)
+    score[gamma] <- gamma_terms$score
+    curvature[gamma] <- gamma_terms$curvature
     list(loglik = ll, score = score, curvature = curvature)
   }
   .lv_joint_laplace(mean, covariance, label, log_kernel)
@@ -3532,7 +3569,15 @@
   exponential <- vapply(families, inherits, logical(1), what = "gllvmTMB_exponential")
   bernoulli <- vapply(families, function(f) identical(f$family, "binomial"), logical(1L))
   poisson <- vapply(families, function(f) identical(f$family, "poisson"), logical(1L))
-  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson)
+  gamma <- !exponential & vapply(families, function(f) identical(f$family, "Gamma"), logical(1L))
+  label <- .lv_mixed_rank_label(gaussian, exponential, bernoulli, poisson, gamma)
+  shape <- rep(NA_real_, length(families))
+  if (any(gamma)) {
+    shapes <- .gllvmTMB_gamma_shapes(fit)
+    diagnostic <- .lv_gamma_rank_diagnostic(shapes, names(families)[gamma])
+    if (!is.null(diagnostic)) stop(diagnostic, call. = FALSE)
+    shape[gamma] <- shapes
+  }
   distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
   train <- distribution$train_cells
   if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
@@ -3545,14 +3590,15 @@
   gaussian <- gaussian[distribution$trait]
   exponential <- exponential[distribution$trait]
   bernoulli <- bernoulli[distribution$trait]
+  shape <- shape[distribution$trait]
   sigma <- if (any(gaussian)) as.numeric(fit$report$sigma_eps)
   train_ll <- .lv_mixed_laplace(y[train], mean[train], covariance[train, train, drop = FALSE],
-                               gaussian[train], sigma, exponential[train], bernoulli[train])
+                               gaussian[train], sigma, exponential[train], bernoulli[train], shape[train])
   if (!is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
     stop("Training fit and joint predictive model have different ", label, " likelihoods.",
          call. = FALSE)
   }
-  .lv_mixed_laplace(y, mean, covariance, gaussian, sigma, exponential, bernoulli) - train_ll
+  .lv_mixed_laplace(y, mean, covariance, gaussian, sigma, exponential, bernoulli, shape) - train_ll
 }
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL,

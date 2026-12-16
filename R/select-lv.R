@@ -359,7 +359,9 @@
 #' transformation from the log scale to the observed response scale.
 #' For mixed responses, supply a `family` list named by all response
 #' columns in `traits()`. Choose at least two families from Gaussian
-#' identity, Poisson log, Exponential log and Bernoulli logit. Use
+#' identity, Poisson log, Exponential log and Bernoulli logit. A mixture
+#' of Gamma log and Poisson log is also supported, with a separate
+#' estimated shape for each Gamma trait. Use
 #' [exponential()] for finite positive measured amounts
 #' with a log mean and shape fixed at one. A Bernoulli trait uses
 #' `binomial(link = "logit")`

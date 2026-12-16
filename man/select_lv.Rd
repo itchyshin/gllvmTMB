@@ -240,7 +240,9 @@ shared residual SD on the log scale. Their likelihood includes the
 transformation from the log scale to the observed response scale.
 For mixed responses, supply a \code{family} list named by all response
 columns in \code{traits()}. Choose at least two families from Gaussian
-identity, Poisson log, Exponential log and Bernoulli logit. Use
+identity, Poisson log, Exponential log and Bernoulli logit. A mixture
+of Gamma log and Poisson log is also supported, with a separate
+estimated shape for each Gamma trait. Use
 \code{\link[=exponential]{exponential()}} for finite positive measured amounts
 with a log mean and shape fixed at one. A Bernoulli trait uses
 \code{binomial(link = "logit")}

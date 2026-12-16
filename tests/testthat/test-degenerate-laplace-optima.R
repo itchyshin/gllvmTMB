@@ -616,6 +616,31 @@ auto_refit_fit <- function(..., control = gllvmTMBcontrol(se = FALSE)) {
   )
 }
 
+## These checks use the same deterministic fit. Capture its conditions once
+## and leave the se = TRUE and alternate-control fits independent.
+auto_refit_observed_fit <- local({
+  cached <- NULL
+  function() {
+    if (is.null(cached)) {
+      gllvmTMB:::.gllvmTMB_reset_runaway_warnings()
+      messages <- warnings <- list()
+      fit <- withCallingHandlers(
+        quiet_runaway(auto_refit_fit()),
+        message = function(m) {
+          messages[[length(messages) + 1L]] <<- m
+          invokeRestart("muffleMessage")
+        },
+        warning = function(w) {
+          warnings[[length(warnings) + 1L]] <<- w
+          invokeRestart("muffleWarning")
+        }
+      )
+      cached <<- list(fit = fit, messages = messages, warnings = warnings)
+    }
+    cached
+  }
+})
+
 test_that("laplace_auto_refit is a control argument, default TRUE (#1389)", {
   expect_true(gllvmTMBcontrol()$laplace_auto_refit)
   expect_false(gllvmTMBcontrol(laplace_auto_refit = FALSE)$laplace_auto_refit)
@@ -625,11 +650,10 @@ test_that("laplace_auto_refit is a control argument, default TRUE (#1389)", {
 })
 
 test_that("an optimistic Laplace fit is refitted with AGHQ, with a message (#1389)", {
-  gllvmTMB:::.gllvmTMB_reset_runaway_warnings()
-  expect_message(
-    fit <- quiet_runaway(suppressWarnings(auto_refit_fit())),
-    class = "gllvmTMB_laplace_auto_refit"
-  )
+  observed <- auto_refit_observed_fit()
+  fit <- observed$fit
+  expect_true(any(vapply(observed$messages, inherits, logical(1),
+                         "gllvmTMB_laplace_auto_refit")))
   expect_true(fit$aghq$used)
   ## the refit is `aghq = 9` at its defaults, i.e. with the default loading ridge
   expect_identical(as.numeric(fit$aghq$ridge_tau), 2)
@@ -642,10 +666,8 @@ test_that("an optimistic Laplace fit is refitted with AGHQ, with a message (#138
   expect_lt(as.numeric(suppressWarnings(stats::logLik(fit))),
             fit$laplace_auto_refit$loglik_laplace)
   ## no residual Laplace-optimism warning on the returned fit
-  gllvmTMB:::.gllvmTMB_reset_runaway_warnings()
-  expect_no_warning(
-    suppressMessages(quiet_runaway(auto_refit_fit())),
-    message = "Laplace logLik is")
+  warning_text <- vapply(observed$warnings, conditionMessage, character(1))
+  expect_false(any(grepl("Laplace logLik is", warning_text, fixed = TRUE)))
 })
 
 test_that("laplace_auto_refit = FALSE keeps the Laplace fit and warns instead (#1389)", {
@@ -706,8 +728,7 @@ test_that("bootstrap refits never auto-refit, so replicates keep the fit's estim
 ## ---- #1727: the extractors work on the auto-refitted AGHQ model ------------
 
 test_that("ordination extractors work on the auto-refitted AGHQ fit (#1727)", {
-  gllvmTMB:::.gllvmTMB_reset_runaway_warnings()
-  fit <- suppressMessages(quiet_runaway(suppressWarnings(auto_refit_fit())))
+  fit <- auto_refit_observed_fit()$fit
   expect_true(fit$aghq$used)
   expect_true(isTRUE(fit$laplace_auto_refit$triggered))
   expect_equal(dim(fit$aghq$z_B_mode), c(2L, 80L))
@@ -738,8 +759,7 @@ test_that("ordination extractors work on the auto-refitted AGHQ fit (#1727)", {
 })
 
 test_that("sibling score extractors work on the auto-refitted AGHQ fit (#1727)", {
-  gllvmTMB:::.gllvmTMB_reset_runaway_warnings()
-  fit <- suppressMessages(quiet_runaway(suppressWarnings(auto_refit_fit())))
+  fit <- auto_refit_observed_fit()$fit
   expect_equal(dim(getLV(fit)), c(80L, 2L))
   expect_equal(dim(extract_loadings(fit)), c(6L, 2L))
   expect_no_error(suppressWarnings(extract_loadings(fit, rotate = "varimax")))
@@ -759,15 +779,8 @@ test_that("score uncertainty on an AGHQ fit is a named refusal, not a block mism
 })
 
 test_that("the auto-refit message says the ridge is kept and the extractors work (#1727)", {
-  gllvmTMB:::.gllvmTMB_reset_runaway_warnings()
-  msgs <- character()
-  fit <- withCallingHandlers(
-    quiet_runaway(suppressWarnings(auto_refit_fit())),
-    message = function(m) {
-      msgs <<- c(msgs, conditionMessage(m))
-      invokeRestart("muffleMessage")
-    })
-  msg <- paste(msgs, collapse = "\n")
+  messages <- auto_refit_observed_fit()$messages
+  msg <- paste(vapply(messages, conditionMessage, character(1)), collapse = "\n")
   expect_match(msg, "default loading ridge", fixed = TRUE)
   expect_match(msg, "work on it", fixed = TRUE)
   expect_no_match(msg, "not available on an AGHQ fit", fixed = TRUE)

@@ -76,6 +76,7 @@ smallest AIC in one dataset.
 | A 0/1 event or successes out of known trials | `binomial()`; logit, probit, or cloglog | Use `cbind(successes, failures)` for trials. A flat response plus `weights = n_trials` is also accepted. |
 | Successes out of known trials with extra-binomial variation | `betabinomial()`; logit | Uses the same trial encoding as binomial data and estimates a precision parameter for each trait. |
 | A continuous proportion strictly inside `(0, 1)` | `Beta()`; logit | Genuine zeros or ones are not Beta observations; do not silently nudge them inward without a scientific measurement model. |
+| Continuous cover recorded as 0 or 1 under a known rounding rule | `tab(delta = ...)` or `zi_tab(delta = ...)`; logit | Supply the recording cutoff in proportion units. Use `zi_tab()` when a separate source of zeros is plausible. See the [percentage-cover tutorial](percentage-cover.html) for the native TMB Laplace workflow. |
 | Ordered categories coded consecutively as `1, ..., K`, with `K >= 3` | `ordinal_probit()`; probit | Category order is part of the model. For two categories, use `binomial(link = "probit")`. Recover estimated thresholds with `extract_cutpoints()`. |
 
 </div>
@@ -778,8 +779,9 @@ Common input failures have direct remedies:
   use a family that allows zero rather than adding an arbitrary constant.
 - **Counts are negative or non-integer:** correct the response definition; a
   count likelihood is not appropriate for transformed or continuous values.
-- **Beta data include 0 or 1:** model the boundary process explicitly or choose
-  another response representation.
+- **Beta data include 0 or 1:** check how the endpoints were recorded. For rounded continuous cover,
+  use the [percentage-cover tutorial](percentage-cover.html). For
+  successes out of a known number of trials, use a binomial-type family.
 - **Ordinal categories are not consecutive integers starting at 1:** recode an
   ordered factor with `as.integer()` and verify the level order.
 - **A link is rejected:** use the accepted link shown above; the constructor may

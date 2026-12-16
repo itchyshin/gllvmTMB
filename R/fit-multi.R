@@ -562,7 +562,8 @@
   H <- .gllvmTMB_loading_ridge_hessian(obj, par, ridge_tau)
   has_fixed_prior <- !is.null(obj$fixed_effect_priors)
   has_kernel_psi_prior <- !is.null(obj$kernel_psi_sd_prior)
-  if ((has_fixed_prior || has_kernel_psi_prior) && is.null(H)) {
+  has_residual_sd_prior <- !is.null(obj$residual_sd_prior)
+  if ((has_fixed_prior || has_kernel_psi_prior || has_residual_sd_prior) && is.null(H)) {
     H <- if (length(obj$env$random) == 0L && is.function(obj$he)) {
       obj$he(par)
     } else stats::optimHess(par, obj$fn, obj$gr)
@@ -577,6 +578,8 @@
       obj$fixed_effect_priors$likelihood_gr(par)
     } else if (has_kernel_psi_prior) {
       obj$kernel_psi_sd_prior$likelihood_gr(par)
+    } else if (has_residual_sd_prior) {
+      obj$residual_sd_prior$likelihood_gr(par)
     } else ans$gradient.fixed
     ans$gradient.fixed <- .gllvmTMB_penalised_gradient(obj, par, ridge_tau)
     if (.gllvmTMB_loading_ridge_applies(ridge_tau, names(obj$par))) {
@@ -597,6 +600,16 @@
       interpretation = "local_approximate_posterior_curvature_at_map",
       calibrated_sampling_covariance = FALSE,
       specification = obj$kernel_psi_sd_prior$specification,
+      parameter_vector = par
+    )
+  }
+  if (has_residual_sd_prior) {
+    attr(ans, "residual_sd_prior_curvature") <- list(
+      interpretation = "local_approximate_posterior_curvature_at_map",
+      calibrated_sampling_covariance = FALSE,
+      specification = obj$residual_sd_prior$specification,
+      measure = obj$residual_sd_prior$measure,
+      jacobian = obj$residual_sd_prior$jacobian,
       parameter_vector = par
     )
   }
@@ -699,8 +712,11 @@
     obj$fixed_effect_priors$penalty(opt$par)
   kernel_psi_prior_nll <- if (is.null(obj$kernel_psi_sd_prior)) 0 else
     obj$kernel_psi_sd_prior$penalty(opt$par)
+  residual_sd_prior_nll <- if (is.null(obj$residual_sd_prior)) 0 else
+    obj$residual_sd_prior$penalty(opt$par)
   likelihood_nll <- tryCatch(
-    as.numeric(obj$fn(opt$par)) - fixed_prior_nll - kernel_psi_prior_nll,
+    as.numeric(obj$fn(opt$par)) - fixed_prior_nll - kernel_psi_prior_nll -
+      residual_sd_prior_nll,
     error = function(e) NA_real_
   )
   if (length(likelihood_nll) != 1L || !is.finite(likelihood_nll)) {
@@ -727,15 +743,19 @@
     }
   }
 
-  list(
+  components <- list(
     likelihood_nll = likelihood_nll,
     ridge_penalty = ridge_penalty,
     fixed_effect_prior_nll = fixed_prior_nll,
     kernel_psi_sd_prior_nll = kernel_psi_prior_nll,
     optimization_nll = likelihood_nll + ridge_penalty + fixed_prior_nll +
-      kernel_psi_prior_nll,
+      kernel_psi_prior_nll + residual_sd_prior_nll,
     optimizer_reported = as.numeric(opt$objective %||% NA_real_)
   )
+  if (!is.null(obj$residual_sd_prior)) {
+    components$residual_sd_prior_nll <- residual_sd_prior_nll
+  }
+  components
 }
 
 .gllvmTMB_require_unweighted_inference <- function(object, caller, prior_curvature = FALSE) {
@@ -1501,6 +1521,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   .gllvmTMB_kernel_psi_sd_prior_route(
     control$kernel_psi_sd_prior, engine, estimator, REML, control
   )
+  .gllvmTMB_residual_sd_prior_route(
+    control$residual_sd_prior, engine, estimator, REML, control
+  )
   structured_rho <- parsed$structured_rho
   .structured_rho_dispatch_fence(structured_rho, engine,
     control$integration %||% "laplace", estimator, control$aghq %||% FALSE)
@@ -1608,11 +1631,22 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       zi_binomial       = 19L,
       ordinal_logit     = 20L,
       censored_poisson  = 21L,
+      tab               = 22L,
+      zitab             = 23L,
       cli::cli_abort(c(
         "Unsupported family: {.val {f$family}}.",
         ">" = "Use one of {.code gaussian()}, {.code binomial()}, {.code poisson()}, {.code lognormal()}, {.code Gamma()}, {.code nbinom2()}, {.code nbinom1()}, {.code tweedie()}, {.code Beta()}, {.code betabinomial()}, {.code student()}, {.code truncated_poisson()}, {.code truncated_nbinom2()}, {.code delta_lognormal()}, {.code delta_gamma()}, {.code ordinal_probit()}, {.code ordinal_logit()}, {.code multinomial()}, {.code zi_poisson()}, {.code zi_nbinom2()}, {.code zi_binomial()}, {.code censored_poisson()}."
       ))
     )
+    if (fid %in% c(22L, 23L)) {
+      .validate_tab_delta(f$delta)
+      if (!identical(f$link, "logit")) {
+        cli::cli_abort(c(
+          "The cover families require the logit link.",
+          ">" = "Omit {.arg link} or set {.code link = \"logit\"}."
+        ))
+      }
+    }
     lid <- 0L
     if (fid == 1L) {
       lid <- switch(
@@ -1789,12 +1823,19 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     for (i in seq_along(family_per_row)) family_per_row[[i]] <- family
     family_input <- family    # M1.8: single-family path; family_input == family
   }
+  if (any(family_id_vec %in% c(22L, 23L)) && !identical(estimator, "ml")) {
+    cli::cli_abort(c(
+      "The cover families require native maximum-likelihood fitting.",
+      ">" = "Set {.code estimator = \"ml\"}."
+    ))
+  }
   if (!is.null(known_sigma_eps) && any(family_id_vec != 0L)) {
     cli::cli_abort(c(
       "{.arg known_sigma_eps} requires Gaussian responses for every trait.",
       ">" = "Use Gaussian responses throughout, or omit {.arg known_sigma_eps}."
     ))
   }
+  .gllvmTMB_guard_exact_zero_priors(control, known_sigma_eps)
   ## The marker is not itself an admission rule. Admission comes from the exact
   ## two-source family/source contract, and ONLY from it. The unexported route
   ## sets the marker and must satisfy the contract; a public caller satisfies
@@ -4020,6 +4061,33 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       !masked_response &
       abs(weights_i - 1) > sqrt(.Machine$double.eps)
   )
+  if (!is.null(control$residual_sd_prior)) {
+    if (any(family_id_vec != 0L)) {
+      cli::cli_abort(c(
+        "The prior-table residual-SD Gamma prior currently requires Gaussian responses for every observation.",
+        ">" = "Use a complete Gaussian model or remove the residual-SD prior row."
+      ), class = "gllvmTMB_prior_table_residual_sd_route_unsupported")
+    }
+    if (weighted_objective) {
+      cli::cli_abort(c(
+        "The prior-table residual-SD Gamma prior currently requires unit likelihood weights.",
+        ">" = "Use unit weights or remove the residual-SD prior row."
+      ), class = "gllvmTMB_prior_table_residual_sd_route_unsupported")
+    }
+    if (any(masked_response) ||
+        (missing_meta$n_missing_response %||% 0L) > 0L) {
+      cli::cli_abort(c(
+        "The prior-table residual-SD Gamma prior currently requires complete responses.",
+        ">" = "Remove missing responses or remove the residual-SD prior row."
+      ), class = "gllvmTMB_prior_table_residual_sd_route_unsupported")
+    }
+    if (!is.null(known_sigma_eps) || !is.null(impute)) {
+      cli::cli_abort(c(
+        "The prior-table residual-SD Gamma prior requires an estimated sigma and complete data.",
+        ">" = "Omit known_sigma_eps and imputation, or remove the residual-SD prior row."
+      ), class = "gllvmTMB_prior_table_residual_sd_route_unsupported")
+    }
+  }
   if (weighted_objective) {
     cli::cli_warn(c(
       "Non-unit likelihood weights create a weighted objective, not an ordinary maximum-likelihood fit.",
@@ -4202,6 +4270,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     mi_model <- gll_empty_mi_model()
   }
   use_mi_predictor <- isTRUE(mi_model$enabled)
+  if (!is.null(control$residual_sd_prior) && use_mi_predictor) {
+    cli::cli_abort(c(
+      "The prior-table residual-SD Gamma prior does not yet support missing-predictor models.",
+      ">" = "Use complete predictor data or remove the residual-SD prior row."
+    ), class = "gllvmTMB_prior_table_residual_sd_route_unsupported")
+  }
 
   ## Guard (BUG-4 / issue #399): an mi() variable used ALSO as a structured
   ## random-slope covariate is rejected. mi() imputes only the broadcast FIXED
@@ -4438,6 +4512,28 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         "i" = "A proportion response (for example {.code y = successes / n_trials}) is not accepted, even with {.arg weights}.",
         ">" = "Pass the success count as {.code y}, or use {.code cbind(succ, fail)}. Both columns must be non-negative integers."
       ), class = "gllvmTMB_response_support")
+  }
+  tab_rows <- which(family_id_vec %in% c(22L, 23L))
+  tab_delta <- rep(NA_real_, n_traits)
+  for (t in unique(trait_id[tab_rows])) {
+    rows <- tab_rows[trait_id[tab_rows] == t]
+    delta <- unique(vapply(family_per_row[rows], function(f) f$delta, numeric(1)))
+    if (length(delta) != 1L) {
+      cli::cli_abort(c(
+        "The cover families require one rounding threshold per trait.",
+        ">" = "Supply the same cutoff for every row of a trait."
+      ))
+    }
+    tab_delta[t + 1L] <- delta
+    yy <- y[rows[!masked_response[rows]]]
+    supported <- is.finite(yy) &
+      (yy == 0 | yy == 1 | (yy >= delta & yy <= 1 - delta))
+    if (!all(supported)) {
+      cli::cli_abort(c(
+        "{.fn tab} requires 0, 1, or values in [{delta}, {1 - delta}].",
+        ">" = "Check the recording threshold and recode rounded endpoints explicitly."
+      ), class = "gllvmTMB_response_support")
+    }
   }
   ## Beta rows: y must be in the open unit interval (0, 1). A y of exactly
   ## 0 or 1 is a hint that the user wants a zero/one-inflated Beta or a
@@ -6481,6 +6577,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   )
 
   ## Phase 2a missing-predictor DATA slots (has_mi = 0 no-op when disabled).
+  if (length(tab_rows)) tmb_data$tab_delta <- tab_delta
   tmb_data <- c(tmb_data, gll_tmb_mi_data(mi_model, n_obs))
 
   ## AGHQ DATA slots. Always present so the template's DATA_ macros resolve;
@@ -7629,13 +7726,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   mask_nbinom1 <- dispersion_trait_family_mask(trait_id, family_id_vec, 15L, n_traits)
   mask_gamma   <- dispersion_trait_family_mask(trait_id, family_id_vec, 4L, n_traits)
   mask_tweedie <- dispersion_trait_family_mask(trait_id, family_id_vec, 6L, n_traits)
-  mask_beta    <- dispersion_trait_family_mask(trait_id, family_id_vec, 7L, n_traits)
+  mask_beta    <- dispersion_trait_family_mask(trait_id, family_id_vec, c(7L, 22L, 23L), n_traits)
   mask_betabinom <- dispersion_trait_family_mask(trait_id, family_id_vec, 8L, n_traits)
   mask_delta_lognormal <- dispersion_trait_family_mask(trait_id, family_id_vec, 12L, n_traits)
   mask_delta_gamma     <- dispersion_trait_family_mask(trait_id, family_id_vec, 13L, n_traits)
   ## Zero-inflated families (fid 17/18/19): logit_zi is estimated on any
   ## trait using any of the three (Arc D).
-  mask_zi <- dispersion_trait_family_mask(trait_id, family_id_vec, c(17L, 18L, 19L), n_traits)
+  mask_zi <- dispersion_trait_family_mask(trait_id, family_id_vec, c(17L, 18L, 19L, 23L), n_traits)
   m_nbinom2 <- dispersion_trait_map(mask_nbinom2)
   if (!is.null(m_nbinom2)) tmb_map$log_phi_nbinom2 <- m_nbinom2
   m_nbinom1 <- dispersion_trait_map(mask_nbinom1)
@@ -8252,7 +8349,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
   .gllvmTMB_fixed_prior_surface(fixed_prior_spec, tmb_data, family_id_vec,
     link_id_vec, Xcoef_fixed, known_V, lambda_constraint, is_dep_B,
-    missing_meta$n_missing_response %||% 0L)
+    missing_meta$n_missing_response %||% 0L,
+    allow_kernel_psi = !is.null(kernel_psi_sd_prior_spec))
   make_exact_tmb_object <- function(object_data) {
     object <- TMB::MakeADFun(
       data       = object_data,
@@ -8263,7 +8361,24 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       silent     = silent
     )
     object <- .gllvmTMB_attach_fixed_priors(object, fixed_prior_spec)
-    .gllvmTMB_attach_kernel_psi_sd_prior(object, kernel_psi_sd_prior_spec)
+    object <- .gllvmTMB_attach_kernel_psi_sd_prior(
+      object, kernel_psi_sd_prior_spec
+    )
+    object <- .gllvmTMB_attach_residual_sd_prior(
+      object, control$residual_sd_prior
+    )
+    table_loading_requested <- any(vapply(
+      control$prior_table_resolved %||% list(),
+      function(row) identical(row$class, "loading"), logical(1)
+    ))
+    if (table_loading_requested && !any(names(object$par) == "theta_rr_B")) {
+      cli::cli_abort(c(
+        "The prior-table loading target is unsupported on this model route.",
+        "i" = "A loading ridge requires an ordinary between-unit {.code theta_rr_B} block.",
+        ">" = "Fit a model with an ordinary between-unit {.fn latent} term, or remove the loading row."
+      ), class = "gllvmTMB_prior_table_loading_route_unsupported")
+    }
+    object
   }
   obj <- make_exact_tmb_object(tmb_data)
   if (exact_pair_marginal && (identical(tmb_data$exact_use_woodbury, 1L) ||
@@ -8550,6 +8665,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
     fresh <- .gllvmTMB_attach_fixed_priors(fresh, fixed_prior_spec)
     fresh <- .gllvmTMB_attach_kernel_psi_sd_prior(fresh, kernel_psi_sd_prior_spec)
+    fresh <- .gllvmTMB_attach_residual_sd_prior(
+      fresh, control$residual_sd_prior
+    )
     labels <- optimizer_coordinate_labels(par)
     if (!identical(optimizer_coordinate_labels(fresh$par), labels)) {
       return(unavailable("fresh outer-coordinate order differs"))
@@ -8581,13 +8699,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         stop("conditional-mode parameter state is unavailable or does not match the outer endpoint",
           call. = FALSE)
       }
-      ## EvalADFunObject on ADGrad is the joint exact score.  Its random block
-      ## is the conditional score at `fresh_full_par`; `spHess(..., random =
-      ## TRUE)` selects the matching random-effect block rather than the full
-      ## joint Hessian.
-      joint_score <- TMB:::EvalADFunObject(
-        fresh$env$ADGrad, fresh_full_par, order = 0L
-      )
+      ## The ADGrad tape returns the exact joint score at the full parameter
+      ## vector. Its random block is the conditional score, paired with the
+      ## random-effect Hessian from spHess(..., random = TRUE).
+      joint_score <- fresh$env$f(fresh_full_par, order = 0L, type = "ADGrad")
       if (!is.numeric(joint_score) || length(joint_score) != n_full ||
           any(!is.finite(joint_score))) {
         stop("conditional random-effect score is unavailable", call. = FALSE)
@@ -8674,6 +8789,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       diagnostic_obj <- .gllvmTMB_attach_fixed_priors(diagnostic_obj, fixed_prior_spec)
       diagnostic_obj <- .gllvmTMB_attach_kernel_psi_sd_prior(
         diagnostic_obj, kernel_psi_sd_prior_spec
+      )
+      diagnostic_obj <- .gllvmTMB_attach_residual_sd_prior(
+        diagnostic_obj, control$residual_sd_prior
       )
     }
     gradient <- if (inherits(diagnostic_obj, "error")) {
@@ -9124,6 +9242,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       "zero-inflated rows (zi_poisson/zi_nbinom2/zi_binomial) not supported yet"
     } else if (any(family_id_vec == 21L)) {
       "censored_poisson rows not supported yet"
+    } else if (length(tab_rows)) {
+      "cover families require Laplace integration"
     } else if (!is.null(aghq_block) && is.data.frame(aghq_block) &&
                "route" %in% names(aghq_block) &&
                !any(aghq_block$route == "quadrature")) {
@@ -9421,6 +9541,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## `used` was really resting on "the quadrature branch was entered".
       ## `used` keeps its structural meaning; `par_shift` is the honest one.
       par_start_aghq <- par_cur
+      direct <- NULL
       for (it in seq_len(n_adapt)) {
         ad <- tryCatch(
           .gllvmTMB_aghq_adapt(obj_lap, par_cur, d_B, n_sites),
@@ -9457,6 +9578,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           obj_try <- .gllvmTMB_attach_fixed_priors(obj_try, fixed_prior_spec)
           obj_try <- .gllvmTMB_attach_kernel_psi_sd_prior(
             obj_try, kernel_psi_sd_prior_spec
+          )
+          obj_try <- .gllvmTMB_attach_residual_sd_prior(
+            obj_try, control$residual_sd_prior
           )
           if (!identical(names(obj_try$par), names(par_cur))) {
             aghq_err <- "AGHQ parameter vector does not align with the Laplace fit"
@@ -9540,6 +9664,57 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             "  AGHQ pass %d (cap %s): F = %.8f, max |grad| = %.3g, max |mode shift| = %.3g\n",
             it, if (is.null(cap_now)) "inf" else as.character(cap_now),
             F_cur, g_cur, shift))
+        if (it == 1L && d_B == 2L && aghq_k_req >= 4L &&
+            isTRUE(control$aghq_multistart) &&
+            is.infinite(aghq_ridge_tau) && is.null(control$fixed_effect_priors) &&
+            identical(control$optimizer, "nlminb") && !length(control$optArgs) &&
+            use_continuation && n_adapt == 400L && esc_patience == 3L &&
+            shift_tol == 1e-4 && f_tol == 1e-9 && rho_min == 1 / 64 &&
+            is.null(lambda_constraint)) {
+          direct <- tryCatch(.aghq_binary_solve(
+            tmb_data, tmb_params, map_aghq, grid, par_cur, F_cur,
+            grad_tol, grad_tol_rel), error = function(e) NULL)
+          # Verify on a separate double-only tape. A rejected candidate
+          # leaves the ordinary optimiser at its original adaptation point.
+          if (!is.null(direct)) {
+            verified <- tryCatch({
+              candidate <- direct$opt$par
+              check_ad <- .gllvmTMB_aghq_adapt(obj_lap, candidate, d_B, n_sites)
+              check_data <- data_aghq
+              check_data$aghq_mode <- check_ad$mode
+              check_data$aghq_Lt <- check_ad$Lt
+              check_data$aghq_logdet <- as.numeric(check_ad$logdet)
+              check_obj <- TMB::MakeADFun(
+                data = check_data, parameters = tmb_params, map = map_aghq,
+                random = NULL, DLL = "gllvmTMB", silent = TRUE, type = "Fun")
+              score <- as.numeric(check_obj$env$f(candidate, order = 0, type = "double"))
+              is.finite(score) && abs(score - direct$opt$objective) <= 1e-7 &&
+                score <= F_cur + 1e-10
+            }, error = function(e) FALSE)
+            if (!verified) direct <- NULL
+          }
+          if (!is.null(direct)) {
+            F_best <- F_cur
+            par_best <- par_cur
+            par_cur <- direct$opt$par
+            next
+          }
+        }
+        if (!is.null(direct)) {
+          if (abs(F_cur - direct$opt$objective) > 1e-7 || F_cur > F_best + 1e-10) {
+            aghq_stop <- "direct quadrature failed TMB objective verification"
+            break
+          }
+          par_best <- par_cur
+          F_best <- F_cur
+          opt_best <- direct$opt
+          g_cur <- direct$gradient
+          g_rel_cur <- rel_grad(g_cur, F_cur)
+          aghq_trace[[it]]$grad_max <- g_cur
+          aghq_stop <- sprintf("converged (fully adapted objective; max |grad| = %.3g, relative %.3g)",
+                               g_cur, g_rel_cur)
+          break
+        }
         ## ACCEPT / REJECT the step that produced par_cur, judged on F.
         if (F_cur <= F_best + 1e-10) {
           dF <- F_prev - F_cur
@@ -9733,6 +9908,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         if (inherits(fin, "error") || !is.finite(fin)) {
           aghq_err <- aghq_err %||% "AGHQ finalisation failed"
         } else {
+          if (!is.null(direct) && abs(fin - direct$opt$objective) > 1e-7) {
+            aghq_stop <- "direct quadrature failed final objective verification"
+            g_cur <- g_rel_cur <- NA_real_
+          }
           obj_aghq <- obj_try
           opt_aghq <- opt_best %||% opt
           opt_aghq$par <- par_best
@@ -9846,7 +10025,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           ## mean the answer differs from Laplace. Read `par_shift` for that.
           par_shift = tryCatch(max(abs(par_best - par_start_aghq)),
                                error = function(e) NA_real_),
-          optimizer = control$optimizer,
+          optimizer = opt$aghq_method %||% control$optimizer,
           reason = sprintf(
             "quadrature on z_B (d = %d, k = %d, %d node%s); %d adaptation pass%s, %s; final max |mode shift| = %.3g",
             d_B, aghq_k_req, nrow(grid$nodes),
@@ -10049,6 +10228,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         "i" = "The fit is stopped because its reported likelihood and penalty provenance are inconsistent."
       ), class = "gllvmTMB_mspl_decomposition_failure")
     }
+  }
+  if (!is.null(opt$aghq_method) && !isFALSE(control$se)) {
+    cli::cli_warn(c(
+      "Standard errors for this adaptive quadrature fit hold the integration nodes fixed.",
+      "i" = "The optimiser accounts for node movement. The resulting Wald intervals still need calibration.",
+      ">" = "Use {.code gllvmTMBcontrol(se = FALSE)} for point estimates alone."
+    ), class = "gllvmTMB_aghq_frozen_se", .frequency = "once",
+       .frequency_id = "gllvmTMB_aghq_frozen_se")
   }
   sdreport_error <- NULL
   sd_rep <- if (identical(estimator, "mspl")) {
@@ -10447,6 +10634,18 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       c("gllvmTMB_multi", "gllvmTMB")
     }
   )
+
+  if (!is.null(obj$residual_sd_prior)) {
+    fit$residual_sd_prior <- list(
+      specification = obj$residual_sd_prior$specification,
+      target_class = obj$residual_sd_prior$target_class,
+      measure = obj$residual_sd_prior$measure,
+      jacobian = obj$residual_sd_prior$jacobian,
+      interpretation = obj$residual_sd_prior$interpretation,
+      calibrated_sampling_covariance = FALSE,
+      density_scale = "natural_standard_deviation"
+    )
+  }
 
   ## One fail-closed PORT restart for the narrow native-Laplace case where
   ## nlminb reports code zero but stops just above the package's unchanged raw
@@ -10877,14 +11076,21 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ">" = "Inspect prior sensitivity; ordinary profile, bootstrap and prediction-SE intervals are withheld."
     ), class = "gllvmTMB_fixed_prior_map")
   }
+  if (!is.null(fit$residual_sd_prior)) {
+    cli::cli_warn(c(
+      "Residual-SD Gamma priors produce penalized MAP estimates.",
+      "i" = "The normalized Gamma density is on natural sigma, without a log-sigma Jacobian; reported covariance is local approximate posterior curvature, not calibrated sampling uncertainty.",
+      ">" = "Inspect prior sensitivity; profile, bootstrap, and calibrated interval routes are withheld."
+    ), class = "gllvmTMB_residual_sd_prior_map")
+  }
   if (!is.null(fit$kernel_psi_sd_prior)) {
     cli::cli_warn(c(
-      "Kernel Psi half-normal priors produce penalized MAP estimates.",
-      "i" = "The prior density is defined on the natural Psi standard deviations; reported covariance is local approximate posterior curvature, not calibrated sampling uncertainty.",
+      "Kernel Psi SD priors produce penalized MAP estimates.",
+      "i" = "The prior density is on the natural Psi standard deviations without a log-SD Jacobian; reported covariance is local approximate posterior curvature, not calibrated sampling uncertainty.",
       ">" = "Inspect prior sensitivity; profile, bootstrap, and calibrated interval routes are withheld."
     ), class = "gllvmTMB_kernel_psi_prior_map")
   }
-  fit$fit_health <- .gllvmTMB_build_fit_health(fit)
+  fit <- .gllvmTMB_record_fit_convergence(fit)
   if (any(family_id_vec %in% c(17L, 18L, 19L))) {
     fit$fit_health$min_random_curvature <-
       .gllvmTMB_min_random_curvature(fit$tmb_obj, fit$opt$par)
@@ -12897,4 +13103,83 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ),
     "*" = "Fixed at {.val {signif(small_eps, 3)}} (~1/1000 of sd(y)) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
+}
+
+# Direct optimisation is restricted to complete unit-by-trait Bernoulli
+# panels with unconstrained loadings. Check the same likelihood in TMB
+# before leaving the ordinary adaptation loop.
+.aghq_binary_solve <- function(data, params, map, grid, start, initial,
+                               grad_tol, grad_tol_rel) {
+  n <- data$n_sites
+  p <- data$n_traits
+  if (length(data$y) != n * p || !all(data$family_id_vec == 1L) ||
+      !all(data$link_id_vec == 0L) || !all(data$n_trials == 1) ||
+      !all(data$is_y_observed == 1L) || !all(data$weights_i == 1) ||
+      !all(data$y %in% 0:1) || !is.null(map[["theta_rr_B"]])) return(NULL)
+  cell <- 1L + data$site_id + n * data$trait_id
+  if (anyDuplicated(cell)) return(NULL)
+  Y <- matrix(0, n, p)
+  Y[cell] <- data$y
+  b <- params$b_fix
+  free <- if (is.null(map$b_fix)) seq_along(b) else which(!is.na(map$b_fix))
+  if (!is.null(map$b_fix) &&
+      !identical(as.integer(map$b_fix[free]), seq_along(free))) return(NULL)
+  index <- c(1L, p + 2L, seq.int(2L, p), p + which(seq_len(p) > 2L))
+  if (!identical(names(start), c(rep("b_fix", length(free)),
+                                 rep("theta_rr_B", length(index))))) return(NULL)
+  fixed <- seq_along(free)
+  loading <- length(free) + seq_along(index)
+  last <- NULL
+  result <- NULL
+  mode <- NULL
+  evaluate <- function(par) {
+    if (!identical(par, last)) {
+      b[free] <- par[fixed]
+      base <- matrix(0, n, p)
+      base[cell] <- as.numeric(data$X_fix %*% b) + data$offset_vec
+      L <- matrix(0, p, 2L)
+      L[index] <- par[loading]
+      a <- tryCatch(.aghq_binary_eval(Y, base, L, grid, mode), error = function(e) {
+        if (is.null(mode)) stop(e)
+        .aghq_binary_eval(Y, base, L, grid)
+      })
+      db <- as.numeric(crossprod(data$X_fix, a$base[cell]))
+      result <<- list(value = a$value, grad = c(db[free], a$L[index]))
+      mode <<- a$mode
+      last <<- par
+    }
+    result
+  }
+  # A Laplace start can have a loading of tens of logit units. In that
+  # region the conditional modes can be too ill-conditioned to recompute.
+  # Only rescale the initial point. All optimised coefficients remain free.
+  scale <- max(abs(start[loading]))
+  if (scale > 8) {
+    start[loading] <- start[loading] / scale
+    start[fixed] <- pmax(-4, pmin(4, start[fixed]))
+  } else if (abs(evaluate(start)$value - initial) > 1e-7) {
+    return(NULL)
+  }
+  fn <- function(x) evaluate(x)$value
+  gr <- function(x) evaluate(x)$grad
+  certify <- function(opt, method) {
+    if (opt$convergence != 0 || !is.finite(opt$objective) ||
+        opt$objective > initial) return(NULL)
+    g <- max(abs(gr(opt$par)))
+    if (!is.finite(g) ||
+        !(g < grad_tol || g / max(1, abs(opt$objective)) < grad_tol_rel)) return(NULL)
+    opt$aghq_method <- method
+    list(opt = opt, gradient = g)
+  }
+  first <- stats::nlminb(start, fn, gr,
+                         control = list(rel.tol = 1e-13, iter.max = 500, eval.max = 800))
+  candidate <- certify(first, "nlminb")
+  if (!is.null(candidate)) return(candidate)
+  # Restart from the original point, never accept a singular PORT proposal.
+  last <- mode <- NULL
+  retry <- stats::optim(start, fn, gr, method = "BFGS",
+                        control = list(reltol = 1e-13, maxit = 500))
+  retry$objective <- retry$value
+  retry$evaluations <- retry$counts
+  certify(retry, "BFGS")
 }

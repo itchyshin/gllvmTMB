@@ -3997,6 +3997,14 @@ summary.gllvmTMB_julia <- function(object, ...) {
       ci_note = object$ci_note %||% NULL
     )
   )
+  if (!is.null(object$lv_effects)) {
+    out$lv_effects <- extract_lv_effects(object, type = "trait_effect")
+    if (!is.null(out$coefficients$alpha)) {
+      traits <- unique(out$lv_effects$trait)
+      baseline <- setNames(as.numeric(out$coefficients$alpha), traits)
+      out$lv_effects$trait_intercept <- unname(baseline[out$lv_effects$trait])
+    }
+  }
   class(out) <- "summary.gllvmTMB_julia"
   out
 }
@@ -4038,6 +4046,15 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
     )
     alpha$alpha <- round(alpha$alpha, digits)
     print(alpha, row.names = FALSE)
+  }
+  if (!is.null(x$lv_effects)) {
+    cat("\nInduced trait effects (loading times score coefficient; response link scale):\n")
+    cols <- intersect(c("trait", "trait_intercept", "predictor", "estimate",
+                        "std.error", "uncertainty_status"), names(x$lv_effects))
+    tbl <- x$lv_effects[, cols, drop = FALSE]
+    numeric_cols <- vapply(tbl, is.numeric, logical(1L))
+    tbl[numeric_cols] <- lapply(tbl[numeric_cols], round, digits = digits)
+    print(tbl, row.names = FALSE)
   }
   if (!is.null(co$loadings) && length(co$loadings) > 0L) {
     cat("\nLoadings:\n")

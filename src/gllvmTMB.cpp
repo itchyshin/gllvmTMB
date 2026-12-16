@@ -25,6 +25,7 @@
 
 #define TMB_LIB_INIT R_init_gllvmTMB
 #include "lane_b_jeffreys_maxvol_atomic_v8.h"
+#include "gllvmTMB_tab.h"
 #include "../inst/include/gllvmTMB/detail/column_prior.hpp"
 
 // Independently implemented standard lower-triangular factor-loading unpack.
@@ -458,6 +459,24 @@ Type gll_log1m_capped_tanh2(Type x)
 }
 
 #include "gllvmTMB_cloglog.h"
+
+// Keep GCC 16's x86-64 optimizer from specializing Eigen's dynamic
+// dimension copy to a three-element allocation. A packet holds four ints,
+// and GCC can warn about an aligned load in the skipped packet loop.
+template <class Type>
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && __GNUC__ == 16
+__attribute__((noipa))
+#endif
+static tmbutils::array<Type> make_3d_array(const tmbutils::vector<int>& dimensions) {
+  return tmbutils::array<Type>(dimensions);
+}
+
+template <class Type>
+static tmbutils::array<Type> make_3d_array(int rows, int columns, int slices) {
+  tmbutils::vector<int> dimensions(3);
+  dimensions << rows, columns, slices;
+  return make_3d_array<Type>(dimensions);
+}
 
 // log Phi(x) as a TMB atomic (#1362). Value from R's pnorm(log.p = TRUE), exact
 // in both tails to double precision; the derivative is the inverse Mills ratio
@@ -1159,6 +1178,12 @@ Type objective_function<Type>::operator()()
   // invlogit(eta) for presence and mu_pos = exp(eta) for the positive
   // continuous part. A future release may decouple the two predictors.
   DATA_IVECTOR(family_id_vec);
+  vector<Type> tab_delta;
+  if (!Rf_isNull(getListElement(TMB_OBJECTIVE_PTR->data, "tab_delta"))) {
+    tab_delta = asVector<Type>(getListElement(TMB_OBJECTIVE_PTR->data, "tab_delta"));
+    if (tab_delta.size() != n_traits)
+      error("gllvmTMB: invalid TAB threshold payload");
+  }
 
   // link_id_vec is length n_obs (matched to family_id_vec). Currently
   // only the binomial family (fid 1) is link-flexible; for other
@@ -2562,9 +2587,12 @@ Type objective_function<Type>::operator()()
   }
 
   // -------- Generic dense multi-kernel tiers (Design 65 C3.1) --------------
-  array<Type> Lambda_kernel(n_traits, std::max(max_kernel_rank, 1),
-                            std::max(n_kernel_tiers, 1));
-  array<Type> Sigma_kernel(n_traits, n_traits, std::max(n_kernel_tiers, 1));
+  array<Type> Lambda_kernel =
+    make_3d_array<Type>(n_traits, std::max(max_kernel_rank, 1),
+                        std::max(n_kernel_tiers, 1));
+  array<Type> Sigma_kernel =
+    make_3d_array<Type>(n_traits, n_traits,
+                        std::max(n_kernel_tiers, 1));
   matrix<Type> sd_kernel_diag(n_traits, std::max(n_kernel_tiers, 1));
   Lambda_kernel.setZero();
   Sigma_kernel.setZero();
@@ -2947,8 +2975,9 @@ Type objective_function<Type>::operator()()
   // no cross-column (intercept-slope) term: the cross-column covariance
   // blocks are exactly zero (the Sec. 5.3 "block-diagonal across LHS columns"
   // semantics). Lambda_phy_slope is REPORTed per column for extraction.
-  array<Type> Lambda_phy_slope(n_traits, std::max(d_phy_slope, 1),
-                               std::max(n_lhs_cols_lat, 1));
+  array<Type> Lambda_phy_slope =
+    make_3d_array<Type>(n_traits, std::max(d_phy_slope, 1),
+                        std::max(n_lhs_cols_lat, 1));
   Lambda_phy_slope.setZero();
   if (use_phylo_latent_slope == 1) {
     if (n_lhs_cols_lat < 1 || n_lhs_cols_lat > 2)
@@ -3289,8 +3318,9 @@ Type objective_function<Type>::operator()()
   // LHS-column axis. No cross-column (intercept-slope) term. This is the
   // phylo_latent slope block with the species-indexed score replaced by the
   // shared mesh field, and Ainv_phy_rr replaced by GMRF(Q_base).
-  array<Type> Lambda_spde_slope(n_traits, std::max(d_spde_slope, 1),
-                                std::max(n_lhs_cols_spde_lat, 1));
+  array<Type> Lambda_spde_slope =
+    make_3d_array<Type>(n_traits, std::max(d_spde_slope, 1),
+                        std::max(n_lhs_cols_spde_lat, 1));
   Lambda_spde_slope.setZero();
   if (use_spde_latent_slope == 1) {
     if (n_lhs_cols_spde_lat < 1 || n_lhs_cols_spde_lat > 2)
@@ -3435,8 +3465,9 @@ Type objective_function<Type>::operator()()
   // spatial_latent slope: project each shared field column g_spde_slope[ ,f,k]
   // once. A_g_spde_slope(o, f, k) = (A_proj * g_spde_slope.col(f, k))(o). eta
   // gets sum_k Z_spde_lat(o,k) * sum_f Lambda_k(t(o),f) * A_g_spde_slope(o,f,k).
-  array<Type> A_g_spde_slope(y.size(), std::max(d_spde_slope, 1),
-                             std::max(n_lhs_cols_spde_lat, 1));
+  array<Type> A_g_spde_slope =
+    make_3d_array<Type>(y.size(), std::max(d_spde_slope, 1),
+                        std::max(n_lhs_cols_spde_lat, 1));
   A_g_spde_slope.setZero();
   if (use_spde_latent_slope == 1) {
     for (int kcol = 0; kcol < n_lhs_cols_spde_lat; kcol++) {
@@ -3763,6 +3794,28 @@ Type objective_function<Type>::operator()()
               + (a_b - Type(1.0)) * log(y(o))
               + (b_b - Type(1.0)) * log(Type(1.0) - y(o));
       ll += ld;
+    } else if (fid == 22 || fid == 23) {
+      if (tab_delta.size() == 0)
+        error("gllvmTMB: missing cover rounding threshold");
+      int t = trait_id(o);
+      Type phi = gll_tab_precision(log_phi_beta(t));
+      Type a = invlogit(eta_o) * phi;
+      Type b = invlogit(-eta_o) * phi;
+      Type delta = tab_delta(t);
+      bool zero = asDouble(y(o)) == 0.0;
+      Type log_base;
+      if (zero)
+        log_base = gll_tab_log_beta(delta, a, b);
+      else if (asDouble(y(o)) == 1.0)
+        log_base = gll_tab_log_beta(delta, b, a);
+      else
+        log_base = dbeta(y(o), a, b, true);
+      if (fid == 23) {
+        log_base += gll_log1m_inv_logit(logit_zi(t));
+        if (zero)
+          log_base = logspace_add(gll_log_inv_logit(logit_zi(t)), log_base);
+      }
+      ll += log_base;
     } else if (fid == 8) {
       // Beta-binomial family (Hilbe 2014; Bolker 2008).
       // mu = invlogit(eta), a = mu phi, b = (1 - mu) phi:
@@ -4203,9 +4256,9 @@ Type objective_function<Type>::operator()()
   // per-node standard-normal log prior log N(z_ij; 0, I). Precomputed once so
   // the observation loop (which visits each site's rows repeatedly) does not
   // redo the d x d solve per row.
-  array<Type> aghq_z((use_aghq == 1) ? n_sites : 1,
-                     aghq_n_node,
-                     (use_aghq == 1) ? std::max(aghq_d, 1) : 1);
+  array<Type> aghq_z =
+    make_3d_array<Type>((use_aghq == 1) ? n_sites : 1, aghq_n_node,
+                        (use_aghq == 1) ? std::max(aghq_d, 1) : 1);
   matrix<Type> aghq_site_ll((use_aghq == 1) ? n_sites : 1, aghq_n_node);
   aghq_z.setZero();
   aghq_site_ll.setZero();
@@ -4357,6 +4410,7 @@ Type objective_function<Type>::operator()()
           woodbury_rank < 1 || woodbury_rank > n_exact)
         error("gllvmTMB_multi: exact paired-kernel Woodbury factor dimensions are invalid");
 
+      int factor_rows = exact_woodbury_rotated_factor.dim[2];
       matrix<Type> core(woodbury_rank, woodbury_rank);
       core.setIdentity();
       vector<Type> core_score(woodbury_rank);
@@ -4368,7 +4422,8 @@ Type objective_function<Type>::operator()()
         if (n_t < 1 || n_t > exact_woodbury_trait_rows.cols() ||
             n_t > exact_woodbury_eigenvalues.cols() ||
             n_t > exact_woodbury_eigenvectors.dim[1] ||
-            n_t > exact_woodbury_eigenvectors.dim[2])
+            n_t > exact_woodbury_eigenvectors.dim[2] ||
+            n_t > factor_rows)
           error("gllvmTMB_multi: invalid exact paired-kernel trait block size");
         matrix<Type> G(n_t, woodbury_rank);
         vector<Type> z(n_t);
@@ -4390,7 +4445,11 @@ Type objective_function<Type>::operator()()
           for (int r = 0; r < n_kernel_tiers; r++) {
             int rank = kernel_rank(r);
             for (int a = 0; a < n_kernel_levels; a++) {
-              Type rotated_factor = exact_woodbury_rotated_factor(r, t, j, a);
+              // Match R's column-major array layout without creating the
+              // temporary Eigen index vector used by TMB's 4D accessor.
+              int factor_offset = r + n_kernel_tiers *
+                (t + n_traits * (j + factor_rows * a));
+              Type rotated_factor = exact_woodbury_rotated_factor(factor_offset);
               for (int k = 0; k < rank; k++) {
                 G(j, col_offset_trait + a * rank + k) =
                   rotated_factor * Lambda_kernel(t, k, r) * inv_sqrt_delta;
@@ -4962,6 +5021,10 @@ Type objective_function<Type>::operator()()
     p_tweedie(i) = gll_tweedie_p(logit_p_tweedie(i));
   }
   vector<Type> phi_beta = exp(log_phi_beta);
+  for (int t = 0; t < tab_delta.size(); ++t) {
+    if (R_FINITE(asDouble(tab_delta(t))))
+      phi_beta(t) = gll_tab_precision(log_phi_beta(t));
+  }
   vector<Type> phi_betabinom = exp(log_phi_betabinom);
   REPORT(phi_nbinom2);
   REPORT(phi_nbinom1);

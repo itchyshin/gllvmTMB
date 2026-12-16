@@ -174,7 +174,9 @@ test_that("conditional random-effect Hessian matches the analytic Gaussian preci
   analytic <- .temporal_phylo_conditional_precision(fit)
   expect_identical(dim(conditional), dim(analytic))
   expect_equal(conditional, analytic, tolerance = 1e-9)
-  joint_score <- TMB:::EvalADFunObject(fit$tmb_obj$env$ADGrad, full, order = 0L)
+  ## Same call as the former unexported EvalADFunObject(ADGrad, full, order = 0)
+  ## in TMB.
+  joint_score <- fit$tmb_obj$env$f(full, order = 0, type = "ADGrad")
   expect_lt(max(abs(joint_score[random])), 1e-7)
   expect_gt(nrow(fit$tmb_obj$env$spHess(full)), nrow(conditional))
 })

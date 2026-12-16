@@ -68,7 +68,19 @@ test_that("Gaussian blocked CV scores held cells for two named kernels", {
   full_fit_shortcut <- log_density(fit, cells) - log_density(fit, cells[t])
   expect_gt(abs(held - full_fit_shortcut), 1e-3)
 
-  expect_error(select(candidates = list(left = 0:1, right = 1L)), "positive ranks")
+  set.seed(3215)
+  zero_grid <- select(candidates = list(left = 0L, right = 0:1))
+  expect_true(zero_grid$complete, info = paste(zero_grid$folds$message, collapse = "\n"))
+  expect_true(all(is.finite(zero_grid$folds$log_score)))
+  expect_identical(nrow(zero_grid$folds), 8L)
+  left_diagonal <- extract_Sigma(zero_grid$selected_fit, level = "left", part = "total")$Sigma
+  expect_equal(unname(left_diagonal), diag(diag(left_diagonal)))
+  zero_ic <- select_lv(formula, data, unit = "group", cluster = "group",
+                       ranks = list(left = 0L, right = 0L), criterion = "bic",
+                       known_sigma_eps = .25, missing = missing, control = control, silent = TRUE)
+  expect_equal(zero_ic$table$npar, 15L)
+  expect_equal(zero_ic$table$nobs, 98L)
+  expect_identical(zero_ic$table$status, "ok")
   expect_error(select(update(formula, . ~ . + fold)), "trait intercepts")
   expect_error(select(response_data = rbind(data, data[1L, ])), "one row per unit")
   data$other <- data$group

@@ -267,7 +267,7 @@ kernel with ordinary latent effects or two \code{kernel_latent()} terms
 with distinct names and fixed matrices supplied through \code{K}. For two
 named kernels, use the same grouping column in both terms and set
 \code{unit} and \code{cluster} to that column. Keep the default \code{rho = 1} in both
-terms and use positive ranks.
+terms. A candidate rank of zero retains that source's trait-specific diagonal.
 Each fold fits the training groups and scores the joint Gaussian
 density of the measured held responses conditional on the measured
 training responses. Use \code{NA} for unmeasured responses.

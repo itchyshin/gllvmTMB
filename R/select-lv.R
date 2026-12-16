@@ -386,7 +386,7 @@
 #' with distinct names and fixed matrices supplied through `K`. For two
 #' named kernels, use the same grouping column in both terms and set
 #' `unit` and `cluster` to that column. Keep the default `rho = 1` in both
-#' terms and use positive ranks.
+#' terms. A candidate rank of zero retains that source's trait-specific diagonal.
 #' Each fold fits the training groups and scores the joint Gaussian
 #' density of the measured held responses conditional on the measured
 #' training responses. Use `NA` for unmeasured responses.

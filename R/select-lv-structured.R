@@ -2273,9 +2273,15 @@
     term <- terms[[name]]$matched
     if (!identical(term[[1L]], quote(kernel_latent)) || !identical(term$unit, as.name(unit)) ||
         ("rho" %in% names(term) && !isTRUE(eval(term$rho, env) == 1))) reject()
-    ranks <- if (name %in% names(grid)) grid[[name]] else eval(term$d %||% 1L, env)
-    if (!is.numeric(ranks) || !length(ranks) || any(!is.finite(ranks) | ranks < 1 | ranks != floor(ranks))) {
-      stop("Named-kernel Gaussian blocked CV requires positive ranks for both sources.", call. = FALSE)
+    # Candidate ranks have already been checked by .lv_rank_grid() and a
+    # candidate zero is rewritten to kernel_indep(). Fixed latent terms
+    # retain their native positive-rank constraint.
+    if (!name %in% names(grid)) {
+      rank <- eval(term$d %||% 1L, env)
+      if (!is.numeric(rank) || length(rank) != 1L || !is.finite(rank) ||
+          rank < 1L || rank != floor(rank)) {
+        stop("A fixed kernel_latent() rank must be a positive integer.", call. = FALSE)
+      }
     }
 
     K <- eval(term$K, env)

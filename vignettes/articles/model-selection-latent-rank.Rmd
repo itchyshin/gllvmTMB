@@ -658,6 +658,52 @@ holds out 29 observations and the other three hold out 30 each.
 Lower `blocked_cv` means higher total held log density.
 
 
+## Compare Gaussian ranks for two fixed kernels
+
+Use two named `kernel_latent()` terms when each kernel describes a
+different relationship among the same groups. Here each group has
+one row, the Gaussian observation SD is fixed at 0.25, and each
+source has its own trait-specific diagonal variances.
+
+```{r measured-two-named-kernels-ranks, eval=FALSE}
+library(gllvmTMB)
+
+kernel_file <- function(suffix) {
+  system.file("extdata", paste0("structured-rank-two-kernel-", suffix, ".csv"),
+              package = "gllvmTMB")
+}
+kernel_data <- read.csv(kernel_file("responses"))
+kernel_units <- kernel_data$group
+kernel_data$group <- factor(kernel_data$group, levels = kernel_units)
+read_kernel <- function(suffix) {
+  K <- as.matrix(read.csv(kernel_file(suffix), header = FALSE))
+  dimnames(K) <- list(kernel_units, kernel_units)
+  K
+}
+left <- read_kernel("left")
+right <- read_kernel("right")
+kernel_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = left, name = "left", unique = TRUE) +
+  kernel_latent(group, K = right, name = "right", unique = TRUE)
+
+set.seed(3215)
+kernel_cv <- select_lv(kernel_model, kernel_data, unit = "group", cluster = "group",
+                       ranks = list(left = 1:2, right = 1:2),
+                       criterion = "blocked_cv", folds = kernel_data$fold,
+                       known_sigma_eps = 0.25, missing = miss_control(response = "include"),
+                       control = gllvmTMBcontrol(se = FALSE))
+kernel_cv$table
+kernel_cv$folds[is.na(kernel_cv$folds$log_score), ]
+kernel_cv$selected_ranks
+```
+
+The synthetic fixture has 98 measured cells across 20 groups. Each
+fold fits 15 groups and scores the other five. Both kernels contribute
+covariance between training and held groups. The candidate scores use
+parameters fitted to the training groups, so the held responses do not
+influence those estimates. All 16 fold scores are available and the
+example selects (1,1). A failed required fold leaves the grid undecided.
+
 ## Compare Lognormal ranks with missing measurements
 
 This synthetic example measures three positive traits twice in each of

@@ -371,10 +371,11 @@ signed observed curvature. A fold fails if the conditional
 precision is unresolved or a residual probe finds a higher
 conditional log joint. The probes check selected directions, so
 the held score remains a local Laplace approximation.
-Ordinal blocked CV uses complete responses, trait intercepts, and two
-fixed group covariance sources. Keep every measurement of each unit
-in the same fold. Each training fit supplies the category map,
-cutpoints and covariances for both signed Laplace calculations.
+Ordinal blocked CV uses trait intercepts and two fixed group covariance
+sources. Missing response cells are excluded from the score. Keep every
+measurement of each unit in the same fold. Each training fit supplies
+the category map, cutpoints and covariances for both signed Laplace
+calculations.
 A missing required training category or a held code outside that
 fold's map leaves the fold unavailable.
 

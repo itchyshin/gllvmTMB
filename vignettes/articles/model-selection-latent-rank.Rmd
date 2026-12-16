@@ -1248,7 +1248,8 @@ to have separate predictors. The occurrence component estimates one
 logit intercept per trait. The zero-truncated Poisson component
 uses the two covariance sources on its log mean. Measured zeros
 inform occurrence and count toward cell BIC. Positive counts
-inform both components.
+inform both components. `read.csv()` reads unmeasured cells as `NA`,
+which leaves them out of both likelihood components.
 
 ```{r measured-hurdle-poisson-ranks, eval=FALSE}
 library(gllvmTMB)
@@ -1282,7 +1283,9 @@ hurdle_cv$selected_ranks
 ```
 
 The table contains 392 measured outcomes, of which 219 are positive.
-Each blocked fold trains on 294 outcomes and scores 98 held outcomes.
+Keep all measurements of the same group in one fold. Each fold trains
+on 30 groups (294 measured outcomes) and scores the other 10 groups
+(98 measured outcomes).
 Cell BIC selects (0,1) and blocked CV selects (0,2) on this R fixture.
 The selected fit stores the occurrence estimates and the native
 positive-count fit in `count_fit`. If a required fold has no score,
@@ -1328,8 +1331,9 @@ nb2_cv$selected_ranks
 ```
 
 The example pairs each measured positive count with a zero in the
-same group. The 784 measured outcomes include 392 positives. Each
-fold fits 588 measured outcomes and scores 196 held outcomes. Cell BIC
+same group. The 784 measured outcomes include 392 positives. Keep each
+group together. Each fold trains on 30 groups (588 measured outcomes)
+and scores the other 10 groups (196 measured outcomes). Cell BIC
 selects (0,1). All 16 held scores are finite, and blocked CV selects
 (0,2). The selected fit stores the positive-count model in `count_fit`.
 

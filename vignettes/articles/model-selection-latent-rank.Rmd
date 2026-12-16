@@ -759,6 +759,61 @@ corresponding training data. A missing required fold score leaves the
 blocked comparison without a winner. Intervals from a selected fit are
 conditional on its chosen ranks.
 
+## Compare Poisson ranks for two named kernels
+
+Here both kernels act on the same 20 groups. There is one row per
+group, with five count responses and two unmeasured cells. Rank zero
+keeps a separate variance for each trait in that source. Each
+training fold needs a positive measured count for every trait.
+
+```{r named-poisson-rank-selection, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-named-poisson.csv"))
+labels <- data$group
+data$group <- factor(labels, levels = labels)
+
+kernel <- function(side) {
+  K <- as.matrix(read.csv(asset(paste0("structured-rank-named-poisson-", side, ".csv")),
+                          header = FALSE))
+  dimnames(K) <- list(labels, labels)
+  K
+}
+K_left <- kernel("left")
+K_right <- kernel("right")
+
+formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = K_left, name = "left", unique = TRUE) +
+  kernel_latent(group, K = K_right, name = "right", unique = TRUE)
+ranks <- list(left = 0:1, right = 0:1)
+control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(4315)
+ic <- select_lv(formula, data, ranks = ranks, criterion = "bic",
+                family = poisson(), unit = "group", cluster = "group",
+                missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+cv <- select_lv(formula, data, ranks = ranks, criterion = "blocked_cv",
+                family = poisson(), unit = "group", cluster = "group",
+                folds = data$fold, missing = miss_control(response = "include"),
+                control = control)
+
+print(ic$table[c("left", "right", "aic", "bic", "bic_sites", "status")])
+print(cv$table)
+print(cv$folds[c("left", "right", "fold", "n_train", "n_held", "log_score", "message")])
+```
+
+Cell BIC uses the 98 measured counts and selects (0,0). Group BIC
+uses the 20 groups and selects (1,1), as do AIC and blocked CV.
+Each fold holds out five groups and scores 24 or 25 measured counts.
+The fitted scores can differ across packages. In this example, the first
+fold for ranks (0,1) differs by about 4.5 log units and reverses the
+order of (0,0) and (0,1) under blocked CV.
+Read the fold messages when scores are missing. A missing required
+fold withholds the selection. Intervals from the selected model
+are conditional on its ranks.
+
 ## Compare Lognormal ranks with missing measurements
 
 This synthetic example measures three positive traits twice in each of

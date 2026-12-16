@@ -431,6 +431,12 @@
 #' estimate a power per response in each training fit.
 #' Poisson blocked CV uses the same two covariance sources, trait intercepts,
 #' one response row per unit, and a fold label for each unit.
+#' Two named `kernel_latent()` terms with distinct fixed matrices supplied
+#' through `K` also support log-Poisson information criteria and blocked CV.
+#' For this structure, use one row per common group, set `unit` and `cluster`
+#' to the grouping column, and keep `rho = 1` and `unique = TRUE` on both
+#' sources. Compare ranks zero and one, with at least three traits for
+#' rank one.
 #' Set `cluster` to the unit column. Missing response cells are excluded.
 #' Each fold needs at least two observed training units, a positive training
 #' count for every trait and an observed held response. The approximate

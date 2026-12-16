@@ -2185,7 +2185,8 @@ simulate.gllvmTMB_multi <- function(
   if (length(fids) != n || length(lids) != n || length(tids) != n) {
     cli::cli_abort(c(
       "Per-row family vectors do not match the length of {.arg eta}.",
-      "i" = "Expected length {.val {n}} for family, link, and trait indices."
+      "i" = "Expected length {.val {n}} for family, link, and trait indices.",
+      ">" = "Refit using the original data. If this happens only with {.arg newdata}, report a reproducible example with the fitted and new-data trait columns."
     ), class = "gllvmTMB_simulate_row_meta_length")
   }
   if (is.null(n_trials)) {

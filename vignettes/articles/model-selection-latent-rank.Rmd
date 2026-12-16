@@ -709,6 +709,51 @@ To include diagonal-only trait covariances for either source, use
 measured fixture. Each source retains one trait variance per trait
 and has no shared latent loadings at rank zero.
 
+## Compare Gaussian ranks for crossed groups
+
+The example has one measurement row for each pairing of a left and
+right group. Use a named kernel for each grouping column and a row
+identifier for `unit`. The observation SD is fixed at 0.25 for this
+example. To predict a new left group with known right groups,
+hold out all rows of each left group together.
+
+```{r crossed-rank-selection, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("rank-crossed-gaussian.csv"))
+K_left <- as.matrix(read.csv(asset("rank-crossed-left.csv"), header = FALSE))
+K_right <- as.matrix(read.csv(asset("rank-crossed-right.csv"), header = FALSE))
+dimnames(K_left) <- rep(list(as.character(seq_len(nrow(K_left)))), 2)
+dimnames(K_right) <- rep(list(as.character(seq_len(nrow(K_right)))), 2)
+data$left <- factor(data$left)
+data$right <- factor(data$right)
+
+formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(left, K = K_left, name = "left", d = 1, unique = TRUE) +
+  kernel_latent(right, K = K_right, name = "right", d = 1, unique = TRUE)
+ranks <- list(left = 0:1, right = 0:1)
+ctrl <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+ic <- select_lv(formula, data, ranks = ranks, criterion = "bic",
+                unit = "measurement", known_sigma_eps = 0.25,
+                control = ctrl, missing = missing)
+cv <- select_lv(formula, data, ranks = ranks, criterion = "blocked_cv",
+                unit = "measurement", known_sigma_eps = 0.25,
+                folds = data$left, control = ctrl, missing = missing)
+
+ic$table[c("left", "right", "aic", "bic", "status")]
+cv$table
+cv$folds[c("left", "right", "fold", "n_train", "n_held", "log_score", "message")]
+```
+
+This fixture has 98 measured cells. Cell BIC and blocked CV both
+choose `left = 0, right = 0`, retaining separate trait variances for
+each source. The fold table shows all 20 comparisons. A held left
+group contributes 19 or 20 measured cells, and every right group
+has measured responses in the corresponding training data.
+
 ## Compare Lognormal ranks with missing measurements
 
 This synthetic example measures three positive traits twice in each of

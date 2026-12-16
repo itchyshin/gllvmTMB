@@ -163,6 +163,113 @@ random-effect model, use fitted-model simulations that redraw those effects
 where supported. This walkthrough uses native TMB Laplace fits and
 simulation at the fitted rows.
 
+## Model cover with companion measurements
+
+Suppose each site has a cover estimate, a continuous habitat measurement, and
+a count. A low value of the shared site effect can push cover below the recording
+cutoff. The habitat measurement and count can help estimate that site effect.
+The extra-zero probability in ZITAB gives a second way for cover to be zero.
+
+Simulate 120 sites with one shared site score. Here the cutoff is 10% and the
+extra-zero probability is 25%. The simulated population records 45% zeros
+after averaging over sites (25 percentage points from extra zeros and 20
+from rounding).
+
+```{r mixed-cover-data, message=FALSE}
+set.seed(699001)
+n_sites <- 120L
+site_score <- rnorm(n_sites)
+# This intercept calibrates the overall zero probability to 45%.
+mu <- plogis(-0.782645542909185 + 1.2 * site_score)
+cover <- rbeta(n_sites, 4 * mu, 4 * (1 - mu))
+cover[cover < delta] <- 0
+cover[cover > 1 - delta] <- 1
+cover[runif(n_sites) < 0.25] <- 0
+
+mixed_wide <- data.frame(
+  site = factor(seq_len(n_sites)),
+  habitat = rnorm(n_sites, 1.25 * site_score),
+  count = rpois(n_sites, exp(log(3) + 0.55 * site_score)),
+  cover = cover
+)
+responses <- c("habitat", "count", "cover")
+mixed_long <- data.frame(
+  site = rep(mixed_wide$site, length(responses)),
+  trait = factor(rep(responses, each = n_sites), levels = responses),
+  family = rep(responses, each = n_sites),
+  value = unlist(mixed_wide[responses], use.names = FALSE)
+)
+```
+
+Fit the same rank-one site effect in either data format. Give each response
+its own family and let the site score enter each response with its own loading.
+For cover, the loading acts on the underlying beta mean.
+
+```{r mixed-cover-fit, message=FALSE}
+families <- list(habitat = gaussian(), count = poisson(),
+                 cover = zi_tab(delta = delta))
+control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, laplace_auto_refit = FALSE)
+
+mixed_fit_long <- gllvmTMB(
+  value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
+  data = mixed_long, unit = "site", trait = "trait",
+  family = families, control = control
+)
+mixed_fit_wide <- gllvmTMB(
+  traits(habitat, count, cover) ~ 1 + latent(1 | site, d = 1, unique = FALSE),
+  data = mixed_wide, unit = "site", family = families, control = control
+)
+stopifnot(all(vapply(list(mixed_fit_long, mixed_fit_wide), function(fit) {
+  fit$opt$convergence == 0L && fit$fit_health$stationary_by_scaled_gradient
+}, logical(1))))
+stopifnot(abs(as.numeric(logLik(mixed_fit_long) - logLik(mixed_fit_wide))) < 1e-4)
+```
+
+Report the fitted extra-zero probability alongside the total recorded zero
+rate. For the latter, simulate cover with fresh draws of the site effects.
+A simulated zero can come from either the beta tail or the extra-zero
+component.
+
+```{r mixed-cover-zeros, message=FALSE}
+draws <- simulate(mixed_fit_long, nsim = 1000L, seed = 699002L,
+                  condition_on_RE = FALSE)
+cover_rows <- mixed_long$trait == "cover"
+cover_slot <- match("cover", levels(mixed_long$trait))
+round(100 * c(
+  fitted_extra_zero = mixed_fit_long$report$zi[cover_slot],
+  fitted_total_zero = mean(draws[cover_rows, ] == 0),
+  observed_total_zero = mean(mixed_long$value[cover_rows] == 0)
+), 1)
+```
+
+The fitted extra-zero probability is about 20%. The model records about
+41% zeros after drawing new site effects, close to the observed 39%.
+
+### When does the split become easier to estimate?
+
+In a recovery study with 1,000 datasets per scenario, every scenario had
+45% total recorded zeros. The table shows the results when the
+extra-zero probability was 25%. Each dataset had 120 training sites. A fit counted as
+accurate if it passed both convergence checks and recovered the target
+within five percentage points. The denominator includes all attempts.
+
+| Effect of the site score on cover | Companion information | Extra zeros accurate | Total zeros accurate |
+|---|---|---:|---:|
+| Modest | Weak | 19.5% | 62.9% |
+| Modest | Informative | 29.1% | 73.3% |
+| Strong | Weak | 18.3% | 56.6% |
+| Strong | Informative | 52.2% | 72.1% |
+
+With a strong effect on cover, informative companions raised the extra-zero
+recovery rate by 33.9 percentage points (Monte Carlo standard error 2.0
+points). Across all eight scenarios, 32.9% of attempts met the tolerance
+for total zeros while missing it for extra zeros. Use endpoint checks to
+assess how often the model records a zero and report the mixture estimate
+separately. The recovery evidence applies to native Laplace fits with one
+shared Gaussian site effect, a fixed recording cutoff, and a constant
+extra-zero probability per trait. Other sample sizes and interval coverage
+remain open questions.
+
 | Next question | Where to go |
 |---|---|
 | Which families match my response and sampling process? | [Choose a response family](response-families.html) |

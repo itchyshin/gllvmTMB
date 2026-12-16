@@ -2,54 +2,44 @@
 
 ## Goal
 
-Check whether a deterministic spread of starting loading signs helps
-the COM-Poisson optimizer find a higher training likelihood.
+Check whether a deterministic third start helps the named blocked
+COM-Poisson comparison find a higher training likelihood.
 
 ## Implemented
 
-Private work in progress. The original package grid remains a
-separate baseline.
+The private fit appends a start with exponent 1.1, variance
+scale 0.8 and alternating signs on the right loading column
+when both sources have rank one. It retains the original two
+starts. Every candidate chooses among qualified attempts by
+training likelihood. The held data enter after that choice.
 
-## Mathematical contract
+When every start fails, the fold message now retains the reason
+from each attempt. The candidate and its failed fold remain in
+the comparison table.
 
-Every start fits the same two-source rate likelihood and uses the
-same measured training counts. Altering the initial loading signs
-changes initial covariance, while the fitted covariance and score
-remain defined by the same model. Held responses enter only the
-prediction calculation after fitting.
+## Files and checks
 
-## Files changed
+`R/compoisson-rank-fit.R` and `tests/testthat/test-compoisson-rank-fit.R`
+implement and check the alternate start and retained reasons.
+Revision `0596be5dc` passed 41 focused assertions, then scored all
+16 folds on the clade fixture. The selected pair was `(0,0)` with
+an identical 1,144-count refit to the original package trial.
+Revision `ad5701e82` passed 47 assertions, including mocked
+failures with all three reasons. The exact compiled library
+was reused after checking the native source diff and DLL hash.
 
-Pending.
+The direct replay of rank `(1,1)` fold 1 retained all three
+raw and refined attempts. The alternate start improved training
+log likelihood by 0.284 and the held score by 1.63026. The
+separately fitted dense score agreed within `4.16e-9`. The
+maximum comparison gap was `6.54e-7` at rank `(1,0)` fold 3.
+Astra 6.3 High independently reconciled the exact folds, results,
+accepted training step and full refit.
 
-## Checks run
+## Remaining work
 
-Pending.
-
-## Tests of the tests
-
-Pending.
-
-## Consistency audit
-
-The named family, complete fold interface, and normalized compiled
-objective retain their existing inputs.
-
-## What did not go smoothly
-
-Both baseline starts at rank `(1,1)` on fold 1 reach a locally
-qualified training solution below the independently fitted reference.
-
-## Team learning
-
-Pending.
-
-## Known limitations
-
-A more varied set of local starts still requires separate numerical
-qualification before a paired package comparison.
-
-## Next actions
-
-Check the prespecified starts using measured training counts, then
-verify any adopted policy across the complete grid.
+The third start was chosen after inspecting a lower training
+optimum in the baseline grid. The revised run measures
+sensitivity to the new starting policy. The Julia baseline has
+three gradient failures; the paired claim and tutorial remain
+open. Boundary information criteria require separate evidence.

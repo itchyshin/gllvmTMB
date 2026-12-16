@@ -2105,7 +2105,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     # Pure log-linked count models use no Gaussian observation-error variance.
     log_poisson <- all(family_id_vec == 2L & link_id_vec == 0L)
     log_nb2 <- all(family_id_vec == 5L & link_id_vec == 0L)
-    log_count <- log_poisson || log_nb2
+    log_nb1 <- all(family_id_vec == 15L & link_id_vec == 0L)
+    log_count <- log_poisson || log_nb2 || log_nb1
     log_count_kernel_split <- FALSE
     if (log_count && !crossed_kernels && all(named_kernel) &&
         identical(estimator, "ml") && !isTRUE(REML) && identical(engine, "tmb") &&
@@ -2202,13 +2203,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       }
     }
     if ((!known_error_kernel_split || sum(is_kernel_unique) != 2L) && log_count) {
+      count_family <- if (log_poisson) "Poisson" else if (log_nb2) "NB2" else "NB1"
       cli::cli_abort(c(
         "The requested multi-kernel uniqueness terms cannot be fitted under this design.",
-        "i" = if (log_poisson) {
-          "Log-Poisson ML requires two separable named kernels on the same grouping with ranks zero or one."
-        } else {
-          "Log-NB2 ML requires two separable named kernels on the same grouping with ranks zero or one."
-        },
+        "i" = paste0("Log-", count_family,
+                     " ML requires two separable named kernels on the same grouping with ranks zero or one."),
         ">" = "Use unit weights and at least three measured traits for a positive rank."
       ))
     }

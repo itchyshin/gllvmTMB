@@ -1568,7 +1568,8 @@
   }
   repeated_poisson_cv <- poisson_cv && anyDuplicated(data[[unit]]) > 0L
   terms <- .lv_rank_terms(formula, ntraits,
-                          fixed_kernel_diagonals = crossed_terms || nbinom2_cv || repeated_poisson_cv)
+                          fixed_kernel_diagonals = crossed_terms || nbinom1_cv || nbinom2_cv ||
+                            repeated_poisson_cv)
   masked_binomial <- binomial && !all(measured)
   masked_binomial_rank_zero_screen <- masked_binomial &&
     (!binomial_nonlogit || all(expected$trials == 1L))
@@ -1911,7 +1912,7 @@
     has_named_kernel <- any(vapply(terms, function(term) {
       identical(term$matched[[1L]], quote(kernel_latent))
     }, logical(1L)))
-    named_count_cv <- has_named_kernel && (nbinom2_cv || repeated_poisson_cv)
+    named_count_cv <- has_named_kernel && (nbinom1_cv || nbinom2_cv || repeated_poisson_cv)
     if (has_named_kernel && (gaussian || poisson_cv) && !named_count_cv) {
       kernels <- if (is.null(crossed)) {
         .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv)
@@ -1981,7 +1982,7 @@
     }
     kernel <- if (named_count_cv) {
       .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv,
-                                grouped_counts = TRUE)
+                                grouped_counts = TRUE, grouped_count_family = count_label)
     } else if (delta_cv || tweedie_cv || hurdle) {
       replicated_kernel
     } else if (mixed_cv) {
@@ -2426,11 +2427,11 @@
 }
 
 .lv_named_blocked_kernels <- function(formula, terms, grid, data, unit, dots,
-                                      crossed_columns = NULL, poisson = FALSE, grouped_counts = FALSE) {
+                                      crossed_columns = NULL, poisson = FALSE, grouped_counts = FALSE,
+                                      grouped_count_family = if (poisson) "Poisson" else "NB2") {
   reject <- function() {
     if (grouped_counts) {
-      family <- if (poisson) "Poisson" else "NB2"
-      stop(paste("Named-kernel", family, "blocked CV requires exactly two fixed named kernel terms",
+      stop(paste("Named-kernel", grouped_count_family, "blocked CV requires exactly two fixed named kernel terms",
                  "at the same unit grouping, trait intercepts, and ranks zero or one",
                  "with trait-specific variances."), call. = FALSE)
     }

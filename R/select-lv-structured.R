@@ -2084,13 +2084,23 @@
         } else {
           fit_candidate(configuration, train_data, expected_train, train_kernel)
         }
-        if (ordinal_cv && !isTRUE(result$converged) && !isTRUE(settings$optimizer_explicit) &&
-            !length(settings$optArgs)) {
+        retry_default <- !isTRUE(result$converged) && !isTRUE(settings$optimizer_explicit) &&
+          !length(settings$optArgs)
+        retry_mixed_nb2 <- retry_default && length(mixed_nb2_traits) > 0L &&
+          is.null(settings$start_from) && is.null(result$diagnostic) &&
+          identical(result$fit$opt$convergence, 1L) &&
+          grepl("singular convergence", result$fit$opt$message %||% "", fixed = TRUE) &&
+          is.null(.lv_native_laplace_rank_diagnostic(result$fit, label))
+        if (retry_default && (ordinal_cv || retry_mixed_nb2)) {
           retry <- dots
           retry$control$optimizer <- "optim"
           retry$control$optimizer_explicit <- TRUE
           retry$control$optArgs <- list(method = "BFGS", control = list(reltol = 1e-12, maxit = 500L))
-          result <- fit_candidate(configuration, train_data, expected_train, train_kernel, retry)
+          restarted <- fit_candidate(configuration, train_data, expected_train, train_kernel, retry)
+          if (!retry_mixed_nb2 || (isTRUE(restarted$converged) && is.null(restarted$diagnostic) &&
+              is.finite(restarted$loglik) && restarted$loglik >= result$loglik - 1e-7)) {
+            result <- restarted
+          }
         }
         if (!isTRUE(result$converged)) stop("Training fit did not converge.", call. = FALSE)
         if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)

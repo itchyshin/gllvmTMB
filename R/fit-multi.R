@@ -2107,18 +2107,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     log_nb2 <- all(family_id_vec == 5L & link_id_vec == 0L)
     log_nb1 <- all(family_id_vec == 15L & link_id_vec == 0L)
     log_count <- log_poisson || log_nb2 || log_nb1
-    log_count_kernel_split <- FALSE
-    if (log_count && !crossed_kernels && all(named_kernel) &&
+    estimated_gaussian_sd <- is.null(known_sigma_eps) && all(family_id_vec == 0L & link_id_vec == 0L)
+    fitted_kernel_split <- FALSE
+    if ((log_count || estimated_gaussian_sd) && !crossed_kernels && all(named_kernel) &&
         identical(estimator, "ml") && !isTRUE(REML) && identical(engine, "tmb") &&
         identical(control$integration, "laplace") && is.null(known_V) &&
         is.null(control$kernel_psi_sd_prior) && is.null(control$loading_ridge) &&
         is.null(control$fixed_effect_priors) &&
+        (!estimated_gaussian_sd || is.null(control$residual_sd_prior)) &&
         (is.null(weights) || all(weights == 1))) {
-      log_count_kernel_split <- all(vapply(parsed$covstructs[kernel_latent_idx], function(cs) {
+      fitted_kernel_split <- all(vapply(parsed$covstructs[kernel_latent_idx], function(cs) {
         isTRUE(as.numeric(cs$extra$d %||% 1L) == 1)
       }, logical(1L)))
     }
-    if (!is.null(known_sigma_eps) || log_count_kernel_split) {
+    if (!is.null(known_sigma_eps) || fitted_kernel_split) {
       if (length(kernel_tier_idx) == 2L && length(kernel_names) == 2L &&
           (crossed_kernels || (!is.null(species) && species %in% names(data)))) {
         trait_col <- if (is.character(trait) && length(trait) == 1L &&
@@ -2160,7 +2162,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           kernel_matrices <- lapply(kernel_tier_idx, function(i) {
             parsed$covstructs[[i]]$extra$vcv
           })
-          minimum_traits <- if (log_count_kernel_split && length(kernel_latent_idx)) 3L else 1L
+          minimum_traits <- if (fitted_kernel_split && length(kernel_latent_idx)) 3L else 1L
           if (length(declared_traits) >= minimum_traits &&
               all(vapply(kernel_matrices, function(K) {
                 is.matrix(K) && !is.null(rownames(K)) &&
@@ -2168,7 +2170,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
               }, logical(1L)))) {
             psi_pattern_ranks <- vapply(declared_traits, function(trait_value) {
               ids <- which(eligible & trait_values == trait_value)
-              if (length(ids) < 2L) return(1L)
+              if (length(ids) < 2L) return(c(1L, 1L))
               kernel_columns <- Map(function(K, group) {
                 species_levels <- levels(group)
                 species_rows <- as.character(group[ids])
@@ -2185,19 +2187,25 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                 as.numeric(K_used[species_rows, species_rows, drop = FALSE])
               }, kernel_matrices, source_groups)
               if (!all(vapply(kernel_columns, length, integer(1L)) > 0L)) {
-                return(1L)
+                return(c(1L, 1L))
               }
               kernel_basis <- do.call(cbind, kernel_columns)
               kernel_norm <- sqrt(colSums(kernel_basis^2))
-              if (!all(is.finite(kernel_norm) & kernel_norm > 0)) return(1L)
+              if (!all(is.finite(kernel_norm) & kernel_norm > 0)) return(c(1L, 1L))
               kernel_basis <- sweep(kernel_basis, 2L, kernel_norm, "/")
-              as.integer(qr(kernel_basis, tol = 1e-8)$rank)
-            }, integer(1L))
+              source_rank <- qr(kernel_basis, tol = 1e-8)$rank
+              residual_rank <- if (estimated_gaussian_sd) {
+                observation_identity <- as.numeric(diag(length(ids))) / sqrt(length(ids))
+                qr(cbind(kernel_basis, observation_identity), tol = 1e-8)$rank
+              } else source_rank
+              c(source_rank, residual_rank)
+            }, integer(2L))
             ## Psi is diagonal in trait space. Cross-trait covariance entries,
             ## including cross-lineage K_HP blocks, cannot separate its two
             ## kernel-specific variances. Require independent K patterns on
             ## the observed same-trait blocks for every declared trait.
-            known_error_kernel_split <- all(psi_pattern_ranks == 2L)
+            known_error_kernel_split <- all(psi_pattern_ranks[1L, ] == 2L) &&
+              (!estimated_gaussian_sd || any(psi_pattern_ranks[2L, ] == 3L))
           }
         }
       }
@@ -2209,6 +2217,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         "i" = paste0("Log-", count_family,
                      " ML requires two separable named kernels on the same grouping with ranks zero or one."),
         ">" = "Use unit weights and at least three measured traits for a positive rank."
+      ))
+    }
+    if ((!known_error_kernel_split || sum(is_kernel_unique) != 2L) && estimated_gaussian_sd && fitted_kernel_split) {
+      cli::cli_abort(c(
+        "The requested Gaussian residual variance and named source diagonals cannot be separated on the observed cells.",
+        "i" = "Use two separable named kernels on the same grouping with ranks zero or one and an identifiable observation variance.",
+        ">" = "Check the same-trait replicates and kernel patterns, or supply {.arg known_sigma_eps}."
       ))
     }
     if (!known_error_kernel_split || sum(is_kernel_unique) != 2L) {

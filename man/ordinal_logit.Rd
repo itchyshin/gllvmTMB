@@ -61,6 +61,13 @@ cross-engine note on \code{\link[=ordinal_probit]{ordinal_probit()}}).
 
 The per-cell log-probability is floored at \code{log(1e-300)} only to avoid
 \code{-Inf} from underflow; this does not change fits in the ordinary range.
+
+Known limitation: an unobserved \emph{top} category is not detected by the
+cutpoint-collapse flag (\code{boundary_ordinal_cutpoint} in
+\code{\link[=check_gllvmTMB]{check_gllvmTMB()}}). That flag is a point-estimate rule on the cutpoint
+log-increments, so it covers an unobserved intermediate category only.
+When the top category has no observations, its cutpoint is not
+identified, and the fit-time empty-category warning is the only signal.
 }
 \examples{
 ordinal_logit()

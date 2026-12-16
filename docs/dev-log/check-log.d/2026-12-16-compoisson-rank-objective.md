@@ -17,6 +17,10 @@ The native build uses `16b8a840a` and the fitted check uses R source
 - Source scan used `rg -n 'compoisson_rank_objective|support_log_factorial'`
   on the C++ and R files for the private dispatch and partition inputs.
 
-The branch has no public entry point at this checkpoint. Whole-package
-test shards and vignette renders will apply once the package selector
-is wired to the fitter.
+The internal family marker reaches the named R selector and shortcut
+at `4f0549cfe`, with 33 focused assertions. The installed
+R entrypoint checks each score four folds and return identical
+candidate and refit outputs. The check script is
+`check_compoisson_package_r_selector.R` in the coevolution workspace.
+The constructor remains internal. Whole-package test shards and
+vignette renders are separate qualification steps.

@@ -83,11 +83,29 @@ Training likelihood distinguishes the two qualified local solutions.
 ## Known Limitations
 
 The objective and one training fold are verified through the internal
-installed package path. The finite partition check is at reported
-modes. Public family admission, selected-model methods, full-grid
-fitting and package-wide checks remain open.
+installed package path. The private named selector also scores one
+candidate over all four folds and refits it on the complete data.
+The finite partition check is at reported modes. An exported family
+constructor, multi-candidate testing and package-wide checks remain
+open.
 
 ## Next Actions
 
-Connect the internal fit and held-block score to the existing named
-rank grid when the paired Julia package path qualifies.
+Compare all four named rank pairs across the clade folds under
+the same R and Julia package entry points.
+
+
+## Named blocked selector
+
+At package source `4f0549cfe`, the private family marker routes the
+named `(0,1)` candidate through `select_lv()` and `gllvmTMB()`.
+Both runs keep the 858/286 measured split in every fold and produce
+the same full refit. The corrected route has 33 passing focused
+assertions, including an omitted fixed-rank refusal and retention
+of fold diagnostics when the shortcut cannot return a fit.
+
+The paired Julia selector at `6c9b2ef63` reproduces the four held
+scores within `2.93e-8`. After aligning loading signs, the 13
+full-refit coordinates agree within `1.18e-9`. R's shortcut
+is verified on this successful candidate. The paired Julia
+shortcut check covers failure handling.

@@ -2221,9 +2221,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
     if ((!known_error_kernel_split || sum(is_kernel_unique) != 2L) && estimated_gaussian_sd && fitted_kernel_split) {
       cli::cli_abort(c(
-        "The requested Gaussian residual variance and named source diagonals cannot be separated on the observed cells.",
-        "i" = "Use two separable named kernels on the same grouping with ranks zero or one and an identifiable observation variance.",
-        ">" = "Check the same-trait replicates and kernel patterns, or supply {.arg known_sigma_eps}."
+        "The requested multi-kernel uniqueness terms cannot be fitted under this design.",
+        "i" = "The Gaussian residual variance and named source diagonals cannot be separated on the observed cells.",
+        ">" = "Check the same-trait replicates and kernel patterns, or supply a fixed observation SD with {.arg known_sigma_eps}."
       ))
     }
     if (!known_error_kernel_split || sum(is_kernel_unique) != 2L) {

@@ -82,7 +82,8 @@ test_that("Gaussian blocked CV scores held cells for two named kernels", {
   expect_equal(zero_ic$table$nobs, 98L)
   expect_identical(zero_ic$table$status, "ok")
   expect_error(select(update(formula, . ~ . + fold)), "trait intercepts")
-  expect_error(select(response_data = rbind(data, data[1L, ])), "one row per unit")
+  expect_error(select(response_data = rbind(data, data[1L, ])),
+               "Supply one nonmissing fold label per data row")
   data$other <- data$group
   crossed <- update(formula, . ~ 1 +
     kernel_latent(group, K = left, name = "left", unique = TRUE) +

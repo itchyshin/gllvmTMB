@@ -87,5 +87,5 @@ test_that("Gaussian blocked CV scores held cells for two named kernels", {
   crossed <- update(formula, . ~ 1 +
     kernel_latent(group, K = left, name = "left", unique = TRUE) +
     kernel_latent(other, K = right, name = "right", unique = TRUE))
-  expect_error(select(crossed), "same unit")
+  expect_error(select(crossed), "groupings must cross")
 })

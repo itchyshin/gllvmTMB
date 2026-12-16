@@ -58,7 +58,7 @@ test_that("rank-zero named pairs enforce fixed positive SD and source separation
   expect_error(.two_named_kernel_zero_fit(fixture, c(0L, 1L), sigma = 0),
                class = "gllvmTMB_exact_gaussian_unsupported")
   expect_error(.two_named_kernel_zero_fit(fixture, c(0L, 1L), right_group = "other"),
-               "all .* tiers to use the .* grouping")
+               "groupings must cross", class = "gllvmTMB_crossed_kernel_grouping")
   fixture$right <- fixture$left
   expect_error(.two_named_kernel_zero_fit(fixture, c(0L, 0L)),
                "distinct same-trait kernel patterns")

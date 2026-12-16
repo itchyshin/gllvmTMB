@@ -2349,6 +2349,9 @@
     stop("Crossed Gaussian rank selection needs complete factor or character groupings, unique units, and one row per source-group pair.",
          call. = FALSE)
   }
+  if (any(vapply(pair, anyDuplicated, integer(1L)) == 0L)) {
+    stop("The two kernel groupings must cross in the supplied data.", call. = FALSE)
+  }
   groups <- stats::setNames(lapply(pair, as.character), names(columns))
   for (i in names(terms)) {
     ranks <- if (i %in% names(grid)) grid[[i]] else {

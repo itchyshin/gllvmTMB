@@ -37,6 +37,9 @@ select <- function(criterion, folds = NULL, data = dat, grid = ranks) {
   do.call(select_lv, c(args, list(ranks = grid, criterion = criterion, folds = folds)))
 }
 ic <- select("bic")
+aic <- select("aic")
+stopifnot(identical(aic$selected_ranks, list(left = 1L, right = 1L)),
+          identical(aic$table, ic$table))
 auto_ic <- do.call(gllvmTMB, c(fit_args, list(rank_candidates = ranks, rank_criterion = "bic")))
 stopifnot(identical(auto_ic$select_lv$table, ic$table),
           identical(auto_ic$select_lv$selected_ranks, ic$selected_ranks),

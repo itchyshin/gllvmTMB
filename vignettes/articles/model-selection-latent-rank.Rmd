@@ -1342,6 +1342,54 @@ candidates and scored all 16 held folds. Cell BIC and blocked CV
 selected `(phy = 0, tip = 0)`.
 Inspect failed fold messages before using `zib_measured_cv$selected_fit`.
 
+## Compare Gaussian measurements and Gamma amounts
+
+Use Gaussian identity for responses measured on the real line and
+Gamma log for strictly positive amounts. The Gaussian traits share
+one residual SD. Each Gamma trait estimates its own shape. Repeat
+Gaussian measurements within groups to identify the residual SD
+separately from the group effects.
+
+```{r measured-gaussian-gamma-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-mixed-gaussian-gamma.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-poisson-gamma-kernel.csv"),
+                        header = FALSE))
+groups <- as.character(seq_len(nrow(K)))
+dimnames(K) <- list(groups, groups)
+data$group <- factor(data$group, levels = groups)
+families <- list(t1 = gaussian(), t2 = Gamma(link = "log"), t3 = gaussian(),
+                 t4 = Gamma(link = "log"), t5 = Gamma(link = "log"))
+model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+ranks <- list(phy = 0:1, tip = 0:1)
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+set.seed(4115)
+ic <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "bic", control = control, missing = missing)
+set.seed(4115)
+cv <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "blocked_cv", folds = data$fold,
+                control = control, missing = missing)
+ic$table
+cv$table
+cv$folds
+```
+
+The example compares four rank pairs on 392 measured cells from
+40 groups. Cell BIC uses the 392 cells and group BIC uses 40 groups.
+Each blocked fit uses 294 observed training cells and scores 98 held
+cells. Both parts of a held log score use the Gaussian SD and Gamma
+shapes estimated in that fold's training set. Here AIC, both BICs and
+blocked CV select (1,1). The fold table records any missing score and
+its message. A missing required score withholds the CV winner.
+Intervals from the selected fit are conditional on its chosen ranks.
+
 ## Compare ranks for Poisson counts and Gamma amounts
 
 Use a family list named by trait to compare ranks for counts and

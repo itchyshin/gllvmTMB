@@ -240,9 +240,9 @@ shared residual SD on the log scale. Their likelihood includes the
 transformation from the log scale to the observed response scale.
 For mixed responses, supply a \code{family} list named by all response
 columns in \code{traits()}. Choose at least two families from Gaussian
-identity, Poisson log, Exponential log and Bernoulli logit. A mixture
-of Gamma log and Poisson log is also supported, with a separate
-estimated shape for each Gamma trait. A mixture of Poisson log and NB2 log
+identity, Poisson log, Exponential log and Bernoulli logit. Pair Gamma
+log with Poisson log or Gaussian identity to estimate a separate shape
+for each Gamma trait. A mixture of Poisson log and NB2 log
 estimates a separate size for every NB2 trait. With the default
 optimizer, a blocked training fit that reports singular convergence
 can retry with BFGS from that fold's fitted parameters if the original

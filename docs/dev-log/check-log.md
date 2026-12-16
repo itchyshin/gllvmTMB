@@ -58720,3 +58720,17 @@ support withholds the selected fit through both entry points.
 ## 2026-12-14 Package citation page
 
 Validated the package citation with `readCitationFile()` and DESCRIPTION metadata. Ran `pkgdown::check_pkgdown()` and rendered the authors page with `pkgdown:::build_citation_authors(pkgdown:::section_init("."))`. Checked `rg -n '@Manual|@Article' pkgdown-site/authors.html` and searched for `citation("gllvmTMB")` in README, R, man, vignettes, and tests. `git diff --check` passed. Model fits, simulations, and local full package checks were outside the scope of this citation edit.
+
+## 2026-12-15 | Gaussian and Gamma rank comparison
+
+The named rank selector accepts Gaussian identity and Gamma log
+traits in the existing replicated two-source design. Its existing
+Gaussian residual SD and trait-specific Gamma shapes are estimated
+separately. The two kernels retain the trait diagonals at rank zero.
+
+The focused Gaussian–Gamma, Poisson–Gamma and Poisson–NB2 tests
+passed all 14 assertions. The measured Gaussian–Gamma pilot
+qualified four information-criterion rows and all 16 held-group
+scores. The independent conditional calculation reproduced the
+16 training scores within `2.83e-9` log units and the held
+scores within `2.12e-11`.

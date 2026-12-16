@@ -391,12 +391,14 @@
   }, integer(1L))
   if (anyNA(ids)) {
     stop(paste("Mixed rank selection supports Gaussian identity, Poisson log,",
-               "Exponential log, Bernoulli logit, Poisson-Gamma log, and Poisson-NB2 log mixtures."),
+               "Exponential log and Bernoulli logit, as well as Poisson-Gamma,",
+               "Gaussian-Gamma, and Poisson-NB2 mixtures."),
          call. = FALSE)
   }
   gamma <- ids == 4L & !vapply(family[responses], inherits, logical(1L), what = "gllvmTMB_exponential")
-  if (any(gamma) && any(!(gamma | ids == 2L))) {
-    stop("Mixed Gamma rank selection requires Gamma log and Poisson log traits.", call. = FALSE)
+  if (any(gamma) && !all(gamma | ids == 2L) && !all(gamma | ids == 0L)) {
+    stop("Mixed Gamma rank selection requires Gamma log paired with either Poisson log or Gaussian identity.",
+         call. = FALSE)
   }
   if (any(ids == 5L) && any(!(ids %in% c(2L, 5L)))) {
     stop("Mixed NB2 rank selection requires NB2 log and Poisson log traits.", call. = FALSE)

@@ -38,3 +38,19 @@ test_that("the alternate double-loading start changes only the right source sign
   expect_equal(alternate[right], base[right] * c(1, -1, 1))
   expect_identical(alternate[!right], base[!right])
 })
+
+test_that("a failed COM-Poisson comparison retains the reason from each training start", {
+  local_mocked_bindings(
+    .compoisson_rank_fit_start = function(data, ranks, exponent, scale, ...) {
+      list(loglik = NA_real_, diagnostic = sprintf("Stopped at exponent %.2f.", exponent))
+    },
+    .package = "gllvmTMB"
+  )
+  fit <- .compoisson_rank_fit(NULL, c(1L, 1L))
+  expect_false(fit$converged)
+  expect_null(fit$fit)
+  expect_length(fit$attempts, 3L)
+  expect_match(fit$diagnostic, "Start 1 (Stopped at exponent 0.85.)", fixed = TRUE)
+  expect_match(fit$diagnostic, "Start 2 (Stopped at exponent 1.35.)", fixed = TRUE)
+  expect_match(fit$diagnostic, "Start 3 (Stopped at exponent 1.10.)", fixed = TRUE)
+})

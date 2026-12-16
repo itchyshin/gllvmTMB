@@ -175,8 +175,11 @@
   scores <- vapply(attempts, function(attempt) attempt$loglik, numeric(1L))
   eligible <- which(is.finite(scores))
   if (!length(eligible)) {
+    reasons <- vapply(attempts, function(attempt) attempt$diagnostic, character(1L))
+    details <- sprintf("Start %d (%s)", seq_along(attempts), reasons)
     return(list(converged = FALSE, loglik = NA_real_, fit = NULL, attempts = attempts,
-                diagnostic = "Neither native COM-Poisson training start qualified."))
+                diagnostic = paste("No native COM-Poisson training start qualified.",
+                                   paste(details, collapse = " "))))
   }
   chosen <- eligible[which.max(scores[eligible])]
   endpoint <- attempts[[chosen]]

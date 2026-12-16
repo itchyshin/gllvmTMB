@@ -43,3 +43,12 @@ optimum in the baseline grid. The revised run measures
 sensitivity to the new starting policy. The Julia baseline has
 three gradient failures; the paired claim and tutorial remain
 open. Boundary information criteria require separate evidence.
+
+## Full R fitting shortcut
+
+The archived shortcut at `ad5701e82` completed in 239.1 seconds.
+All five data tables match the explicit grid byte for byte,
+including the failed-fold message field, the selected rank and
+all parameters of the 1,144-count refit. Astra checked the source
+delta and outputs independently. The checked source difference
+is confined to the all-starts-failed message and its test.

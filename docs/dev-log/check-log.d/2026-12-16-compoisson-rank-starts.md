@@ -15,3 +15,7 @@
   27.37 seconds. The highest training solution scored
   `-438.099447048243` on the held counts. The same-point dense
   score agreed within `1.73e-9`.
+- The exported constructor and full fitting shortcut at
+  `ad5701e82` scored all 16 required folds. Its candidate, fold,
+  comparison, summary and refit tables match the explicit grid
+  at `0596be5dc` byte for byte.

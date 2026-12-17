@@ -896,10 +896,18 @@ phylogenetic kernel, an ordinary latent term and a positive fixed observation
 SD. The fold tests verify score accounting and withholding a winner after a
 required fold fails.
 
-Validation remains partial for named kernels beyond these fixtures, mixed
-responses, non-Gaussian predictive scores, structured rank recovery and
-post-selection interval calibration. See the
-[after-task report](../dev-log/after-task/2026-12-14-structured-rank-preview.md).
+The Gaussian–Poisson–Gamma mixed fixture checks all four candidate rank pairs
+and all 16 held-group scores with partially observed responses. The source
+terms are `phylo_latent(vcv = ...)` and `latent()` on the same grouping column.
+The public integration test, `test-select-lv-mixed-gaussian-poisson-gamma.R`,
+checks both BIC sample sizes, the named-rank shortcuts, and a failed training
+fold that withholds the selected fit.
+
+Validation remains partial for named kernels and mixed families beyond their
+checked fixtures, calibration of non-Gaussian predictive scores, structured
+rank recovery and post-selection interval calibration. See the
+[rank preview](../dev-log/after-task/2026-12-14-structured-rank-preview.md) and
+[Gaussian–Poisson–Gamma check log](../dev-log/check-log.d/2026-12-17-structured-mixed-gaussian-poisson-gamma.md).
 
 ### Section 15 -- Variational integration route (`integration = "va"`)
 

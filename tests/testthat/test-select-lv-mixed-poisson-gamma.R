@@ -1,8 +1,6 @@
 test_that("mixed Gamma and Poisson retain their two normalized cell likelihoods", {
   families <- list(amount = Gamma(link = "log"), count = poisson())
   expect_identical(.lv_mixed_rank_families(families, names(families)), c(amount = 4L, count = 2L))
-  expect_error(.lv_mixed_rank_families(c(families, list(z = gaussian())), c(names(families), "z")),
-               "requires Gamma log paired with")
   response <- c(2.2, 0, 0.6, 7)
   eta <- c(-0.4, 0.2, 1.1, 0.9)
   shape <- c(2.3, NA, 6.1, NA)

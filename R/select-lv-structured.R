@@ -391,13 +391,13 @@
   }, integer(1L))
   if (anyNA(ids)) {
     stop(paste("Mixed rank selection supports Gaussian identity, Poisson log,",
-               "Exponential log and Bernoulli logit, as well as Poisson-Gamma,",
-               "Gaussian-Gamma, and Poisson-NB2 mixtures."),
+               "Exponential log and Bernoulli logit. Gamma log can be mixed with",
+               "Gaussian identity, Poisson log, or both. NB2 log can be mixed with Poisson log."),
          call. = FALSE)
   }
   gamma <- ids == 4L & !vapply(family[responses], inherits, logical(1L), what = "gllvmTMB_exponential")
-  if (any(gamma) && !all(gamma | ids == 2L) && !all(gamma | ids == 0L)) {
-    stop("Mixed Gamma rank selection requires Gamma log paired with either Poisson log or Gaussian identity.",
+  if (any(gamma) && !all(gamma | ids %in% c(0L, 2L))) {
+    stop("Mixed Gamma rank selection requires Gamma log paired with Gaussian identity, Poisson log, or both.",
          call. = FALSE)
   }
   if (any(ids == 5L) && any(!(ids %in% c(2L, 5L)))) {
@@ -3927,6 +3927,7 @@
   }
   distribution <- .lv_blocked_group_distribution(fit, responses, training, groups, kernel)
   train <- distribution$train_cells
+  held_discrete <- (poisson | bernoulli | nb2)[distribution$trait[!train]]
   if (!isTRUE(result$nobs == sum(train)) || !is.finite(result$loglik)) {
     stop("Training fit did not return a comparable ", label, " likelihood and observation count.",
          call. = FALSE)
@@ -3949,8 +3950,8 @@
   }
   score <- .lv_mixed_laplace(y, mean, covariance, gaussian, sigma, exponential, bernoulli, shape, size) -
     train_ll
-  if (any(nb2) && is.finite(score) && score > 0) {
-    stop("The joint held Poisson-NB2 log mass is positive.", call. = FALSE)
+  if (all(held_discrete) && is.finite(score) && score > 0) {
+    stop("The joint held log mass is positive for the measured discrete responses.", call. = FALSE)
   }
   score
 }

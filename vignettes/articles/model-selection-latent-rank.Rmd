@@ -1664,6 +1664,64 @@ blocked CV select (1,1). The fold table records any missing score and
 its message. A missing required score withholds the CV winner.
 Intervals from the selected fit are conditional on its chosen ranks.
 
+## Compare ranks across Gaussian, Poisson and Gamma traits
+
+Use a family list named by response column when a model combines Gaussian
+measurements, counts and positive amounts. Here `t1` and `t3` share a
+Gaussian residual SD, `t4` has a Poisson log rate, and `t2` and `t5` each
+estimate a Gamma shape. The 40 groups have two rows each. Repeated
+Gaussian observations let the model estimate the residual SD separately
+from the two group effects.
+
+```{r measured-gaussian-poisson-gamma-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-mixed-gaussian-poisson-gamma.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-poisson-gamma-kernel.csv"),
+                        header = FALSE))
+groups <- as.character(seq_len(nrow(K)))
+dimnames(K) <- list(groups, groups)
+data$group <- factor(data$group, levels = groups)
+families <- list(t1 = gaussian(), t2 = Gamma(link = "log"), t3 = gaussian(),
+                 t4 = poisson(link = "log"), t5 = Gamma(link = "log"))
+model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+ranks <- list(phy = 0:1, tip = 0:1)
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+set.seed(4115)
+ic <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "bic", control = control, missing = missing)
+set.seed(4115)
+cv <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "blocked_cv", folds = data$fold,
+                control = control, missing = missing)
+ic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status")]
+cv$table
+cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+
+set.seed(4115)
+fit <- gllvmTMB(model, data, unit = "group", cluster = "group", family = families,
+                control = control, missing = missing, rank_candidates = ranks,
+                rank_criterion = "blocked_cv", rank_folds = data$fold)
+fit$select_lv$selected_ranks
+```
+
+![Blocked cross-validation loss by phylogenetic and nonphylogenetic rank. The pair (1,1) has the lowest loss.](figures/structured-rank-mixed-gaussian-poisson-gamma-cv.png)
+
+The cell BIC uses 392 measured responses and the group BIC uses 40
+groups. Each of the four whole-group folds fits on 294 measured
+responses and scores the other 98 jointly. Both BIC comparisons and
+blocked CV choose rank one for each source here. The information
+criteria use nominal parameter counts, even where a fitted source
+variance approaches zero. A missing required fold score withholds the
+CV winner. Check the fold table's `message` column to see which fit
+failed before using the selected model.
+Intervals from the selected fit are conditional on the chosen ranks.
+
 ## Compare ranks for Poisson counts and Gamma amounts
 
 Use a family list named by trait to compare ranks for counts and

@@ -3,9 +3,6 @@ test_that("Gaussian-Gamma uses one Gaussian SD and separate Gamma shapes", {
                    b = Gamma(link = "log"))
   expect_identical(.lv_mixed_rank_families(families, names(families)),
                    c(x = 0L, a = 4L, z = 0L, b = 4L))
-  expect_error(.lv_mixed_rank_families(c(families, list(count = poisson())),
-                                      c(names(families), "count")),
-               "requires Gamma log paired with")
   expect_error(.lv_mixed_rank_families(c(families, list(amount = exponential())),
                                       c(names(families), "amount")),
                "requires Gamma log paired with")

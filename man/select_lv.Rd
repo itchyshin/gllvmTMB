@@ -241,8 +241,8 @@ transformation from the log scale to the observed response scale.
 For mixed responses, supply a \code{family} list named by all response
 columns in \code{traits()}. Choose at least two families from Gaussian
 identity, Poisson log, Exponential log and Bernoulli logit. Pair Gamma
-log with Poisson log or Gaussian identity to estimate a separate shape
-for each Gamma trait. A mixture of Poisson log and NB2 log
+log with Gaussian identity, Poisson log, or both. The model estimates
+a separate shape for each Gamma trait. A mixture of Poisson log and NB2 log
 estimates a separate size for every NB2 trait. With the default
 optimizer, a blocked training fit that reports singular convergence
 can retry with BFGS from that fold's fitted parameters if the original

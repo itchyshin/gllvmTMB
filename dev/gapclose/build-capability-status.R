@@ -282,7 +282,7 @@ REGISTER_MAP <- list(
   # --- Estimators ---------------------------------------------------------
   ROW("ML default (Gaussian closed-form / non-Gaussian Laplace)", "Estimators", "MIS-13"),
   ROW("REML (Gaussian pilot twin)", "Estimators", "MIS-33"),
-  ROW("AGHQ estimator", "Estimators", c("MIS-35", "MIS-36", "AGHQ-BIN-02"),
+  ROW("AGHQ estimator", "Estimators", c("MIS-35", "MIS-36", "AGHQ-BIN-02", "AGHQ-POIS-01"),
       note = "COLLISION (divergence, not a false join): gllvmTMB's `aghq` is publicly configurable and an eligible fit may be automatically refitted after a Laplace accuracy warning (`gllvmTMBcontrol(aghq = FALSE | k | \"auto\")`); GLLVM.jl's own AGHQ-shaped kernel code (src/families/aghq_grid.jl) is internal-only and unreceipted as a public capability -- both `missing` on Julia's ledger. See the parity tool's NOTED_DIVERGENCES table for \"AGHQ shape\"."),
   ROW("Fixed-effect normal priors (native MAP)", "Estimators", "FE-PRIOR-01",
       note = "Partial native R support for ordinary Gaussian and binomial latent/indep models; AGHQ and uncertainty are limited as described in the register. No Julia parity is claimed."),

@@ -1,3 +1,12 @@
+# gllvmTMB development
+
+* Explicit AGHQ node counts now support a single ordinary rank-one
+  `latent(..., unique = TRUE)` block in complete Poisson log-link panels
+  with at least three traits, unit weights, and unconstrained parameters.
+  Nested quadrature estimates shared loadings and trait-specific variances.
+  Direct integration checks the likelihood on a small example. Standard
+  errors and intervals are unavailable for this experimental point fit.
+
 # gllvmTMB 0.9.3
 
 * `select_lv()` previews rank comparison across named covariance sources.

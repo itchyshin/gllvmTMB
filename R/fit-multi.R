@@ -760,6 +760,12 @@
 
 .gllvmTMB_require_unweighted_inference <- function(object, caller, prior_curvature = FALSE) {
   .gllvmTMB_fixed_prior_inference(object, caller, prior_curvature)
+  if (isTRUE(object$aghq$nested_poisson)) {
+    cli::cli_abort(c(
+      "{.fn {caller}} is unavailable for nested Poisson AGHQ point fits.",
+      ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based inference."
+    ), class = "gllvmTMB_nested_poisson_inference_unsupported")
+  }
   if (!isTRUE(object$likelihood_weights$active)) return(invisible(TRUE))
   cli::cli_abort(c(
     "{.fn {caller}} is not available for a non-unit weighted objective.",
@@ -9377,7 +9383,26 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (exists(".aghq_gate", mode = "function")) {
       aghq_block <- tryCatch(.aghq_gate(obj, tmb_data), error = function(e) NULL)
     }
-    ineligible <- if (aghq_k_req < 2L) {
+    nested_poisson <- aghq_k_req >= 2L && is.numeric(control$aghq) &&
+      identical(sort(random), c("s_B", "z_B")) && isTRUE(use_rr_B) &&
+      isTRUE(use_diag_B) && d_B == 1L && n_traits >= 3L && !isTRUE(use_lv_B) &&
+      !isTRUE(use_mi_predictor) && !isTRUE(REML) &&
+      all(family_id_vec == 2L & link_id_vec == 0L) &&
+      all(tmb_data$is_y_observed == 1L & tmb_data$weights_i == 1) &&
+      all(tmb_data$diag_B_skip == 0L) &&
+      length(tmb_data$y) == n_sites * n_traits &&
+      !anyDuplicated(tmb_data$site_id + n_sites * tmb_data$trait_id) &&
+      is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
+      is.null(obj$residual_sd_prior) &&
+      is.null(tmb_map[["b_fix"]]) && is.null(tmb_map[["theta_rr_B"]]) &&
+      is.null(tmb_map[["theta_diag_B"]]) &&
+      sum(names(opt$par) == "b_fix") == ncol(tmb_data$X_fix) &&
+      sum(names(opt$par) == "theta_rr_B") == n_traits &&
+      sum(names(opt$par) == "theta_diag_B") == n_traits &&
+      all(names(opt$par) %in% c("b_fix", "theta_rr_B", "theta_diag_B"))
+    ineligible <- if (nested_poisson) {
+      NULL
+    } else if (aghq_k_req < 2L) {
       ## k = 1 IS the Laplace rule (single node at the mode), so a fit through
       ## it can only reproduce the Laplace answer -- and it reproduces it
       ## badly: with the adaptation point frozen as DATA, the k = 1 objective
@@ -9464,6 +9489,18 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "i" = "Reason: {ineligible}.",
           ">" = aghq_action
         ), .frequency = "once", .frequency_id = "gllvmTMB-aghq-ineligible")
+      }
+    } else if (nested_poisson) {
+      nested <- .aghq_poisson_unique_fit(tmb_data, opt, aghq_k_req, control)
+      if (is.null(nested)) {
+        aghq_info$reason <- "laplace: nested Poisson quadrature did not converge"
+        cli::cli_warn("Nested Poisson AGHQ did not converge; returning the Laplace fit.")
+      } else {
+        opt <- nested$opt
+        aghq_info <- nested$info
+        # Populate the TMB report at the quadrature estimates. The conditional
+        # random-effect report uses the joint mode, not marginal quadrature.
+        obj <- .aghq_poisson_report_backend(obj, nested$fn, opt$par)
       }
     } else {
       grid <- .gllvmTMB_aghq_grid(d_B, aghq_k_req)
@@ -10405,6 +10442,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       "LA-MSPL is an experimental point estimator;",
       "standard errors are withheld until repeated-sampling calibration"
     )
+    NULL
+  } else if (isTRUE(aghq_info$nested_poisson)) {
+    sdreport_error <- "Standard errors are unavailable for nested Poisson AGHQ."
+    if (!isFALSE(control$se)) cli::cli_warn(sdreport_error)
     NULL
   } else if (isFALSE(control$se)) {
     sdreport_error <- "standard-error calculation skipped by gllvmTMBcontrol(se = FALSE)"

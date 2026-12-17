@@ -26,6 +26,8 @@ test_that("gllvmTMBcontrol consumers use declared or intentional fields", {
   ## so a new undeclared public-control read fails this test.
   internal <- c(
     ".internal_continuation",
+    ## Preserve both covariance diagonals in the checked ordinal rank grid.
+    ".structured_rank_keep_diagonals",
     "aghq_explicit",
     "aghq_ridge_explicit",
     "n_init_explicit",

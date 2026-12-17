@@ -34,7 +34,10 @@ gllvmTMB(
   species = NULL,
   estimator = c("ml", "mspl"),
   column_data = NULL,
-  known_sigma_eps = NULL
+  known_sigma_eps = NULL,
+  rank_candidates = NULL,
+  rank_criterion = NULL,
+  rank_folds = NULL
 )
 }
 \arguments{
@@ -173,7 +176,7 @@ column matches).}
 \code{\link[=ordinal_probit]{ordinal_probit()}} and \code{\link[=ordinal_logit]{ordinal_logit()}} (the gllvmTMB-native ordinal
 threshold families with sigma_d fixed exactly -- 1 for probit,
 pi^2/3 for logit; no delta-method approximation),
-\code{lognormal()} (log link), \code{Gamma(link = "log")},
+\code{lognormal()} (log link), \code{Gamma(link = "log")}, \code{exponential()} (log link),
 \code{nbinom2()} (NB2 negative binomial; log link),
 \code{nbinom1()} (NB1 negative binomial; log link),
 \code{tweedie()} (compound Poisson-Gamma; log link),
@@ -421,12 +424,29 @@ components can be estimated precisely; initial known-truth fits show
 substantial component error. Recovery remains incomplete and intervals
 have not been calibrated. Mixed-family models are not supported with this
 argument.}
+
+\item{rank_candidates}{Optional named list of candidate rank vectors for a
+wide \code{traits()} formula. Use the source names documented in \code{\link[=select_lv]{select_lv()}}.
+The full grid is compared and omitted sources keep their formula ranks.}
+
+\item{rank_criterion}{Required with \code{rank_candidates}. Choose \code{"aic"},
+\code{"bic"}, \code{"bic_sites"}, or \code{"blocked_cv"}. The returned fit stores the comparison in
+\code{fit$select_lv}. An unsuccessful grid raises an error with its comparison
+in the \code{rank_selection} field.}
+
+\item{rank_folds}{Required with \code{rank_criterion = "blocked_cv"}. Supply one
+fold label per input row, with all measurements of a group in one fold.
+See \code{\link[=select_lv]{select_lv()}} for supported models and the held-block score.}
 }
 \value{
 A \code{gllvmTMB} object. Every native fit, with or without
 covariance-structure terms in the formula, has class
 \code{c("gllvmTMB_multi", "gllvmTMB")}. \code{integration = "va"} returns class
 \code{c("gllvmTMB_va", "gllvmTMB")} instead.
+Rank selection with \code{\link[=hurdle_poisson]{hurdle_poisson()}}, \code{\link[=hurdle_nbinom2]{hurdle_nbinom2()}} or \code{\link[=delta_beta]{delta_beta()}} returns a
+dedicated hurdle fit with the occurrence estimates and native
+fit for the positive responses. The \code{\link[=delta_beta]{delta_beta()}} result exposes
+the native Beta model in \code{positive_fit}.
 S3 methods are registered on the \strong{subclasses}, not on bare
 \code{gllvmTMB}: for a multi-trait fit (\code{gllvmTMB_multi}), \code{tidy()},
 \code{predict()}, \code{summary()}, \code{confint()} and \code{logLik()} are available, and
@@ -516,6 +536,17 @@ estimated strength; and \code{\link[=spatial_coef]{spatial_coef()}} uses one lab
 mesh with \code{rho = 1}. All five support Gaussian point models in long and
 \code{traits(...)} wide form. Non-Gaussian coefficient models, spatial IID
 mixtures, and interval inference remain unavailable.
+
+With a single ordinary \code{\link[=latent]{latent()}} term, \code{d = "auto"} calls \code{\link[=select_lv]{select_lv()}}
+to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses
+BIC with the number of observed units and returns the selected fit.
+Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
+on the selected rank. This workflow is exploratory.
+With \code{rank_candidates}, a wide \code{traits()} formula can compare several
+covariance ranks with an explicit criterion. Give each
+\code{d = "auto"} term a candidate vector and set fixed ranks in the formula.
+For blocked cross-validation, pass \code{rank_criterion = "blocked_cv"} and
+\code{rank_folds}. The comparison in \code{fit$select_lv} includes the fold scores.
 
 \code{gllvmTMB()} parses the glmmTMB-style formula, converts wide
 \code{\link[=traits]{traits()}} input to the same internal stacked-trait representation as

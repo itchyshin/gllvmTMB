@@ -26,6 +26,7 @@
 #define TMB_LIB_INIT R_init_gllvmTMB
 #include "lane_b_jeffreys_maxvol_atomic_v8.h"
 #include "gllvmTMB_tab.h"
+#include "gllvmTMB_compoisson_rank.h"
 #include "../inst/include/gllvmTMB/detail/column_prior.hpp"
 
 // Independently implemented standard lower-triangular factor-loading unpack.
@@ -911,6 +912,15 @@ Type objective_function<Type>::operator()()
 {
   using namespace density;
 
+  if (!Rf_isNull(getListElement(TMB_OBJECTIVE_PTR->data, "compoisson_rank_objective"))) {
+    DATA_INTEGER(compoisson_rank_objective);
+    if (compoisson_rank_objective != 1) {
+      error("Invalid internal COM-Poisson objective selector");
+    }
+    return gll_compoisson_rank_objective(this);
+  }
+
+
   // -------- DATA --------------------------------------------------------
   DATA_VECTOR(y);                  // long-format response (n_obs)
   DATA_IVECTOR(is_y_observed);     // 1 = response observed, 0 = missing (n_obs).
@@ -1295,9 +1305,9 @@ Type objective_function<Type>::operator()()
   // only for two or more named kernel_* tiers; the one-name path stays in the
   // phylo-equivalent block above for KER-02 byte-equivalence.
   DATA_INTEGER(n_kernel_tiers);
-  DATA_INTEGER(n_kernel_levels);
+  DATA_INTEGER(n_kernel_levels);     // shared level count or precision array capacity
   DATA_INTEGER(max_kernel_rank);
-  DATA_IVECTOR(kernel_group_id);      // n_obs, 0-indexed row in each K_r
+  DATA_IVECTOR(kernel_group_id);      // 0-based, shared n_obs or n_obs per tier
   DATA_IVECTOR(kernel_rank);          // rank per tier
   DATA_IVECTOR(kernel_has_latent);    // 1 when Lambda_r / g_r is active
   DATA_IVECTOR(kernel_has_diag);      // 1 when Psi_r is active
@@ -2597,9 +2607,38 @@ Type objective_function<Type>::operator()()
   Lambda_kernel.setZero();
   Sigma_kernel.setZero();
   sd_kernel_diag.setZero();
+  bool kernel_has_source_groups = false;
+  vector<int> kernel_levels_by_tier;
   if (n_kernel_tiers > 0) {
-    if (kernel_group_id.size() != y.size())
+    // The optional counts select the internal crossed Gaussian layout. Each
+    // tier uses its leading precision block and its own column of row IDs.
+    SEXP source_levels = getListElement(
+      TMB_OBJECTIVE_PTR->data, "kernel_levels_by_tier");
+    kernel_has_source_groups = !Rf_isNull(source_levels);
+    if (kernel_has_source_groups) {
+      if (use_exact_pair_marginal == 1)
+        error("gllvmTMB_multi: exact paired marginal requires shared kernel groups");
+      if (!(Rf_isInteger(source_levels) || Rf_isReal(source_levels)) ||
+          Rf_length(source_levels) != n_kernel_tiers ||
+          kernel_group_id.size() != y.size() * n_kernel_tiers)
+        error("gllvmTMB_multi: invalid source-specific kernel group metadata");
+      vector<double> counts = asVector<double>(source_levels);
+      kernel_levels_by_tier.resize(n_kernel_tiers);
+      for (int r = 0; r < n_kernel_tiers; r++) {
+        if (!(counts(r) >= 1 && counts(r) <= n_kernel_levels &&
+              counts(r) == std::floor(counts(r))))
+          error("gllvmTMB_multi: invalid source-specific kernel level count");
+        kernel_levels_by_tier(r) = static_cast<int>(counts(r));
+      }
+      if (family_id_vec.size() != y.size() || link_id_vec.size() != y.size())
+        error("gllvmTMB_multi: invalid crossed kernel response metadata");
+      for (int o = 0; o < y.size(); o++) {
+        if (family_id_vec(o) != 0 || link_id_vec(o) != 0)
+          error("gllvmTMB_multi: source-specific kernel groups require Gaussian identity responses");
+      }
+    } else if (kernel_group_id.size() != y.size()) {
       error("gllvmTMB_multi: kernel_group_id must have length n_obs");
+    }
     if (kernel_rank.size() != n_kernel_tiers ||
         kernel_has_latent.size() != n_kernel_tiers ||
         kernel_has_diag.size() != n_kernel_tiers ||
@@ -2630,49 +2669,56 @@ Type objective_function<Type>::operator()()
     int expected_diag = 0;
     for (int r = 0; r < n_kernel_tiers; r++) {
       int rank = kernel_rank(r);
-      if (rank < 1 || rank > n_traits)
+      int n_levels = kernel_has_source_groups ? kernel_levels_by_tier(r) : n_kernel_levels;
+      if (rank < 0 || rank > n_traits)
         error("gllvmTMB_multi: invalid kernel rank");
-      int len_theta = n_traits * rank - rank * (rank - 1) / 2;
-      if (kernel_has_latent(r) != 1)
-        error("gllvmTMB_multi: multi-kernel first wave requires latent tiers");
+      if (kernel_has_latent(r) != (rank > 0 ? 1 : 0) ||
+          (rank == 0 && (kernel_has_diag(r) != 1 || use_exact_pair_marginal == 1)))
+        error("gllvmTMB_multi: inconsistent latent or diagonal kernel tier");
       if (use_exact_pair_marginal != 1 && kernel_g_offset(r) != expected_g)
         error("gllvmTMB_multi: kernel_g_offset mismatch");
-      if (theta_pos + len_theta > theta_rr_kernel.size())
-        error("gllvmTMB_multi: theta_rr_kernel has wrong length");
+      if (rank > 0) {
+        int len_theta = n_traits * rank - rank * (rank - 1) / 2;
+        if (theta_pos + len_theta > theta_rr_kernel.size())
+          error("gllvmTMB_multi: theta_rr_kernel has wrong length");
 
-      vector<Type> theta_r = theta_rr_kernel.segment(theta_pos, len_theta);
-      theta_pos += len_theta;
-      if (use_exact_pair_marginal != 1)
-        expected_g += n_kernel_levels * rank;
-      matrix<Type> loading_r =
-        gll_unpack_rr_loadings(theta_r, n_traits, rank);
-      for (int j = 0; j < rank; j++) {
-        for (int i = 0; i < n_traits; i++) {
-          Lambda_kernel(i, j, r) = loading_r(i, j);
+        vector<Type> theta_r = theta_rr_kernel.segment(theta_pos, len_theta);
+        theta_pos += len_theta;
+        if (use_exact_pair_marginal != 1) {
+          expected_g += n_levels * rank;
+          if (expected_g > g_kernel.size())
+            error("gllvmTMB_multi: g_kernel has wrong length");
         }
-      }
-      for (int i = 0; i < n_traits; i++) {
-        for (int j = 0; j < n_traits; j++) {
-          Type s = 0;
-          for (int k = 0; k < rank; k++)
-            s += Lambda_kernel(i, k, r) * Lambda_kernel(j, k, r);
-          Sigma_kernel(i, j, r) = s;
-        }
-      }
-
-      if (use_exact_pair_marginal != 1) {
-        int goff = kernel_g_offset(r);
-        for (int k = 0; k < rank; k++) {
-          Type quad = 0;
-          for (int i = 0; i < n_kernel_levels; i++) {
-            Type gi = g_kernel(goff + i * rank + k);
-            for (int j = 0; j < n_kernel_levels; j++) {
-              Type gj = g_kernel(goff + j * rank + k);
-              quad += gi * Ainv_kernel(r, i, j) * gj;
-            }
+        matrix<Type> loading_r =
+          gll_unpack_rr_loadings(theta_r, n_traits, rank);
+        for (int j = 0; j < rank; j++) {
+          for (int i = 0; i < n_traits; i++) {
+            Lambda_kernel(i, j, r) = loading_r(i, j);
           }
-          nll += Type(0.5) * (Type(n_kernel_levels) * log(2.0 * M_PI)
-                              + log_det_A_kernel(r) + quad);
+        }
+        for (int i = 0; i < n_traits; i++) {
+          for (int j = 0; j < n_traits; j++) {
+            Type s = 0;
+            for (int k = 0; k < rank; k++)
+              s += Lambda_kernel(i, k, r) * Lambda_kernel(j, k, r);
+            Sigma_kernel(i, j, r) = s;
+          }
+        }
+
+        if (use_exact_pair_marginal != 1) {
+          int goff = kernel_g_offset(r);
+          for (int k = 0; k < rank; k++) {
+            Type quad = 0;
+            for (int i = 0; i < n_levels; i++) {
+              Type gi = g_kernel(goff + i * rank + k);
+              for (int j = 0; j < n_levels; j++) {
+                Type gj = g_kernel(goff + j * rank + k);
+                quad += gi * Ainv_kernel(r, i, j) * gj;
+              }
+            }
+            nll += Type(0.5) * (Type(n_levels) * log(2.0 * M_PI)
+                                + log_det_A_kernel(r) + quad);
+          }
         }
       }
 
@@ -2691,21 +2737,24 @@ Type objective_function<Type>::operator()()
             error("gllvmTMB_multi: kernel Psi offset mismatch");
           int lsoff = kernel_logsd_offset(r);
           int doff = kernel_diag_offset(r);
+          expected_logsd += n_traits;
+          expected_diag += n_levels * n_traits;
+          if (expected_logsd > log_sd_kernel_diag.size() ||
+              expected_diag > g_kernel_diag.size())
+            error("gllvmTMB_multi: kernel Psi parameters have wrong length");
           for (int t = 0; t < n_traits; t++) {
             sd_kernel_diag(t, r) = exp(log_sd_kernel_diag(lsoff + t));
             Type quad = 0;
-            for (int i = 0; i < n_kernel_levels; i++) {
+            for (int i = 0; i < n_levels; i++) {
               Type gi = g_kernel_diag(doff + i * n_traits + t);
-              for (int j = 0; j < n_kernel_levels; j++) {
+              for (int j = 0; j < n_levels; j++) {
                 Type gj = g_kernel_diag(doff + j * n_traits + t);
                 quad += gi * Ainv_kernel(r, i, j) * gj;
               }
             }
-            nll += Type(0.5) * (Type(n_kernel_levels) * log(2.0 * M_PI)
+            nll += Type(0.5) * (Type(n_levels) * log(2.0 * M_PI)
                                 + log_det_A_kernel(r) + quad);
           }
-          expected_logsd += n_traits;
-          expected_diag += n_kernel_levels * n_traits;
         }
       }
     }
@@ -3598,10 +3647,11 @@ Type objective_function<Type>::operator()()
       eta(o) += exp(log_sd_phy_diag(t)) * score;
     }
     if (n_kernel_tiers > 0 && use_exact_pair_marginal != 1) {
-      int kid = kernel_group_id(o);
-      if (kid < 0 || kid >= n_kernel_levels)
-        error("gllvmTMB_multi: kernel_group_id out of range");
       for (int r = 0; r < n_kernel_tiers; r++) {
+        int kid = kernel_group_id(kernel_has_source_groups ? o + y.size() * r : o);
+        int n_levels = kernel_has_source_groups ? kernel_levels_by_tier(r) : n_kernel_levels;
+        if (kid < 0 || kid >= n_levels)
+          error("gllvmTMB_multi: kernel_group_id out of range");
         int rank = kernel_rank(r);
         int goff = kernel_g_offset(r);
         Type contrib = 0;

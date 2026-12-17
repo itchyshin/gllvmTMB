@@ -629,7 +629,8 @@ meta <- function(value, sampling_var) {
 #'
 #' @param formula `0 + trait | g` style formula (LHS is the response
 #'   factor, typically `0 + trait`; RHS is the grouping factor).
-#' @param d Integer; number of latent factors. The hard guard only requires
+#' @param d Number of latent factors, or `"auto"` to compare ranks for a
+#'   single ordinary `latent()` term. The numeric rank guard only requires
 #'   `d <= n_traits` (the number of traits), but that is not the limit of what
 #'   the data can identify. With the default `unique = TRUE`, each unit-trait
 #'   cell observed once, and \eqn{T} traits, the covariance
@@ -645,6 +646,11 @@ meta <- function(value, sampling_var) {
 #'   flag only the symptoms (boundary \eqn{\psi}, weak axes) after the fit.
 #'   The rule is a necessary count, not a recovery guarantee. Replication
 #'   within a unit, or `unique = FALSE`, changes the count.
+#'   `d = "auto"` uses [select_lv()] with `criterion = "bic_sites"` over
+#'   `1:min(5, p - 1)`, where `p` is the number of traits. It requires at
+#'   least two traits and a formula without additional latent or temporal
+#'   terms. The exploratory comparison is recorded in `fit$select_lv`.
+#'   Intervals from the returned fit are conditional on the selected rank.
 #' @param unique Logical; `TRUE` (default) auto-includes the diagonal
 #'   trait-specific \eqn{\boldsymbol\Psi} companion
 #'   (\eqn{\boldsymbol\Sigma = \boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}).

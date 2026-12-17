@@ -3,14 +3,23 @@
 \name{select_lv}
 \alias{select_lv}
 \alias{print.gllvmTMB_select_lv}
-\title{Select a latent-variable rank by information criterion}
+\title{Select latent-variable ranks}
 \usage{
-select_lv(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"))
+select_lv(
+  formula,
+  data,
+  ...,
+  d_max,
+  criterion = c("bic", "aic", "aicc"),
+  ranks = NULL,
+  tie_atol = 1e-08,
+  folds = NULL
+)
 
 \method{print}{gllvmTMB_select_lv}(x, ...)
 }
 \arguments{
-\item{formula}{A gllvmTMB model formula containing \strong{exactly one}
+\item{formula}{For \code{d_max}, a gllvmTMB model formula containing \strong{exactly one}
 ordinary \code{latent(...)} term (the between-unit reduced-rank ordination;
 \code{latent(0 + trait | unit, ...)}). Any \verb{d = } argument already present in
 that term is overwritten for each swept value; write it without \verb{d =},
@@ -18,45 +27,104 @@ or with any placeholder value, since it will be replaced. Structured
 source-specific terms (\code{phylo_latent()}, \code{spatial_latent()},
 \code{kernel_latent()}, \code{animal_latent()}) are not swept and are rejected if
 present, because their own \code{d} is a different rank than the one this
-function selects.}
+workflow selects. For \code{ranks}, specify the ordinary \code{latent()},
+\code{phylo_latent()}, or named \code{kernel_latent()} terms you want to vary.
+Use a wide \code{traits()} formula for uncensored families and a long
+\code{cbind(y, censored)} formula with \code{censored_poisson()}.}
 
 \item{data}{A data frame, as passed to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
 
-\item{...}{Currently unused.}
+\item{...}{Further arguments forwarded to \code{\link[=gllvmTMB]{gllvmTMB()}} for every fit in
+the sweep (\verb{trait =}, \verb{unit =}, \verb{family =}, \verb{control =}, etc.). Must not
+include \code{REML = TRUE} or non-unit likelihood \verb{weights =} (see Details).
+The print method ignores these arguments.}
 
 \item{d_max}{Single positive integer: the largest rank to try. Fitting is
 only identifiable up to the number of traits \code{p} (a \code{p}-row loading
 matrix cannot have rank greater than \code{p}); \code{d_max} greater than \code{p} is
 rejected before any fitting is attempted, naming \code{p}.}
 
-\item{criterion}{One of \code{"aic"}, \code{"bic"} (default), or \code{"aicc"}. Selects
-the row that minimises this criterion among fits that converged with a
-positive-definite Hessian; a fit that did not is excluded from selection
-(and reported with a warning) even though its row still appears in the
-table.}
+\item{criterion}{With \code{d_max}, choose \code{"aic"}, \code{"bic"} (default),
+\code{"aicc"}, or \code{"bic_sites"}. The last option uses the number of units
+with observed responses in the BIC penalty. The sweep minimizes the
+criterion among converged fits with an available score and no
+confirmed non-positive-definite Hessian.
+With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
+cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
+held-out log score for Gaussian, one-part lognormal, Poisson,
+right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
+Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
+Student-t, or the mixed response families described below).}
+
+\item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
+\code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
+\code{kernel_latent()}. Omitted terms keep their specified ranks. Each
+term using \code{d = "auto"} needs a candidate vector. Where supported,
+rank zero retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
+
+\item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
+favor the lower total rank, then the ranks in model term order.}
+
+\item{folds}{One fold label per input row for structured
+\code{"blocked_cv"}. Use identical group assignments for all candidates.
+With lognormal, zero-inflated counts, right-censored or
+zero-truncated Poisson, NB1, NB2, Gamma,
+Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed
+responses, all rows of each unit group must share a fold label.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }
 \value{
-An object of class \code{"gllvmTMB_select_lv"}, a list with:
+With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \describe{
 \item{table}{A \code{data.frame} with one row per attempted \code{d}: \code{d},
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
 convergence flag), \code{pd_hessian}, \code{seconds}, and \code{error} (the error
-message when a fit failed, else \code{NA}).}
+message when a fit failed, else \code{NA}). With \code{criterion = "bic_sites"},
+the table also includes \code{n_sites} and \code{bic_sites}. Eligible fits must
+agree on the observed unit count.}
 \item{selected_d}{The chosen rank under \code{criterion}.}
 \item{criterion}{The criterion used for selection.}
 \item{fits}{A named list (names = \code{d}) of the fitted \code{\link[=gllvmTMB]{gllvmTMB()}}
 objects that succeeded; \code{NULL} for \code{d} that failed.}
 \item{selected_fit}{The fit at \code{selected_d}.}
 }
+With \code{ranks}, the result contains the full candidate \code{table}, the
+\code{selected_ranks}, \code{selected_fit}, tie indices, and completeness flags.
+The \code{\link[=hurdle_poisson]{hurdle_poisson()}} and \code{\link[=hurdle_nbinom2]{hurdle_nbinom2()}} families support
+structured AIC, cell BIC, group BIC and blocked CV. The selected fit
+contains both the Bernoulli occurrence estimates and the native
+positive-count fit.
+The logit-logit \code{\link[=delta_beta]{delta_beta()}} family uses the same occurrence model
+with a Beta model for positive proportions. It supports the same
+replicated two-source design and criteria as \code{\link[=hurdle_poisson]{hurdle_poisson()}}.
+Use measured zeros and interior proportions from \code{1e-12} to
+\code{1 - 1e-12}, inclusive. Each training trait needs both outcomes.
+The selected \code{gllvmTMB_hurdle_beta} fit exposes the native model in
+\code{positive_fit}, the measured and positive masks in \code{observed} and
+\code{positive_observed}, and supports \code{logLik()}, \code{nobs()},
+\code{family()} and printing. The native Beta model estimates its own
+precision for each trait and uses signed observed curvature.
+For information criteria, an eligible choice from an incomplete grid
+is marked \code{provisional}. A required fold failure withholds the
+blocked CV choice. If the full-data refit fails after blocked CV,
+\code{selected_ranks} remains available and \code{refit_message} explains the
+missing fit. Intervals from a selected fit are conditional on the
+selected ranks.
 }
 \description{
 Fits the same model at latent rank (number of ordination axes) \verb{d = 1, ..., d_max} by sweeping the \code{d} argument of the formula's single ordinary
 \code{latent(...)} covstruct term, and reports AIC, BIC, and AICc for each. The
 fit at the \code{criterion}-minimising rank is reported as \code{selected_d}.
+To compare ranks across several covariance sources, supply \code{ranks}
+and an explicit \code{criterion}. This workflow returns \code{selected_ranks}.
+Structured rank selection is experimental. It compares candidates for
+specific response families under a common likelihood or held-out
+predictive score, as described below. The scores measure relative model
+support on the candidate grid. Recovery of the generating rank and
+post-selection interval coverage remain unverified for structured models.
 
-\code{select_lv()} is a \strong{information-criterion workflow tool}, not a
+\code{select_lv()} is a \strong{model-selection tool}, not a
 hypothesis test: it says nothing about statistical significance and
 carries no interval on the chosen \code{d}. For a likelihood-ratio test of one
 additional latent dimension (with the appropriate boundary correction, and
@@ -64,14 +132,406 @@ an explicit refusal when that correction is not justified), see
 \code{\link[=anova.gllvmTMB_multi]{anova.gllvmTMB_multi()}}.
 }
 \section{Scope}{
-Every fit in the sweep uses ordinary maximum likelihood (\code{REML = TRUE} is
-rejected — AIC/BIC comparisons across different random-effect structures
-under REML are not meaningful when the induced conditioning changes with
-\code{d}, and gllvmTMB's REML route is Gaussian-only regardless). A single
-failing \code{k} (an error from \code{\link[=gllvmTMB]{gllvmTMB()}}, non-convergence, or a non-PD
-Hessian) does not abort the sweep; it is recorded in the table with \code{NA}
-criteria and excluded from selection, with a warning naming which \code{d}
-failed and why.
+The \code{d_max} sweep uses ordinary maximum likelihood and rejects
+\code{REML = TRUE}. When a selection is possible, the sweep warns about
+failed fits and retains their rows. Criteria appear as \code{NA} where the
+fit or likelihood is unavailable. A nonconverged fit or one with a
+confirmed non-positive-definite Hessian can retain computed scores
+but is ineligible. If standard errors were disabled, Hessian status
+is \code{NA} and eligibility depends on the other checks. The sweep errors
+when no fit is eligible or all eligible scores are unavailable.
+
+With \code{ranks}, pass the unit column name through \code{unit} in \code{...}.
+Supported structured information criteria use unweighted TMB Laplace
+likelihoods for Gaussian identity, Poisson log, zero-inflated Poisson log,
+zero-inflated NB2 log, zero-inflated binomial logit, right-censored Poisson log,
+zero-truncated Poisson log, zero-truncated NB2 log, Bernoulli and
+multi-trial binomial with logit, probit or complementary log-log links,
+multi-trial beta-binomial logit, NB1 log, NB2 log, Gamma log, Beta logit,
+one-part lognormal log, shared-predictor delta lognormal and delta Gamma,
+Tweedie log, Student-t identity, and ordinal logit
+or probit responses. For ordinal responses, supply consecutive codes
+starting at one or ordered factors with every declared level observed.
+Use NA for unmeasured cells. A held category outside the training
+category map leaves that fold without a score.
+Replicate measurements within units to estimate the trait-specific
+diagonals. The first finite cutpoint is fixed at zero for each trait.
+For Student-t, \code{student()} estimates one degree of freedom and one
+response scale per trait. Supply a finite degree of freedom greater
+than one with \code{student(df = ...)} to fix it across traits.
+Estimated degrees of freedom at or above the native Gaussian-limit
+diagnostic threshold make the candidate ineligible. The selector
+checks the conditional mode and signed Hessian for Student-t fits.
+Every Poisson, NB1, or NB2 trait must have at least one observed positive
+count. For \code{zi_poisson()}, use \code{NA} for unmeasured responses and retain
+at least one observed zero and one observed positive count per trait.
+The count predictor carries the ranks. Each trait has one structural-zero
+intercept. The selector checks the observed conditional curvature
+standardized by the Gaussian prior.
+Zero-inflated Poisson supports information criteria and whole-group
+blocked CV. For blocked CV, use trait intercepts and the same unit
+grouping for the phylogenetic and nonphylogenetic sources.
+Each training fold needs at least two observed units, with zeros and
+positive counts for each trait. With missing counts, the fold table
+reports measured training and held cells and groups. The joint and
+training likelihoods use the training fit's count parameters and
+structural-zero logits. The
+selector requires finite nonpositive held scores for every fold
+and candidate.
+The same information criteria and whole-group blocked workflow apply
+to \code{zi_nbinom2()} counts. Use \code{NA} for unmeasured counts.
+Each training fit also estimates
+one NB2 size per trait and uses those sizes to score the held block.
+A size at or below \code{1e-6} or at or above \code{1e4} makes the fit ineligible.
+For \code{zi_binomial()}, supply successes and
+failures in \code{cbind(successes, failures)} for each trait in \code{traits()}.
+A missing success or failure omits both counts for that cell.
+Every trait needs a measured zero, a positive count and a cell with at least
+two trials. For whole-group blocked CV each training fold needs
+the same trait support. The training and joint likelihoods use their
+respective cell trial counts and the fold's training parameter estimates.
+With missing cells, the fold table reports measured counts, groups,
+successes and trials.
+For information criteria, zero-truncated Poisson and NB2 require
+positive integer counts and at least one observed count above one per trait
+to distinguish the zero-rate limit. A zero or nonfinite underlying rate
+at an observed cell fails the fit diagnostic. Zero-truncated Poisson
+estimates no separate dispersion. Zero-truncated NB2 estimates one finite
+positive size per trait. Sizes of at most \code{1e-6} flag the heavy-tail
+boundary. Sizes of at least \code{1e4} flag the zero-truncated Poisson limit.
+Eligible zero-truncated NB2 fits pass outer and conditional gradient
+checks. With random effects, the signed conditional Hessian in native
+TMB coordinates must be positive-definite.
+For right-censored Poisson, supply long-format \code{cbind(y, censored)} with
+a trait column (set \code{trait} for a custom name). Use \code{censored = 0} for an
+exact nonnegative integer count, including zero. Use \code{censored = 1} and
+a known positive integer limit \code{y} to record the event \code{Y >= y}.
+For information criteria, each trait needs an exact count and a positive
+count or censoring limit. If either response column is missing in a row,
+both \code{miss_control(response = "drop")}
+and \code{miss_control(response = "include")} exclude that observation from
+its likelihood and BIC count. Censored Poisson estimates no separate dispersion.
+For Bernoulli responses, supply plain columns of zero and one or logical
+values with \code{binomial()}. Each trait needs both outcomes among the
+observed cells. Binomial candidates must pass the prevalence, loading
+and fitted-probability saturation screen. Write grouped binomial and
+beta-binomial responses as \code{traits(cbind(successes, failures), ...)}
+with at least two trials per observed cell. Beta-binomial candidates
+must estimate one finite positive precision per trait. A precision
+of at least \code{1e4} flags the binomial limit and excludes the candidate
+from selection.
+Probit and complementary log-log rank comparisons use the same
+measured-cell convention for information criteria and blocked CV.
+Use replicated measurements within units when estimating
+trait-specific unit variances for single-trial responses.
+NB1 uses variance \code{mu * (1 + phi)} and estimates one dispersion
+\code{phi} per trait. Each fitted dispersion must be finite and positive.
+A dispersion of at most \code{1e-6} flags the Poisson limit. A dispersion
+of at least \code{1e4} flags the heavy-tail boundary. Both diagnostics
+exclude a candidate from selection while retaining its scores.
+Observed Gamma responses must
+be finite and positive. Gamma candidates are ineligible if a fitted
+trait shape is at most \code{1e-6} or at least \code{1e5}. Observed Beta responses
+must be finite and strictly between zero and one. A Beta candidate is
+ineligible if any fitted trait precision is missing, nonfinite, or at
+most \code{1e-6}. Observed lognormal responses must be finite and positive.
+Lognormal candidates must estimate and report one finite positive
+shared residual SD on the log scale. Their likelihood includes the
+transformation from the log scale to the observed response scale.
+For mixed responses, supply a \code{family} list named by all response
+columns in \code{traits()}. Choose at least two families from Gaussian
+identity, Poisson log, Exponential log and Bernoulli logit. Pair Gamma
+log with Poisson log or Gaussian identity to estimate a separate shape
+for each Gamma trait. A mixture of Poisson log and NB2 log
+estimates a separate size for every NB2 trait. With the default
+optimizer, a blocked training fit that reports singular convergence
+can retry with BFGS from that fold's fitted parameters if the original
+gradient and curvature checks pass.
+The retry also has to pass the diagnostics and match or improve the
+training likelihood within numerical tolerance. Use
+\code{\link[=exponential]{exponential()}} for finite positive measured amounts
+with a log mean and shape fixed at one. A Bernoulli trait uses
+\code{binomial(link = "logit")}
+on a scalar zero-or-one response column. The fitter uses one trial
+per measured binary response. If you set
+the list's \code{family_var} attribute, use \code{"trait"}. Mixed selection uses
+trait intercepts, a fixed phylogenetic kernel in \code{phylo_latent(vcv = ...)},
+and \code{latent()} at the same grouping column.
+Set \code{cluster} to that column. When the model includes Gaussian
+traits, repeat observations of a Gaussian trait within at least one
+unit to identify the shared Gaussian residual SD. Each Poisson
+trait needs at least one observed positive count.
+A candidate is eligible for information-criterion selection
+given a comparable likelihood and observation count, optimizer convergence,
+and passing family diagnostics where
+applicable. A positive-definite Hessian is not required. The table
+keeps available scores even when convergence or family diagnostics
+fail. Use \code{status} to determine eligibility and \code{message} for available
+diagnostic details.
+
+Gaussian blocked CV with one row per unit uses trait intercepts and a
+positive fixed \code{known_sigma_eps}. Use either a fixed phylogenetic
+kernel with ordinary latent effects or two \code{kernel_latent()} terms
+with distinct names and fixed matrices supplied through \code{K}. For two
+named kernels on a shared grouping column, set \code{unit} and \code{cluster} to
+that column. For crossed named kernels, use a separate \code{unit} column
+identifying each observed group pair, omit \code{cluster}, and compare ranks
+zero and one with \code{unique = TRUE} on the latent terms. A named
+\code{kernel_indep()} can hold one source at rank zero. Crossed Gaussian
+comparisons support AIC, measured-cell BIC and blocked CV. For blocked
+CV, hold out whole groups of one source and retain measured training
+responses in the companion groups used by the held rows.
+Keep the default \code{rho = 1} in both terms. A candidate rank of zero retains
+that source's trait-specific diagonal.
+With two named kernels sharing the same grouping column, repeated rows
+can share both latent effects and retain a separate observation SD.
+Compare ranks zero and one, keep \code{unique = TRUE} on both sources, and
+assign each group to one fold. Omit \code{known_sigma_eps} to estimate a common
+observation SD when the training cells distinguish it from the source
+trait variances.
+Each fold fits the training groups and scores the joint Gaussian
+density of the measured held responses conditional on the measured
+training responses. Use \code{NA} for unmeasured responses.
+
+Lognormal blocked CV uses phylogenetic and ordinary latent effects
+with a fixed phylogenetic kernel and trait intercepts. Set \code{cluster}
+to the unit grouping column. It holds out entire groups, including any
+repeated measurements, and estimates a shared log-scale residual SD
+from training groups. The held log score is joint on the original
+response scale and includes the log transformation's Jacobian.
+Each training fit must converge and each fold must return a finite
+score. Evidence for the lognormal score is limited to this two-source
+structure. Predictive calibration remains unverified.
+Shared-predictor delta lognormal and delta Gamma use repeated measurements
+within units, trait intercepts and both covariance sources. Use \code{NA} for
+unmeasured amounts. Measured zeros still contribute to the likelihood.
+Assign each unit to one fold for blocked CV and set \code{cluster} to the
+unit column. Each training response needs measured zeros and at least
+two distinct positive amounts. The fold table reports measured counts
+and groups. Both likelihoods in the held score use the training
+parameters and the original amount scale.
+For Tweedie log models, use repeated measurements within units and
+\code{NA} for unmeasured amounts. Each measured zero contributes its
+probability mass. Each training response for blocked CV needs at
+least two distinct positive amounts. Set \code{cluster} to the unit
+column. Use \code{tweedie(p = 1.5)} for fixed power or \code{tweedie()} to
+estimate a power per response in each training fit.
+Poisson blocked CV with phylogenetic and ordinary latent sources uses
+trait intercepts, one response row per unit, and a fold label for each unit.
+Two named \code{kernel_latent()} terms with distinct fixed matrices supplied
+through \code{K} also support log-Poisson information criteria and blocked CV.
+For named kernels, set \code{unit} and \code{cluster} to the common grouping column.
+Repeated rows in a group share both latent effects and must use the same
+fold label. Keep \code{rho = 1} and \code{unique = TRUE} on both sources and compare
+ranks zero and one, with at least three traits for rank one.
+Set \code{cluster} to the unit column. Missing response cells are excluded.
+Each fold needs at least two observed training units, a positive training
+count for every trait and an observed held response. The approximate
+joint held log probability is the Laplace log likelihood of all observed
+cells minus that of the observed training cells. Both calculations use
+the training parameter estimates and their own conditional modes.
+With missing responses and trait-specific diagonals, the two kernels
+must stay distinct on the observed training units of every trait. Fold
+rows include observed-cell and unit counts.
+The selector checks the training score against the native fit's likelihood
+and withholds selection if any candidate fold fails. Predictive calibration
+of the Poisson approximation remains unverified.
+Right-censored Poisson blocked CV uses long responses and trait
+intercepts with the same fixed phylogenetic and ordinary latent
+sources, both with \code{unique = TRUE}. Set \code{cluster} to the unit column.
+Give all rows from the same unit one fold label, including repeated
+measurements. A missing count or censoring indicator omits the cell.
+Every training fold needs at least two observed units and an exact count
+and a positive count or limit for each trait. The two covariance kernels
+must remain distinct on the observed training units of each masked trait.
+An invalid training fold is recorded in the fold table and prevents rank
+selection.
+The selector scores exact counts and events \code{Y >= y} jointly by subtracting
+the training Laplace log likelihood from the full-data Laplace log likelihood
+at the native training estimates. Each likelihood uses its own conditional
+mode and observed Hessian. The selector checks the training likelihood
+against the native fit and applies the fitted rate diagnostic to training
+fits and the full-data refit. Predictive calibration remains unverified.
+NB1 blocked CV uses trait intercepts with the same fixed phylogenetic
+and ordinary latent covariance sources. Set \code{cluster} to the unit column.
+NB1 also accepts two fixed named kernels on the same grouping column
+for information criteria and blocked CV. Use \code{unique = TRUE} and \code{rho = 1}
+on both sources, compare ranks zero and one, and use at least three traits
+for rank one.
+Supply nonnegative integer counts and mark missing cells with \code{NA}.
+Give all rows of each unit the same fold label. Every training fold
+needs at least two units and a positive count for each trait. The selector uses one
+training dispersion per trait and scores the held responses jointly
+by subtracting the training Laplace log likelihood from the full-data
+Laplace log likelihood. Both calculations use the training estimates
+and their own conditional modes and positive-definite Hessians assembled
+from the signed observed curvature. The selector checks the training
+likelihood against the native fit and applies the NB1 dispersion
+diagnostics to training fits and the full-data refit. The fold table
+lists failed folds. Selection requires a finite score for every
+candidate in every fold.
+Predictive calibration of the approximation remains unverified.
+NB2 blocked CV uses the same two covariance sources and trait intercepts
+with nonnegative integer counts and whole-unit folds. Mark missing counts
+with \code{NA}. Replicate rows within each unit share a fold label,
+and \code{cluster} names the unit column. Each training fold needs
+at least two units and a positive count
+for each trait. Two fixed named kernels can share the unit column.
+For this structure, compare ranks zero and one and retain a
+trait-specific variance at each source. Each fitted trait size must be
+greater than \code{1e-6} and
+below the native Poisson-limit diagnostic threshold (\code{1e4} by default).
+The full and training Laplace calculations use the native training
+estimates and their own conditional modes and observed Hessians. The
+selector checks the training likelihood against the native fit before
+scoring the held responses jointly. For NB1 and NB2, the fold table
+records observed training and held cell counts when responses are
+missing. A held fold needs at least one observed count. Predictive
+calibration of the approximation remains unverified.
+Zero-truncated Poisson blocked CV uses trait intercepts with the same
+fixed phylogenetic and ordinary latent covariance sources. Set \code{cluster}
+to the unit column and give all rows of each unit the same fold label.
+Supply positive integer counts and mark unmeasured cells with \code{NA}.
+A measured count of one stays in the likelihood. Every training fold
+needs at least two observed units and a count above one for each trait.
+Each held fold needs at least one measured count. For masked inputs
+the fold table reports measured counts and units. An invalid required
+fold prevents rank selection and stays visible in the fold table. At the
+native training estimates, the score subtracts the training Laplace log
+likelihood from the full-data Laplace log likelihood using the count
+distribution conditional on a positive count. Each calculation uses its
+own conditional mode and observed Hessian. The selector checks the
+training likelihood against the native fit. The training fits and the
+full-data refit must pass the fitted rate diagnostic. Predictive
+calibration of this approximation remains unverified.
+Zero-truncated NB2 blocked CV uses the same sources, whole-unit folds and
+positive-count support. It estimates a size per trait from each training
+fold. The two Laplace likelihoods condition on positive counts and use
+signed observed curvature. Each fit must pass the size, rate and
+conditional mode diagnostics. A missing required fold score withholds
+the selection.
+Student-t blocked CV uses measured numeric trait responses, trait
+intercepts and the same two covariance sources. Use \code{NA} for
+unmeasured responses. Set \code{cluster}
+to the unit column and assign all rows of each unit to the same
+fold. Each training fold needs at least two observed units and
+variation among the measured responses for every trait. The fit
+estimates one scale per trait and either
+estimates degrees of freedom per trait or uses the supplied fixed
+value. The score compares the full and training Laplace likelihoods
+at the training parameters. Each calculation uses its own mode and
+signed observed curvature. A fold fails if the conditional
+precision is unresolved or a residual probe finds a higher
+conditional log joint. The probes check selected directions, so
+the held score remains a local Laplace approximation.
+Ordinal blocked CV uses trait intercepts and two fixed group covariance
+sources. Missing response cells are excluded from the score. Keep every
+measurement of each unit in the same fold. Each training fit supplies
+the category map, cutpoints and covariances for both signed Laplace
+calculations.
+A missing required training category or a held code outside that
+fold's map leaves the fold unavailable.
+
+Gamma blocked CV uses trait intercepts with the same fixed phylogenetic
+and ordinary latent covariance sources. Set \code{cluster} to the unit column.
+Supply finite positive responses, mark missing responses with \code{NA}, and
+assign one fold label per row. All rows of a unit share a fold. Each
+training fold needs at least two observed units and measurements for
+every trait. With missing responses, the fold table reports observed
+cell and unit counts. If both sources have separate variances per trait,
+the observed units for each trait must distinguish the two kernels.
+Each training fit and the full-data refit estimate
+one Gamma shape per trait, greater than \code{1e-6} and less than \code{1e5}.
+The score subtracts the training Laplace log likelihood from the joint
+likelihood of measured training and held responses at the training
+estimates. Each calculation uses its own
+conditional mode and observed Gamma Hessian. The selector checks the
+training likelihood against the native fit, retains failed fold rows,
+and requires a finite score for every candidate and fold. Predictive
+calibration of the approximation remains unverified.
+\code{\link[=exponential]{exponential()}} uses the same family layout and observed curvature, with
+the Gamma shape fixed at one for each trait. The fixed shape contributes
+zero free parameters to AIC or BIC.
+Beta logit blocked CV uses trait intercepts and the same fixed
+phylogenetic and ordinary latent covariance sources. Set \code{cluster}
+to the unit column and give all rows of each unit the same fold label.
+Supply numeric trait columns and mark missing cells with \code{NA}.
+Measured responses must lie between \code{1e-12} and \code{1 - 1e-12},
+inclusive. Each training fold needs at least two observed units and
+measurements for every trait. Each held fold needs a measured response.
+For masked inputs the fold table reports measured cells and units.
+Training fits and the full-data refit estimate one finite precision per
+trait, greater than \code{1e-6}. The joint held log score subtracts the
+training Laplace log likelihood from the full-data Laplace log
+likelihood at the same training estimates. Each calculation uses its
+own conditional mode and a positive-definite Hessian from the signed
+observed Beta curvature. The selector checks the training likelihood
+against the native fit and retains failed fold rows. Selection requires
+finite scores for every candidate and fold. Predictive calibration of
+this approximation remains unverified.
+Bernoulli and grouped binomial blocked CV use the same two covariance
+sources and trait intercepts, with \code{cluster} set to the unit column.
+Supported links are logit, probit and complementary log-log.
+For Bernoulli responses, supply zero/one or logical columns
+in \code{traits()}. For grouped binomial responses, supply
+\code{traits(cbind(successes, failures), ...)} responses with at least two
+trials per cell. Grouped trial totals may vary across rows and traits.
+Mark missing counts with NA. If successes or failures are missing,
+the entire cell is omitted. Masked fold rows report measured cells,
+units, trials and successes.
+Every training fold needs at least two units and both outcomes for each
+Bernoulli trait or both successes and failures for each grouped trait.
+Each training fit and the full-data refit must pass the binomial
+prevalence, loading, and fitted-probability saturation screen. With two
+diagonal sources, masked logit and probit or complementary log-log
+Bernoulli comparisons check the largest projected latent SD on the link
+scale (limit 8) in place of the shared-loading ratio checks.
+The selector compares full-data and training Laplace log likelihoods at
+the training estimates, using each cell's trial total and the observed
+curvature for the chosen link. It verifies the training likelihood against
+the native fit. The fold table retains training or scoring failures, and selection
+requires a finite score for every candidate and fold. Predictive
+calibration of the approximation remains unverified.
+
+Beta-binomial logit blocked CV uses the same two covariance sources and
+trait intercepts. Set \code{cluster} to the unit column and give all rows
+of a unit the same fold label. Supply
+\code{traits(cbind(successes, failures), ...)} responses with at least two
+trials per measured cell. If either count is missing, omit the whole
+cell. Every training fold needs at least two observed units and both
+successes and failures for each trait. Each held fold needs a measured
+response. The selector checks that subsetting preserves the successes
+and trial totals of every training cell. For masked inputs the fold
+table reports measured cells, units, trials and successes.
+The joint held log score subtracts the training Laplace log likelihood
+from the full-data Laplace log likelihood at the training estimates,
+including one precision per trait. Each calculation uses its own
+conditional mode and a positive-definite Hessian from the signed
+observed curvature. Held successes and trial totals enter the full-data
+calculation. The selector checks the training likelihood against the
+native fit and applies the precision diagnostic to training fits and the
+full-data refit. Selection requires finite scores for every candidate and
+fold. Predictive calibration of this approximation remains unverified.
+
+Blocked CV for these mixed responses uses the same two covariance sources
+and trait intercepts. Assign every row of a unit to the same fold.
+Each training fold needs at least two observed units, repeated measured
+observations of a Gaussian trait within at least one unit, and a positive
+observed count for every Poisson trait. Each fold estimates one shared
+Gaussian residual SD from its measured training responses. An
+Exponential trait contributes no free shape parameter. Each Bernoulli
+trait needs both outcomes in the training data, with one trial per
+measured response. For data
+with missing responses, the fold table reports observed cell and unit
+counts. When both sources estimate a separate variance per trait, each
+trait's training units must distinguish the two kernels.
+The selector scores the measured held responses jointly by taking the
+difference of the full and training Laplace log likelihoods at the
+native training estimates. Each calculation uses its own conditional
+mode and observed Hessian. The selector checks the training likelihood
+and observation count against the native fit, retains fold failures,
+and selects ranks only when every candidate and fold has a finite
+score. Predictive calibration of the approximation remains unverified.
 }
 
 \examples{

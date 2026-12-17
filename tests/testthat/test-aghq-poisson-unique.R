@@ -42,6 +42,21 @@ test_that("nested Poisson AGHQ fits and retains the shared and unique variances"
   expect_null(fit$sd_report)
   expect_error(confint(fit), "unavailable for nested Poisson AGHQ")
   expect_true(all(is.finite(predict(fit)$est)))
+  expect_error(aghq_psi_profile(fit, "unknown", 0.02),
+               class = "gllvmTMB_aghq_psi_profile_trait")
+  expect_error(aghq_psi_profile(fit, "t2", -0.02),
+               class = "gllvmTMB_aghq_psi_profile_grid")
+  expect_error(aghq_psi_profile(list(), "t2", 0.02),
+               class = "gllvmTMB_aghq_psi_profile_fit")
+  before <- fit$opt$par
+  report_state <- fit$tmb_obj$env$last.par.best
+  profile <- aghq_psi_profile(fit, "t2", c(0, 0.02, 0.02))
+  expect_identical(profile$variance, c(0, 0.02))
+  expect_true(all(profile$status == "ok"))
+  expect_lt(abs(profile$delta_nll[1L]), 1e-6)
+  expect_gt(profile$delta_nll[2L], 0)
+  expect_identical(fit$opt$par, before)
+  expect_identical(fit$tmb_obj$env$last.par.best, report_state)
   par <- fit$opt$par
   beta <- unname(par[names(par) == "b_fix"])
   loading <- drop(fit$report$Lambda_B)

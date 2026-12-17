@@ -243,6 +243,7 @@ reference:
     - gllvmTMB
     - traits
     - gllvmTMBcontrol
+    - aghq_psi_profile
     - fixed_effect_priors
     - miss_control
     - impute_model

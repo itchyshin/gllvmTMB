@@ -1,5 +1,11 @@
 # gllvmTMB development
 
+* `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
+  unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
+  Direct integration checked the profiles on three simulated panels.
+  The diagnostic reports likelihood differences without confidence intervals.
+
+
 * Explicit AGHQ node counts now support a single ordinary rank-one
   `latent(..., unique = TRUE)` block in complete Poisson log-link panels
   with at least three traits, unit weights, and unconstrained parameters.

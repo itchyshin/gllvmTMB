@@ -1,5 +1,11 @@
 # gllvmTMB 0.9.3
 
+* `select_lv()` previews rank comparison across named covariance sources.
+  The rank-selection guide shows the supported model and scoring combinations.
+  An information-criterion choice from an incomplete grid is provisional.
+  Blocked cross-validation requires a finite score for every candidate and fold
+  before it selects a model (#2140).
+
 * Adaptive Gauss–Hermite quadrature (AGHQ) uses a fully adapted gradient
   for eligible complete rank-two Bernoulli logit panels with unpenalised
   loadings. It warm-starts the latent mode solve within each optimiser

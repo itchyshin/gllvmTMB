@@ -171,7 +171,7 @@
 
 .aghq_conditional_training_eta <- function(object) {
   eta <- as.numeric(object$report$eta)
-  if (!isTRUE(object$aghq$used)) return(eta)
+  if (!isTRUE(object$aghq$used) || isTRUE(object$aghq$nested_poisson)) return(eta)
   mode <- .aghq_conditional_modes(object)
   site <- object$tmb_data$site_id + 1L
   trait <- object$tmb_data$trait_id + 1L
@@ -188,7 +188,7 @@
 }
 
 .aghq_warn_re_gap <- function(object, fn_label) {
-  if (!isTRUE(object$aghq$used)) {
+  if (!isTRUE(object$aghq$used) || isTRUE(object$aghq$nested_poisson)) {
     return(invisible(NULL))
   }
   cli::cli_warn(c(

@@ -3935,7 +3935,7 @@ predict.gllvmTMB_multi <- function(
             nrow = object$n_sites,
             ncol = object$d_B
           ))
-        } else if (isTRUE(object$aghq$used)) {
+        } else if (isTRUE(object$aghq$used) && !isTRUE(object$aghq$nested_poisson)) {
           t(.aghq_conditional_modes(object))
         } else {
           matrix(

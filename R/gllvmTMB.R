@@ -3051,6 +3051,13 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   random part must be a single ordinary `latent()` block on the unit tier.
 #'   Check `fit$aghq$used` and `fit$aghq$converged`; a non-converged AGHQ fit
 #'   warns that its estimates may be unreliable.
+#'   For Poisson log-link models, an explicit node count of at least two
+#'   also admits a single ordinary rank-one `latent(..., unique = TRUE)`
+#'   block with at least three traits, one observed record per site and trait,
+#'   unit weights, and unconstrained model parameters. Nested quadrature
+#'   estimates the trait-specific variances alongside the shared loadings.
+#'   This route returns point estimates. Standard errors and intervals are
+#'   unavailable, and recovery evidence is limited to small simulated panels.
 #' @param aghq_iter_cap Optimiser iteration budget for the first adaptation
 #'   pass. Default `1L`. Later passes escalate when continuation is enabled.
 #' @param aghq_n_adapt Maximum number of adaptation passes. Default `400L`.

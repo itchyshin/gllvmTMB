@@ -266,7 +266,14 @@ gain does not justify the cost. \strong{Opt-in and experimental}: no capability
 claim is made for quadrature-fitted models, and eligibility is narrow — the
 random part must be a single ordinary \code{latent()} block on the unit tier.
 Check \code{fit$aghq$used} and \code{fit$aghq$converged}; a non-converged AGHQ fit
-warns that its estimates may be unreliable.}
+warns that its estimates may be unreliable.
+For Poisson log-link models, an explicit node count of at least two
+also admits a single ordinary rank-one \code{latent(..., unique = TRUE)}
+block with at least three traits, one observed record per site and trait,
+unit weights, and unconstrained model parameters. Nested quadrature
+estimates the trait-specific variances alongside the shared loadings.
+This route returns point estimates. Standard errors and intervals are
+unavailable, and recovery evidence is limited to small simulated panels.}
 
 \item{aghq_iter_cap}{Optimiser iteration budget for the first adaptation
 pass. Default \code{1L}. Later passes escalate when continuation is enabled.}

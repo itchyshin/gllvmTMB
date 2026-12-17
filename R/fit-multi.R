@@ -1606,6 +1606,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ))
       return(c(delta_id, 0L))
     }
+    if (inherits(f, "gllvmTMB_exponential") &&
+        (!identical(f$family, "Gamma") || !identical(f$link, "log"))) {
+      cli::cli_abort("Use {.fn exponential} with its log link and unit shape.")
+    }
     fid <- switch(
       f$family,
       gaussian          = 0L,
@@ -1809,6 +1813,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     fam_idx       <- match(as.character(data[[fam_var]]), fam_levels)
     family_id_vec <- fids[fam_idx]
     link_id_vec   <- lids[fam_idx]
+    by_family_exponential <- vapply(family, inherits, logical(1), what = "gllvmTMB_exponential")
+    exponential_rows <- by_family_exponential[fam_idx]
     for (i in seq_along(family_per_row)) family_per_row[[i]] <- family[[fam_idx[i]]]
     family_id <- 0L
     family_input <- family    # M1.8: preserve original list (with family_var attr)
@@ -1820,6 +1826,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     n_obs <- nrow(data)
     family_id_vec <- rep(family_id, n_obs)
     link_id_vec   <- rep(link_id,   n_obs)
+    exponential_rows <- rep(inherits(family, "gllvmTMB_exponential"), n_obs)
     for (i in seq_along(family_per_row)) family_per_row[[i]] <- family
     family_input <- family    # M1.8: single-family path; family_input == family
   }
@@ -1933,23 +1940,133 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## requires fixed observation SD, positive weights and a rank-two screen of
   ## the observed same-trait kernel patterns. This screen is necessary for
   ## admission, not proof of identification or recovery. Other requests error.
-  is_kernel_unique <- vapply(seq_along(parsed$covstructs), function(i) {
-    cs <- parsed$covstructs[[i]]
-    if (!identical(cs$kind, "phylo_rr")) return(FALSE)
-    mode <- cs$extra[[".kernel_mode"]]
-    isTRUE(cs$extra[[".phylo_unique"]]) &&
-      !is.null(mode) &&
-      as.character(mode) %in% c("unique", "indep")
+  is_phylo_psi <- kinds == "phylo_rr" & vapply(parsed$covstructs, function(cs) {
+    isTRUE(cs$extra$.phylo_unique)
   }, logical(1L))
-  kernel_names <- unique(vapply(Filter(function(cs) {
-    identical(cs$kind, "phylo_rr") &&
-      identical(as.character(cs$extra[[".kernel_mode"]]), "latent") &&
-      !is.null(cs$extra[[".kernel_name"]])
-  }, parsed$covstructs), function(cs) as.character(cs$extra[[".kernel_name"]]), character(1L)))
+  is_auto_phylo_psi <- is_phylo_psi & vapply(parsed$covstructs, function(cs) {
+    isTRUE(cs$extra$.auto_unique)
+  }, logical(1L))
+  kernel_source_names <- vapply(parsed$covstructs, function(cs) {
+    cs$extra[[".kernel_name"]] %||% ""
+  }, character(1L))
+  kernel_source_modes <- vapply(parsed$covstructs, function(cs) {
+    cs$extra[[".kernel_mode"]] %||% ""
+  }, character(1L))
+  named_kernel <- kinds == "phylo_rr" & nzchar(kernel_source_names)
+  is_kernel_unique <- named_kernel & is_phylo_psi &
+    kernel_source_modes %in% c("unique", "indep")
+
+  ## A folded Psi and an explicit diagonal are duplicates only for the same
+  ## source. Preserve the unnamed phylo guard and also reject named duplicates
+  ## supplied as two explicit diagonals.
+  explicit_phylo_psi <- which(is_phylo_psi & !is_auto_phylo_psi)
+  duplicate_folded_psi <- any(vapply(explicit_phylo_psi, function(i) {
+    any(is_auto_phylo_psi & groupings == groupings[[i]] &
+          kernel_source_names == kernel_source_names[[i]])
+  }, logical(1L)))
+  named_psi_idx <- which(is_kernel_unique)
+  duplicate_named_psi <- anyDuplicated(data.frame(
+    name = kernel_source_names[named_psi_idx],
+    group = groupings[named_psi_idx]
+  )) > 0L
+  if (duplicate_folded_psi || duplicate_named_psi) {
+    cli::cli_abort(c(
+      "Duplicate source-specific {.field Psi} terms were supplied.",
+      "i" = "Keep one trait-specific diagonal per source and grouping.",
+      ">" = "For a folded {.code *_latent(..., unique = TRUE)} term, remove the matching explicit diagonal."
+    ))
+  }
+
+  kernel_latent_idx <- which(named_kernel & kernel_source_modes == "latent")
+  latent_kernel_names <- unique(kernel_source_names[kernel_latent_idx])
+  standalone_indep <- kernel_source_modes == "indep" &
+    !kernel_source_names %in% latent_kernel_names
+  kernel_tier_idx <- which(named_kernel &
+    (kernel_source_modes == "latent" | standalone_indep))
+  kernel_names <- unique(kernel_source_names[named_kernel])
+  kernel_columns <- vapply(parsed$covstructs[named_kernel], function(cs) {
+    columns <- all.vars(cs$lhs)
+    if (length(columns) == 1L) columns else NA_character_
+  }, character(1L))
+  crossed_kernels <- length(unique(stats::na.omit(kernel_columns))) > 1L
+  crossed_groups <- NULL
+  if (crossed_kernels) {
+    tier_names <- kernel_source_names[kernel_tier_idx]
+    tier_columns <- kernel_columns[match(kernel_tier_idx, which(named_kernel))]
+    same_source <- tier_columns[match(kernel_source_names[named_kernel], tier_names)]
+    psi_by_source <- table(factor(kernel_source_names[is_kernel_unique], levels = kernel_names))
+    bare_groups <- Map(function(cs, column) {
+      !is.na(column) && identical(cs$lhs, call("+", 0, as.name(column)))
+    }, parsed$covstructs[named_kernel], kernel_columns)
+    latent_ranks <- vapply(parsed$covstructs[kernel_latent_idx], function(cs) {
+      isTRUE(as.numeric(cs$extra$d %||% 1L) == 1)
+    }, logical(1L))
+    if (length(kernel_names) != 2L || length(kernel_tier_idx) != 2L ||
+        anyDuplicated(tier_names) || anyNA(same_source) ||
+        !identical(kernel_columns, same_source) || length(unique(tier_columns)) != 2L ||
+        !all(named_kernel) || !all(unlist(bare_groups)) || !all(psi_by_source == 1L) ||
+        any(is_kernel_unique & kernel_source_modes == "unique" & !is_auto_phylo_psi) ||
+        !all(latent_ranks)) {
+      cli::cli_abort(c(
+        "Crossed kernels require two distinctly named intercept-only kernel sources.",
+        ">" = "Use one {.fn kernel_indep} or {.code kernel_latent(d = 1, unique = TRUE)} per grouping column, with a different {.arg name} for each."
+      ), class = "gllvmTMB_crossed_kernel_unsupported")
+    }
+    fixed_terms <- stats::terms(parsed$fixed)
+    trait_means <- identical(attr(fixed_terms, "term.labels"), trait) ||
+      (length(attr(fixed_terms, "term.labels")) == 0L &&
+       attr(fixed_terms, "intercept") == 1L)
+    if (is.null(known_sigma_eps) || known_sigma_eps <= 0 ||
+        any(family_id_vec != 0L | link_id_vec != 0L) ||
+        !identical(estimator, "ml") || isTRUE(REML) ||
+        !identical(engine, "tmb") || !identical(control$integration, "laplace") ||
+        !is.null(control$loading_ridge) || !is.null(control$fixed_effect_priors) ||
+        !is.null(control$kernel_psi_sd_prior) || !is.null(control$residual_sd_prior) ||
+        (!is.null(weights) && (anyNA(weights) || any(weights != 1))) ||
+        !is.null(known_V) || !is.null(phylo_tree) || !is.null(phylo_vcv) ||
+        !is.null(lambda_constraint) || !is.null(Xcoef_fixed) ||
+        !is.null(parsed$offset_expr) || !is.null(parsed$structured_rho) || !trait_means) {
+      cli::cli_abort(c(
+        "Crossed kernels require native Gaussian identity ML with Laplace integration and positive fixed observation SD.",
+        ">" = "Supply positive {.arg known_sigma_eps} and intercept-only means. Omit REML, offsets, non-unit weights, priors, and extra covariance specifications."
+      ), class = "gllvmTMB_crossed_kernel_unsupported")
+    }
+    crossed_groups <- lapply(tier_columns, function(column) {
+      values <- data[[column]]
+      if (!(is.factor(values) || is.character(values)) || anyNA(values)) {
+        cli::cli_abort(c(
+          "Crossed kernel grouping {.field {column}} must be a complete factor or character column in {.arg data}.",
+          ">" = "Match the column's levels to the row and column names of its {.arg K}."
+        ), class = "gllvmTMB_crossed_kernel_grouping")
+      }
+      droplevels(as.factor(values))
+    })
+    names(crossed_groups) <- tier_names
+    group_pairs <- unique(as.data.frame(crossed_groups))
+    if (any(vapply(group_pairs, anyDuplicated, integer(1L)) == 0L)) {
+      cli::cli_abort(c(
+        "The two kernel groupings must cross in the fitted records.",
+        "i" = "At least one level in each grouping must occur with multiple levels of the other.",
+        ">" = "Use one grouping column for shared groups, or supply records with two crossed grouping columns."
+      ), class = "gllvmTMB_crossed_kernel_grouping")
+    }
+    for (r in seq_along(crossed_groups)) {
+      K <- parsed$covstructs[[kernel_tier_idx[[r]]]]$extra$vcv
+      levs <- levels(crossed_groups[[r]])
+      if (!is.matrix(K) || !all(levs %in% rownames(K)) ||
+          !all(levs %in% colnames(K)) || anyDuplicated(rownames(K)) ||
+          anyDuplicated(colnames(K))) {
+        cli::cli_abort(c(
+          "The kernel for {.field {tier_columns[[r]]}} must cover its observed groups with unique matrix row and column names.",
+          ">" = "Supply a square named covariance matrix for those levels in {.arg K}."
+        ), class = "gllvmTMB_crossed_kernel_grouping")
+      }
+    }
+  }
   exact_pair_marginal <- !is.null(known_sigma_eps) &&
     isTRUE(as.numeric(known_sigma_eps) == 0)
   if (exact_pair_marginal &&
-      (length(kernel_names) != 2L || sum(is_kernel_unique) != 2L)) {
+      (length(latent_kernel_names) != 2L || sum(is_kernel_unique) != 2L)) {
     cli::cli_abort(c(
       "A zero known observation SD is supported only for the exact two-kernel Gaussian route.",
       "i" = "The route requires exactly two named {.fn kernel_latent} tiers, each with {.code unique = TRUE}.",
@@ -1985,18 +2102,27 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
     known_error_kernel_split <- FALSE
-    if (!is.null(known_sigma_eps)) {
-      latent_idx <- which(vapply(seq_along(parsed$covstructs), function(i) {
-        cs <- parsed$covstructs[[i]]
-        identical(cs$kind, "phylo_rr") &&
-          identical(as.character(cs$extra[[".kernel_mode"]]), "latent") &&
-          !is.null(cs$extra[[".kernel_name"]])
+    # Pure log-linked count models use no Gaussian observation-error variance.
+    log_poisson <- all(family_id_vec == 2L & link_id_vec == 0L)
+    log_nb2 <- all(family_id_vec == 5L & link_id_vec == 0L)
+    log_nb1 <- all(family_id_vec == 15L & link_id_vec == 0L)
+    log_count <- log_poisson || log_nb2 || log_nb1
+    estimated_gaussian_sd <- is.null(known_sigma_eps) && all(family_id_vec == 0L & link_id_vec == 0L)
+    fitted_kernel_split <- FALSE
+    if ((log_count || estimated_gaussian_sd) && !crossed_kernels && all(named_kernel) &&
+        identical(estimator, "ml") && !isTRUE(REML) && identical(engine, "tmb") &&
+        identical(control$integration, "laplace") && is.null(known_V) &&
+        is.null(control$kernel_psi_sd_prior) && is.null(control$loading_ridge) &&
+        is.null(control$fixed_effect_priors) &&
+        (!estimated_gaussian_sd || is.null(control$residual_sd_prior)) &&
+        (is.null(weights) || all(weights == 1))) {
+      fitted_kernel_split <- all(vapply(parsed$covstructs[kernel_latent_idx], function(cs) {
+        isTRUE(as.numeric(cs$extra$d %||% 1L) == 1)
       }, logical(1L)))
-      latent_names <- vapply(latent_idx, function(i) {
-        as.character(parsed$covstructs[[i]]$extra[[".kernel_name"]])
-      }, character(1L))
-      if (length(latent_idx) == 2L && length(unique(latent_names)) == 2L &&
-          !is.null(species) && species %in% names(data)) {
+    }
+    if (!is.null(known_sigma_eps) || fitted_kernel_split) {
+      if (length(kernel_tier_idx) == 2L && length(kernel_names) == 2L &&
+          (crossed_kernels || (!is.null(species) && species %in% names(data)))) {
         trait_col <- if (is.character(trait) && length(trait) == 1L &&
                          trait %in% names(data)) trait else "trait"
         if (trait_col %in% names(data)) {
@@ -2012,11 +2138,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           }
           .abort_empty_trait_levels(empty_level_data, trait_col)
           trait_values <- as.character(data[[trait_col]])
-          species_values <- as.character(data[[species]])
-          species_levels <- if (is.factor(data[[species]])) {
-            levels(data[[species]])
-          } else {
-            levels(factor(data[[species]]))
+          source_groups <- if (crossed_kernels) crossed_groups else {
+            rep(list(as.factor(data[[species]])), length(kernel_tier_idx))
           }
           if (!is.null(is_y_observed) && length(is_y_observed) != nrow(data)) {
             cli::cli_abort(c(
@@ -2029,25 +2152,28 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             as.logical(is_y_observed)
           }
           observed[is.na(observed)] <- FALSE
-          eligible <- observed & !is.na(trait_values) & !is.na(species_values)
+          eligible <- observed & !is.na(trait_values) &
+            !is.na(source_groups[[1L]]) & !is.na(source_groups[[2L]])
           declared_traits <- if (is.factor(data[[trait_col]])) {
             levels(data[[trait_col]])
           } else {
             unique(trait_values[!is.na(trait_values)])
           }
-          kernel_matrices <- lapply(latent_idx, function(i) {
+          kernel_matrices <- lapply(kernel_tier_idx, function(i) {
             parsed$covstructs[[i]]$extra$vcv
           })
-          if (length(declared_traits) > 0L &&
+          minimum_traits <- if (fitted_kernel_split && length(kernel_latent_idx)) 3L else 1L
+          if (length(declared_traits) >= minimum_traits &&
               all(vapply(kernel_matrices, function(K) {
                 is.matrix(K) && !is.null(rownames(K)) &&
                   !is.null(colnames(K))
               }, logical(1L)))) {
             psi_pattern_ranks <- vapply(declared_traits, function(trait_value) {
               ids <- which(eligible & trait_values == trait_value)
-              species_rows <- species_values[ids]
-              if (length(species_rows) < 2L) return(1L)
-              kernel_columns <- lapply(kernel_matrices, function(K) {
+              if (length(ids) < 2L) return(c(1L, 1L))
+              kernel_columns <- Map(function(K, group) {
+                species_levels <- levels(group)
+                species_rows <- as.character(group[ids])
                 if (!all(species_levels %in% rownames(K)) ||
                     !all(species_levels %in% colnames(K))) return(NULL)
                 ## Match the species-level covariance used by the engine.
@@ -2059,24 +2185,46 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                   diag(K_used) <- diag(K_used) + 1e-8
                 }
                 as.numeric(K_used[species_rows, species_rows, drop = FALSE])
-              })
+              }, kernel_matrices, source_groups)
               if (!all(vapply(kernel_columns, length, integer(1L)) > 0L)) {
-                return(1L)
+                return(c(1L, 1L))
               }
               kernel_basis <- do.call(cbind, kernel_columns)
               kernel_norm <- sqrt(colSums(kernel_basis^2))
-              if (!all(is.finite(kernel_norm) & kernel_norm > 0)) return(1L)
+              if (!all(is.finite(kernel_norm) & kernel_norm > 0)) return(c(1L, 1L))
               kernel_basis <- sweep(kernel_basis, 2L, kernel_norm, "/")
-              as.integer(qr(kernel_basis, tol = 1e-8)$rank)
-            }, integer(1L))
+              source_rank <- qr(kernel_basis, tol = 1e-8)$rank
+              residual_rank <- if (estimated_gaussian_sd) {
+                observation_identity <- as.numeric(diag(length(ids))) / sqrt(length(ids))
+                qr(cbind(kernel_basis, observation_identity), tol = 1e-8)$rank
+              } else source_rank
+              c(source_rank, residual_rank)
+            }, integer(2L))
             ## Psi is diagonal in trait space. Cross-trait covariance entries,
             ## including cross-lineage K_HP blocks, cannot separate its two
             ## kernel-specific variances. Require independent K patterns on
             ## the observed same-trait blocks for every declared trait.
-            known_error_kernel_split <- all(psi_pattern_ranks == 2L)
+            known_error_kernel_split <- all(psi_pattern_ranks[1L, ] == 2L) &&
+              (!estimated_gaussian_sd || any(psi_pattern_ranks[2L, ] == 3L))
           }
         }
       }
+    }
+    if ((!known_error_kernel_split || sum(is_kernel_unique) != 2L) && log_count) {
+      count_family <- if (log_poisson) "Poisson" else if (log_nb2) "NB2" else "NB1"
+      cli::cli_abort(c(
+        "The requested multi-kernel uniqueness terms cannot be fitted under this design.",
+        "i" = paste0("Log-", count_family,
+                     " ML requires two separable named kernels on the same grouping with ranks zero or one."),
+        ">" = "Use unit weights and at least three measured traits for a positive rank."
+      ))
+    }
+    if ((!known_error_kernel_split || sum(is_kernel_unique) != 2L) && estimated_gaussian_sd && fitted_kernel_split) {
+      cli::cli_abort(c(
+        "The requested multi-kernel uniqueness terms cannot be fitted under this design.",
+        "i" = "The Gaussian residual variance and named source diagonals cannot be separated on the observed cells.",
+        ">" = "Check the same-trait replicates and kernel patterns, or supply a fixed observation SD with {.arg known_sigma_eps}."
+      ))
     }
     if (!known_error_kernel_split || sum(is_kernel_unique) != 2L) {
       cli::cli_abort(c(
@@ -2106,20 +2254,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## residual was retired with `unique()`, so this only governs the default.
   ## No new identifiability logic beyond the design doc's per-family table;
   ## mirrors the C3.2 drop-and-rederive pattern above.
-  auto_unique_off_family <- all(family_id_vec %in% c(12L, 13L, 14L, 20L))
+  ## An explicit structured rank comparison must retain the same requested
+  ## diagonal at positive ranks as at rank zero. The later B/W identifiability
+  ## checks still govern observation-level diagonals.
+  auto_unique_off_family <- all(family_id_vec %in% c(12L, 13L, 14L, 20L)) &&
+    !isTRUE(control$.structured_rank_keep_diagonals)
   ## Mark the auto-emitted residual Psi covstructs.
   is_auto_psi <- vapply(seq_along(parsed$covstructs), function(i) {
     cs <- parsed$covstructs[[i]]
     identical(cs$kind, "diag") && isTRUE(cs$extra$.auto_unique)
-  }, logical(1L))
-  ## Source-specific auto-Psi companion (Stage A): `phylo_latent(unique = TRUE)`
-  ## auto-emits a `phylo_rr(.phylo_unique, .auto_unique)` companion (the
-  ## phylo-structured diagonal Psi_phy (x) A). Tracked separately from the plain
-  ## `diag` auto-Psi because it is a `phylo_rr` covstruct.
-  is_auto_phylo_psi <- vapply(seq_along(parsed$covstructs), function(i) {
-    cs <- parsed$covstructs[[i]]
-    identical(cs$kind, "phylo_rr") && isTRUE(cs$extra$.phylo_unique) &&
-      isTRUE(cs$extra$.auto_unique)
   }, logical(1L))
   ## Deduplicate: if an EXPLICIT (non-auto, non-indep) `diag` is present at the
   ## same grouping as an auto-Psi (e.g. a transitional `latent(...) +
@@ -2136,27 +2279,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }, character(1L))
     explicit_groups <- explicit_diag_group[!is.na(explicit_diag_group)]
     drop_psi <- is_auto_psi & (groupings %in% explicit_groups)
-  }
-  ## Duplicate guard for source/kernel latent-Psi folds. The compatibility
-  ## spelling is `*_latent(unique = FALSE)` + `*_unique()`. If the user asks
-  ## for the folded Psi with `unique = TRUE` and also supplies an explicit
-  ## `*_unique()` companion, the model carries two diagonal Psi terms on the
-  ## same relatedness source; abort rather than silently dropping one.
-  if (any(is_auto_phylo_psi)) {
-    explicit_phylo_group <- vapply(seq_along(parsed$covstructs), function(i) {
-      cs <- parsed$covstructs[[i]]
-      if (identical(cs$kind, "phylo_rr") && isTRUE(cs$extra$.phylo_unique) &&
-          !isTRUE(cs$extra$.auto_unique)) deparse(cs$group) else NA_character_
-    }, character(1L))
-    explicit_phylo_groups <- explicit_phylo_group[!is.na(explicit_phylo_group)]
-    duplicate_source_psi <- is_auto_phylo_psi & (groupings %in% explicit_phylo_groups)
-    if (any(duplicate_source_psi)) {
-      cli::cli_abort(c(
-        "Duplicate source-specific {.field Psi} terms were supplied.",
-        "i" = "Remove the deprecated {.code *_unique()} term and keep {.code *_latent(..., unique = TRUE)}.",
-        ">" = "The folded and explicit terms target the same diagonal covariance component."
-      ))
-    }
   }
   ## Per-family default gate: for a fit whose response is ENTIRELY
   ## ordinal_probit / delta (the design doc's Psi-"off" cells), drop the
@@ -4567,6 +4689,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Masked rows may carry the internal sentinel y = 0 under
   ## response = "include" and are excluded by !masked_response.
   positive_rows <- (family_id_vec %in% c(3L, 4L)) & !masked_response
+  measured_exponential <- exponential_rows & !masked_response
+  if (any(!is.finite(y[measured_exponential]) | y[measured_exponential] <= 0)) {
+    cli::cli_abort(c(
+      "Exponential measured responses must be finite and strictly positive.",
+      ">" = "Check non-finite values, mark missing measurements with {.code NA}, and choose a family whose support includes any observed zeros or negative values."
+    ), class = "gllvmTMB_response_support")
+  }
   if (any(positive_rows)) {
     if (any(y[positive_rows] <= 0))
       cli::cli_abort(c(
@@ -5101,6 +5230,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## components can carry independent K_r, Lambda_r, and optional Psi_r.
   n_kernel_tiers <- 0L
   n_kernel_levels <- 1L
+  kernel_levels_by_tier <- 1L
+  kernel_group_id <- species_id
   max_kernel_rank <- 1L
   kernel_rank <- 1L
   kernel_has_latent <- 0L
@@ -5115,9 +5246,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   kernel_diagnostics <- NULL
   kernel_matrix_list <- NULL
   if (use_kernel_multi) {
-    levs <- levels(data[[species]])
     n_kernel_tiers <- length(unique_kernel_names)
-    n_kernel_levels <- length(levs)
+    groups_by_tier <- if (crossed_kernels) crossed_groups[unique_kernel_names] else {
+      rep(list(data[[species]]), n_kernel_tiers)
+    }
+    kernel_levels_by_tier <- unname(vapply(groups_by_tier, nlevels, integer(1L)))
+    n_kernel_levels <- max(kernel_levels_by_tier)
+    if (crossed_kernels) {
+      kernel_group_id <- unlist(lapply(groups_by_tier, as.integer), use.names = FALSE) - 1L
+    }
     kernel_rank <- integer(n_kernel_tiers)
     kernel_has_latent <- integer(n_kernel_tiers)
     kernel_has_diag <- integer(n_kernel_tiers)
@@ -5129,10 +5266,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       dim = c(n_kernel_tiers, n_kernel_levels, n_kernel_levels)
     )
     K_kernel_raw <- array(
-      0.0,
-      dim = c(n_kernel_tiers, n_kernel_levels, n_kernel_levels)
-    )
-    K_kernel <- array(
       0.0,
       dim = c(n_kernel_tiers, n_kernel_levels, n_kernel_levels)
     )
@@ -5151,37 +5284,41 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       }, character(1L))
       latent_idx <- term_idx[modes_r == "latent"]
       diag_idx <- term_idx[modes_r %in% c("unique", "indep")]
-      if (length(latent_idx) != 1L) {
+      diagonal_only <- !exact_pair_marginal && length(term_idx) == 1L &&
+        identical(modes_r, "indep")
+      if (!diagonal_only && length(latent_idx) != 1L) {
         cli::cli_abort(c(
-          "Each named multi-kernel tier needs exactly one {.fn kernel_latent} term.",
+          "Each named multi-kernel tier needs one {.fn kernel_latent} term or a standalone {.fn kernel_indep} term.",
           "i" = "Tier {.val {nm}} has {length(latent_idx)} latent terms.",
-          ">" = "Use one {.fn kernel_latent} term for each named tier."
+          ">" = "For a standalone {.fn kernel_indep} tier, use two named Gaussian sources with positive {.arg known_sigma_eps}."
         ))
       }
-      auto_diag <- vapply(diag_idx, function(i) {
-        isTRUE(parsed$covstructs[[i]]$extra$.auto_unique)
-      }, logical(1L))
-      folded_psi <- length(diag_idx) == 1L && isTRUE(auto_diag[[1L]])
-      if (length(diag_idx) > 0L && !folded_psi) {
+      folded_psi <- length(diag_idx) == 1L &&
+        isTRUE(parsed$covstructs[[diag_idx]]$extra$.auto_unique)
+      if (length(diag_idx) > 0L && !folded_psi && !diagonal_only) {
         cli::cli_abort(c(
-          "This multi-kernel fit cannot take an explicit kernel-level {.field Psi} term.",
+          "This multi-kernel fit cannot take an explicit kernel-level {.field Psi} term alongside a latent term.",
           "i" = "Tier {.val {nm}} includes a separate {.fn kernel_unique} or {.fn kernel_indep} diagonal.",
-          ">" = "Ask for the trait-specific diagonal with {.code kernel_latent(..., unique = TRUE)} on each named kernel. A separate {.fn kernel_unique} term is not accepted on this path."
+          ">" = "Use {.code kernel_latent(..., unique = TRUE)} to add the trait-specific diagonal to a latent tier."
         ))
       }
 
-      cs_lat <- parsed$covstructs[[latent_idx]]
-      lhs_vars <- all.vars(cs_lat$lhs)
-      if (!identical(lhs_vars, species)) {
+      cs_kernel <- parsed$covstructs[[if (diagonal_only) diag_idx else latent_idx]]
+      lhs_vars <- all.vars(cs_kernel$lhs)
+      if (!crossed_kernels && !identical(lhs_vars, species)) {
         cli::cli_abort(c(
           "Multi-kernel first wave requires all {.fn kernel_*} tiers to use the {.arg cluster} grouping.",
           "i" = "Expected grouping {.var {species}}; tier {.val {nm}} uses {.val {lhs_vars}}.",
-          ">" = "Crossed or different kernel groups are reserved for a later engine slice."
+          ">" = "For a shared group, match {.arg cluster} to that grouping column."
         ))
       }
+      group <- if (crossed_kernels) lhs_vars else species
+      levs <- levels(groups_by_tier[[r]])
+      n_levels <- kernel_levels_by_tier[[r]]
+      level_idx <- seq_len(n_levels)
 
-      rank_r <- as.integer(cs_lat$extra$d %||% 1L)
-      if (length(rank_r) != 1L || is.na(rank_r) || rank_r < 1L) {
+      rank_r <- if (diagonal_only) 0L else as.integer(cs_kernel$extra$d %||% 1L)
+      if (!diagonal_only && (length(rank_r) != 1L || is.na(rank_r) || rank_r < 1L)) {
         cli::cli_abort("{.arg d} for {.fn kernel_latent} tier {.val {nm}} must be a positive integer.")
       }
       if (rank_r > n_traits) {
@@ -5190,40 +5327,40 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           ">" = "Pass {.code d} at most {n_traits} in {.fn kernel_latent}."
         ))
       }
-      K <- cs_lat$extra$vcv
+      K <- cs_kernel$extra$vcv
       kernel_meta <- .cross_kernel_metadata(K)
       kernel_rho <- .cross_kernel_rho(K)
       if (!is.matrix(K) || !is.numeric(K) || nrow(K) != ncol(K)) {
         cli::cli_abort(
-          "{.arg K} for {.fn kernel_latent} tier {.val {nm}} must be a numeric square matrix."
+          "{.arg K} for named tier {.val {nm}} must be a numeric square matrix."
         )
       }
       if (is.null(rownames(K))) {
         cli::cli_abort(
-          "{.arg K} for {.fn kernel_latent} tier {.val {nm}} must have row names matching levels of {.var {species}}."
+          "{.arg K} for named tier {.val {nm}} must have row names matching levels of {.var {group}}."
         )
       }
       if (!all(levs %in% rownames(K))) {
         cli::cli_abort(c(
-          "{.arg K} for {.fn kernel_latent} tier {.val {nm}} does not cover all {.var {species}} levels.",
+          "{.arg K} for named tier {.val {nm}} does not cover all {.var {group}} levels.",
           "i" = "Missing levels: {.val {setdiff(levs, rownames(K))}}."
         ))
       }
       K <- K[levs, levs, drop = FALSE]
       if (max(abs(K - t(K)), na.rm = TRUE) > 1e-8) {
         cli::cli_abort(
-          "{.arg K} for {.fn kernel_latent} tier {.val {nm}} must be symmetric."
+          "{.arg K} for named tier {.val {nm}} must be symmetric."
         )
       }
       if (any(!is.finite(K))) {
         cli::cli_abort(
-          "{.arg K} for {.fn kernel_latent} tier {.val {nm}} must contain only finite values."
+          "{.arg K} for named tier {.val {nm}} must contain only finite values."
         )
       }
       evals <- eigen((K + t(K)) / 2, symmetric = TRUE, only.values = TRUE)$values
       if (min(evals) < -1e-8) {
         cli::cli_abort(c(
-          "{.arg K} for {.fn kernel_latent} tier {.val {nm}} must be positive semidefinite.",
+          "{.arg K} for named tier {.val {nm}} must be positive semidefinite.",
           "i" = "Minimum eigenvalue: {format(min(evals), digits = 4)}."
         ))
       }
@@ -5234,37 +5371,36 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         attr(K_stored, "gllvmTMB_cross_kernel") <- kernel_meta
       }
       K_jit <- if (exact_pair_marginal) K_stored else {
-        K_stored + diag(1e-8, n_kernel_levels)
+        K_stored + diag(1e-8, n_levels)
       }
-      K_kernel[r, , ] <- K_stored
-      K_kernel_raw[r, , ] <- K_stored
+      K_kernel_raw[r, level_idx, level_idx] <- K_stored
       kernel_matrix_list[[r]] <- K_stored
       if (!exact_pair_marginal) {
-        Ainv_kernel[r, , ] <- solve(K_jit)
+        Ainv_kernel[r, level_idx, level_idx] <- solve(K_jit)
         log_det_A_kernel[r] <- as.numeric(
           determinant(K_jit, logarithm = TRUE)$modulus
         )
       }
 
       kernel_rank[r] <- rank_r
-      kernel_has_latent[r] <- 1L
-      kernel_has_diag[r] <- if (folded_psi) 1L else 0L
+      kernel_has_latent[r] <- as.integer(!diagonal_only)
+      kernel_has_diag[r] <- as.integer(folded_psi || diagonal_only)
       kernel_g_offset[r] <- g_cursor
-      g_cursor <- g_cursor + n_kernel_levels * rank_r
+      g_cursor <- g_cursor + n_levels * rank_r
       if (kernel_has_diag[r] == 1L) {
         kernel_logsd_offset[r] <- logsd_cursor
         kernel_diag_offset[r] <- diag_cursor
         logsd_cursor <- logsd_cursor + n_traits
-        diag_cursor <- diag_cursor + n_kernel_levels * n_traits
+        diag_cursor <- diag_cursor + n_levels * n_traits
       }
       kernel_rows[[r]] <- data.frame(
         name = nm,
         internal_level = "kernel",
         index = r,
-        group = species,
+        group = group,
         rank = rank_r,
-        has_latent = TRUE,
-        has_psi = folded_psi,
+        has_latent = !diagonal_only,
+        has_psi = folded_psi || diagonal_only,
         rho = kernel_rho,
         stringsAsFactors = FALSE
       )
@@ -5272,10 +5408,24 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     max_kernel_rank <- max(kernel_rank)
     kernel_multi_registry <- do.call(rbind, kernel_rows)
     names(kernel_matrix_list) <- unique_kernel_names
-    kernel_diagnostics <- .kernel_overlap_diagnostics(
-      K_kernel,
-      unique_kernel_names
-    )
+    overlap_kernels <- K_kernel_raw
+    if (crossed_kernels) {
+      ## Compare both kernels on the same distinct source-group pairs. Their
+      ## raw group-level matrices live on different axes.
+      n_pairs <- nrow(group_pairs)
+      overlap_kernels <- array(0, c(n_kernel_tiers, n_pairs, n_pairs))
+      for (r in seq_len(n_kernel_tiers)) {
+        idx <- as.integer(group_pairs[[unique_kernel_names[[r]]]])
+        overlap_kernels[r, , ] <- kernel_matrix_list[[r]][idx, idx, drop = FALSE]
+      }
+    }
+    kernel_diagnostics <- .kernel_overlap_diagnostics(overlap_kernels, unique_kernel_names)
+    if (crossed_kernels) {
+      kernel_diagnostics$note <- paste(
+        kernel_diagnostics$note,
+        "The crossed kernels are compared on distinct fitted source-group pairs."
+      )
+    }
     high_kernel_pairs <- kernel_diagnostics$pairs[
       kernel_diagnostics$pairs$overlap_class == "high",
       ,
@@ -6503,7 +6653,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     n_kernel_tiers   = as.integer(n_kernel_tiers),
     n_kernel_levels  = as.integer(n_kernel_levels),
     max_kernel_rank  = as.integer(max_kernel_rank),
-    kernel_group_id  = as.integer(species_id),
+    kernel_group_id  = as.integer(kernel_group_id),
     kernel_rank      = as.integer(kernel_rank),
     kernel_has_latent = as.integer(kernel_has_latent),
     kernel_has_diag  = as.integer(kernel_has_diag),
@@ -6577,6 +6727,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   )
 
   ## Phase 2a missing-predictor DATA slots (has_mi = 0 no-op when disabled).
+  if (crossed_kernels) tmb_data$kernel_levels_by_tier <- kernel_levels_by_tier
   if (length(tab_rows)) tmb_data$tab_delta <- tab_delta
   tmb_data <- c(tmb_data, gll_tmb_mi_data(mi_model, n_obs))
 
@@ -6802,20 +6953,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                              ncol = if (use_phylo_diag) n_traits else 1L),
     ## Generic fixed dense multi-kernel block (Design 65 C3.1). Parameters are
     ## flat vectors with tier offsets in DATA so ranks can differ by component.
-    theta_rr_kernel = if (use_kernel_multi) {
-                        unlist(lapply(kernel_rank, function(rank) {
-                          init_rr_theta(n_traits, rank)
-                        }), use.names = FALSE)
-                      } else numeric(0L),
+    theta_rr_kernel = as.numeric(unlist(
+      lapply(kernel_rank[kernel_has_latent == 1L], function(rank) {
+        init_rr_theta(n_traits, rank)
+      }), use.names = FALSE
+    )),
     g_kernel        = if (use_kernel_multi) {
-                        rep(0.0, sum(n_kernel_levels * kernel_rank))
+                        rep(0.0, sum(kernel_levels_by_tier * kernel_rank))
                       } else numeric(0L),
     log_sd_kernel_diag = if (use_kernel_multi && any(kernel_has_diag == 1L)) {
                            rep(0.0, sum(kernel_has_diag == 1L) * n_traits)
                          } else numeric(0L),
     g_kernel_diag   = if (use_kernel_multi && any(kernel_has_diag == 1L)) {
-                        rep(0.0, sum(kernel_has_diag == 1L) *
-                              n_kernel_levels * n_traits)
+                        rep(0.0, sum(kernel_levels_by_tier[kernel_has_diag == 1L]) *
+                              n_traits)
                       } else numeric(0L),
     psi_kernel_variance = if (exact_pair_marginal) {
       rep(0.1, n_kernel_tiers * n_traits)
@@ -7737,7 +7888,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (!is.null(m_nbinom2)) tmb_map$log_phi_nbinom2 <- m_nbinom2
   m_nbinom1 <- dispersion_trait_map(mask_nbinom1)
   if (!is.null(m_nbinom1)) tmb_map$log_phi_nbinom1 <- m_nbinom1
-  m_gamma <- dispersion_trait_map(mask_gamma)
+  fixed_gamma_shape <- seq_len(n_traits) %in% (unique(trait_id[exponential_rows]) + 1L)
+  if (any(family_id_vec == 4L & !exponential_rows & fixed_gamma_shape[trait_id + 1L])) {
+    cli::cli_abort(c(
+      "Assign a single shape convention to each trait using Gamma or Exponential responses.",
+      ">" = "Use {.fn exponential} for every row of the trait to fix its shape at one, or {.fn Gamma} for every row to estimate its shape."
+    ))
+  }
+  m_gamma <- dispersion_trait_map(mask_gamma, fixed_gamma_shape)
   if (!is.null(m_gamma)) tmb_map$log_phi_gamma <- m_gamma
   if (!any(mask_tweedie)) {
     tmb_map$log_phi_tweedie <- factor(rep(NA_integer_, n_traits))
@@ -8228,7 +8386,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (use_phylo_diag && structured_rho_field_active) random <- c(random, "g_phy_diag")
   if (use_phylo_rr && structured_rho_sparse) random <- c(random, "g_phy_iid")
   if (use_phylo_diag && structured_rho_sparse) random <- c(random, "g_phy_diag_iid")
-  if (use_kernel_multi && !exact_pair_marginal) random <- c(random, "g_kernel")
+  if (length(tmb_params$g_kernel) > 0L && !exact_pair_marginal) {
+    random <- c(random, "g_kernel")
+  }
   if (use_kernel_multi && any(kernel_has_diag == 1L) && !exact_pair_marginal) {
     random <- c(random, "g_kernel_diag")
   }
@@ -8346,6 +8506,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     )
     for (nm in names(warm)) tmb_params[[nm]] <- warm[[nm]]
   }
+  # The shape-one coordinates are fixed even when initialized from a Gamma fit.
+  tmb_params$log_phi_gamma[fixed_gamma_shape] <- 0
 
   .gllvmTMB_fixed_prior_surface(fixed_prior_spec, tmb_data, family_id_vec,
     link_id_vec, Xcoef_fixed, known_V, lambda_constraint, is_dep_B,

@@ -268,7 +268,12 @@
     estimator = NULL,
     ## Already joined into `fit$data` when the model was fitted.
     column_data = NULL,
-    known_sigma_eps = fit$known_sigma_eps
+    known_sigma_eps = fit$known_sigma_eps,
+    ## The reconstructed formula carries the selected ranks. Bootstrap
+    ## refits condition on those ranks and omit another grid comparison.
+    rank_candidates = NULL,
+    rank_criterion = NULL,
+    rank_folds = NULL
   )
 }
 

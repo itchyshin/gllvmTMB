@@ -10,7 +10,8 @@ latent(formula, d = 1, unique = TRUE, common = FALSE, lv = NULL)
 \item{formula}{\code{0 + trait | g} style formula (LHS is the response
 factor, typically \code{0 + trait}; RHS is the grouping factor).}
 
-\item{d}{Integer; number of latent factors. The hard guard only requires
+\item{d}{Number of latent factors, or \code{"auto"} to compare ranks for a
+single ordinary \code{latent()} term. The numeric rank guard only requires
 \code{d <= n_traits} (the number of traits), but that is not the limit of what
 the data can identify. With the default \code{unique = TRUE}, each unit-trait
 cell observed once, and \eqn{T} traits, the covariance
@@ -25,7 +26,12 @@ diagonal \eqn{\boldsymbol\Psi}). The counting rule of thumb is
 \eqn{\boldsymbol\Psi} is not identified, and \code{\link[=check_gllvmTMB]{check_gllvmTMB()}} can
 flag only the symptoms (boundary \eqn{\psi}, weak axes) after the fit.
 The rule is a necessary count, not a recovery guarantee. Replication
-within a unit, or \code{unique = FALSE}, changes the count.}
+within a unit, or \code{unique = FALSE}, changes the count.
+\code{d = "auto"} uses \code{\link[=select_lv]{select_lv()}} with \code{criterion = "bic_sites"} over
+\code{1:min(5, p - 1)}, where \code{p} is the number of traits. It requires at
+least two traits and a formula without additional latent or temporal
+terms. The exploratory comparison is recorded in \code{fit$select_lv}.
+Intervals from the returned fit are conditional on the selected rank.}
 
 \item{unique}{Logical; \code{TRUE} (default) auto-includes the diagonal
 trait-specific \eqn{\boldsymbol\Psi} companion

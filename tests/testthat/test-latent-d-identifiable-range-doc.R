@@ -7,10 +7,12 @@
 test_that("?latent argument d states the (T - d)^2 >= T + d identifiable range (#1349)", {
   src <- gllvmTMB_pkg_file("R", "brms-sugar.R")
   lines <- readLines(src, warn = FALSE)
-  start <- grep("^#' @param d Integer; number of latent factors\\. ", lines)
+  definition <- grep("^latent <- function", lines)
+  expect_length(definition, 1L)
+  end <- tail(grep("^#' @param unique ", lines[seq_len(definition - 1L)]), 1L)
+  expect_length(end, 1L)
+  start <- tail(grep("^#' @param d ", lines[seq_len(end - 1L)]), 1L)
   expect_length(start, 1L)
-  end <- grep("^#' @param unique ", lines)
-  end <- end[end > start][1]
   txt <- gsub("\\s+", " ", paste(sub("^#'\\s?", "", lines[start:(end - 1L)]), collapse = " "))
   expect_match(txt, "(T - d)^2 \\ge T + d", fixed = TRUE)
   expect_match(txt, "d <= n_traits", fixed = TRUE)

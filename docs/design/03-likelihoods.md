@@ -133,9 +133,13 @@ sets `log_sigma_eps` to the logarithm of that positive scalar SD and maps it
 out of optimization. Its squared value enters the observation variance once;
 it is separate from the ridge used to prepare each kernel. The two-named-kernel
 Gaussian route permits a kernel-specific diagonal on both tiers only after its
-observed same-trait kernel-pattern rank screen. That screen is not a proof of
-identifiability or recovery. See KER-03A in the validation register for the
-bounded evidence and remaining gaps.
+observed same-trait kernel-pattern rank screen. With a fixed positive observation
+SD, a standalone named `kernel_indep()` specifies a diagonal-only tier and keeps
+that source's trait variances in the model. One or both named tiers can use this
+form. A diagonal-only tier contributes no loadings or latent scores. The rank
+screen checks whether the two observed kernel patterns are linearly independent
+for each trait. See KER-03A in the validation register for the bounded evidence
+and remaining gaps.
 
 ### Exact paired-kernel marginal Gaussian route at zero observation error
 

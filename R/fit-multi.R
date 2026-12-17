@@ -761,7 +761,10 @@
 .gllvmTMB_require_unweighted_inference <- function(object, caller, prior_curvature = FALSE) {
   .gllvmTMB_fixed_prior_inference(object, caller, prior_curvature)
   if (isTRUE(object$aghq$nested_poisson)) {
-    cli::cli_abort("{.fn {caller}} is unavailable for nested Poisson AGHQ point fits.")
+    cli::cli_abort(c(
+      "{.fn {caller}} is unavailable for nested Poisson AGHQ point fits.",
+      ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based inference."
+    ), class = "gllvmTMB_nested_poisson_inference_unsupported")
   }
   if (!isTRUE(object$likelihood_weights$active)) return(invisible(TRUE))
   cli::cli_abort(c(

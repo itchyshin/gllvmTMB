@@ -173,15 +173,43 @@ link_residual_per_trait <- function(fit) {
         out[t] <- NA_real_
         next
       }
-      out[t] <- switch(
+      sig <- switch(
         as.character(lid_t),
         "0" = pi^2 / 3, # logit
         "1" = 1, # probit
         "2" = pi^2 / 6, # cloglog
         NA_real_
       )
+      if (is.na(sig)) {
+        binom_links <- c("logit", "probit", "cloglog")
+        link_lab <- if (lid_t >= 0L && lid_t < length(binom_links)) {
+          binom_links[lid_t + 1L]
+        } else {
+          paste0("link_id ", lid_t)
+        }
+        cli::cli_abort(c(
+          "No link-residual variance is defined for this binomial link.",
+          "x" = "Trait {.val {trait_names[t]}} uses {.val {link_lab}}.",
+          "i" = "Supported binomial links for link-scale covariance summaries: logit, probit, cloglog."
+        ), class = "gllvmTMB_link_residual_unsupported")
+      }
+      out[t] <- sig
     } else if (fid == 2L) {
       # poisson, log link
+      lid_t <- unique(lids[rows_t])
+      if (length(lid_t) > 1L) {
+        cli::cli_abort(c(
+          "Trait has multiple Poisson links; no single link-residual variance is defined.",
+          "x" = "Trait {.val {trait_names[t]}}."
+        ), class = "gllvmTMB_link_residual_unsupported")
+      }
+      if (lid_t != 0L) {
+        cli::cli_abort(c(
+          "No link-residual variance is defined for this Poisson link.",
+          "x" = "Trait {.val {trait_names[t]}} has link_id {.val {lid_t}}.",
+          "i" = "The log link (link_id 0) is required for the Nakagawa–Schielzeth approximation used here."
+        ), class = "gllvmTMB_link_residual_unsupported")
+      }
       ## Lognormal-Poisson approximation: sigma2_d = log(1 + 1 / mu_t).
       ## Use exp(eta) averaged across the trait's rows as the per-trait
       ## fitted mean. (Nakagawa & Schielzeth 2010, Table 2.)
@@ -233,6 +261,20 @@ link_residual_per_trait <- function(fit) {
       }
     } else if (fid == 7L) {
       # Beta, logit link
+      lid_t <- unique(lids[rows_t])
+      if (length(lid_t) > 1L) {
+        cli::cli_abort(c(
+          "Trait has multiple Beta links; no single link-residual variance is defined.",
+          "x" = "Trait {.val {trait_names[t]}}."
+        ), class = "gllvmTMB_link_residual_unsupported")
+      }
+      if (lid_t != 0L) {
+        cli::cli_abort(c(
+          "No link-residual variance is defined for this Beta link.",
+          "x" = "Trait {.val {trait_names[t]}} has link_id {.val {lid_t}}.",
+          "i" = "The logit link (link_id 0) is required for the Smithson–Verkuilen approximation used here."
+        ), class = "gllvmTMB_link_residual_unsupported")
+      }
       ## Delta-method residual variance for logit(Y) under a Beta(a, b)
       ## response with a = mu*phi, b = (1-mu)*phi: Var(logit Y) =
       ## trigamma(a) + trigamma(b). Smithson & Verkuilen 2006 Eq. 9.

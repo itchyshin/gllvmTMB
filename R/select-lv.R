@@ -235,11 +235,15 @@
 #'   right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
 #'   Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
 #'   Student-t, or the mixed response families described below).
-#' @param ranks Named list of integer rank vectors. Use `tip` for ordinary
+#' @param ranks List of integer rank vectors. An unnamed list supplies one
+#'   entry per rank-bearing term in formula order. A scalar supplies one candidate.
+#'   A named list can target a subset. Use `tip` for ordinary
 #'   `latent()`, `phy` for `phylo_latent()`, and the term's `name` for
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
 #'   term using `d = "auto"` needs a candidate vector. Where supported,
 #'   rank zero retains a diagonal trait covariance for a term with `unique = TRUE`.
+#' @param max_candidates Maximum candidate grid size. Positional searches default
+#'   to 100 candidates.
 #' @param tie_atol Absolute score tolerance for ties with `ranks`. Ties
 #'   favor the lower total rank, then the ranks in model term order.
 #' @param folds One fold label per input row for structured
@@ -260,7 +264,8 @@
 #' is `NA` and eligibility depends on the other checks. The sweep errors
 #' when no fit is eligible or all eligible scores are unavailable.
 #'
-#' With `ranks`, pass the unit column name through `unit` in `...`.
+#' With `ranks`, a common grouping column can be inferred from the formula.
+#' Supply `unit` through `...` when the formula does not determine one.
 #' Supported structured information criteria use unweighted TMB Laplace
 #' likelihoods for Gaussian identity, Poisson log, zero-inflated Poisson log,
 #' zero-inflated NB2 log, zero-inflated binomial logit, right-censored Poisson log,
@@ -361,9 +366,10 @@
 #' columns in `traits()`. Choose at least two families from Gaussian
 #' identity, Poisson log, Exponential log and Bernoulli logit. Pair Gamma
 #' log with Gaussian identity, Poisson log, or both. The model estimates
-#' a separate shape for each Gamma trait. A mixture of Poisson log and NB2 log
-#' estimates a separate size for every NB2 trait. With the default
-#' optimizer, a blocked training fit that reports singular convergence
+#' a separate shape for each Gamma trait. Pair NB2 log with Gaussian identity
+#' or Poisson log, or use all three together. Gaussian identity can also
+#' be combined with Gamma log and NB2 log, with optional Bernoulli logit traits. Each NB2 trait estimates a
+#' separate size. With the default optimizer, a blocked training fit that reports singular convergence
 #' can retry with BFGS from that fold's fitted parameters if the original
 #' gradient and curvature checks pass.
 #' The retry also has to pass the diagnostics and match or improve the
@@ -378,7 +384,7 @@
 #' and `latent()` at the same grouping column.
 #' Set `cluster` to that column. When the model includes Gaussian
 #' traits, repeat observations of a Gaussian trait within at least one
-#' unit to identify the shared Gaussian residual SD. Each Poisson
+#' unit to identify the shared Gaussian residual SD. Each Poisson or NB2
 #' trait needs at least one observed positive count.
 #' A candidate is eligible for information-criterion selection
 #' given a comparable likelihood and observation count, optimizer convergence,
@@ -724,20 +730,44 @@
 #' @md
 #' @export
 select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"),
-                      ranks = NULL, tie_atol = 1e-8, folds = NULL) {
+                      ranks = NULL, tie_atol = 1e-8, folds = NULL,
+                      max_candidates = NULL) {
   if (!is.null(ranks)) {
     if (!missing(d_max) || missing(criterion)) {
       cli::cli_abort("Supply an explicit {.arg criterion} with {.arg ranks} and omit {.arg d_max}.",
                      class = "gllvmTMB_select_lv_bad_args")
     }
+    if (!is.null(max_candidates) &&
+        (!is.numeric(max_candidates) || length(max_candidates) != 1L ||
+         is.na(max_candidates) || max_candidates < 1 ||
+         (is.finite(max_candidates) && max_candidates != floor(max_candidates)))) {
+      stop("max_candidates must be a positive integer or Inf.", call. = FALSE)
+    }
     dots <- list(...)
-    if (!"unit" %in% names(dots)) {
+    term_info <- .lv_rank_terms(formula, 1L, TRUE)
+    if (is.null(dots$unit)) {
+      groups <- unique(.lv_rank_groups(term_info))
+      if (length(groups) == 1L && !is.na(groups)) {
+        dots$unit <- groups
+        if (is.null(dots$cluster)) dots$cluster <- groups
+      }
+    }
+    if (is.null(dots$unit)) {
       cli::cli_abort("Supply the {.arg unit} column name with {.arg ranks}.",
                      class = "gllvmTMB_select_lv_bad_args")
     }
-    return(do.call(.lv_select_structured, c(list(formula = formula, data = data, ranks = ranks,
-                                                criterion = criterion, tie_atol = tie_atol, folds = folds),
-                                           dots)))
+    result <- do.call(.lv_select_structured, c(list(formula = formula, data = data, ranks = ranks,
+                                                criterion = criterion, tie_atol = tie_atol, folds = folds,
+                                                max_candidates = max_candidates %||%
+                                                  if (is.null(names(ranks))) 100L else Inf),
+                                           dots))
+    result$terms <- data.frame(
+      term = names(term_info),
+      formula = vapply(term_info, function(term) paste(deparse(term$original), collapse = " "),
+                       character(1L)),
+      row.names = NULL
+    )
+    return(result)
   }
   if (!missing(tie_atol) || !is.null(folds)) {
     cli::cli_abort(c(

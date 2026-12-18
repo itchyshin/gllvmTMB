@@ -37,7 +37,8 @@ gllvmTMB(
   known_sigma_eps = NULL,
   rank_candidates = NULL,
   rank_criterion = NULL,
-  rank_folds = NULL
+  rank_folds = NULL,
+  max_candidates = NULL
 )
 }
 \arguments{
@@ -441,6 +442,8 @@ The full grid is compared and omitted sources keep their formula ranks.}
 \code{fit$select_lv}. An unsuccessful grid raises an error with its comparison
 in the \code{rank_selection} field.}
 
+\item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
+
 \item{rank_folds}{Required with \code{rank_criterion = "blocked_cv"}. Supply one
 fold label per input row, with all measurements of a group in one fold.
 See \code{\link[=select_lv]{select_lv()}} for supported models and the held-block score.}
@@ -549,6 +552,7 @@ to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses
 BIC with the number of observed units and returns the selected fit.
 Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
 on the selected rank. This workflow is exploratory.
+The rank criterion can also override BIC for ordinary or structured automatic fits.
 With \code{rank_candidates}, a wide \code{traits()} formula can compare several
 covariance ranks with an explicit criterion. Give each
 \code{d = "auto"} term a candidate vector and set fixed ranks in the formula.

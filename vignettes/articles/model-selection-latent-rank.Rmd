@@ -1722,6 +1722,139 @@ CV winner. Check the fold table's `message` column to see which fit
 failed before using the selected model.
 Intervals from the selected fit are conditional on the chosen ranks.
 
+## Compare Gaussian measurements and NB2 counts
+
+Compare ranks for one Gaussian measurement and two overdispersed count
+traits. The simulated data have four observations per group. These
+repeats separate the Gaussian residual SD from the group effects. Each
+count trait estimates its own NB2 size. Keep measured zeros and omit
+unmeasured cells. Assign every row from a group to the same fold.
+
+```{r measured-gaussian-nb2-ranks, eval=FALSE}
+library(gllvmTMB)
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-mixed-gaussian-nb2.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-gaussian-nb2-kernel.csv"),
+                        header = FALSE))
+groups <- seq_len(nrow(K))
+dimnames(K) <- list(groups, groups)
+data$group <- factor(data$group, levels = groups)
+model <- traits(measurement, count_a, count_b) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE, d = "auto") +
+  latent(0 + trait | group, unique = TRUE, d = "auto")
+family <- list(measurement = gaussian(), count_a = nbinom2(), count_b = nbinom2())
+ranks <- list(0:1, 0:1) # Formula order: phylogenetic, then nonphylogenetic
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+set.seed(5062)
+automatic <- gllvmTMB(model, data, family = family, control = control, missing = missing)
+automatic$select_lv$table
+
+set.seed(5062)
+ic <- select_lv(model, data, family = family,
+                ranks = ranks, criterion = "bic", control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, data, family = family,
+                ranks = ranks, criterion = "blocked_cv", folds = data$fold,
+                control = control, missing = missing)
+ic$terms
+stopifnot(identical(ic$table, automatic$select_lv$table))
+cv$table
+cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+
+set.seed(5062)
+fit <- gllvmTMB(model, data, unit = "group", cluster = "group", family = family,
+                control = control, missing = missing, rank_candidates = ranks,
+                rank_criterion = "blocked_cv", rank_folds = data$fold)
+fit$select_lv$selected_ranks
+```
+
+![Blocked cross-validation loss above the minimum for each rank pair. Both pairs with tip rank one score within 0.04 loss units on the R fit.](figures/structured-rank-mixed-gaussian-nb2-cv.png)
+
+Cell BIC uses 468 observed responses. Each blocked fold trains on 30
+groups (351 observed responses) and scores 10 groups (117 observed
+responses). Both the Gaussian SD and NB2 sizes used for scoring come from
+that fold's training fit. Both packages select `(phy = 0, tip = 1)` by
+BIC and `(phy = 1, tip = 1)` by blocked CV on these data. In each package
+the two candidates with tip rank one are within 0.04 loss units of
+each other. Inspect the candidate and fold messages before
+using the selected fit. The selector withholds the CV winner if a required
+fold fails. Intervals from the selected fit are conditional on the chosen ranks.
+
+### Add a Poisson count trait
+
+Use the same kernel and whole-group folds to compare the Gaussian
+measurement, NB2 counts in `count_a`, and Poisson counts in `count_b`.
+Use the matching response table, which has simulated Poisson observations
+in `count_b`. Run this after the example above.
+
+```{r measured-gaussian-poisson-nb2-ranks, eval=FALSE}
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-poisson-nb2.csv"))
+mixed$group <- factor(mixed$group, levels = groups)
+family$count_b <- poisson()
+set.seed(5062)
+fit <- gllvmTMB(model, mixed, family = family, control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, mixed, family = family, ranks = ranks,
+                criterion = "blocked_cv", folds = mixed$fold,
+                control = control, missing = missing)
+fit$select_lv$table
+cv$folds
+```
+
+### Combine Gaussian measurements, Gamma amounts and NB2 counts
+
+Use the same kernel and groups with a measured Gaussian trait, an NB2 count,
+and a positive Gamma amount. The model estimates one Gaussian residual SD,
+one NB2 size, and one Gamma shape. Run this after the Gaussian–NB2 example
+to reuse its kernel and fitting options.
+
+```{r measured-gaussian-gamma-nb2-ranks, eval=FALSE}
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-gamma-nb2.csv"))
+mixed$group <- factor(mixed$group, levels = groups)
+model <- traits(measurement, count_a, amount) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE, d = "auto") +
+  latent(0 + trait | group, unique = TRUE, d = "auto")
+family <- list(measurement = gaussian(), count_a = nbinom2(),
+               amount = Gamma(link = "log"))
+set.seed(5062)
+fit <- gllvmTMB(model, mixed, family = family, control = control, missing = missing)
+set.seed(5062)
+ic <- select_lv(model, mixed, family = family, ranks = ranks, criterion = "bic",
+                control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, mixed, family = family, ranks = ranks,
+                criterion = "blocked_cv", folds = mixed$fold,
+                control = control, missing = missing)
+stopifnot(identical(fit$select_lv$table, ic$table))
+ic$table
+cv$folds
+```
+
+### Add a binary trait
+
+Add a binary response using the same groups and covariance sources. Each
+training fold needs both binary outcomes. If a required fold cannot be
+scored, the selector withholds the blocked-CV winner.
+
+```{r measured-gaussian-gamma-nb2-bernoulli-ranks, eval=FALSE}
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-gamma-nb2-bernoulli.csv"))
+mixed$group <- factor(mixed$group, levels = groups)
+model <- traits(measurement, count_a, amount, binary) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE, d = "auto") +
+  latent(0 + trait | group, unique = TRUE, d = "auto")
+family$binary <- binomial()
+set.seed(5062)
+fit <- gllvmTMB(model, mixed, family = family, control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, mixed, family = family, ranks = ranks,
+                criterion = "blocked_cv", folds = mixed$fold,
+                control = control, missing = missing)
+fit$select_lv$table
+cv$folds
+```
+
 ## Compare ranks for Poisson counts and Gamma amounts
 
 Use a family list named by trait to compare ranks for counts and

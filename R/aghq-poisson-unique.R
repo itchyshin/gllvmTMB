@@ -123,9 +123,7 @@
   lower <- rep(-Inf, length(start))
   lower[diagonal] <- floor_sd
   fits <- lapply(starts, function(init) tryCatch(
-    stats::optim(init, criterion, method = "L-BFGS-B", lower = lower,
-                 control = list(factr = 1e5, pgtol = 1e-5, maxit = 200,
-                                ndeps = rep(1e-5, length(init)))),
+    .aghq_poisson_optim(init, criterion, lower),
     error = function(e) NULL
   ))
   scores <- vapply(fits, function(fit) {
@@ -164,4 +162,10 @@
   }
   obj$he <- function(par) stats::optimHess(par, fn, obj$gr)
   obj
+}
+
+.aghq_poisson_optim <- function(init, criterion, lower) {
+  stats::optim(init, criterion, method = "L-BFGS-B", lower = lower,
+               control = list(factr = 1e5, pgtol = 1e-5, maxit = 200,
+                              ndeps = rep(1e-5, length(init))))
 }

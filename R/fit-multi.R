@@ -1712,7 +1712,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (fid == 8L && !identical(f$link, "logit"))
       cli::cli_abort(c(
         "betabinomial: only the logit link is currently supported.",
-        ">" = "Use {.code betabinomial(link = \"logit\")} (the default) or {.code betabinomial(link = \"cloglog\")}."
+        ">" = "Use {.code betabinomial(link = \"logit\")} (the default)."
       ))
     if (fid == 9L && !identical(f$link, "identity"))
       cli::cli_abort(c(

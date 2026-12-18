@@ -9963,22 +9963,42 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             ## first-order-corrected surrogate (see
             ## .gllvmTMB_aghq_recover_descent()). When it runs, the gradient
             ## reported and judged is F's own, at the returned iterate.
-            F_honest <- function(p) {
-              a <- .gllvmTMB_aghq_adapt(obj_lap, p, d_B, n_sites)
-              obj_try$env$data$aghq_mode   <- a$mode
-              obj_try$env$data$aghq_Lt     <- a$Lt
-              obj_try$env$data$aghq_logdet <- as.numeric(a$logdet)
-              obj_try$retape()
-              v <- as.numeric(obj_try$fn(p))
-              if (.gllvmTMB_loading_ridge_applies(aghq_ridge_tau, names(obj_try$par))) {
-                li_h <- .gllvmTMB_ridge_block_index(names(obj_try$par))
-                v <- v + 0.5 * sum(p[li_h]^2) / aghq_ridge_tau^2
+            ##
+            ## #2049: F is probed by central differences, and each probe used
+            ## to retape. The live tape is built once and re-reads the nodes.
+            ## The surrogate tape is rebuilt only by `sync`, immediately
+            ## before its own gradient is read. If the live tape cannot be
+            ## built, the previous retape-per-probe evaluation remains.
+            live <- tryCatch(
+              .gllvmTMB_aghq_live_value(
+                obj_try = obj_try, obj_lap = obj_lap,
+                tmb_params = tmb_params, map_aghq = map_aghq,
+                fixed_prior_spec = fixed_prior_spec,
+                kernel_psi_sd_prior_spec = kernel_psi_sd_prior_spec,
+                residual_sd_prior = control$residual_sd_prior,
+                d_B = d_B, n_sites = n_sites,
+                ridge_tau = aghq_ridge_tau
+              ),
+              error = function(e) {
+                .gllvmTMB_aghq_tape_trace$live_error <- conditionMessage(e)
+                NULL
               }
-              v
+            )
+            if (is.null(live)) {
+              F_honest <- function(p) {
+                .gllvmTMB_aghq_sync_surrogate(
+                  obj_try, obj_lap, p, d_B, n_sites
+                )
+                .gllvmTMB_aghq_honest_value(obj_try, p, aghq_ridge_tau)
+              }
+              sync_honest <- NULL
+            } else {
+              F_honest <- live$value
+              sync_honest <- live$sync
             }
             rec <- .gllvmTMB_aghq_recover_descent(
               F_honest, obj_try, par_best, F_best, aghq_ridge_tau, run_one,
-              rho_min = rho_min
+              rho_min = rho_min, sync = sync_honest
             )
             if (!is.null(rec)) {
               if (rec$F < F_best) {
@@ -13032,6 +13052,77 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   list(mode = mode, Lt = Lt, logdet = logdet)
 }
 
+## Counts for the #2049 regression. Not part of the fit object.
+.gllvmTMB_aghq_tape_trace <- new.env(parent = emptyenv())
+.gllvmTMB_aghq_tape_trace$live_builds <- 0L
+.gllvmTMB_aghq_tape_trace$live_evals <- 0L
+.gllvmTMB_aghq_tape_trace$surrogate_retapes <- 0L
+.gllvmTMB_aghq_tape_trace$live_error <- NULL
+
+## Honest AGHQ objective at `p`, including the R-level loading ridge when it
+## is the quantity the adaptation loop minimises. `obj$fn` already carries
+## any attached fixed prior.
+.gllvmTMB_aghq_honest_value <- function(obj, p, ridge_tau) {
+  v <- as.numeric(obj$fn(p))
+  if (.gllvmTMB_loading_ridge_applies(ridge_tau, names(obj$par))) {
+    li <- .gllvmTMB_ridge_block_index(names(obj$par))
+    v <- v + 0.5 * sum(p[li]^2) / ridge_tau^2
+  }
+  v
+}
+
+## Point the surrogate tape at the adaptation of `p`. This is the one place
+## a recovery iteration rebuilds that tape.
+.gllvmTMB_aghq_sync_surrogate <- function(obj_try, obj_lap, p, d_B, n_sites) {
+  a <- .gllvmTMB_aghq_adapt(obj_lap, p, d_B, n_sites)
+  obj_try$env$data$aghq_mode <- a$mode
+  obj_try$env$data$aghq_Lt <- a$Lt
+  obj_try$env$data$aghq_logdet <- as.numeric(a$logdet)
+  obj_try$retape()
+  .gllvmTMB_aghq_tape_trace$surrogate_retapes <-
+    .gllvmTMB_aghq_tape_trace$surrogate_retapes + 1L
+  invisible(a)
+}
+
+## One AGHQ tape whose adaptation arrays are re-read on every evaluation.
+## `value(p)` is the honest objective. `sync(p)` rebuilds the caller's
+## surrogate tape at `p` so its gradient stays the frozen-node gradient.
+.gllvmTMB_aghq_live_value <- function(obj_try, obj_lap, tmb_params, map_aghq,
+                                      fixed_prior_spec, kernel_psi_sd_prior_spec,
+                                      residual_sd_prior, d_B, n_sites,
+                                      ridge_tau) {
+  data_live <- lapply(obj_try$env$data, identity)
+  data_live$aghq_live_adapt <- 1L
+  obj_live <- TMB::MakeADFun(
+    data = data_live, parameters = tmb_params, map = map_aghq,
+    random = NULL, DLL = obj_try$env$DLL, silent = TRUE
+  )
+  if (!identical(names(obj_live$par), names(obj_try$par))) {
+    stop("AGHQ live tape parameter vector does not align with the surrogate")
+  }
+  obj_live <- .gllvmTMB_attach_fixed_priors(obj_live, fixed_prior_spec)
+  obj_live <- .gllvmTMB_attach_kernel_psi_sd_prior(
+    obj_live, kernel_psi_sd_prior_spec
+  )
+  obj_live <- .gllvmTMB_attach_residual_sd_prior(obj_live, residual_sd_prior)
+  .gllvmTMB_aghq_tape_trace$live_builds <-
+    .gllvmTMB_aghq_tape_trace$live_builds + 1L
+  .gllvmTMB_aghq_tape_trace$live_error <- NULL
+  value <- function(p) {
+    a <- .gllvmTMB_aghq_adapt(obj_lap, p, d_B, n_sites)
+    obj_live$env$data$aghq_mode <- a$mode
+    obj_live$env$data$aghq_Lt <- a$Lt
+    obj_live$env$data$aghq_logdet <- as.numeric(a$logdet)
+    .gllvmTMB_aghq_tape_trace$live_evals <-
+      .gllvmTMB_aghq_tape_trace$live_evals + 1L
+    .gllvmTMB_aghq_honest_value(obj_live, p, ridge_tau)
+  }
+  sync <- function(p) {
+    .gllvmTMB_aghq_sync_surrogate(obj_try, obj_lap, p, d_B, n_sites)
+  }
+  list(value = value, sync = sync, obj = obj_live)
+}
+
 ## Recover descent on the honest AGHQ objective after a cap-1 stall (#1746).
 ##
 ## The adaptation loop minimises a SURROGATE whose nodes are frozen at the
@@ -13050,20 +13141,25 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## c = grad F(theta_0) - grad S(theta_0). The tilted surrogate then has F's
 ## gradient at theta_0, so its step is a descent direction for F. grad F is a
 ## central finite difference of F itself (every evaluation re-adapts the
-## nodes and retapes), so each gradient costs 2 * length(par) retapes; the
-## budget of `max_iter` steps bounds the extra work at (max_iter + 1) such
-## gradients per stalled start. A step is kept only if it strictly lowers F.
-## The loop ends when no step lowers F or the budget runs out -- never on the
-## convergence tolerances, so they judge the result and cannot steer it.
+## nodes). Rebuilding the tape on every probe costs 2 * length(par) retapes
+## per gradient (#2049). The caller can instead pass a value function that
+## re-reads the nodes from one tape, plus `sync`, which rebuilds `obj` only
+## when its gradient is about to be read. A step is kept only if it strictly
+## lowers F. The loop ends when no step lowers F or the budget runs out --
+## never on the convergence tolerances, so they judge the result and cannot
+## steer it.
 ##
 ## `F_eval(p)` must return F(p) exactly as the adaptation loop scores it
-## (re-adapted nodes, attached fixed priors, loading ridge), and must leave
-## `obj`'s nodes adapted at `p`. Returns NULL when the honest gradient cannot
-## be evaluated, otherwise list(par, F, grad, opt, iterations) at the best
-## point found (`par`/`F` unchanged and `opt` NULL if no step was kept).
+## (re-adapted nodes, attached fixed priors, loading ridge). When `sync` is
+## a function it must leave `obj` adapted at `p`, and the loop calls it
+## before reading `obj`'s gradient. When `sync` is NULL, `F_eval` itself
+## must leave `obj` adapted at `p`. Returns NULL when the honest gradient
+## cannot be evaluated, otherwise list(par, F, grad, opt, iterations) at the
+## best point found (`par`/`F` unchanged and `opt` NULL if no step was kept).
 .gllvmTMB_aghq_recover_descent <- function(F_eval, obj, par, F0, ridge_tau,
                                            run_one, max_iter = 3L,
-                                           rho_min = 1 / 64, iter_cap = 25L) {
+                                           rho_min = 1 / 64, iter_cap = 25L,
+                                           sync = NULL) {
   fd_grad <- function(p) {
     h <- 1e-5 * pmax(1, abs(p))
     vapply(seq_along(p), function(i) {
@@ -13078,7 +13174,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   opt <- NULL
   n_iter <- 0L
   for (r in seq_len(max_iter)) {
-    ok <- tryCatch({ F_eval(par); TRUE }, error = function(e) FALSE)
+    ok <- tryCatch({
+      if (is.function(sync)) sync(par) else F_eval(par)
+      TRUE
+    }, error = function(e) FALSE)
     if (!ok) break
     tilt <- g - .gllvmTMB_penalised_gradient(obj, par, ridge_tau)
     par0 <- par

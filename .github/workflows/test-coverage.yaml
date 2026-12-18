@@ -40,11 +40,12 @@ on:
       - "codecov.yml"
       - "tools/run-covr-coverage.R"
       - "tools/retarget-covr-traces.R"
-  pull_request:
-    branches: [main, master]
-    types: [opened, synchronize, reopened, ready_for_review]
-    # No workflow-level paths here — they leave coverage checks missing on doc-only
-    # ready PRs. Path gating is job-level via the changes job below.
+  # pull_request trigger removed 2026-11-29 (CI speed-up, Shinichi approved recs 1-4,
+  # 4:14 PM MT 29 Nov). Coverage is a report, not a required check, and PR-time
+  # coverage cost ~240 runner-min per ready PR (4 x ~54 min) while the account-wide runner pool was saturated.
+  # Coverage now runs on push to main (trusted upload), nightly, and on demand.
+  schedule:
+    - cron: "47 8 * * *"
   workflow_dispatch:
 
 name: test-coverage

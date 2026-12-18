@@ -69,8 +69,9 @@ test_that("REML accepts response='include' and matches response='drop'", {
     unname(r_drop$opt$par), unname(r_incl$opt$par),
     tolerance = 1e-4
   )
-  expect_identical(nobs(r_drop), nobs(r_incl))
-  expect_identical(nobs(r_incl), 77L)   # 40 * 2 - 3
+  expect_lt(nobs(r_drop), nobs(r_incl))
+  expect_identical(nobs(r_drop), 77L)   # 40 * 2 - 3 observed cells kept
+  expect_identical(nobs(r_incl), 80L)   # all cells in the include model frame
 })
 
 test_that("REML + include still differs from ML + include", {

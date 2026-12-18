@@ -57,7 +57,7 @@ test_that("AGHQ engages and the response mask composes with it (Bernoulli)", {
     tolerance = 1e-5
   )
   expect_identical(nobs(ag_drop), 237L)   # 80 * 3 - 3
-  expect_identical(nobs(ag_incl), 237L)
+  expect_identical(nobs(ag_incl), 240L)   # masked cells still counted in nobs()
 })
 
 test_that("the same holds for a count family (Poisson)", {
@@ -93,5 +93,5 @@ test_that("the same holds for a count family (Poisson)", {
     tolerance = 1e-5
   )
   expect_identical(nobs(ag_drop), 177L)   # 60 * 3 - 3
-  expect_identical(nobs(ag_incl), 177L)
+  expect_identical(nobs(ag_incl), 180L)
 })

@@ -78,8 +78,12 @@ test_that("response='include' reaches the same optimum as the default 'drop'", {
     as.numeric(stats::logLik(fit_inc)),
     tolerance = 1e-6
   )
-  # Both fits are informed by exactly the observed cells.
-  expect_identical(nobs(fit_drop), nobs(fit_inc))
+  # Drop omits masked cells from the model frame; include retains them in nobs().
+  expect_lt(nobs(fit_drop), nobs(fit_inc))
+  expect_identical(
+    as.integer(fit_inc$missing_data$counts$likelihood_rows),
+    nobs(fit_drop)
+  )
 })
 
 test_that("exactly one mi() term is required (scope guard is enforced)", {

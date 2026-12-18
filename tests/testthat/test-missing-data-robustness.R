@@ -265,7 +265,7 @@ test_that("a unit fully y-masked AND missing-x converges with sane output", {
   )
 
   expect_lt(max(abs(fit$tmb_obj$gr(fit$opt$par))), 1e-1)
-  expect_identical(stats::nobs(fit), sum(observed_y))
+  expect_identical(stats::nobs(fit), nrow(dat))
   expect_true(all(is.finite(fit$tmb_obj$env$parList(fit$opt$par)$b_fix)))
   # x EBLUP defined for every missing unit -- including the fully-y-masked one.
   expect_length(

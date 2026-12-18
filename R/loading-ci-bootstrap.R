@@ -117,11 +117,11 @@
       i = "Build a constraint with {.fn confirmatory_lambda} or {.fn suggest_lambda_constraint} and refit."
     ))
 
-  if (!is.numeric(conf_level) || length(conf_level) != 1L ||
+  if (!is.numeric(conf_level) || length(conf_level) != 1L || !is.finite(conf_level) ||
       conf_level <= 0 || conf_level >= 1)
     cli::cli_abort("{.code conf_level} must be a single number in (0, 1).")
 
-  if (!is.numeric(nsim) || length(nsim) != 1L || nsim < 1)
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1)
     cli::cli_abort("{.code nsim} must be a single positive integer.")
   nsim <- as.integer(nsim)
 

@@ -484,7 +484,7 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
   .gllvmTMB_mspl_assert_inference(fit, "slope_sd_ci")
   .gllvmTMB_require_unweighted_inference(fit, "slope_sd_ci")
 
-  if (!is.numeric(level) || length(level) != 1L ||
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
       level <= 0 || level >= 1)
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
   scale <- match.arg(scale)

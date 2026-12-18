@@ -10,6 +10,7 @@
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
+  n = NULL,
   ...
 )
 }
@@ -55,6 +56,10 @@ the stored latent modes at the fitted parameters. Forced to
 cannot be redrawn).}
 
 \item{...}{Currently unused.}
+
+\item{n}{Must not be used. A bare \verb{n =} argument partially matches both
+\code{nsim} and \code{newdata} in R; supplying it triggers a classed error that
+names \code{nsim} as the supported spelling.}
 }
 \value{
 A matrix of dimension \verb{n_obs x nsim} (or \verb{nrow(newdata) x nsim}

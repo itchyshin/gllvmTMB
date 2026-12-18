@@ -10,6 +10,7 @@
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
+  n = NULL,
   ...
 )
 }
@@ -53,6 +54,11 @@ uses the fitted conditional predictor). For AGHQ, the predictor uses
 the stored latent modes at the fitted parameters. Forced to
 \code{TRUE} when \code{newdata} is supplied (RE modes for unseen levels
 cannot be redrawn).}
+
+\item{n}{Optional alias for \code{nsim} (stats-style \code{simulate()} spelling).
+Supply only one of \code{nsim} and \code{n}; using both is an error. The alias
+exists because a bare \verb{n =} argument otherwise partially matches both
+\code{nsim} and \code{newdata} and fails before this method runs.}
 
 \item{...}{Currently unused.}
 }

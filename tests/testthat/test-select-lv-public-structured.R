@@ -5,8 +5,8 @@ test_that("public named rank selection requires an explicit criterion", {
                class = "gllvmTMB_select_lv_bad_args")
   expect_error(select_lv(f, d, unit = "unit", d_max = 1L, ranks = list(tip = 1L),
                          criterion = "bic"), class = "gllvmTMB_select_lv_bad_args")
-  expect_error(select_lv(f, d, ranks = list(tip = 1L), criterion = "bic"),
-               class = "gllvmTMB_select_lv_bad_args")
+  expect_error(select_lv(f, d[-1L], ranks = list(tip = 1L), criterion = "bic"),
+               "nonmissing unit column")
 })
 
 test_that("public named rank selection reaches the structured likelihood", {
@@ -89,7 +89,12 @@ test_that("the fit shortcut requires a criterion and candidates for automatic so
   data <- data.frame(unit = letters[1:4], a = c(1, 2, 3, 4), b = c(4, 1, 2, 1))
   expect_error(gllvmTMB(f, data, unit = "unit", rank_candidates = list(tip = 1L)),
                class = "gllvmTMB_rank_selection_bad_args")
-  expect_error(gllvmTMB(f, data, unit = "unit", rank_criterion = "bic"),
+  ordinary <- traits(a, b) ~ latent(0 + trait | unit, d = "auto", unique = FALSE)
+  automatic <- gllvmTMB(ordinary, data, unit = "unit", rank_criterion = "bic",
+                       known_sigma_eps = .5, control = gllvmTMBcontrol(se = FALSE))
+  expect_identical(automatic$select_lv$criterion, "bic")
+  fixed <- traits(a, b) ~ latent(0 + trait | unit)
+  expect_error(gllvmTMB(fixed, data, unit = "unit", rank_criterion = "bic"),
                class = "gllvmTMB_rank_selection_bad_args")
   expect_error(gllvmTMB(f, data, unit = "unit", rank_candidates = list(tip = 1L),
                         rank_criterion = "blocked_cv"), class = "gllvmTMB_rank_selection_bad_args")

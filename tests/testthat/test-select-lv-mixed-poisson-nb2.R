@@ -2,8 +2,8 @@ test_that("mixed NB2 and Poisson use separate normalized count likelihoods", {
   families <- list(overdispersed = nbinom2(), count = poisson())
   expect_identical(.lv_mixed_rank_families(families, names(families)),
                    c(overdispersed = 5L, count = 2L))
-  expect_error(.lv_mixed_rank_families(c(families, list(z = gaussian())), c(names(families), "z")),
-               "requires NB2 log and Poisson log")
+  expect_error(.lv_mixed_rank_families(c(families, list(z = binomial())), c(names(families), "z")),
+               "requires NB2 log paired with")
   y <- c(0, 3, 8, 0)
   eta <- c(-0.3, 1.4, 1.6, 0.8)
   sizes <- c(0.4, NA_real_, 2.3, NA_real_)

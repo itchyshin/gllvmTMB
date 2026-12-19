@@ -273,7 +273,8 @@
     ## refits condition on those ranks and omit another grid comparison.
     rank_candidates = NULL,
     rank_criterion = NULL,
-    rank_folds = NULL
+    rank_folds = NULL,
+    max_candidates = NULL
   )
 }
 

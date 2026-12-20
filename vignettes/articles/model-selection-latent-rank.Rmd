@@ -631,6 +631,52 @@ and the same labels as `rank_folds` to `gllvmTMB()`. The comparison in
 For a single ordinary latent term, `latent(d = "auto")` searches positive
 ranks using site-based BIC and also stores the comparison in `fit$select_lv`.
 
+## A fixed animal relatedness matrix
+
+Use `animal_latent()` when relatedness comes from a supplied matrix. This
+example uses four Gaussian traits, one complete row per site, and a known
+observation SD of 0.38. Both covariance terms use the same site grouping.
+The package includes the example responses, site labels, and relatedness
+matrix under `extdata`. The code below finds them in your installed copy.
+The row and column names of `A` identify the sites. With `unique = TRUE`,
+rank zero leaves the trait-specific variances in place.
+
+```{r animal-fixed-a-rank}
+library(gllvmTMB)
+animal_file <- function(name) {
+  system.file("extdata", paste0("animal-fixed-a-", name), package = "gllvmTMB")
+}
+animal_data <- read.csv(animal_file("Y-sites.csv"), header = FALSE)
+names(animal_data) <- letters[1:4]
+animal_data$site <- readLines(animal_file("labels.txt"))
+A <- as.matrix(read.csv(animal_file("A-ordered.csv"), header = FALSE))
+dimnames(A) <- list(animal_data$site, animal_data$site)
+
+animal_formula <- traits(a, b, c, d) ~ 1 +
+  animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+animal_control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+animal_fit <- gllvmTMB(animal_formula, data = animal_data, known_sigma_eps = 0.38,
+                      control = animal_control, silent = TRUE)
+animal_fit$select_lv$table[, c("animal", "tip", "status", "bic")]
+```
+
+The automatic search uses BIC with the number of measured responses
+as its sample size. To inspect the same grid through the selector,
+pass `ranks = list(animal = 0:1, tip = 0:1)` and `criterion = "bic"`
+to `select_lv()`. To search one term, mark it with `d = "auto"`
+and set the other to a fixed rank. Use `d = 1` to keep one factor or
+`d = 0, unique = TRUE` to keep only that term's trait variances. The
+candidate table then shows ranks for the searched term.
+
+BIC eligibility requires a comparable finite likelihood and optimizer
+convergence. Check the Hessian and uncertainty separately. This animal
+rank search uses complete Gaussian responses, trait intercepts, and a
+known positive observation SD. The fixed, positive-definite matrix
+`A` must differ from a scaled identity matrix after the package aligns
+its labels to the fitted sites. For other animal models, use fixed
+positive ranks in the fitting formula.
+
 ## Compare Gaussian ranks with missing responses
 
 Hold out blocks of six units from the same Gaussian example. This

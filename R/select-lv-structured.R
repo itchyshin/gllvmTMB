@@ -1648,11 +1648,16 @@
                           fixed_kernel_diagonals = (gaussian && criterion != "blocked_cv") || crossed_terms || nbinom1_cv || nbinom2_cv ||
                             repeated_poisson_cv || grouped_gaussian_cv)
   animal_pair <- identical(terms$animal$matched[[1L]], quote(animal_latent))
+  animal_mixed <- animal_pair && mixed &&
+    (setequal(family_ids, c(0L, 5L)) ||
+       (setequal(family_ids, c(0L, 4L, 5L)) &&
+          length(mixed_gamma_traits) == sum(family_ids == 4L)))
   fixed_animal_ranks <- list()
   if (animal_pair) {
     animal <- terms$animal$matched
     group <- call("|", quote(0 + trait), as.name(unit))
-    labels <- as.character(data[[unit]])
+    groups <- as.character(data[[unit]])
+    labels <- unique(groups)
     rhs <- list()
     .lv_map_terms(formula[[3L]], function(term) {
       rhs[[length(rhs) + 1L]] <<- term
@@ -1660,17 +1665,33 @@
     })
     noise <- dots$known_sigma_eps
     rho <- if ("rho" %in% names(animal)) eval(animal$rho, environment(formula)) else 1
-    if (!gaussian || !identical(criterion, "bic") ||
+    animal_cv <- animal_mixed && mixed_cv
+    if ((!gaussian && !animal_mixed) || (!identical(criterion, "bic") && !animal_cv) ||
         !identical(sort(names(terms)), c("animal", "tip")) ||
         length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1)) ||
         isTRUE(terms$tip$common) || "lv" %in% names(terms$tip$matched) ||
         !identical(animal$id, group) || !identical(terms$tip$matched$formula, group) ||
         !identical(dots$cluster %||% unit, unit) ||
-        !all(measured) || anyNA(labels) || anyDuplicated(labels) ||
-        !is.numeric(noise) || length(noise) != 1L || !is.finite(noise) || noise <= 0 ||
+        (!animal_mixed && !all(measured)) || anyNA(groups) ||
         !all(names(animal)[-1L] %in% c("id", "d", "A", "unique", "rho")) ||
         !is.numeric(rho) || !isTRUE(rho == 1)) {
-      stop("Animal rank selection requires Gaussian BIC, trait intercepts, one complete row per unit, known positive observation SD, and animal_latent(A = ...) plus latent(common = FALSE) at the same grouping.",
+      stop(paste("Animal rank selection requires complete Gaussian BIC or Gaussian–NB2 or Gaussian–Gamma–NB2 BIC or blocked CV,",
+                 "trait intercepts, and animal_latent(A = ...) plus latent(common = FALSE) at the same grouping."),
+           call. = FALSE)
+    }
+    if (animal_mixed) {
+      if (!terms$animal$unique || !terms$tip$unique ||
+          !all(names(dots) %in% c("cluster", "control", "missing", "silent"))) {
+        stop("Mixed animal rank selection requires trait-specific variance in both sources and native ML with no extra fit arguments.",
+             call. = FALSE)
+      }
+    } else if (is.null(noise)) {
+      if (!anyDuplicated(groups)) {
+        stop("Animal rank selection requires known positive observation SD without within-unit replication.",
+             call. = FALSE)
+      }
+    } else if (!is.numeric(noise) || length(noise) != 1L || !is.finite(noise) || noise <= 0) {
+      stop("Animal rank selection requires a positive finite observation SD when supplied.",
            call. = FALSE)
     }
     A <- eval(animal$A, environment(formula))
@@ -1685,10 +1706,14 @@
       stop("Animal rank selection requires A to be finite, symmetric and positive definite.",
            call. = FALSE)
     }
-    # Rescale before taking the Frobenius norm to keep the comparison
-    # stable for large or small positive multipliers of A.
-    scaled_A <- A / max(abs(A))
-    distance <- norm(scaled_A / norm(scaled_A, "F") - diag(nrow(A)) / sqrt(nrow(A)), "F")
+    # Group counts give the Frobenius geometry of the observed covariance
+    # without materializing the observation-by-observation matrices.
+    counts <- tabulate(match(groups, labels), nbins = length(labels))
+    root_counts <- sqrt(counts)
+    projected_A <- (A / max(abs(A))) * tcrossprod(root_counts)
+    projected_I <- diag(counts, nrow = length(counts))
+    distance <- norm(projected_A / norm(projected_A, "F") -
+                     projected_I / norm(projected_I, "F"), "F")
     if (distance <= 1e-10) {
       stop("Animal rank selection cannot distinguish proportional animal and ordinary kernels or matrices close to proportional.",
            call. = FALSE)
@@ -1726,7 +1751,7 @@
   } else dots$cluster
   free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed || masked_ordinal ||
                        masked_student_cv) &&
-    isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
+    isTRUE((if (animal_mixed) terms$animal else terms$phy)$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie || hurdle) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
   }
@@ -1744,7 +1769,8 @@
       stop(paste("Mixed rank selection requires repeated observed responses for a Gaussian trait",
                  "within a unit to identify the residual SD."), call. = FALSE)
     }
-    mixed_kernel <- .lv_mixed_rank_kernel(formula, terms, data, unit, dots)
+    mixed_kernel <- if (animal_mixed) terms$animal$matched$A else
+      .lv_mixed_rank_kernel(formula, terms, data, unit, dots)
   }
   diagonal_ic_kernel <- if (free_diagonals && criterion != "blocked_cv") {
     if (hurdle) {
@@ -1812,7 +1838,12 @@
       .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), diagonal_ic_kernel,
                                        terms$tip$common, paste(diagonal_label, "rank comparison"))
     }
-    rewritten <- .lv_rank_formula(formula, terms, c(configuration, fixed_animal_ranks),
+    fit_terms <- terms
+    if (animal_pair && !is.null(phy_kernel)) {
+      fit_terms$animal$matched[["A"]] <- phy_kernel
+      phy_kernel <- NULL
+    }
+    rewritten <- .lv_rank_formula(formula, fit_terms, c(configuration, fixed_animal_ranks),
                                   phy_kernel, censored_cv = censored_poisson_cv)
     paired_rank_zero <- isTRUE(configuration$phy == 0L) && isTRUE(configuration$tip == 0L)
     mixed_binary_diagonal <- mixed && length(bernoulli_traits) > 0L &&

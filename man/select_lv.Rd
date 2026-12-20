@@ -13,7 +13,8 @@ select_lv(
   criterion = c("bic", "aic", "aicc"),
   ranks = NULL,
   tie_atol = 1e-08,
-  folds = NULL
+  folds = NULL,
+  max_candidates = NULL
 )
 
 \method{print}{gllvmTMB_select_lv}(x, ...)
@@ -56,11 +57,15 @@ right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
 Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
 Student-t, or the mixed response families described below).}
 
-\item{ranks}{Named list of integer rank vectors. Use \code{tip} for ordinary
+\item{ranks}{List of integer rank vectors. An unnamed list supplies one
+entry per rank-bearing term in formula order. A scalar supplies one candidate.
+A named list can target a subset. Use \code{tip} for ordinary
 \code{latent()}, \code{phy} for \code{phylo_latent()}, and the term's \code{name} for
 \code{kernel_latent()}. Omitted terms keep their specified ranks. Each
 term using \code{d = "auto"} needs a candidate vector. Where supported,
 rank zero retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
+
+\item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
 
 \item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
 favor the lower total rank, then the ranks in model term order.}
@@ -141,7 +146,8 @@ but is ineligible. If standard errors were disabled, Hessian status
 is \code{NA} and eligibility depends on the other checks. The sweep errors
 when no fit is eligible or all eligible scores are unavailable.
 
-With \code{ranks}, pass the unit column name through \code{unit} in \code{...}.
+With \code{ranks}, a common grouping column can be inferred from the formula.
+Supply \code{unit} through \code{...} when the formula does not determine one.
 Supported structured information criteria use unweighted TMB Laplace
 likelihoods for Gaussian identity, Poisson log, zero-inflated Poisson log,
 zero-inflated NB2 log, zero-inflated binomial logit, right-censored Poisson log,
@@ -242,9 +248,10 @@ For mixed responses, supply a \code{family} list named by all response
 columns in \code{traits()}. Choose at least two families from Gaussian
 identity, Poisson log, Exponential log and Bernoulli logit. Pair Gamma
 log with Gaussian identity, Poisson log, or both. The model estimates
-a separate shape for each Gamma trait. A mixture of Poisson log and NB2 log
-estimates a separate size for every NB2 trait. With the default
-optimizer, a blocked training fit that reports singular convergence
+a separate shape for each Gamma trait. Pair NB2 log with Gaussian identity
+or Poisson log, or use all three together. Gaussian identity can also
+be combined with Gamma log and NB2 log, with optional Bernoulli logit traits. Each NB2 trait estimates a
+separate size. With the default optimizer, a blocked training fit that reports singular convergence
 can retry with BFGS from that fold's fitted parameters if the original
 gradient and curvature checks pass.
 The retry also has to pass the diagnostics and match or improve the
@@ -259,7 +266,7 @@ trait intercepts, a fixed phylogenetic kernel in \code{phylo_latent(vcv = ...)},
 and \code{latent()} at the same grouping column.
 Set \code{cluster} to that column. When the model includes Gaussian
 traits, repeat observations of a Gaussian trait within at least one
-unit to identify the shared Gaussian residual SD. Each Poisson
+unit to identify the shared Gaussian residual SD. Each Poisson or NB2
 trait needs at least one observed positive count.
 A candidate is eligible for information-criterion selection
 given a comparable likelihood and observation count, optimizer convergence,

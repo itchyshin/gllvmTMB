@@ -434,6 +434,8 @@
 #'   `"bic"`, `"bic_sites"`, or `"blocked_cv"`. The returned fit stores the comparison in
 #'   `fit$select_lv`. An unsuccessful grid raises an error with its comparison
 #'   in the `rank_selection` field.
+#' @param max_candidates Maximum candidate grid size. Automatic structured and
+#'   positional searches default to 100 candidates.
 #' @param rank_folds Required with `rank_criterion = "blocked_cv"`. Supply one
 #'   fold label per input row, with all measurements of a group in one fold.
 #'   See [select_lv()] for supported models and the held-block score.
@@ -506,6 +508,7 @@
 #' BIC with the number of observed units and returns the selected fit.
 #' Inspect its comparison in `fit$select_lv`. Intervals are conditional
 #' on the selected rank. This workflow is exploratory.
+#' `rank_criterion` can also override BIC for ordinary or structured automatic fits.
 #' With `rank_candidates`, a wide `traits()` formula can compare several
 #' covariance ranks with an explicit criterion. Give each
 #' `d = "auto"` term a candidate vector and set fixed ranks in the formula.
@@ -849,7 +852,8 @@ gllvmTMB <- function(
   known_sigma_eps = NULL,
   rank_candidates = NULL,
   rank_criterion = NULL,
-  rank_folds = NULL
+  rank_folds = NULL,
+  max_candidates = NULL
 ) {
   # deprecated alias for `cluster`
 
@@ -1144,8 +1148,26 @@ gllvmTMB <- function(
     ))
   }
 
+  automatic_structured <- FALSE
+  if (is.null(rank_candidates) && inherits(formula, "formula") &&
+      length(formula) == 3L && is.call(formula[[2L]]) &&
+      identical(formula[[2L]][[1L]], quote(traits))) {
+    ntraits <- length(formula[[2L]]) - 1L
+    auto_terms <- tryCatch(.lv_rank_terms(formula, ntraits, TRUE),
+                           error = function(e) NULL)
+    if (length(auto_terms) > 1L ||
+        (length(auto_terms) == 1L && names(auto_terms) != "tip")) {
+      generated <- .lv_auto_rank_candidates(auto_terms, formula, ntraits)
+      if (length(generated)) {
+        automatic_structured <- TRUE
+        rank_candidates <- generated
+        rank_criterion <- rank_criterion %||% "bic"
+      }
+    }
+  }
+
   # The named selector needs the user's wide formula and response columns.
-  if (!is.null(rank_candidates) || !is.null(rank_criterion) || !is.null(rank_folds)) {
+  if (!is.null(rank_candidates) || !is.null(rank_folds)) {
     if (is.null(rank_candidates) || !is.character(rank_criterion) ||
         length(rank_criterion) != 1L || !rank_criterion %in% c("aic", "bic", "bic_sites", "blocked_cv")) {
       cli::cli_abort(
@@ -1166,12 +1188,17 @@ gllvmTMB <- function(
       ), class = "gllvmTMB_rank_selection_bad_args")
     }
     assertthat::assert_that(is.data.frame(data))
-    unit <- .gllvmTMB_resolve_unit_staged(.gllvmTMB_resolve_unit_alias(unit, site), data)
+    unit <- .gllvmTMB_resolve_unit_alias(unit, site)
+    if (is.null(unit) && !automatic_structured && !is.null(names(rank_candidates)) &&
+        "site" %in% names(data)) {
+      unit <- .gllvmTMB_resolve_unit_staged(unit, data)
+    }
     forwarded <- setdiff(names(as.list(match.call())[-1L]),
                          c("formula", "data", "unit", "site", "family", "REML", "engine",
-                           "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds"))
+                           "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds", "max_candidates"))
     selector_args <- c(list(formula = formula, data = data, unit = unit, family = family,
-                            ranks = rank_candidates, criterion = rank_criterion, folds = rank_folds),
+                            ranks = rank_candidates, criterion = rank_criterion, folds = rank_folds,
+                            max_candidates = max_candidates %||% if (automatic_structured) 100L),
                        mget(forwarded, envir = environment(), inherits = FALSE))
     selection <- do.call(select_lv, selector_args)
     fit <- selection$selected_fit
@@ -1293,7 +1320,9 @@ gllvmTMB <- function(
       ci_nboot = ci_nboot,
       ci_seed = ci_seed,
       site = site,
-      species = species
+      species = species,
+      rank_criterion = rank_criterion,
+      max_candidates = max_candidates
     )
     ## Keep genuinely omitted / NULL optional slots omitted in the recursive
     ## long-format call. Otherwise their resolved defaults would incorrectly
@@ -1404,6 +1433,12 @@ gllvmTMB <- function(
       ">" = "Set numeric ranks on the indicated terms."
     ), class = "gllvmTMB_auto_d_unsupported_term")
   }
+  if (!is.null(rank_criterion) &&
+      (auto$latent_auto != 1L || length(rank_criterion) != 1L ||
+       !rank_criterion %in% c("aic", "bic", "bic_sites"))) {
+    cli::cli_abort("Supply {.arg rank_candidates} or use {.code d = 'auto'} with AIC or BIC.",
+                   class = "gllvmTMB_rank_selection_bad_args")
+  }
   if (auto$latent_auto == 1L) {
     if (auto$total_latent > 1L || length(auto$source_latent_found) || auto$temporal_found) {
       cli::cli_abort(c(
@@ -1425,7 +1460,14 @@ gllvmTMB <- function(
         ">" = "Supply at least two measured traits to compare ranks, or remove the latent term for a single-trait fit."
       ), class = "gllvmTMB_auto_d_dmax_too_small")
     }
-    selector_args <- list(formula = formula, data = data, d_max = d_max, criterion = "bic_sites",
+    if (!is.null(max_candidates) &&
+        (!is.numeric(max_candidates) || length(max_candidates) != 1L ||
+         is.na(max_candidates) || max_candidates < d_max ||
+         (is.finite(max_candidates) && max_candidates != floor(max_candidates)))) {
+      stop("max_candidates must permit the ", d_max, " ranks in the ordinary auto search.",
+           call. = FALSE)
+    }
+    selector_args <- list(formula = formula, data = data, d_max = d_max, criterion = rank_criterion %||% "bic_sites",
                           trait = trait, unit = unit, cluster2 = cluster2, family = family,
                           weights = weights, REML = REML, mesh = mesh, phylo_vcv = phylo_vcv,
                           phylo_tree = phylo_tree, known_V = known_V, known_sigma_eps = known_sigma_eps,

@@ -26,7 +26,7 @@ COMPoisson <- function() {
 }
 
 .lv_compoisson_rank_selection <- function(formula, data, ranks, criterion, unit, dots,
-                                         tie_atol, folds) {
+                                         tie_atol, folds, max_candidates = Inf) {
   if (!identical(criterion, "blocked_cv")) {
     cli::cli_abort(c("COM-Poisson named rank selection currently requires blocked CV.",
                      "i" = "Information-criterion penalties at zero source variance are unverified.",
@@ -67,7 +67,7 @@ COMPoisson <- function() {
     cli::cli_abort("Supply a nonmissing unit group for every measurement row.")
   }
   terms <- .lv_rank_terms(formula, length(responses), fixed_kernel_diagonals = TRUE)
-  grid <- .lv_rank_grid(ranks, terms, length(responses))
+  grid <- .lv_rank_grid(ranks, terms, length(responses), max_candidates)
   for (name in setdiff(names(terms), names(grid))) {
     term <- terms[[name]]$matched
     if (identical(term[[1L]], quote(kernel_latent))) {

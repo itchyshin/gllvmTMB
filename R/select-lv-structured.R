@@ -32,9 +32,18 @@
         !is.logical(common) || length(common) != 1L || is.na(common)) {
       stop("Latent source names and diagonal settings must be scalar.", call. = FALSE)
     }
+    generated_name <- identical(head, "kernel_latent") && !"name" %in% names(matched) &&
+      name %in% names(terms)
+    if (generated_name) {
+      name <- paste0("kernel_", length(terms) + 1L)
+      matched$name <- name
+    }
     if (name %in% names(terms)) stop("Latent source names must be unique.", call. = FALSE)
+    if (any(vapply(terms, function(other) identical(other$original, term), logical(1L)))) {
+      stop("Rank-bearing terms must be distinguishable in the model formula.", call. = FALSE)
+    }
     terms[[name]] <<- list(
-      original = term, matched = matched,
+      original = term, matched = matched, generated_name = generated_name,
       unique = unique, common = common,
       max_coordinates = ntraits * (ntraits + 1) / 2
     )
@@ -43,10 +52,48 @@
   terms
 }
 
-.lv_rank_grid <- function(ranks, terms, ntraits) {
+.lv_rank_groups <- function(terms) {
+  unname(vapply(terms, function(term) {
+    matched <- term$matched
+    group <- switch(as.character(matched[[1L]]),
+                    latent = matched$formula, phylo_latent = matched$species,
+                    kernel_latent = matched$unit, kernel_indep = matched$unit)
+    if (is.call(group) && length(group) == 3L && identical(group[[1L]], quote(`|`))) {
+      group <- group[[3L]]
+    }
+    if (is.symbol(group)) as.character(group) else NA_character_
+  }, character(1L)))
+}
+
+.lv_auto_rank_candidates <- function(terms, formula, ntraits) {
+  automatic <- vapply(terms, function(term) {
+    identical(eval(term$matched$d, environment(formula)), "auto")
+  }, logical(1L))
+  lapply(terms[automatic], function(term) {
+    lower <- if (term$unique && !"lv" %in% names(term$matched)) 0L else 1L
+    upper <- min(5L, ntraits - 1L)
+    if (upper < lower) return(integer())
+    values <- seq.int(lower, upper)
+    coordinates <- ntraits * values - values * (values - 1) / 2 +
+      if (term$unique) if (term$common) 1L else ntraits else 0L
+    values[values <= ntraits & coordinates <= term$max_coordinates]
+  })
+}
+
+.lv_rank_grid <- function(ranks, terms, ntraits, max_candidates = Inf) {
+  if (is.list(ranks) && is.null(names(ranks))) {
+    selectable <- vapply(terms, function(term) {
+      !identical(term$matched[[1L]], quote(kernel_indep))
+    }, logical(1L))
+    if (length(ranks) != sum(selectable)) {
+      stop("Supply one positional rank vector per rank-bearing term in formula order.",
+           call. = FALSE)
+    }
+    names(ranks) <- names(terms)[selectable]
+  }
   nm <- names(ranks)
   if (!is.list(ranks) || !length(ranks) || is.null(nm) || anyNA(nm) ||
-      anyDuplicated(nm) || !all(nm %in% names(terms))) {
+      any(!nzchar(nm)) || anyDuplicated(nm) || !all(nm %in% names(terms))) {
     stop("Supply a named list of rank vectors for distinct latent sources.", call. = FALSE)
   }
   reserved <- c("status", "message", "loglik", "npar", "nobs", "aic", "bic", "bic_sites", "blocked_cv")
@@ -77,6 +124,11 @@
       stop("A candidate rank has more free coordinates than covariance entries for ", name, ".", call. = FALSE)
     }
     ranks[[name]] <- sort(as.integer(values))
+  }
+  count <- prod(lengths(ranks))
+  if (count > max_candidates) {
+    stop("Rank grid has ", count, " candidates and exceeds max_candidates = ",
+         max_candidates, ".", call. = FALSE)
   }
   grid <- expand.grid(ranks, KEEP.OUT.ATTRS = FALSE)
   grid[do.call(order, unname(as.list(grid))), , drop = FALSE]
@@ -109,6 +161,9 @@
         names(candidate)[names(candidate) == "species"] <- "formula"
       }
       return(as.call(candidate))
+    }
+    for (source in terms) {
+      if (source$generated_name && identical(source$original, term)) return(source$matched)
     }
     if (!is.null(phy_kernel) && identical(term, terms$phy$original)) {
       return(terms$phy$matched)
@@ -392,16 +447,18 @@
   if (anyNA(ids)) {
     stop(paste("Mixed rank selection supports Gaussian identity, Poisson log,",
                "Exponential log and Bernoulli logit. Gamma log can be mixed with",
-               "Gaussian identity, Poisson log, or both. NB2 log can be mixed with Poisson log."),
+               "Gaussian identity, Poisson log, or both. NB2 log can be paired with Gaussian identity, Poisson log, or both."),
          call. = FALSE)
   }
   gamma <- ids == 4L & !vapply(family[responses], inherits, logical(1L), what = "gllvmTMB_exponential")
-  if (any(gamma) && !all(gamma | ids %in% c(0L, 2L))) {
+  gaussian_gamma_nb2 <- any(ids == 0L) && any(gamma) && any(ids == 5L) &&
+    all(gamma | ids %in% c(0L, 1L, 5L))
+  if (!gaussian_gamma_nb2 && any(gamma) && !all(gamma | ids %in% c(0L, 2L))) {
     stop("Mixed Gamma rank selection requires Gamma log paired with Gaussian identity, Poisson log, or both.",
          call. = FALSE)
   }
-  if (any(ids == 5L) && any(!(ids %in% c(2L, 5L)))) {
-    stop("Mixed NB2 rank selection requires NB2 log and Poisson log traits.", call. = FALSE)
+  if (!gaussian_gamma_nb2 && any(ids == 5L) && !all(ids %in% c(0L, 2L, 5L))) {
+    stop("Mixed NB2 rank selection requires NB2 log paired with Gaussian identity, Poisson log, or both.", call. = FALSE)
   }
   if (all(ids == 0L)) {
     stop("Supply a single Gaussian family for homogeneous response traits.", call. = FALSE)
@@ -1116,12 +1173,13 @@
 }
 
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
-                                  family = stats::gaussian(), tie_atol = 1e-8, folds = NULL) {
+                                  family = stats::gaussian(), tie_atol = 1e-8, folds = NULL,
+                                  max_candidates = Inf) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
   if (inherits(family, "gllvmTMB_compoisson_rank_family")) {
     return(.lv_compoisson_rank_selection(formula, data, ranks, criterion, unit, list(...),
-                                          tie_atol, folds))
+                                          tie_atol, folds, max_candidates))
   }
   mixed <- is.list(family) && !inherits(family, "family")
   hurdle_beta <- .lv_hurdle_is_beta(family)
@@ -1510,7 +1568,7 @@
     if (poisson || (mixed && !mixed_cv)) {
       positive <- vapply(data[count_traits], function(y) any(y > 0, na.rm = TRUE), logical(1L))
       if (!all(positive)) {
-        family_label <- if (length(mixed_nb2_traits)) "Poisson and NB2" else "Poisson"
+        family_label <- if (length(mixed_nb2_traits)) "Poisson or NB2" else "Poisson"
         stop("Every ", family_label, " trait must have at least one observed positive count. Check ",
              paste(names(positive)[!positive], collapse = ", "), ".", call. = FALSE)
       }
@@ -1581,7 +1639,7 @@
   grouped_gaussian_cv <- gaussian && criterion == "blocked_cv" && !crossed_terms &&
     (anyDuplicated(data[[unit]]) > 0L || is.null(dots$known_sigma_eps))
   terms <- .lv_rank_terms(formula, ntraits,
-                          fixed_kernel_diagonals = crossed_terms || nbinom1_cv || nbinom2_cv ||
+                          fixed_kernel_diagonals = (gaussian && criterion != "blocked_cv") || crossed_terms || nbinom1_cv || nbinom2_cv ||
                             repeated_poisson_cv || grouped_gaussian_cv)
   masked_binomial <- binomial && !all(measured)
   masked_binomial_rank_zero_screen <- masked_binomial &&
@@ -1650,7 +1708,7 @@
       )
     }
   }
-  grid <- .lv_rank_grid(ranks, terms, ntraits)
+  grid <- .lv_rank_grid(ranks, terms, ntraits, max_candidates)
   for (name in setdiff(names(terms), names(grid))) {
     rank_expr <- terms[[name]]$matched[["d"]]
     rank <- tryCatch(eval(rank_expr, environment(formula)), error = function(e) rank_expr)
@@ -2053,7 +2111,7 @@
             stop("Each ", mixed_label,
                  " training fold requires at least two units with observed responses",
                  " and a positive count for every ",
-                 if (length(mixed_nb2_traits)) "Poisson and NB2 trait." else "Poisson trait.",
+                 if (length(mixed_nb2_traits)) "Poisson or NB2 trait." else "Poisson trait.",
                  call. = FALSE)
           }
         }
@@ -2287,7 +2345,12 @@
                                    audit_support = !all(measured)))
   }
   if (!is.null(folds)) stop("Fold assignments require criterion = 'blocked_cv'.", call. = FALSE)
-  .lv_select_rank_grid(grid, fit_candidate, cells, sites, criterion, tie_atol)
+  result <- .lv_select_rank_grid(grid, fit_candidate, cells, sites, criterion, tie_atol)
+  result$sample_size <- list(
+    measured_cells = cells, observed_groups = sites,
+    bic_basis = switch(criterion, bic = "measured_cells", bic_sites = "observed_groups", NULL)
+  )
+  result
 }
 
 .lv_blocked_kernel <- function(formula, terms, data, unit, dots, family = "gaussian") {

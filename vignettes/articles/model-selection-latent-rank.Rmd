@@ -677,6 +677,27 @@ known positive observation SD. The fixed, positive-definite matrix
 its labels to the fitted sites. For other animal models, use fixed
 positive ranks in the fitting formula.
 
+### Choose the ordinary rank with a full animal trait covariance
+
+Use the same dataset and labelled matrix. Replace `animal_latent()` with
+`animal_dep()` to estimate a full animal trait covariance while choosing
+the ordinary latent rank. The one-entry rank list follows the automatic
+term in the formula.
+
+```{r animal-fixed-animal-dep}
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_dep(0 + trait | site, A = A) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+result <- select_lv(formula, data = animal_data, ranks = list(0:1),
+                    criterion = "bic", known_sigma_eps = 0.38,
+                    control = animal_control, silent = TRUE)
+result$table[, c("tip", "status", "bic")]
+```
+
+The example chooses rank zero for the ordinary term, which retains
+trait-specific variances with `unique = TRUE`. Set its `d` to an integer
+to fit that rank directly.
+
 ## Compare Gaussian ranks with missing responses
 
 Hold out blocks of six units from the same Gaussian example. This

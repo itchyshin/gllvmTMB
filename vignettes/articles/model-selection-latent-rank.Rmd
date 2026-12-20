@@ -675,8 +675,9 @@ rank search uses complete Gaussian responses and trait intercepts. Supply
 a known positive observation SD for one row per group, or estimate it
 with repeated observations. The fixed, positive-definite matrix
 `A` must differ from a scaled identity matrix after the package aligns
-its labels to the fitted sites. For other animal models, use fixed
-positive ranks in the fitting formula.
+its labels to the fitted sites. The mixed-family examples below cover
+Gaussian–NB2 and Gaussian–Gamma–NB2 with replicated observations. For
+other animal models, set the supported numeric ranks in the fitting formula.
 
 ### Estimate observation variance from repeat measurements
 

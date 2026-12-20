@@ -1666,13 +1666,16 @@
     noise <- dots$known_sigma_eps
     rho <- if ("rho" %in% names(animal)) eval(animal$rho, environment(formula)) else 1
     animal_cv <- animal_mixed && mixed_cv
+    if (gaussian && !all(measured)) {
+      stop("Gaussian animal rank selection requires complete responses.", call. = FALSE)
+    }
     if ((!gaussian && !animal_mixed) || (!identical(criterion, "bic") && !animal_cv) ||
         !identical(sort(names(terms)), c("animal", "tip")) ||
         length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1)) ||
         isTRUE(terms$tip$common) || "lv" %in% names(terms$tip$matched) ||
         !identical(animal$id, group) || !identical(terms$tip$matched$formula, group) ||
         !identical(dots$cluster %||% unit, unit) ||
-        (!animal_mixed && !all(measured)) || anyNA(groups) ||
+        anyNA(groups) ||
         !all(names(animal)[-1L] %in% c("id", "d", "A", "unique", "rho")) ||
         !is.numeric(rho) || !isTRUE(rho == 1)) {
       stop(paste("Animal rank selection requires complete Gaussian BIC or Gaussian–NB2 or Gaussian–Gamma–NB2 BIC or blocked CV,",

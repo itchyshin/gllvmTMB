@@ -25,6 +25,8 @@ knitr::opts_chunk$set(
 )
 ```
 
+The [Julia rank-selection tutorial](https://itchyshin.github.io/GLLVModels.jl/dev/rank-selection.html) shows the companion GLLVModels.jl workflow.
+
 Before interpreting a latent variable (LV), choose the rank you are
 willing to defend. This article asks a practical question: when the same
 multi-trait data can be fitted with one, two, or more latent variables

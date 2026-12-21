@@ -1,5 +1,15 @@
 # gllvmTMB development
 
+* `gllvm_julia_setup()` now starts Julia in one resolved Julia environment
+  that holds GLLVModels.jl, RCall and Suppressor. Unless `julia_project`
+  names one, it builds the environment once under
+  `tools::R_user_dir("gllvmTMB", "cache")`. Before, Julia started in the
+  default environment and could fail to precompile shared dependencies
+  (for example `UndefVarError: laplacecdf`). On Linux, setup now checks
+  before Julia starts that Julia's own `libunwind` is preloaded. Without
+  the preload R can crash with a segmentation fault, so setup stops and
+  prints the `export LD_PRELOAD=...` line to run before starting R.
+
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
   Direct integration checked the profiles on three simulated panels.

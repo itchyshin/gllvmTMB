@@ -116,7 +116,7 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
       (github.event_name != 'pull_request' || needs.changes.outputs.coverage == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 165
     name: ubuntu-latest (release) coverage shard ${{ matrix.shard }}/4
     strategy:
       fail-fast: false
@@ -165,7 +165,13 @@ jobs:
       # upload steps below use the default success() condition, so a failed
       # shard never produces a coverage artifact.
       - name: Test coverage
-        run: Rscript tools/run-covr-coverage.R
+        run: |
+          export GLLVMTMB_COVERAGE_PROGRESS="$RUNNER_TEMP/gllvm-coverage-progress.log"
+          touch "$GLLVMTMB_COVERAGE_PROGRESS"
+          tail -n +1 -f "$GLLVMTMB_COVERAGE_PROGRESS" &
+          progress_pid=$!
+          trap 'kill "$progress_pid" 2>/dev/null || true' EXIT
+          Rscript tools/run-covr-coverage.R
         shell: bash
 
       - name: Save pull-request coverage report

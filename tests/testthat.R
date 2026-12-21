@@ -14,8 +14,33 @@ library(gllvmTMB)
 source(file.path("testthat", "helper-shard-util.R"), local = TRUE)
 gllvm_shard <- gllvm_shard_filter()
 
+progress_log <- Sys.getenv("GLLVMTMB_COVERAGE_PROGRESS")
+reporter <- getOption("testthat.default_check_reporter", "Check")
+if (nzchar(progress_log)) {
+  record_progress <- function(event, filename) {
+    cat(format(Sys.time(), tz = "UTC", usetz = TRUE), event, basename(filename),
+        "\n", file = progress_log, append = TRUE)
+  }
+  reporter <- R6::R6Class(
+    "CoverageCheckReporter",
+    inherit = testthat::CheckReporter,
+    private = list(current_file = NULL),
+    public = list(
+      start_file = function(filename) {
+        private$current_file <- filename
+        record_progress("START", filename)
+        super$start_file(filename)
+      },
+      end_file = function() {
+        super$end_file()
+        record_progress("END", private$current_file)
+      }
+    )
+  )$new()
+}
+
 if (is.null(gllvm_shard)) {
-  test_check("gllvmTMB")
+  test_check("gllvmTMB", reporter = reporter)
 } else {
-  test_check("gllvmTMB", filter = gllvm_shard)
+  test_check("gllvmTMB", reporter = reporter, filter = gllvm_shard)
 }

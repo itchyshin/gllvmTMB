@@ -16,11 +16,11 @@ this set failed for the same reason. `gapclose-next-steps` failed because one
 new refusal had no next step; that was fixed in the patch and the file then
 passed. That second run was read in the session and not saved.
 
-`applied-patch.csv`: 116 files that mention AGHQ, diagnosis, standard errors or
-fit checks, run on 22 December with the patch applied to the branch. 114 passed
-(8,817 checks passed in all, 51 skipped). `bfgs-smoke-contract` and
-`gapclose-parity-ledger` failed for want of git history and passed in the real
-worktree (80 and 32 checks). `R CMD check --no-tests --ignore-vignettes
---no-manual` on that code: 0 errors, 0 warnings, 1 note already on main.
+`applied-patch.csv`: all 863 files, run on 22 December with the patch applied to
+the branch. 859 passed (37,233 checks passed in all, 932 skipped by the tests'
+own conditions). The same four files failed for want of git history and passed in
+the real worktree (`applied-patch-four.txt`). `R CMD check --no-tests
+--ignore-vignettes --no-manual` on that code: 0 errors, 0 warnings, 1 note
+already on main.
 
-Not run: other operating systems, and the full 862 files with the patch applied.
+Not run: other operating systems.

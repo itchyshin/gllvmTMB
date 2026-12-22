@@ -11,7 +11,8 @@
 .lv_rank_terms <- function(formula, ntraits, fixed_kernel_diagonals = FALSE) {
   terms <- list()
   env <- environment(formula)
-  signatures <- list(latent = latent, phylo_latent = phylo_latent, kernel_latent = kernel_latent)
+  signatures <- list(latent = latent, phylo_latent = phylo_latent,
+                     animal_latent = animal_latent, kernel_latent = kernel_latent)
   if (fixed_kernel_diagonals) signatures$kernel_indep <- kernel_indep
   .lv_map_terms(formula[[3L]], function(term) {
     if (!is.call(term) || !is.symbol(term[[1L]])) return(term)
@@ -23,7 +24,7 @@
       if (name %in% names(matched)) return(eval(matched[[name]], env))
       formals(definition)[[name]]
     }
-    name <- switch(head, latent = "tip", phylo_latent = "phy",
+    name <- switch(head, latent = "tip", phylo_latent = "phy", animal_latent = "animal",
                    kernel_latent = value("name"), kernel_indep = value("name"))
     unique <- if (head == "kernel_indep") TRUE else value("unique")
     common <- if (head %in% c("latent", "kernel_indep")) value("common") else FALSE
@@ -57,7 +58,8 @@
     matched <- term$matched
     group <- switch(as.character(matched[[1L]]),
                     latent = matched$formula, phylo_latent = matched$species,
-                    kernel_latent = matched$unit, kernel_indep = matched$unit)
+                    animal_latent = matched$id, kernel_latent = matched$unit,
+                    kernel_indep = matched$unit)
     if (is.call(group) && length(group) == 3L && identical(group[[1L]], quote(`|`))) {
       group <- group[[3L]]
     }
@@ -154,12 +156,13 @@
                     .phylo_unique = TRUE, .indep = TRUE, vcv = candidate[["vcv"]]))
       }
       candidate[[1L]] <- as.name(switch(kind, latent = "indep", phylo_latent = "phylo_indep",
-                                      kernel_latent = "kernel_indep"))
+                                      kernel_latent = "kernel_indep", animal_latent = "animal_indep"))
       candidate[["d"]] <- NULL
       candidate[["unique"]] <- NULL
       if (kind == "phylo_latent") {
         names(candidate)[names(candidate) == "species"] <- "formula"
       }
+      if (kind == "animal_latent") names(candidate)[names(candidate) == "id"] <- "formula"
       return(as.call(candidate))
     }
     for (source in terms) {
@@ -1178,6 +1181,9 @@
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
   if (inherits(family, "gllvmTMB_compoisson_rank_family")) {
+    if ("animal_latent" %in% .gllvmTMB_scan_auto_d(formula)$source_latent_found) {
+      stop("Animal rank selection requires Gaussian BIC.", call. = FALSE)
+    }
     return(.lv_compoisson_rank_selection(formula, data, ranks, criterion, unit, list(...),
                                           tie_atol, folds, max_candidates))
   }
@@ -1641,6 +1647,83 @@
   terms <- .lv_rank_terms(formula, ntraits,
                           fixed_kernel_diagonals = (gaussian && criterion != "blocked_cv") || crossed_terms || nbinom1_cv || nbinom2_cv ||
                             repeated_poisson_cv || grouped_gaussian_cv)
+  animal_pair <- identical(terms$animal$matched[[1L]], quote(animal_latent))
+  animal_mixed <- animal_pair && mixed &&
+    (setequal(family_ids, c(0L, 5L)) ||
+       (setequal(family_ids, c(0L, 4L, 5L)) &&
+          length(mixed_gamma_traits) == sum(family_ids == 4L)))
+  fixed_animal_ranks <- list()
+  if (animal_pair) {
+    animal <- terms$animal$matched
+    group <- call("|", quote(0 + trait), as.name(unit))
+    groups <- as.character(data[[unit]])
+    labels <- unique(groups)
+    rhs <- list()
+    .lv_map_terms(formula[[3L]], function(term) {
+      rhs[[length(rhs) + 1L]] <<- term
+      term
+    })
+    noise <- dots$known_sigma_eps
+    rho <- if ("rho" %in% names(animal)) eval(animal$rho, environment(formula)) else 1
+    animal_cv <- animal_mixed && mixed_cv
+    if (gaussian && !all(measured)) {
+      stop("Gaussian animal rank selection requires complete responses.", call. = FALSE)
+    }
+    if ((!gaussian && !animal_mixed) || (!identical(criterion, "bic") && !animal_cv) ||
+        !identical(sort(names(terms)), c("animal", "tip")) ||
+        length(rhs) != 3L || !any(vapply(rhs, identical, logical(1L), 1)) ||
+        isTRUE(terms$tip$common) || "lv" %in% names(terms$tip$matched) ||
+        !identical(animal$id, group) || !identical(terms$tip$matched$formula, group) ||
+        !identical(dots$cluster %||% unit, unit) ||
+        anyNA(groups) ||
+        !all(names(animal)[-1L] %in% c("id", "d", "A", "unique", "rho")) ||
+        !is.numeric(rho) || !isTRUE(rho == 1)) {
+      stop(paste("Animal rank selection requires complete Gaussian BIC or Gaussian–NB2 or Gaussian–Gamma–NB2 BIC or blocked CV,",
+                 "trait intercepts, and animal_latent(A = ...) plus latent(common = FALSE) at the same grouping."),
+           call. = FALSE)
+    }
+    if (animal_mixed) {
+      if (!terms$animal$unique || !terms$tip$unique ||
+          !all(names(dots) %in% c("cluster", "control", "missing", "silent"))) {
+        stop("Mixed animal rank selection requires trait-specific variance in both sources and native ML with no extra fit arguments.",
+             call. = FALSE)
+      }
+    } else if (is.null(noise)) {
+      if (!anyDuplicated(groups)) {
+        stop("Animal rank selection requires known positive observation SD without within-unit replication.",
+             call. = FALSE)
+      }
+    } else if (!is.numeric(noise) || length(noise) != 1L || !is.finite(noise) || noise <= 0) {
+      stop("Animal rank selection requires a positive finite observation SD when supplied.",
+           call. = FALSE)
+    }
+    A <- eval(animal$A, environment(formula))
+    if (!(is.matrix(A) || inherits(A, "Matrix")) || !all(labels %in% rownames(A)) ||
+        !all(labels %in% colnames(A)) || anyDuplicated(rownames(A)) || anyDuplicated(colnames(A))) {
+      stop("Animal rank selection requires A with unique row and column labels covering the fitted units.",
+           call. = FALSE)
+    }
+    A <- as.matrix(A[labels, labels, drop = FALSE])
+    if (!is.numeric(A) || any(!is.finite(A)) || !isSymmetric(A) ||
+        inherits(tryCatch(chol(A), error = identity), "error")) {
+      stop("Animal rank selection requires A to be finite, symmetric and positive definite.",
+           call. = FALSE)
+    }
+    # Group counts give the Frobenius geometry of the observed covariance
+    # without materializing the observation-by-observation matrices.
+    counts <- tabulate(match(groups, labels), nbins = length(labels))
+    root_counts <- sqrt(counts)
+    projected_A <- (A / max(abs(A))) * tcrossprod(root_counts)
+    projected_I <- diag(counts, nrow = length(counts))
+    distance <- norm(projected_A / norm(projected_A, "F") -
+                     projected_I / norm(projected_I, "F"), "F")
+    if (distance <= 1e-10) {
+      stop("Animal rank selection cannot distinguish proportional animal and ordinary kernels or matrices close to proportional.",
+           call. = FALSE)
+    }
+    terms$animal$matched$A <- A
+    terms$animal$matched$rho <- 1
+  }
   masked_binomial <- binomial && !all(measured)
   masked_binomial_rank_zero_screen <- masked_binomial &&
     (!binomial_nonlogit || all(expected$trials == 1L))
@@ -1671,7 +1754,7 @@
   } else dots$cluster
   free_diagonals <- (masked_counts || masked_amounts || gamma || beta || mixed || masked_ordinal ||
                        masked_student_cv) &&
-    isTRUE(terms$phy$unique) && isTRUE(terms$tip$unique)
+    isTRUE((if (animal_mixed) terms$animal else terms$phy)$unique) && isTRUE(terms$tip$unique)
   if (delta || tweedie || hurdle) {
     replicated_kernel <- .lv_replicated_rank_kernel(formula, terms, unit, as.character(data[[unit]]), dots, label)
   }
@@ -1689,7 +1772,8 @@
       stop(paste("Mixed rank selection requires repeated observed responses for a Gaussian trait",
                  "within a unit to identify the residual SD."), call. = FALSE)
     }
-    mixed_kernel <- .lv_mixed_rank_kernel(formula, terms, data, unit, dots)
+    mixed_kernel <- if (animal_mixed) terms$animal$matched$A else
+      .lv_mixed_rank_kernel(formula, terms, data, unit, dots)
   }
   diagonal_ic_kernel <- if (free_diagonals && criterion != "blocked_cv") {
     if (hurdle) {
@@ -1709,6 +1793,26 @@
     }
   }
   grid <- .lv_rank_grid(ranks, terms, ntraits, max_candidates)
+  if (animal_pair) {
+    fixed_ranks <- lapply(terms, function(term) {
+      if ("d" %in% names(term$matched)) eval(term$matched$d, environment(formula)) else 1
+    })
+    marked <- vapply(fixed_ranks, identical, logical(1L), "auto")
+    if (any(marked) && !setequal(names(grid), names(terms)[marked])) {
+      stop("Supply candidates only for terms marked d = 'auto'; numeric ranks stay fixed.",
+           call. = FALSE)
+    }
+    for (name in setdiff(names(terms), names(grid))) {
+      rank <- fixed_ranks[[name]]
+      if (!is.numeric(rank) || length(rank) != 1L || !is.finite(rank) ||
+          rank != floor(rank) || rank < 0 || rank > ntraits) {
+        stop("A fixed animal-pair term needs an integer rank from zero to the number of traits.",
+             call. = FALSE)
+      }
+      .lv_rank_grid(stats::setNames(list(rank), name), terms[name], ntraits)
+      fixed_animal_ranks[[name]] <- as.integer(rank)
+    }
+  }
   for (name in setdiff(names(terms), names(grid))) {
     rank_expr <- terms[[name]]$matched[["d"]]
     rank <- tryCatch(eval(rank_expr, environment(formula)), error = function(e) rank_expr)
@@ -1737,7 +1841,13 @@
       .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), diagonal_ic_kernel,
                                        terms$tip$common, paste(diagonal_label, "rank comparison"))
     }
-    rewritten <- .lv_rank_formula(formula, terms, configuration, phy_kernel, censored_cv = censored_poisson_cv)
+    fit_terms <- terms
+    if (animal_pair && !is.null(phy_kernel)) {
+      fit_terms$animal$matched[["A"]] <- phy_kernel
+      phy_kernel <- NULL
+    }
+    rewritten <- .lv_rank_formula(formula, fit_terms, c(configuration, fixed_animal_ranks),
+                                  phy_kernel, censored_cv = censored_poisson_cv)
     paired_rank_zero <- isTRUE(configuration$phy == 0L) && isTRUE(configuration$tip == 0L)
     mixed_binary_diagonal <- mixed && length(bernoulli_traits) > 0L &&
       free_diagonals && paired_rank_zero

@@ -21,7 +21,7 @@ Where the two languages differ, the guide says so.
   to its one fixture.
 - `tests/testthat/test-select-lv-boundary-table.R` pins eight of the listed
   limits.
-- `tests/testthat/test-select-lv-boundary-cells.R` (new) re-runs the 47 shared
+- `tests/testthat/test-select-lv-boundary-cells.R` (new) re-runs the 34 shared
   small datasets from `tests/testthat/fixtures/rank-boundary-table/`. For one
   representative family of each table row it checks every column and both kinds
   of score (refused with the stated message, or routed), and it adds one case

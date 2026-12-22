@@ -359,7 +359,9 @@ no knowledge of the truth — and the fit with the better final objective is
 kept. \code{FALSE} uses the Laplace warm start only, reproducing the behaviour of
 earlier versions. The extra start costs one additional adaptation run, and
 exists because the Laplace optimum is sometimes itself a runaway that the
-quadrature would otherwise inherit. The \code{"nested"} route runs four fixed starts.}
+quadrature would otherwise inherit. The \code{"nested"} route runs four starts
+built from the Laplace fit and three with random loadings. The random ones are
+the same in every call and do not touch the session's random-number stream.}
 
 \item{aghq_escalate_patience}{Number of accepted passes before the iteration
 cap is escalated. Default \code{3L}.}

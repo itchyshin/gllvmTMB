@@ -389,7 +389,43 @@
   third[problem$diagonal] <- pmax(first[problem$diagonal], 0.5)
   fourth[problem$loading] <- 1.2 * first[problem$loading] + 0.1 * signs[problem$slot]
   fourth[problem$diagonal] <- 0.15
-  list(first, second, third, fourth)
+  c(list(first, second, third, fourth), .aghq_nested_random_starts(problem, first))
+}
+
+## Three starts away from the Laplace fit. In 1 of 240 sparse two-factor
+## datasets the four starts above all led to an optimum 0.38 below the best
+## log-likelihood, which most random starts found. The draws are the same in
+## every call and leave the user's random stream and generator alone.
+.aghq_nested_random_starts <- function(problem, base, count = 3L) {
+  kind <- RNGkind()[1:2]   # the sampler kind is not changed below
+  seed <- get0(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+  on.exit({
+    do.call(RNGkind, as.list(kind))
+    if (is.null(seed)) rm(".Random.seed", envir = .GlobalEnv) else
+      assign(".Random.seed", seed, envir = .GlobalEnv)
+  })
+  set.seed(1L, kind = "Mersenne-Twister", normal.kind = "Inversion")
+  lapply(seq_len(count), function(i) {
+    base[problem$loading] <- stats::rnorm(length(problem$loading), 0, 0.6)
+    base[problem$diagonal] <- stats::runif(length(problem$diagonal), 0.1, 0.8)
+    base
+  })
+}
+
+## One start. The slope in a unique SD is zero at zero and small just above it,
+## so an SD that gets there may not leave. If any ends below `small`, raise the
+## small ones, fit once more and keep the better end.
+.aghq_nested_from_start <- function(problem, init, floor_sd, small = 0.01) {
+  fit <- .aghq_nested_optimise(problem, init, floor_sd)
+  if (is.null(fit) || fit$value >= 1e100) return(NULL)
+  diagonal <- problem$diagonal
+  if (any(fit$par[diagonal] < small)) {
+    lifted <- fit$par
+    lifted[diagonal] <- pmax(lifted[diagonal], 0.15)
+    again <- .aghq_nested_optimise(problem, lifted, floor_sd)
+    if (!is.null(again) && again$value < fit$value) fit <- again
+  }
+  fit
 }
 
 ## Did the engine's own starts end at the same objective? `values` holds one
@@ -412,21 +448,9 @@
   floor_sd <- 1e-6
   warm <- start
   warm[diagonal] <- exp(warm[diagonal])
-  one <- function(init) {
-    fit <- .aghq_nested_optimise(problem, init, floor_sd)
-    if (is.null(fit) || fit$value >= 1e100) return(NULL)
-    ## An SD that reaches zero cannot leave by its own slope: lift it once.
-    if (any(fit$par[diagonal] < 1e-4)) {
-      lifted <- fit$par
-      lifted[diagonal] <- pmax(lifted[diagonal], 0.15)
-      again <- .aghq_nested_optimise(problem, lifted, floor_sd)
-      if (!is.null(again) && again$value < fit$value) fit <- again
-    }
-    fit
-  }
   starts <- .aghq_nested_starts(problem, warm,
                                 !identical(control$aghq_multistart, FALSE))
-  fits <- lapply(starts, one)
+  fits <- lapply(starts, function(init) .aghq_nested_from_start(problem, init, floor_sd))
   values <- vapply(fits, function(x) if (is.null(x)) Inf else x$value, numeric(1L))
   if (all(!is.finite(values))) return(NULL)
   best <- which.min(values)

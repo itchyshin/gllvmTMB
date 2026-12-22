@@ -334,3 +334,55 @@ test_that("the start label says yes, no or not known, never yes without evidence
   expect_true(is.na(agree(c(10, 10, Inf))$agree))
   expect_identical(agree(c(10, Inf))$spread, NA_real_)
 })
+
+test_that("the starts are four fixed and three random ones, and repeatable", {
+  problem <- list(n_traits = 5L, d = 2L, loading = 6:14, diagonal = 15:19,
+                  slot = rbind(cbind(1:2, 1:2), which(row(diag(1, 5, 2)) > col(diag(1, 5, 2)), arr.ind = TRUE)))
+  warm <- c(rep(0.3, 5L), rep(0.5, 9L), rep(0.4, 5L))
+  withr::local_seed(42)
+  before <- .Random.seed
+  starts <- .aghq_nested_starts(problem, warm, TRUE)
+  # The user's random stream is untouched, and does not matter.
+  expect_identical(.Random.seed, before)
+  withr::local_seed(7, .rng_kind = "Wichmann-Hill")
+  before <- .Random.seed
+  expect_identical(.aghq_nested_starts(problem, warm, TRUE), starts)
+  expect_identical(.Random.seed, before)
+  expect_identical(RNGkind()[1L], "Wichmann-Hill")
+  # A session that has drawn nothing yet stays that way, and an old sampler is kept quietly.
+  suppressWarnings(withr::local_seed(7, .rng_sample_kind = "Rounding"))
+  expect_no_warning(.aghq_nested_starts(problem, warm, TRUE))
+  expect_identical(RNGkind()[3L], "Rounding")
+  rm(".Random.seed", envir = globalenv())
+  .aghq_nested_starts(problem, warm, TRUE)
+  expect_false(exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+  expect_length(starts, 7L)
+  extra <- starts[5:7]
+  expect_length(unique(lapply(extra, function(s) s[problem$loading])), 3L)
+  for (s in extra) {
+    expect_identical(s[1:5], warm[1:5])
+    expect_true(all(s[problem$diagonal] >= 0.1 & s[problem$diagonal] <= 0.8))
+  }
+  expect_length(.aghq_nested_starts(problem, warm, FALSE), 1L)
+})
+
+test_that("a unique SD that stops just above zero is lifted and fitted again", {
+  problem <- list(diagonal = 2:3)
+  run <- function(first, second_value = 9) {
+    tried <- list()
+    local_mocked_bindings(.aghq_nested_optimise = function(problem, start, floor_sd, ...) {
+      tried[[length(tried) + 1L]] <<- start
+      if (length(tried) == 1L) list(par = c(1, first), value = 10) else list(par = start, value = second_value)
+    })
+    list(fit = .aghq_nested_from_start(problem, c(1, 0.5, 0.5), 1e-6), tried = tried)
+  }
+  # 0.000102 is where one restart in 1,350 stopped, 0.005 below the best log-likelihood.
+  for (stuck in c(1e-6, 0.000102, 0.009)) {
+    ans <- run(c(stuck, 0.4))
+    expect_identical(ans$tried[[2L]], c(1, 0.15, 0.4))
+    expect_identical(ans$fit$value, 9)
+  }
+  # The first end is kept when the lift does not help, and no lift is made for larger SDs.
+  expect_identical(run(c(0.000102, 0.4), 11)$fit$value, 10)
+  expect_length(run(c(0.02, 0.4))$tried, 1L)
+})

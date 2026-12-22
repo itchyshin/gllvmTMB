@@ -98,8 +98,9 @@ fits, fits without an active \code{mi()} missing-covariate model, and fits with
 unit likelihood weights. A non-unit weighted objective has no certified
 prediction-standard-error route.}
 
-\item{...}{Unused. An argument passed here is ignored with a warning; in
-particular \code{re.form} (use \code{re_form}) and \code{se_fit} (use \code{se.fit}).}
+\item{...}{Additional arguments are ignored with a warning, except
+\code{re.form} which is accepted as an alias of \code{re_form} (lme4 / glmmTMB
+spelling). Near-miss \code{se_fit} (use \code{se.fit}) is warned and ignored.}
 }
 \value{
 A data frame with the original row identifiers plus an \code{est}

@@ -91,3 +91,16 @@ count of 9 without marking it explicit, so admission must require
   they should, once a slot is free (at most five agents live).
 - Changes outside the approved files (help pages, NEWS, diagnose, methods) are
   proposals for Shinichi, not edits.
+
+## 23:15: long runs queued on Totoro, at most 28 cores at a time, in this order
+
+1. `sparse.R 150 28 main` (2,400 datasets, about 2.5 h from 22:24).
+2. `queue3.sh`: `summarise.R`, `se-prototype.R` on all cells, then the restart
+   check `pilot.R 150 28 101 fixed-engine 2,3,4`.
+3. `queue4.sh`: the whole test suite on the branch (`suite5.csv`), then the
+   relevant files with the API patch (`suite4.csv`).
+
+Fix check finished: every claim held. The slow site search it found was
+already fixed in 4d8343ebf. API patch stored, not applied:
+`dev/aghq-general/api/`. Curie's agreement tests committed (39feabadd).
+Then: ledger evidence, after-task report, handover.

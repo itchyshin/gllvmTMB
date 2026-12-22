@@ -49,7 +49,7 @@ matching what the count restarts use at this size. Not tuned.
 All on Totoro, R 4.6 with a private library, one thread. Source shipped with
 tar; the tests loaded the installed lane library.
 
-- New file `test-select-lv-delta-restarts.R`: 57 pass, 0 fail (6 tests).
+- New file `test-select-lv-delta-restarts.R`: 59 pass, 0 fail (6 tests).
   Before the change (base library) all new tests errored.
 - `test-select-lv-delta.R` 54, `test-select-lv-count-restarts.R` 26,
   `test-select-lv-automatic-structured.R` 21, `test-select-lv-structured.R`
@@ -58,6 +58,10 @@ tar; the tests loaded the installed lane library.
   1.13.5) both select (0,0); largest fold-score gap 0.0469 (original,
   candidate (1,0), fold 3) and 0.0002 (alternate). Tolerance 0.1.
 - Restart off: candidate and fold files byte-identical to the base build.
+  The 'off leaves the selector unchanged' test now also pins the base-build
+  default scores for the rank (1, 0) candidate on the first pattern (blocked
+  CV 550.6469071222, fold 4 log score -134.728182674384; from the selector run
+  of commit 666a2db30), so a changed default path fails it.
 - Controls that must be caught (known default disagreement, a 0.5 shift in one
   fold, swapped candidate scores): all caught. Verdict PASS.
 - Evidence: `docs/dev-log/rank-selection/receipts/parity-finish/P6/` in the
@@ -69,6 +73,10 @@ The implementation was drafted before the tests were pinned. The tests were
 then run against the base build and failed (4 of 4 errored), and pass now. The
 decisive-fold test needs a log likelihood gain above 1 in fold 4, which the
 default fit cannot reach, so it fails if the retry is a no-op.
+
+Review fix run: a broken copy in which the default (1, 0) fit uses a loose
+convergence tolerance fails the pinned-score test (54 pass, 2 fail, 1 error;
+the fit stops converging, so the score is NA rather than shifted).
 
 ## 6. Consistency Audit
 
@@ -105,4 +113,7 @@ second for Julia; it should be read as a fix to the fit, not a better rank.
 Only delta Gamma, only rank (1,0), only masked data with trait-specific
 diagonals and ranks zero or one. Delta lognormal is not covered. Fold 3 on the
 first pattern is a near-flat fit where the two packages keep different starts
-(gap 0.047). The name `delta_restarts` awaits the maintainer.
+(gap 0.047; training log likelihood -405.61402 for the R fit kept, -405.61384
+for the Julia fit kept). On the second pattern the default agreement on (1,0)
+came from fits that both stopped early in fold 4 (-400.08 against -398.81 after
+the restart), and only the (1,0) candidate is restarted. The name `delta_restarts` awaits the maintainer.

@@ -2603,13 +2603,22 @@ ranks zero or one.
 
 With the restart on, R and Julia both selected (0,0) for both omission
 patterns. The largest difference between their fold scores was 0.047
-for the first pattern (the (1,0) candidate in fold 3, where the two
-training log likelihoods differ by 0.0002) and 0.0002 for the second.
-The restart changed the R choice for the first pattern, and the choice
-of both packages for the second, from (1,0) to (0,0). In each case the
-restart reached a higher training likelihood, and the held-out score
-there is worse. The restart makes the two packages agree on the fit; it
-does not make a rank look better.
+for the first pattern and 0.0002 for the second. The first-pattern gap
+is the (1,0) candidate in fold 3. There the training log likelihood of
+the fit R kept is -405.6140 and that of the fit Julia kept is -405.6138,
+a difference of 0.0002, but the held-out scores differ by 0.047. The
+training likelihood is almost flat in that fold, so two nearly equal fits
+give different held-out scores. The restart changed the R choice for the
+first pattern, and the choice of both packages for the second, from
+(1,0) to (0,0). In each case the restart reached a higher training
+likelihood, and the held-out score there is worse. The restart makes the
+two packages agree on the fit; it does not make a rank look better.
+
+On the second omission pattern, the default agreement on (1,0) came from
+fits that both stopped early: in fold 4 both default fits stopped at a
+training log likelihood of -400.08, and the restart reached -398.81. Only
+the (1,0) candidate is restarted, so the other candidates may stop early
+in the same way.
 
 On this fixture, dropping any one fold from the score sum made the
 default R and Julia choices agree for the remaining three folds.

@@ -74,6 +74,14 @@ test_that("delta restarts off leaves the selector unchanged", {
   expect_identical(explicit$selected_ranks, default$selected_ranks)
   expect_null(default$restart_attempts)
   expect_null(explicit$restart_attempts)
+  # The comparison above runs one code path twice, so it cannot catch a changed default.
+  # These numbers come from the build before the restart option existed (commit 666a2db30,
+  # R 4.6, default optimizer): the same fixture, first omission pattern and rank (1, 0) grid,
+  # run with the selector script in the P6 evidence folder
+  # (out/baseline/r-base-original-r0-candidates.csv and -folds.csv).
+  expect_lt(abs(default$table$blocked_cv - 550.6469071222), 1e-6)
+  fold4 <- default$folds[default$folds$fold == 4, ]
+  expect_lt(abs(fold4$log_score - (-134.728182674384)), 1e-6)
 })
 
 test_that("delta restarts record every attempt for the rank (1, 0) training folds only", {

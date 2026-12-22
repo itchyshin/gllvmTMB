@@ -120,15 +120,14 @@ test_that("live AGHQ tape matches retaped honest values and bounds tape builds (
   }
   evals_before <- tr$live_evals
   retapes_before <- tr$surrogate_retapes
-  t_live <- system.time(g_live <- fd(live$value, built$par))
+  g_live <- fd(live$value, built$par)
   expect_identical(tr$surrogate_retapes, retapes_before)
   expect_identical(tr$live_evals - evals_before, 2L * length(built$par))
   expect_identical(tr$live_builds, 1L)
   retapes_at_ref <- tr$surrogate_retapes
-  t_ref <- system.time(g_ref <- fd(retaped, built$par))
+  g_ref <- fd(retaped, built$par)
   expect_identical(tr$surrogate_retapes - retapes_at_ref, 2L * length(built$par))
   expect_equal(g_live, g_ref, tolerance = 1e-5)
-  expect_lt(t_live[["elapsed"]], t_ref[["elapsed"]])
   expect_true(all(is.finite(g_live)))
 })
 

@@ -242,7 +242,11 @@ resolution, and whether simulation covers every active model component.
 }
 
 Fixed-effect and direct-parameter intervals use the requested \code{method}
-where supported, and Sigma-matrix
+where supported. \code{method = "bootstrap"} on fixed effects, or on a
+direct variance or dispersion parameter, stops (class
+\code{gllvmTMB_fixef_bootstrap_not_implemented}) and does not return the
+Wald interval. Use \code{method = "wald"} or \code{method = "profile"}.
+Sigma-matrix
 intervals accept canonical \code{parm = "Sigma_unit"} /
 \code{"Sigma_unit_obs"} names, diagonal extra-grouping
 \code{"Sigma_cluster"} / \code{"Sigma_cluster2"} names, plus legacy
@@ -306,7 +310,9 @@ non-linear way.
 is missing, an integer index, or a character vector of fixed-effect
 term names, returns a numeric matrix with rows = parameters and
 columns = lower / upper bounds (same shape as
-\code{\link[stats:confint]{stats::confint()}}). Method choice applies.
+\code{\link[stats:confint]{stats::confint()}}). \code{method = "profile"} and
+\code{method = "wald"} apply. \code{method = "bootstrap"} stops
+rather than returning a Wald interval.
 \item \strong{Lambda and derived summaries} -- \code{"Lambda..."},
 \code{"icc..."}, \code{"phylo_signal..."}, \code{"communality..."},
 \code{"rho..."}, and \code{"proportion..."} tokens dispatch to their

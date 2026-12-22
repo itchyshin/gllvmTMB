@@ -1,5 +1,5 @@
 ## #1138: predict(newdata =) re-adds the augmented unit-level latent random
-## regression tier rr_B_slope, exactly.
+## regression tier rr_B_slope, to within rounding.
 ##
 ## Symbolic alignment:
 ## | Symbol | Covstruct keyword | Template term | Reconstruction | Check |
@@ -117,4 +117,26 @@ test_that("#1138: rr_B_slope without its slope covariate is reported, not droppe
     }
   )
   expect_match(w, "rr_B_slope", fixed = TRUE)
+})
+
+test_that("#1138: a default (unique = TRUE) fit no longer reports rr_B_slope as omitted", {
+  skip_on_cran()
+  skip_if_not_installed("TMB")
+  df <- make_rr_B_slope_1138_data()
+  fit <- fit_rr_B_slope_1138(
+    df,
+    value ~ 0 + trait + latent(1 + temperature | individual, d = 2)
+  )
+  expect_identical(as.integer(fit$tmb_data$use_rr_B_slope), 1L)
+  expect_identical(as.integer(fit$tmb_data$use_diag_B_slope), 1L)
+  w <- NULL
+  withCallingHandlers(
+    suppressMessages(predict(fit, newdata = df)),
+    gllvmTMB_predict_newdata_re_dropped = function(cnd) {
+      w <<- conditionMessage(cnd)
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_match(w, "diag_B_slope", fixed = TRUE)
+  expect_no_match(w, "rr_B_slope", fixed = TRUE)
 })

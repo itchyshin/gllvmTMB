@@ -3959,14 +3959,14 @@ predict.gllvmTMB_multi <- function(
         added <- c(added, "rr_B")
       }
       ## rr_B_slope: augmented unit-level random regression.
-      ## src/gllvmTMB.cpp:1526-1531 -- z_B_slope is d_B_slope x n_sites and
+      ## src/gllvmTMB.cpp:1580-1584 -- z_B_slope is d_B_slope x n_sites and
       ## Lambda_B_slope has 2T rows interleaved by trait (intercept.t1,
-      ## slope.t1, intercept.t2, ...); :3440-3448 adds
+      ## slope.t1, intercept.t2, ...); :3562-3572 adds
       ## eta(o) += sum_j Z_B_lat(o, j) * sum_k Lambda_B_slope(j, k) z_B_slope(k, s),
       ## where row o of Z_B_lat is 1 at 2t and x(o) at 2t + 1
-      ## (R/fit-multi.R:6086-6093). It is added here, between rr_B and
+      ## (R/fit-multi.R:6450-6456). It is added here, between rr_B and
       ## diag_B, in the same order as the template so training rows agree
-      ## exactly. Rows whose slope covariate is missing get no contribution.
+      ## to rounding. Rows whose slope covariate is missing get no contribution.
       xs_col <- object$use$rr_B_slope_col
       if (isTRUE(object$use$rr_B_slope) && !is.null(xs_col) &&
             xs_col %in% names(nd) && !is.null(object$report$Lambda_B_slope)) {

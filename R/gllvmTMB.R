@@ -2866,6 +2866,21 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
         fixed_formula, data, trait_col = trait_col
       )
     }
+    ## Include keeps the NA-response rows, so a non-finite weight on one of
+    ## them used to reach .validate_observed_weights and was reported as an
+    ## observed cell (#2051). Drop mode never validates those rows, and the
+    ## wide include path writes 0 on masked cells before the same check
+    ## (#589). Replace only the non-finite weights on missing-response rows;
+    ## an NA weight on an observed row is left in place and still aborts.
+    if (!is.null(weights) && is.null(dim(weights)) &&
+        is.numeric(weights) && length(weights) == n_row &&
+        any(response_missing)) {
+      bad <- response_missing & !is.finite(weights)
+      if (any(bad)) {
+        weights <- as.numeric(weights)
+        weights[bad] <- 0
+      }
+    }
     return(list(
       data = data,
       weights = weights,

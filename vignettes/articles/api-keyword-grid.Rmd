@@ -307,7 +307,8 @@ field is the only random effect, with or without `common = TRUE`.
 The check has a limit. With a badly scaled response, the spatial scales can
 move and still end at a poor fit that reports convergence. Rescale the
 response to a standard deviation near 1, refit, and compare the
-log-likelihoods after allowing for the change of scale.
+log-likelihoods after allowing for the change of scale. If a rescaled fit
+still reports no field, the data may contain no detectable spatial field.
 
 ## Dense kernels (the fifth grid row)
 

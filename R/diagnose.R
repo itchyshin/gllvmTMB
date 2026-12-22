@@ -1731,6 +1731,14 @@
 #' known-DGP simulations will decide when broader interval or
 #' rank-selection claims can move beyond diagnostic status.
 #'
+#' For a Gaussian fit whose only random effect is one
+#' `spatial_indep()` field, the `spatial_no_field_plateau` row
+#' is `"FAIL"` when the range and field scales never left their starting
+#' values and the field did not change the likelihood. The fit then has
+#' `convergence_status = "not_converged"`. Rescale the response to a standard
+#' deviation near 1 and refit before reading those estimates. If the rescaled
+#' fit still reports no field, the data may contain no detectable field.
+#'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
 #' errors or curvature-based inference need more care; it is not by
 #' itself proof that the fitted mean, likelihood, or rotation-invariant

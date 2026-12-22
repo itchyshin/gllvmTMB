@@ -11,6 +11,27 @@ Meta: 2026-12-22, Claude to the next session on this lane.
    itchyshin/gllvmTMB#2161, approved by Shinichi on 22 December.
 3. Do nothing that needs one of those decisions until he answers.
 
+## Resume here (22 December, 15:20 Totoro time)
+
+One thing is still running, and it finishes without anyone: the reference search at 15
+nodes on 600 datasets (Totoro, `~/aghq-general-smoke/retest`, process group of
+`s15.sh`, started 14:51, expected to end about 16:10). It scores itself into
+`main/summary15.txt`, whose last line is then `SCORED`.
+
+1. Copy `main/summary15.txt` and `main/search15.csv` into `dev/aghq-general/retest/results/`.
+2. Fill in V5 in `dev/aghq-general/retest/RESULTS.md`: misses with `starts_agree = TRUE`,
+   misses with FALSE, failures, and running time. Report a failed rule as failed.
+3. Tick or leave open the last item under "Before merging" in the pull request.
+4. If the log says `ALL15 DONE` but datasets are missing, run `search15.jl main 100` again.
+   It skips datasets that already have a result.
+
+Everything else is done and pushed (`bd7f553c9`). Do not merge without Shinichi's yes.
+Keep AGHQ-POIS-01 partial and leave `confint()` alone. Next after that: missing cells in
+rank-two Poisson (`dev/aghq-general/missing/DESIGN.md`), once Shinichi agrees its study rules.
+
+Julia: steps 1 and 2 are finished on the local branch `claude/nested-aghq-step1-1222`
+(`~/local-scratch/lanes/GLLVModels-nested-aghq`). Not pushed. Step 3 is not approved.
+
 ## State
 
 | Item | State | Where |

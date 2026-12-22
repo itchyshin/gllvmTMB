@@ -3,7 +3,7 @@
   if (is.null(mc$weights)) {
     return(NULL)
   }
-  eval(mc$weights, data, envir)
+  eval(mc$weights, if (is.data.frame(data)) data, envir)
 }
 
 ## Shared weights-shape normalisation for the three public data-entry paths.

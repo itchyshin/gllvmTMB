@@ -195,18 +195,21 @@ ridge_path <- function(
     control_i$loading_ridge_explicit <- TRUE
 
     fit <- tryCatch(
-      suppressWarnings(gllvmTMB(
+      ## Inject the evaluated weights: gllvmTMB() looks the expression up in
+      ## `data` first, so the bare symbol could pick up a column named
+      ## "weights" instead.
+      suppressWarnings(rlang::inject(gllvmTMB(
         formula,
         data = data,
         family = family,
         unit = unit,
         trait = trait,
-        weights = weights,
+        weights = !!weights,
         missing = missing,
         control = control_i,
         estimator = "ml",
         ...
-      )),
+      ))),
       error = function(e) e
     )
 

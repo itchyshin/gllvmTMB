@@ -25,7 +25,8 @@
 
 .gllvmTMB_abort_namespaced_covstruct_call <- function(e) {
   ns_fn <- .gllvmTMB_namespace_qualified_symbol(e[[1L]])
-  if (!is.null(ns_fn) && ns_fn %in% .traits_covstruct_keywords) {
+  ## scalar() is a keyword too, but the shared traits() list leaves it out.
+  if (!is.null(ns_fn) && ns_fn %in% c(.traits_covstruct_keywords, "scalar")) {
     cli::cli_abort(c(
       "Covariance keywords must not be namespace-qualified in the formula.",
       "x" = "Found {.code {deparse(e)}}.",

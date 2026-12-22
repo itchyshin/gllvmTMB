@@ -1,6 +1,6 @@
 # After Task: a general AGHQ engine, and where it beats Laplace
 
-**Branch**: `claude/general-aghq-design-1221` (local commits only; not pushed)
+**Branch**: `claude/general-aghq-design-1221` (draft pull request)
 **Date**: `2026-12-22`
 **Roles (engaged)**: `Ada / Gauss / Fisher / Curie / Boole / Wickham / Emmy / Pat / Rose`
 
@@ -31,8 +31,8 @@ no code with it, and find out where it gives better answers than Laplace.
 
 ### Decisions for Shinichi
 
-1. **Push the branch and open a draft pull request?** Recommended: yes. Merging
-   changes what `aghq = 9` does for these models, so it needs a separate yes.
+1. **Merge?** The branch is pushed as a draft pull request (approved 22
+   December). Merging changes what `aghq = 9` does for these models, so it needs a separate yes.
 2. **Apply the API patch?** Recommended: yes, before anyone uses the new route.
    Without it `gllvmTMB_diagnose()` says that a good fit did not converge. The
    patch also edits `R/aghq-psi-profile.R`, which the interval study owns. See
@@ -202,8 +202,8 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   methods are poor. In four binomial settings with 200 sites, AGHQ had less bias but
   more spread, and its covariance matrix was slightly further from the truth.
   Three of those four are among the 11 wins.
-- It is slow: 5 to 118 times the processor time of Laplace. Three factors took
-  a median of 31 to 65 minutes per fit with 200 sites and eight traits.
+- It is slow: 5 to 118 times the processor time of Laplace with one or two
+  factors, and 130 to 420 times with three. Three factors took a median of 31 to 65 minutes per fit with 200 sites and eight traits.
 - Not covered: missing cells, repeated rows, weights, other links, other
   families, phylogenetic, spatial or kernel terms, mixed families, one-trial
   binary data. This work does NOT cover standard errors, intervals or model

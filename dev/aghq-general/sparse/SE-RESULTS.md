@@ -1,6 +1,7 @@
 # Can the AGHQ fits have standard errors?
 
-**Yes for means and variances. Correlations need a rule for one case. This is a
+**Yes for means, and for variances of traits whose unique variance is above
+zero. For correlations, only when the data are not too sparse. This is a
 prototype outside the package; `confint()` and `summary()` are unchanged.**
 
 `se-prototype.R` took the 2,400 saved AGHQ fits of the sparse-data comparison
@@ -11,7 +12,7 @@ about 7 minutes on 28 cores for all fits.
 
 ## 95% intervals: how often they held the true value
 
-| Quantity | Average over 16 settings | Lowest | Highest |
+| Quantity | All settings pooled | Lowest setting | Highest setting |
 |---|---|---|---|
 | Trait means (link scale) | 94.8% | 93.8% | 96.3% |
 | Total trait variances (log scale) | 95.1% | 94.2% | 96.8% |
@@ -21,19 +22,35 @@ The low values for correlations come from the sparsest settings: 2 trials with
 modest variances (77.6%), counts of 0.3 with modest variances (81.4%), 2 trials
 with three traits (90.9%) and 4 trials with modest variances (91.4%).
 
-**Cause.** If the unique variances of two traits are both estimated as zero, a
-model with one shared factor makes their correlation exactly 1 or -1. The
-standard error is then zero or meaningless. Estimates beyond 0.99 were 2.2% of
-all correlations, and their intervals held the truth 9% of the time. All other
-correlations did so 94.7% of the time (lowest setting 89.6%). That split was
-made after seeing the results.
+**Variances.** When a trait's unique variance was estimated as zero, its
+interval held the truth 91.3% of the time, against 95.6% for other traits. In
+the settings with rare zeros it was as low as 75%.
+
+**Correlations: two separate problems.**
+
+1. If the unique variances of two traits are both estimated as zero, a model
+   with one shared factor makes their correlation exactly 1 or -1, and the
+   standard error means nothing. These were most (747 of 799) of the estimates
+   beyond 0.99. Such estimates were 2.2% of all correlations; their intervals
+   held the truth 9% of the time, and they made up 28% of all misses.
+2. In the two sparsest settings the intervals also failed without any zero
+   variance: 82% (cell 1) and 86% (cell 5) for pairs with both variances above
+   zero. There the correlations were estimated too low, by about 0.15 on
+   average. Dropping the estimates beyond 0.99 leaves these settings at 89.6%
+   and 92.4%. The cause is not established.
+
+These splits were made after seeing the results. An earlier version of this
+note gave the first problem as the whole cause; a reviewer showed that it is
+not.
 
 ## What I would build next, if approved
 
 1. Standard errors for means, loadings-based variances and correlations from
    the same curvature.
 2. No interval, with a plain reason, for a correlation that the zero variances
-   force to 1 or -1. A profile or bootstrap interval would be the alternative.
+   force to 1 or -1. This does not repair the second problem, so correlations
+   in very sparse data would still need a profile or bootstrap interval, or a
+   warning.
 3. A new study with different true values before any claim of coverage.
 
 ## Limits

@@ -20,17 +20,22 @@ ok <- switch(id,
   G1 = { m <- max(abs(csv("tiny-fixtures.csv")$k15)); n <- nrow(csv("tiny-fixtures.csv"))
          cat("fixtures", n, "largest gap at 15 nodes", m, "\n"); n == 20L && m < 1e-6 },
   G2 = identical(run("engine-check.R"), "ENGINE PASS"),
-  G3 = identical(run("test-kernels.R"), "KERNELS PASS"),
+  ## The kernels the package ships, plus the wider development table; both with broken controls.
+  G3 = { a <- identical(run("package-kernels.R"), "PACKAGE KERNELS PASS"); identical(run("test-kernels.R"), "KERNELS PASS") && a },
   G4 = { b <- csv("gate-rerun.csv"); bad <- sum(!(abs(b$gap) <= 1e-3))
          print(summary(b$gap)); cat("panels", nrow(b), "outside 1e-3:", bad, "\n"); nrow(b) == 20L && bad <= 2L },
   G4P = { b <- csv("package-gate.csv"); for (k in c(9L, 15L)) { x <- b[b$k == k, ]
             cat("nodes", k, "panels", nrow(x), "AGHQ used", sum(x$used %in% TRUE), "converged", sum(x$converged %in% TRUE),
                 "outside 1e-3:", sum(!(abs(x$gap) <= 1e-3)), "largest gap", max(abs(x$gap)), "\n") }
           all(table(b$k) == 20L) && all(b$used %in% TRUE) && all(tapply(!(abs(b$gap) <= 1e-3), b$k, sum) <= 2L) },
+  G4B = { b <- csv("optimum-gate.csv"); s <- split(b, b$case)
+            for (x in s) cat(x$family[1L], "rank", x$d[1L], "panels", nrow(x), "AGHQ used", sum(x$used %in% TRUE), "converged", sum(x$converged %in% TRUE),
+                             "outside 1e-3:", sum(!(abs(x$gap) <= 1e-3)), "largest gap", max(abs(x$gap)), "\n")
+            length(s) == 4L && all(table(b$case) == 20L) && all(b$used %in% TRUE) && all(vapply(s, function(x) sum(!(abs(x$gap) <= 1e-3)), 1) <= 2) },
   G5 = { b <- csv("first-run/tiny-fits-results.csv"); m <- max(abs(b$ll11 - b$ll15))
          cat("largest change 11 to 15 nodes", m, "\n"); nrow(b) == 20L && m < 1e-3 },
   G6 = testthat_ok("^aghq-nested$"),
-  G7 = { b <- csv("pilot/fixed-engine/restarts.csv"); v <- abs(as.matrix(b[c("alt1", "alt2", "alt3")]))
+  G7 = { b <- csv("pilot/fixed-engine/restarts.csv"); stopifnot(c("alt1", "alt2", "alt3") %in% names(b)); v <- abs(as.matrix(b[c("alt1", "alt2", "alt3")]))
          ## Every restart must finish and land within 1e-4 of the fit, unless the fit says "multimodal".
          bad <- apply(v, 1L, function(x) anyNA(x) || any(x > 1e-4))
          cat("fits", nrow(b), "failed restarts", sum(is.na(v)), "fits with a restart over 1e-4 away or failed", sum(bad),
@@ -39,8 +44,9 @@ ok <- switch(id,
   G8 = testthat_ok("aghq"),
   G9 = identical(run("binomial-check.R"), "BINOMIAL PASS"),
   G11 = { f <- system2("git", c("-C", shQuote(file.path(here, "..", "..")), "diff", "--name-only", "af71e2f33"), stdout = TRUE)
-          g <- grepl("^(src/|NEWS|README|vignettes/|docs/design/|man/|NAMESPACE|R/confint|R/aghq-poisson-unique|R/aghq-psi-profile)", f)
-          cat("files changed", length(f), "forbidden", sum(g), f[g], "\n"); length(f) > 0L && !any(g) },
+          g <- grepl("^(src/|NEWS|README|vignettes/|docs/design/|man/|NAMESPACE|R/(z-)?confint|R/aghq-poisson-unique|R/aghq-psi-profile)", f)
+          cat("files changed", length(f), "forbidden", sum(g), f[g], "\n")
+          cat("interval files changed (refusal of nested fits, approved 21 Dec):", grep("^R/profile", f, value = TRUE), "\n"); length(f) > 0L && !any(g) },
   stop("unknown gate"))
 if (!isTRUE(ok)) { cat(id, "NOT MET\n"); quit(status = 1L) }
 cat(id, "MET\n")

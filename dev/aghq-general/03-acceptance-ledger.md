@@ -1,5 +1,11 @@
 # Generalized AGHQ: acceptance ledger and reconciliation
 
+> **Superseded on the evening of 21 December.** The approved plan set its own
+> gates; `gates.R` checks them and the after-task report of 22 December gives
+> their results. The gate numbers and marks below are the earlier proposal. In
+> particular, the approved mark for the fitted optimum is 1e-3 on 18 of 20
+> panels, looser than the 1e-5 proposed here.
+
 Status: planning note. Thresholds below are proposals for Shinichi to
 confirm before any campaign. They are fixed here so that later results are
 judged against numbers written beforehand.

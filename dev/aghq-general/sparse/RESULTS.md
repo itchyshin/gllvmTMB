@@ -6,7 +6,9 @@ AGHQ was used in every AGHQ fit, and no loading ran away. The rule was written
 before the run and is applied as written (`DESIGN.md`, `main/summary.csv`).
 
 **AGHQ was materially better in 11 of 16 settings and Laplace in none. The
-other 5 showed no material difference.**
+other 5 showed no material difference.** Nine settings test the new engine, and
+AGHQ was better in seven of them. The other seven are rank-one Poisson (cells 5
+to 8, 12, 14 and 16), fitted by the solver already in the package.
 
 | Cell | Setting | Bias in variance, Laplace | AGHQ | Correlation error, Laplace | AGHQ | Verdict |
 |---|---|---|---|---|---|---|
@@ -26,6 +28,9 @@ other 5 showed no material difference.**
 | 14 | count 10 (control) | -1% | 0% | 0.047 | 0.046 | no material difference |
 | 15 | 2 trials, large, 3 traits | -28% | +6% | 0.248 | 0.180 | AGHQ: both |
 | 16 | count 0.3, large, 3 traits | -3% | -3% | 0.146 | 0.126 | AGHQ: correlation |
+
+Cells 3 and 4 only just crossed the 10% mark for variance (-10.6% and -10.5%,
+standard error about 1 point), so do not count them as clear wins on variance.
 
 ## What it means
 
@@ -57,9 +62,12 @@ other 5 showed no material difference.**
 - Six more nodes moved the log-likelihood by more than 0.01 in at most 1.3% of
   fits in any setting; the limit was 5%.
 
+- A reviewer refitted 21 Laplace fits (cells 2, 5 and 11) from other starts,
+  including the AGHQ estimate. None improved, so the bias belongs to the Laplace
+  approximation and not to its optimiser.
+
 ## Limits
 
 One true parameter set per setting, two families, complete panels, no
-covariates and no one-trial data. Rank-one Poisson (cells 5 to 8, 12, 14, 16)
-uses the solver already in the package, so those settings do not test the new
-engine. Nothing here concerns standard errors or intervals.
+covariates and no one-trial data. Nothing here concerns standard errors or
+intervals; for those see `SE-RESULTS.md`.

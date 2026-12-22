@@ -1,5 +1,15 @@
 # gllvmTMB development
 
+* `select_lv()` and `gllvmTMB()` gain `delta_restarts = TRUE`, an optional
+  training-only restart for masked delta Gamma blocked-CV rank comparisons.
+  It applies to the rank-one phylogenetic, rank-zero ordinary candidate: the
+  default fit competes with two fits started from the lower-rank training
+  fits, and a restart replaces it only if the training log likelihood rises by
+  more than 1e-8. Every attempt is listed in `restart_attempts`. The default is
+  `FALSE` and leaves every score unchanged. On the recorded masked fixture the
+  option makes the R and Julia selectors agree on both omission patterns
+  (both select (0,0), largest fold-score gap 0.047).
+
 * The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Saved
   results created before this diagnostic can still be printed.
 

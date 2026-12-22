@@ -42,7 +42,8 @@ gllvmTMB(
   nb1_restarts = FALSE,
   count_restarts = FALSE,
   gaussian_restarts = FALSE,
-  site_groups = NULL
+  site_groups = NULL,
+  delta_restarts = FALSE
 )
 }
 \arguments{
@@ -469,6 +470,13 @@ fold withholds the selected fit.}
 \item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
 
 \item{site_groups}{Site labels for crossed-kernel rank selection with \code{rank_criterion = "bic_sites"}. Supply one label per input row.}
+
+\item{delta_restarts}{Enable one bounded training-only restart for the
+rank-one phylogenetic, rank-zero ordinary candidate of a masked delta
+Gamma blocked-CV comparison. Off by default. Each training fold keeps the
+native fit and adds two fits started from the lower-rank training fits. The
+attempt with the highest eligible training likelihood is used. The result
+records every attempt in \code{restart_attempts}. See \code{\link[=select_lv]{select_lv()}}.}
 
 \item{rank_folds}{Required with \code{rank_criterion = "blocked_cv"}. Supply one
 fold label per input row, with all measurements of a group in one fold.

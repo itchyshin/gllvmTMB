@@ -43,6 +43,7 @@ gllvmTMBcontrol(
   svd_start = TRUE,
   va_polish = TRUE,
   priors = NULL,
+  julia_bridge = FALSE,
   ...
 )
 }
@@ -501,6 +502,11 @@ for prior-table fits and replays the stored rows exactly. Other ordinary
 fits must be refit from their formula and data. Normal, Student-t and Gamma
 densities retain their normalizing constants; ridge rows reproduce the
 existing unnormalized quadratic penalty.}
+
+\item{julia_bridge}{If \code{TRUE}, \code{engine = "julia"} also accepts NB1 and
+per-trait ordinal models with fixed-effect covariates. These are
+experimental point fits without confidence intervals. The default \code{FALSE}
+refuses them. Ignored when \code{engine = "tmb"}.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning.}
 }

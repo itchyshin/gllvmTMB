@@ -78,8 +78,10 @@
   "poisson",
   "binomial",
   "negbinomial",
+  "nb1",
   "beta",
-  "gamma"
+  "gamma",
+  .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
 )
 .GLLVM_JULIA_XLV_FAMILIES <- c(
   "gaussian",
@@ -103,7 +105,26 @@
   .GLLVM_JULIA_MASK_FAMILIES,
   .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
 )
-.GLLVM_JULIA_X_CI_FAMILIES <- .GLLVM_JULIA_X_FAMILIES
+## nb1 X point fits are routed (#488 step 2) and ordinal X point fits (#488
+## step 3); their CI under X stays gated until each has its own parity evidence.
+.GLLVM_JULIA_X_CI_FAMILIES <- setdiff(
+  .GLLVM_JULIA_X_FAMILIES,
+  c("nb1", .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES)
+)
+## NB1-X and ordinal-X point fits (#488 steps 2–3) stay off the default Julia
+## bridge until twin CI has Julia; opt in with control$julia_bridge = TRUE.
+.GLLVM_JULIA_X_FAMILIES_BRIDGE_OPTIN <- c(
+  "nb1",
+  .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
+)
+
+.gllvm_julia_x_families_admitted <- function(julia_bridge = FALSE) {
+  if (isTRUE(julia_bridge)) {
+    .GLLVM_JULIA_X_FAMILIES
+  } else {
+    setdiff(.GLLVM_JULIA_X_FAMILIES, .GLLVM_JULIA_X_FAMILIES_BRIDGE_OPTIN)
+  }
+}
 .GLLVM_JULIA_CAPABILITY_LOGICAL_COLUMNS <- c(
   "fit_no_x",
   "fixed_effect_X",
@@ -350,6 +371,8 @@ gllvm_julia_setup <- function(
 #' before R-side payload labels, public-scale maps, confidence-interval status,
 #' and native `gllvmTMB` parity evidence are complete.
 #'
+#' @param julia_bridge If `TRUE`, include NB1 and per-trait ordinal fixed-effect
+#'   `X` rows in the `fixed_effect_X` column. Default `FALSE`.
 #' @return A data frame with one row per admitted bridge family plus the narrow
 #'   mixed-family vector route. Boolean columns mark the current R-side fit,
 #'   transport, predictor-informed latent-score `X_lv`, no-X CI, masked no-X
@@ -363,13 +386,19 @@ gllvm_julia_setup <- function(
 #' head(gllvm_julia_capabilities())
 #' @keywords internal
 #' @noRd
-gllvm_julia_capabilities <- function() {
+gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
+  x_admitted <- .gllvm_julia_x_families_admitted(julia_bridge)
   families <- .GLLVM_JULIA_BRIDGE_FAMILIES
-  notes <- vapply(families, .gllvm_julia_capability_note, character(1))
+  notes <- vapply(
+    families,
+    .gllvm_julia_capability_note,
+    character(1),
+    x_admitted = x_admitted
+  )
   out <- data.frame(
     family = families,
     fit_no_x = TRUE,
-    fixed_effect_X = families %in% .GLLVM_JULIA_X_FAMILIES,
+    fixed_effect_X = families %in% x_admitted,
     missing_response = families %in% .GLLVM_JULIA_MASK_FAMILIES,
     cbind_binomial = families %in% .GLLVM_JULIA_BINOMIAL_FAMILIES,
     predictor_informed_lv = families %in% .GLLVM_JULIA_XLV_FAMILIES,
@@ -560,7 +589,10 @@ gllvm_julia_capabilities <- function() {
   drift
 }
 
-.gllvm_julia_capability_note <- function(family) {
+.gllvm_julia_capability_note <- function(
+  family,
+  x_admitted = .gllvm_julia_x_families_admitted()
+) {
   mask_clause <- if (family %in% .GLLVM_JULIA_MASK_CI_FAMILIES) {
     paste0(
       "response masks and masked no-X Wald/profile/bootstrap CI payloads ",
@@ -571,7 +603,7 @@ gllvm_julia_capabilities <- function() {
   } else {
     "response masks remain gated; "
   }
-  x_clause <- if (family %in% .GLLVM_JULIA_X_FAMILIES) {
+  x_clause <- if (family %in% x_admitted) {
     "fixed-effect X point fits are routed for complete responses; "
   } else {
     "fixed-effect X remains gated; "
@@ -595,9 +627,13 @@ gllvm_julia_capabilities <- function() {
   }
   ci_x_followup <- if (family %in% .GLLVM_JULIA_X_CI_FAMILIES) {
     "native parity promotion remains a follow-up"
+  } else if (
+    family %in% .GLLVM_JULIA_CI_NO_X_FAMILIES && family %in% x_admitted
+  ) {
+    "X-row CI and native parity promotion are follow-ups"
   } else if (family %in% .GLLVM_JULIA_CI_NO_X_FAMILIES) {
     "X, X-row CI, and native parity promotion are follow-ups"
-  } else if (family %in% .GLLVM_JULIA_X_FAMILIES) {
+  } else if (family %in% x_admitted) {
     "no-X CI, X-row CI, and native parity promotion are follow-ups"
   } else {
     "CI, X, and native parity promotion are follow-ups"
@@ -4104,6 +4140,7 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
   ci_level = 0.95,
   ci_nboot = 200L,
   ci_seed = 0L,
+  julia_bridge = FALSE,
   call = NULL
 ) {
   cs <- parsed$covstructs
@@ -4374,12 +4411,13 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
   Xarg <- NULL
   x_cols <- character(0)
   if (!has_only_trait_intercept) {
-    if (length(fam_str) != 1L || !(fam_str %in% .GLLVM_JULIA_X_FAMILIES)) {
+    x_admitted <- .gllvm_julia_x_families_admitted(julia_bridge)
+    if (length(fam_str) != 1L || !(fam_str %in% x_admitted)) {
       stop(
         .gllvm_julia_gate_message(
           "GJL-GATE-X-FAMILY",
           "engine = 'julia' maps fixed-effect covariates for ",
-          paste(.GLLVM_JULIA_X_FAMILIES, collapse = ", "),
+          paste(x_admitted, collapse = ", "),
           " complete one-part rows only; found fixed term(s): ",
           paste(
             c(

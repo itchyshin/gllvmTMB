@@ -35,6 +35,16 @@
   replicate count (refs #1247).
 
 * The note printed when the default between-unit Psi is skipped no longer names internal parameters (`theta_diag_B[t]`, `s_B`), and it names only the kind of trait that was skipped (for example "2 categorical-contrast traits") instead of listing binary, categorical-contrast and ordinal traits together. A fit that skips more than one kind keeps the combined wording. The warning for an explicit `indep()` on single-observation ordinal traits also drops the internal names. Which traits get a between-unit Psi is unchanged (refs #1580).
+* `engine = "julia"` can now fit NB1 (`nbinom1()`) and per-trait ordinal
+  (`ordinal_logit()`, `ordinal_probit()`) models with fixed-effect covariates,
+  as point fits only. This is opt-in through
+  `control = gllvmTMBcontrol(julia_bridge = TRUE)`. The default is `FALSE`, so
+  existing calls still refuse these fits. In one simulated data set per family,
+  the ordinal log-likelihoods and slopes matched the native TMB fit. The NB1
+  log-likelihood was 0.23 lower than the TMB fit, with one trait's dispersion
+  at the Poisson limit in Julia. Confidence intervals for these fits, and
+  binomial probit or cloglog models with covariates, remain unavailable on the
+  Julia engine (refs #488, #1842).
 
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 

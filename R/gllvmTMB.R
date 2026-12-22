@@ -1502,7 +1502,7 @@ gllvmTMB <- function(
     if (length(groups) > 1L && identical(engine, "julia")) {
       cli::cli_abort(c(
         "Named kernels on different grouping columns require the native TMB engine.",
-        ">" = "Use {.code engine = 'tmb'} with a fixed positive {.arg known_sigma_eps}."
+        ">" = "Use {.code engine = 'tmb'}. Supply a fixed positive {.arg known_sigma_eps} only for Gaussian responses."
       ), class = "gllvmTMB_crossed_kernel_unsupported")
     }
     if (length(groups) == 1L && !cluster_supplied && !species_alias_supplied) {

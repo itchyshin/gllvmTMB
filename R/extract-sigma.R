@@ -112,6 +112,61 @@
 ## Returns a numeric vector of length n_traits, one entry per trait. A trait
 ## with multiple families or links is not reduced to a modal shortcut: its
 ## residual variance is returned as NA with a warning.
+.link_residual_unsupported_link <- function(trait, family_label, link_label) {
+  cli::cli_abort(c(
+    "{family_label} link-residual variance is not defined for link {.val {link_label}}.",
+    "i" = "Trait {.val {trait}} uses this family/link pair.",
+    ">" = "Use a supported link for link-residual summaries, or set {.code link_residual = \"none\"}."
+  ), class = "gllvmTMB_link_residual_unsupported_link")
+}
+
+.link_residual_trait_link_name <- function(fid, lid) {
+  lid <- as.integer(lid[[1L]])
+  if (fid == 1L) {
+    nm <- .gllvmTMB_mspl_link_name(lid)
+    if (!is.na(nm)) {
+      return(nm)
+    }
+  }
+  if (fid %in% c(2L, 4L, 5L, 6L, 10L, 11L, 15L) && identical(lid, 0L)) {
+    return("log")
+  }
+  if (fid %in% c(7L, 8L) && identical(lid, 0L)) {
+    return("logit")
+  }
+  nm <- .gllvmTMB_mspl_link_name(lid)
+  if (!is.na(nm)) {
+    return(nm)
+  }
+  paste0("link_id ", lid)
+}
+
+.link_residual_assert_log_link <- function(trait, family_label, lids_rows) {
+  lids_t <- unique(lids_rows)
+  if (length(lids_t) == 1L && identical(as.integer(lids_t), 0L)) {
+    return(invisible(NULL))
+  }
+  link_label <- if (length(lids_t) == 1L) {
+    .link_residual_trait_link_name(2L, lids_t)
+  } else {
+    "multiple links"
+  }
+  .link_residual_unsupported_link(trait, family_label, link_label)
+}
+
+.link_residual_assert_logit_link <- function(trait, family_label, lids_rows) {
+  lids_t <- unique(lids_rows)
+  if (length(lids_t) == 1L && identical(as.integer(lids_t), 0L)) {
+    return(invisible(NULL))
+  }
+  link_label <- if (length(lids_t) == 1L) {
+    .link_residual_trait_link_name(7L, lids_t)
+  } else {
+    "multiple links"
+  }
+  .link_residual_unsupported_link(trait, family_label, link_label)
+}
+
 link_residual_per_trait <- function(fit) {
   trait_names <- levels(fit$data[[fit$trait_col]])
   Tn <- length(trait_names)
@@ -173,15 +228,22 @@ link_residual_per_trait <- function(fit) {
         out[t] <- NA_real_
         next
       }
-      out[t] <- switch(
-        as.character(lid_t),
-        "0" = pi^2 / 3, # logit
-        "1" = 1, # probit
-        "2" = pi^2 / 6, # cloglog
-        NA_real_
-      )
+      if (lid_t == 0L) {
+        out[t] <- pi^2 / 3 # logit
+      } else if (lid_t == 1L) {
+        out[t] <- 1 # probit
+      } else if (lid_t == 2L) {
+        out[t] <- pi^2 / 6 # cloglog
+      } else {
+        .link_residual_unsupported_link(
+          trait_names[t],
+          "Binomial",
+          .link_residual_trait_link_name(1L, lid_t)
+        )
+      }
     } else if (fid == 2L) {
       # poisson, log link
+      .link_residual_assert_log_link(trait_names[t], "Poisson", lids[rows_t])
       ## Lognormal-Poisson approximation: sigma2_d = log(1 + 1 / mu_t).
       ## Use exp(eta) averaged across the trait's rows as the per-trait
       ## fitted mean. (Nakagawa & Schielzeth 2010, Table 2.)
@@ -233,6 +295,7 @@ link_residual_per_trait <- function(fit) {
       }
     } else if (fid == 7L) {
       # Beta, logit link
+      .link_residual_assert_logit_link(trait_names[t], "Beta", lids[rows_t])
       ## Delta-method residual variance for logit(Y) under a Beta(a, b)
       ## response with a = mu*phi, b = (1-mu)*phi: Var(logit Y) =
       ## trigamma(a) + trigamma(b). Smithson & Verkuilen 2006 Eq. 9.
@@ -258,6 +321,9 @@ link_residual_per_trait <- function(fit) {
       }
     } else if (fid == 8L) {
       # beta-binomial, logit link
+      .link_residual_assert_logit_link(
+        trait_names[t], "Beta-binomial", lids[rows_t]
+      )
       ## On the logit-link latent scale, beta-binomial decomposes into the
       ## binomial-logit baseline pi^2 / 3 (Nakagawa & Schielzeth 2010) plus
       ## the Beta(a, b) overdispersion residual trigamma(a) + trigamma(b)
@@ -767,6 +833,20 @@ link_residual_per_trait <- function(fit) {
 #'   the full unstructured block with `level = "spde_dep"` and `part = "dep"`.
 #'   These SPDE matrices are on the fitted field-covariance scale; the returned
 #'   note records the marginal-scale conversion.
+#'
+#'   Intercept-only `spatial_indep(0 + trait | coords)` at the default
+#'   `rho = 1` fits independent per-trait SPDE fields without a cross-trait
+#'   `Sigma` matrix; `extract_Sigma(level = "spatial")` refuses and names the
+#'   fitted `spatial_indep()` term, pointing to `exp(-fit$report$log_tau_spde)`
+#'   for the per-trait field scales (`log_tau_spde` is the log of a
+#'   precision-type parameter, so larger values mean a smaller field) and
+#'   `fit$report$kappa` for the inverse range (practical range is
+#'   `sqrt(8) / kappa`). The marginal field SD is approximately
+#'   `exp(-log_tau_spde) / (sqrt(4 * pi) * kappa)`. With a spatial source
+#'   strength (fixed `rho < 1` or estimated `rho = NULL`), which needs a
+#'   location column after the bar, as in
+#'   `spatial_indep(0 + trait | location, rho = 0.5)`, `level = "spatial"`
+#'   does return a diagonal `Sigma`, with `source_strength`.
 #'
 #'   For an ordinary individual-level random-regression fit with
 #'   `latent(1 + x | unit, d = K)`, `indep(1 + x | unit)`, or their long-form
@@ -1732,15 +1812,33 @@ extract_Sigma <- function(
       class = "gllvmTMB_Sigma_phy_slope"
     ))
   } else if (identical(level, "spde")) {
+    spde_indep_intercept <- isTRUE(fit$use$spatial_indep) &&
+      !isTRUE(fit$use$spatial_latent)
     rho_indep <- identical(fit$source_strength$source,"spatial") &&
       isTRUE(fit$tmb_data$spde_lv_k==0L)
+    if (spde_indep_intercept && !rho_indep) {
+      cli::cli_abort(c(
+        "Fit has intercept-only {.fn spatial_indep} at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}.",
+        "i" = paste0(
+          "For this term, the per-trait field scale is {.code exp(-fit$report$log_tau_spde)} ",
+          "(a larger {.code log_tau_spde} means a smaller field) and the inverse range is ",
+          "{.code fit$report$kappa} (practical range is {.code sqrt(8) / fit$report$kappa}). ",
+          "The marginal field SD is approximately ",
+          "{.code exp(-fit$report$log_tau_spde) / (sqrt(4 * pi) * fit$report$kappa)}."
+        ),
+        "i" = paste0(
+          "For a {.code spatial_indep(1 + x | coords)} slope fit, ",
+          "{.code extract_Sigma(fit, level = \"spatial\")} returns the slope covariance."
+        )
+      ))
+    }
     if (!isTRUE(fit$use$spatial_latent) && !rho_indep) {
       cli::cli_abort(
         "Fit has no {.code spatial_latent()} term -- nothing to extract at level {.val spde}."
       )
     }
-    L <- if(rho_indep) NULL else fit$report$Lambda_spde
-    if(rho_indep) {
+    L <- if (rho_indep) NULL else fit$report$Lambda_spde
+    if (rho_indep) {
       pars <- fit$tmb_obj$env$parList(par=fit$tmb_obj$env$last.par.best)
       S <- exp(-2*pars$log_tau_spde)
       names(S) <- trait_names

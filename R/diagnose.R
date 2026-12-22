@@ -2028,6 +2028,9 @@ check_gllvmTMB <- function(
   }
   is_mspl <- .gllvmTMB_is_mspl(object)
   health <- object$fit_health %||% .gllvmTMB_build_fit_health(object)
+  if (is.null(health$convergence_status)) {
+    health <- .gllvmTMB_build_fit_health(object)
+  }
   hessian_rank <- .gllvmTMB_hessian_rank(object)
   rows <- list(
     .gllvmTMB_check_row(

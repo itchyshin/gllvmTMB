@@ -40,6 +40,7 @@ fits before and after and found the numbers identical.
 | The Laplace restart number is reported as the AGHQ start | It is empty, and the AGHQ start is shown |
 | Refusals have a Poisson-only class | A general class comes first; the old one is kept |
 | A refusal can read `predict(se.fit = TRUE)()` | `predict(se.fit = TRUE)` |
+| `check_gllvmTMB()` shows four WARN rows for missing standard errors | INFO, "withheld", on both routes that have none |
 | Nothing says that three factors are slow | The help says 2 to 7 minutes on panels of 25 to 80 sites |
 
 Two existing test files had to change: one pinned the old label, the other
@@ -48,6 +49,32 @@ compared a diagnostic table that now differs by design.
 **Without the patch, a first-time user of the new route is told that a good fit
 "did NOT converge" by `gllvmTMB_diagnose()`, because one unique SD at zero is
 common. The patch should go in before anyone else uses the route.**
+
+## Rehearsal, 22 December
+
+In scratch copies, the branch merged with `main` (aeb816c19) without conflicts,
+the patch applied, and seven AGHQ and message test files passed. After one fix
+to the patch, 28 related files passed on the unmerged branch with the patch
+(2,774 checks, none skipped). `devtools::document()` also rewrites three help
+pages that are already out of date on `main`; the patch does not cause that.
+
+A trial by a simulated first-time user found no wrong AGHQ numbers. A second
+reviewer confirmed these gaps, which the patch does not close:
+
+- Nothing says that AIC and log-likelihood should not be compared between a
+  Laplace fit and an AGHQ fit.
+- `print()` does not say when AGHQ was requested but not used. The warning
+  appears once per session for each reason, so a second such fit is silent.
+- `summary()` does not say how many unique variances are at zero.
+- When a missing cell rules AGHQ out, the message does not say how many sites
+  are affected.
+- `aghq = TRUE` still gives a reason in developer terms ("Stage 1a"), although
+  the advice under it is now right.
+
+Two more concern Laplace fits on `main` as well: `gllvmTMB_diagnose()` prints
+"FAIL" for a converged fit with a variance at zero, and `summary()` shows
+correlations without the link residual while `extract_correlations()` includes
+it, and does not say so.
 
 ## Choices left for Shinichi
 

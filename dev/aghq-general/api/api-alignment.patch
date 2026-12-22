@@ -1,5 +1,5 @@
 diff --git a/R/aghq-nested.R b/R/aghq-nested.R
-index a728ec7..5b48117 100644
+index a728ec7e4..5b4811706 100644
 --- a/R/aghq-nested.R
 +++ b/R/aghq-nested.R
 @@ -475,10 +475,12 @@
@@ -19,7 +19,7 @@ index a728ec7..5b48117 100644
      grad_max = check$grad_max, grad_tol = tol,
      node_change = node_change,
 diff --git a/R/aghq-poisson-unique.R b/R/aghq-poisson-unique.R
-index 4351dea..267a193 100644
+index 4351dea3d..267a19314 100644
 --- a/R/aghq-poisson-unique.R
 +++ b/R/aghq-poisson-unique.R
 @@ -143,12 +143,14 @@
@@ -40,7 +40,7 @@ index 4351dea..267a193 100644
  
  .aghq_poisson_report_backend <- function(obj, fn, par) {
 diff --git a/R/aghq-psi-profile.R b/R/aghq-psi-profile.R
-index b1efd1f..dc7950d 100644
+index b1efd1fb3..dc7950d80 100644
 --- a/R/aghq-psi-profile.R
 +++ b/R/aghq-psi-profile.R
 @@ -48,6 +48,13 @@
@@ -58,7 +58,7 @@ index b1efd1f..dc7950d 100644
        !isTRUE(fit$aghq$converged) || !identical(fit$aghq$ridge_tau, Inf)) {
      cli::cli_abort(c(
 diff --git a/R/aghq-report.R b/R/aghq-report.R
-index bfbc169..814846b 100644
+index bfbc16997..814846bbb 100644
 --- a/R/aghq-report.R
 +++ b/R/aghq-report.R
 @@ -7,39 +7,89 @@
@@ -176,7 +176,7 @@ index bfbc169..814846b 100644
  }
  
 diff --git a/R/diagnose.R b/R/diagnose.R
-index 885cedf..cb86d39 100644
+index 885cedf7c..882856321 100644
 --- a/R/diagnose.R
 +++ b/R/diagnose.R
 @@ -221,7 +221,12 @@
@@ -282,7 +282,7 @@ index 885cedf..cb86d39 100644
    }
  
 +  ## An AGHQ route with no standard errors: the Hessian rows do not apply.
-+  if (!is.null(aghq_record) && is.null(object$sd_report)) {
++  if (!is_mspl && isTRUE(object$aghq$nested_poisson) && is.null(object$sd_report)) {
 +    no_se <- c("sdreport", "pd_hessian", "hessian_rank", "max_fixed_se")
 +    rows <- lapply(rows, function(row) {
 +      if (row$component %in% no_se) {
@@ -384,7 +384,7 @@ index 885cedf..cb86d39 100644
      for (i in seq_len(nrow(chk_warn))) {
        row <- chk_warn[i, , drop = FALSE]
 diff --git a/R/extract-cutpoints.R b/R/extract-cutpoints.R
-index 9b15fcd..546f107 100644
+index 9b15fcdb7..546f1073f 100644
 --- a/R/extract-cutpoints.R
 +++ b/R/extract-cutpoints.R
 @@ -143,8 +143,13 @@ extract_cutpoints <- function(fit, quiet = FALSE) {
@@ -403,7 +403,7 @@ index 9b15fcd..546f107 100644
    }
    if (!is.null(fit$sd_report)) {
 diff --git a/R/extractors.R b/R/extractors.R
-index d8f87c7..ba644bd 100644
+index d8f87c714..ba644bda5 100644
 --- a/R/extractors.R
 +++ b/R/extractors.R
 @@ -694,7 +694,7 @@ extract_ordination <- function(
@@ -416,7 +416,7 @@ index d8f87c7..ba644bd 100644
  
  ## `fallback` is the AGHQ route's stored conditional modes (d x n): that tape
 diff --git a/R/fit-multi.R b/R/fit-multi.R
-index 4a1f048..94a35ce 100644
+index 4a1f04838..94a35ce0b 100644
 --- a/R/fit-multi.R
 +++ b/R/fit-multi.R
 @@ -760,13 +760,15 @@
@@ -542,7 +542,7 @@ index 4a1f048..94a35ce 100644
        unit_col     = site,
        unit_obs_col = unit_obs,
 diff --git a/R/gllvmTMB.R b/R/gllvmTMB.R
-index e857aed..484d270 100644
+index e857aed41..484d270d7 100644
 --- a/R/gllvmTMB.R
 +++ b/R/gllvmTMB.R
 @@ -3102,13 +3102,31 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
@@ -617,7 +617,7 @@ index e857aed..484d270 100644
  #' # response units; each row selects one kernel and trait.
  #' psi_prior <- data.frame(kernel = "tip", trait = "leaf", scale = 0.5)
 diff --git a/R/methods-gllvmTMB.R b/R/methods-gllvmTMB.R
-index b2706f1..2fe6ae4 100644
+index b2706f124..2fe6ae4b4 100644
 --- a/R/methods-gllvmTMB.R
 +++ b/R/methods-gllvmTMB.R
 @@ -1249,6 +1249,11 @@ summary.gllvmTMB_multi <- function(object, ...) {
@@ -733,7 +733,7 @@ index b2706f1..2fe6ae4 100644
  
    md <- object$missing_data
 diff --git a/R/standard-errors.R b/R/standard-errors.R
-index ef16ff3..c9f5bb8 100644
+index ef16ff370..c9f5bb8e7 100644
 --- a/R/standard-errors.R
 +++ b/R/standard-errors.R
 @@ -196,3 +196,25 @@ standard_errors <- function(fit) {
@@ -763,7 +763,7 @@ index ef16ff3..c9f5bb8 100644
 +  }, error = function(e) e), "error")
 +}
 diff --git a/R/z-confint-gllvmTMB.R b/R/z-confint-gllvmTMB.R
-index f320a66..84cc223 100644
+index f320a6664..84cc22326 100644
 --- a/R/z-confint-gllvmTMB.R
 +++ b/R/z-confint-gllvmTMB.R
 @@ -869,7 +869,12 @@
@@ -781,7 +781,7 @@ index f320a66..84cc223 100644
    if (offer_route) {
      no_se_msg <- c(
 diff --git a/man/gllvmTMBcontrol.Rd b/man/gllvmTMBcontrol.Rd
-index af4c474..c5f281a 100644
+index af4c47448..c5f281a2c 100644
 --- a/man/gllvmTMBcontrol.Rd
 +++ b/man/gllvmTMBcontrol.Rd
 @@ -267,13 +267,31 @@ claim is made for quadrature-fitted models, and eligibility is narrow — the
@@ -857,10 +857,10 @@ index af4c474..c5f281a 100644
  psi_prior <- data.frame(kernel = "tip", trait = "leaf", scale = 0.5)
 diff --git a/tests/testthat/test-aghq-alignment.R b/tests/testthat/test-aghq-alignment.R
 new file mode 100644
-index 0000000..11de158
+index 000000000..74b3451f9
 --- /dev/null
 +++ b/tests/testthat/test-aghq-alignment.R
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,277 @@
 +## The nested AGHQ engine lines up with Laplace and the other AGHQ routes.
 +## One test per agreed change; fits are shared and built once.
 +
@@ -991,6 +991,10 @@ index 0000000..11de158
 +  expect_identical(row("pd_hessian")$status, "INFO")
 +  expect_identical(row("sdreport")$status, "INFO")
 +  expect_match(row("aghq_unique_sd_at_zero")$value, "of 5$")
++  # The rank-one Poisson route has no standard errors either, so it reads the same.
++  chk1 <- check_gllvmTMB(align_get("poisson1"))
++  expect_identical(unique(chk1$status[chk1$component %in%
++    c("sdreport", "pd_hessian", "hessian_rank", "max_fixed_se")]), "INFO")
 +  # A record that says not converged is reported, with no advice to add starts.
 +  bad <- fit
 +  bad$aghq$converged <- FALSE
@@ -1135,7 +1139,7 @@ index 0000000..11de158
 +               "`confint()` is unavailable", fixed = TRUE)
 +})
 diff --git a/tests/testthat/test-aghq-conditional-prediction.R b/tests/testthat/test-aghq-conditional-prediction.R
-index 1fca728..f36810a 100644
+index 1fca7286e..f36810aa8 100644
 --- a/tests/testthat/test-aghq-conditional-prediction.R
 +++ b/tests/testthat/test-aghq-conditional-prediction.R
 @@ -39,7 +39,14 @@ test_that("AGHQ conditional predictions use the final integration modes", {
@@ -1155,7 +1159,7 @@ index 1fca728..f36810a 100644
    expect_equal(predict(readRDS(path), type = "link")$est, expected, tolerance = 1e-7)
    fit$tmb_obj$env$data$aghq_mode <- NULL
 diff --git a/tests/testthat/test-aghq-report-estimator-level-helpers.R b/tests/testthat/test-aghq-report-estimator-level-helpers.R
-index 8190f5d..8ea14e4 100644
+index 8190f5d8e..8ea14e442 100644
 --- a/tests/testthat/test-aghq-report-estimator-level-helpers.R
 +++ b/tests/testthat/test-aghq-report-estimator-level-helpers.R
 @@ -85,38 +85,35 @@ test_that(".aghq_engine_label() says Laplace for absent, NULL or unused aghq", {

@@ -9197,6 +9197,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     n_jitter, length(obj$par), control$init_jitter
   )
   jitter_i <- 0L
+  check_spatial_start <- is_spatial_indep && length(spde_idx) == 1L &&
+    identical(random, "omega_spde") && identical(estimator, "ml") &&
+    !weighted_objective && !use_mi_predictor && !isTRUE(isdm_internal) &&
+    all(family_id_vec == 0L & link_id_vec == 0L)
+  spatial_start <- NULL
   for (i in seq_len(n_restarts)) {
     par0 <- switch(
       start_labels[i],
@@ -9334,6 +9339,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       best_obj <- objective_i
       best_opt <- opt_i
       best_state <- state_i
+      if (check_spatial_start) {
+        spatial_start <- .gllvmTMB_spatial_scale_coordinates(par0)
+      }
       best_i <- i
     }
   }
@@ -11170,6 +11178,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       )
     }
     if (isTRUE(warm_accepted)) {
+      if (!is.null(spatial_start)) {
+        spatial_start <- .gllvmTMB_spatial_scale_coordinates(opt$par)
+        selected_objective <- warm_objective
+      }
       opt <- warm_opt
       rep <- warm_fit$report
       sd_rep <- warm_fit$sd_report
@@ -11292,6 +11304,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       "i" = "The prior density is on the natural Psi standard deviations without a log-SD Jacobian; reported covariance is local approximate posterior curvature, not calibrated sampling uncertainty.",
       ">" = "Inspect prior sensitivity; profile, bootstrap, and calibrated interval routes are withheld."
     ), class = "gllvmTMB_kernel_psi_prior_map")
+  }
+  if (!is.null(spatial_start) && !isTRUE(aghq_info$used)) {
+    fit$spatial_scale_start <- spatial_start
+    fit$spatial_scale_objective <- selected_objective
   }
   fit <- .gllvmTMB_record_fit_convergence(fit)
   if (any(family_id_vec %in% c(17L, 18L, 19L))) {

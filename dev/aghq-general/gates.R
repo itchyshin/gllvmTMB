@@ -43,6 +43,11 @@ ok <- switch(id,
          cat("fits", nrow(b), "failed restarts", sum(is.na(v)), "fits with a restart over 1e-4 away or failed", sum(bad),
              "of those labelled", sum(bad & b$multimodal), "better optimum missed", sum(b$spread > 1e-4, na.rm = TRUE), "\n")
          nrow(b) >= 20L && all(!bad | b$multimodal) },
+  ## Rule set on 22 December before the run: the engine's whole start routine, from 3 random starts on each of the 450 datasets.
+  G7E = { b <- csv("pilot/fixed-engine/restart-all.csv"); bad <- !(abs(b$lifted) <= 1e-4)
+          cat("restarts", nrow(b), "worse or failed", sum(is.na(b$lifted) | b$lifted > 1e-4), "better", sum(b$lifted < -1e-4, na.rm = TRUE),
+              "of either, labelled", sum(bad & b$starts_agree %in% FALSE), "\n")
+          nrow(b) == 1350L && all(!bad | b$starts_agree %in% FALSE) },
   G8 = testthat_ok("aghq"),
   G9 = identical(run("binomial-check.R"), "BINOMIAL PASS"),
   G11 = { f <- system2("git", c("-C", shQuote(file.path(here, "..", "..")), "diff", "--name-only", "af71e2f33"), stdout = TRUE)

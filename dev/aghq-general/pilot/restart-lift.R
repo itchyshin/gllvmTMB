@@ -1,13 +1,14 @@
 ## Diagnostic for gate G7, written after its result: are the worse restarts separate optima,
 ## or restarts stuck where an SD reached zero? REPORT ONLY; it does not change the gate.
 ## Compute: Totoro, 28 single-thread workers. Usage: restart-lift.R 0 <cores>
+## With a third argument, all: gate G7E. Every one of the 450 datasets, and each random restart treated
+## as the engine treats its own starts (one lift, only if an SD reached zero). Writes restart-all.csv.
 ## Laplace and nested AGHQ see the same datasets. Every attempt keeps its row.
 stopifnot(Sys.getenv("OMP_NUM_THREADS") == "1", Sys.getenv("OPENBLAS_NUM_THREADS") == "1")
 here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L]))
 suppressMessages(library(gllvmTMB))
 arg <- commandArgs(TRUE); reps <- as.integer(arg[1L]); cores <- as.integer(arg[2L])
-first <- if (length(arg) > 2L) as.integer(arg[3L]) else 1L
-if (length(arg) > 3L) { here <- file.path(here, arg[4L]); dir.create(here, showWarnings = FALSE) }
+all <- identical(arg[3L], "all")
 cells <- data.frame(family = c("poisson", "poisson", "binomial", "binomial", "poisson"),
                     d = c(1L, 2L, 1L, 2L, 2L), p = c(5L, 8L, 5L, 8L, 8L), n = c(100L, 100L, 100L, 100L, 300L))
 truth <- function(cell) {                          # fixed across replicates
@@ -35,12 +36,13 @@ one <- function(cell, rep) {
   base <- th; base[P$diagonal] <- exp(base[P$diagonal]); go <- function(s) gllvmTMB:::.aghq_nested_optimise(P, s, 1e-6)
   do.call(rbind, lapply(1:3, function(i) { s <- base
     s[P$loading] <- rnorm(length(P$loading), 0, 0.6); s[P$diagonal] <- runif(length(P$diagonal), 0.1, 0.8)
-    o <- go(s); zero <- sum(o$par[P$diagonal] < 1e-4); l <- o$par; l[P$diagonal] <- pmax(l[P$diagonal], 0.15); a <- go(l)
+    o <- go(s); zero <- sum(o$par[P$diagonal] < 1e-4); l <- o$par; l[P$diagonal] <- pmax(l[P$diagonal], 0.15)
+    a <- if (all && zero == 0) o else go(l)
     data.frame(cell = cell, rep = rep, start = i, plain = o$value - fit$opt$objective, zero_sd = zero, fit_zero_sd = sum(base[P$diagonal] < 1e-4),
-               lifted = min(o$value, a$value) - fit$opt$objective) }))
+               lifted = min(o$value, a$value) - fit$opt$objective, starts_agree = fit$aghq$starts_agree %||% NA) }))
 }
-b <- read.csv(file.path(here, "fixed-engine", "restarts.csv")); v <- abs(as.matrix(b[c("alt1", "alt2", "alt3")])); b <- b[rowSums(v > 1e-4) > 0, ]
+b <- read.csv(file.path(here, "fixed-engine", "restarts.csv")); v <- abs(as.matrix(b[c("alt1", "alt2", "alt3")])); if (!all) b <- b[rowSums(v > 1e-4) > 0, ]
 A <- do.call(rbind, parallel::mclapply(seq_len(nrow(b)), function(i) one(b$cell[i], b$rep[i]), mc.cores = cores, mc.preschedule = FALSE))
-write.csv(A, file.path(here, "fixed-engine", "restart-lift.csv"), row.names = FALSE)
+write.csv(A, file.path(here, "fixed-engine", if (all) "restart-all.csv" else "restart-lift.csv"), row.names = FALSE)
 cat("restarts", nrow(A), "worse by over 1e-4: plain", sum(A$plain > 1e-4), "after one lift", sum(A$lifted > 1e-4), "better", sum(A$lifted < -1e-4), "\n")
 print(table(worse = A$plain > 1e-4, any_zero_sd = A$zero_sd > 0)); print(table(plain = A$plain > 1e-4, lifted = A$lifted > 1e-4))

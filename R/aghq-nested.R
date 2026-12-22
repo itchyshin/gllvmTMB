@@ -392,6 +392,18 @@
   list(first, second, third, fourth)
 }
 
+## Did the engine's own starts end at the same objective? `values` holds one
+## final objective per start, Inf where a start failed. `agree` is NA when one
+## start ran or, with no visible disagreement, when some failed: that is no
+## evidence. TRUE does not show that no other optimum exists.
+.aghq_nested_starts_agree <- function(values, tol = 1e-4) {
+  done <- values[is.finite(values)]
+  if (length(done) < 2L) return(list(agree = NA, spread = NA_real_))
+  spread <- max(done) - min(done)
+  agree <- if (spread > tol) FALSE else if (length(done) < length(values)) NA else TRUE
+  list(agree = agree, spread = spread)
+}
+
 .aghq_nested_fit <- function(data, opt, d, k, kernel, control) {
   tol <- control$aghq_grad_tol %||% 1e-4
   start <- opt$par
@@ -472,7 +484,7 @@
   opt$pass_history <- NULL
   opt$passes_requested <- NULL
   opt$passes_accepted <- NULL
-  finite <- values[is.finite(values)]
+  starts_check <- .aghq_nested_starts_agree(values)
   list(opt = opt, fn = fn, info = list(
     used = TRUE, k = as.integer(k), blocks = c("z_B", "s_B"),
     ## Marks every nested route for the methods that read it. No ridge is
@@ -488,7 +500,7 @@
     mode_residual = check$mode_residual, corrections = corrections,
     n_starts = length(starts), start_used = best,
     start_objectives = values,
-    multimodal = length(finite) > 1L && diff(range(finite)) > 1e-4,
+    starts_agree = starts_check$agree, start_spread = starts_check$spread,
     par_shift = max(abs(stored - start)),
     reason = sprintf("nested quadrature: %s, d = %d, k = %d", kernel$name, d, k)))
 }

@@ -46,7 +46,7 @@ one <- function(cell, rep) {
     r$cor_rmse <- sqrt(mean((cov2cor(H) - cov2cor(S))[lower.tri(S)]^2)); r$sigma_rmse <- sqrt(mean((H - S)^2))
     r$max_loading <- max(abs(L))
     if (isTRUE(fit$aghq$nested_general)) {
-      r$grad <- fit$aghq$grad_max; r$multimodal <- fit$aghq$multimodal
+      r$grad <- fit$aghq$grad_max; r$multimodal <- isFALSE(fit$aghq$starts_agree)
       ## Outside starts the fit never saw: does any find a better optimum?
       K <- gllvmTMB:::.aghq_nested_kernel_for(fit$tmb_data$family_id_vec, fit$tmb_data$link_id_vec)
       P <- gllvmTMB:::.aghq_nested_problem(fit$tmb_data, names(th), d, 9L, K)

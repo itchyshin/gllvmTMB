@@ -271,6 +271,9 @@ The route that runs depends on the model; \code{fit$aghq$route} names it
 (\code{"template"}, \code{"bernoulli_rank2"}, \code{"poisson_rank1"} or \code{"nested"}, and
 \code{"none"} for a Laplace fit). Only a node count you type selects the last
 two: \code{"auto"} and \code{TRUE} never do.
+On the \code{"nested"} route, \code{fit$aghq$starts_agree} says whether the starting
+points tried reached the same log-likelihood (\code{NA}: not known). \code{TRUE} does
+not show that no better optimum exists.
 
 \tabular{llllllll}{
 Route \tab Families \tab Ranks \tab Traits at least \tab Unique variances \tab Ridge \tab Standard errors \tab Nodes at least \cr

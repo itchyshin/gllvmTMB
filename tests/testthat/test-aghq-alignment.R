@@ -157,6 +157,22 @@ test_that("item 5: fit_health does not report the Laplace restart as the AGHQ st
   expect_false("selected_restart" %in% rows$component)
   expect_identical(rows$value[rows$component == "aghq_start"],
                    as.character(fit$aghq$start_used))
+  # The row says whether the starts agreed, and does not claim a unique optimum.
+  start_row <- function(agree, spread) {
+    fit$aghq$starts_agree <- agree
+    fit$aghq$start_spread <- spread
+    out <- check_gllvmTMB(fit)
+    out[out$component == "aghq_start", ]
+  }
+  expect_true(fit$aghq$starts_agree)
+  expect_null(fit$aghq[["multimodal"]])
+  yes <- start_row(TRUE, 1e-9)
+  expect_identical(yes$status, "PASS")
+  expect_match(yes$message, "all reached the same objective")
+  no <- start_row(FALSE, 0.25)
+  expect_identical(no$status, "INFO")
+  expect_match(no$message, "0.25 worse")
+  expect_match(start_row(NA, NA_real_)$message, "not known")
   laplace <- align_get("laplace")
   expect_true(is.finite(laplace$fit_health$selected_restart))
 })

@@ -2173,11 +2173,13 @@ check_gllvmTMB <- function(
       ),
       if (isTRUE(object$aghq$used)) .gllvmTMB_check_row(
         "aghq_start",
-        if (is.finite(object$aghq$start_used %||% NA_real_)) "PASS" else "INFO",
+        if (is.finite(object$aghq$start_used %||% NA_real_) &&
+            !isFALSE(object$aghq[["starts_agree"]])) "PASS" else "INFO",
         object$aghq$start_used %||% NA_integer_,
         "finite start id",
-        sprintf("AGHQ start with the best final objective, of %s run",
-                object$aghq$n_starts %||% NA_integer_),
+        paste0(sprintf("AGHQ start with the best final objective, of %s run",
+                       object$aghq$n_starts %||% NA_integer_),
+               .aghq_starts_note(object$aghq)),
         "restart_history above is the Laplace warm start, not the AGHQ start"
       ) else .gllvmTMB_check_row(
         "selected_restart",

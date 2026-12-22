@@ -229,6 +229,9 @@ test_that("too few nodes for a large variance is reported", {
     fit <- suppressWarnings(nested_call(data, 1L, stats::binomial(), aghq_multistart = FALSE),
       classes = "gllvmTMB_aghq_not_converged"),
     class = "gllvmTMB_aghq_too_few_nodes")
+  # Only one start ran, so nothing is known about agreement.
+  expect_identical(fit$aghq$n_starts, 1L)
+  expect_true(is.na(fit$aghq$starts_agree))
   expect_gt(abs(fit$aghq$node_change), 0.01)
 })
 
@@ -317,4 +320,17 @@ test_that("the site search stays exact and quick at large unique SDs", {
   panel <- nested_panel(99, 25L, 4L, 1L, "binomial", sd = rep(4, 4))
   ans <- nested_problem(panel, 9L)$evaluate(panel$par, gradient = TRUE)
   expect_lt(ans$mode_residual, 1e-8)
+})
+
+test_that("the start label says yes, no or not known, never yes without evidence", {
+  agree <- .aghq_nested_starts_agree
+  expect_true(agree(c(10, 10 + 5e-5, 10))$agree)
+  expect_equal(agree(c(10, 10 + 5e-5, 10))$spread, 5e-5, tolerance = 1e-6)
+  expect_false(agree(c(10, 10.001, 10))$agree)
+  # A worse start counts, not only a better one, and also when another failed.
+  expect_false(agree(c(10.2, 10, Inf))$agree)
+  # One start, or a start that failed, is no evidence of agreement.
+  expect_identical(agree(10), list(agree = NA, spread = NA_real_))
+  expect_true(is.na(agree(c(10, 10, Inf))$agree))
+  expect_identical(agree(c(10, Inf))$spread, NA_real_)
 })

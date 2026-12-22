@@ -3106,6 +3106,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   (`"template"`, `"bernoulli_rank2"`, `"poisson_rank1"` or `"nested"`, and
 #'   `"none"` for a Laplace fit). Only a node count you type selects the last
 #'   two: `"auto"` and `TRUE` never do.
+#'   On the `"nested"` route, `fit$aghq$starts_agree` says whether the starting
+#'   points tried reached the same log-likelihood (`NA`: not known). `TRUE` does
+#'   not show that no better optimum exists.
 #'
 #'   \tabular{llllllll}{
 #'     Route \tab Families \tab Ranks \tab Traits at least \tab Unique variances \tab Ridge \tab Standard errors \tab Nodes at least \cr

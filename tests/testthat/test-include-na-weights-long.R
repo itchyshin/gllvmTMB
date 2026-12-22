@@ -108,7 +108,7 @@ test_that("include mode with NA weights only on NA responses matches drop mode",
   fit_inc <- .na_weight_long_fit(
     df, w, missing = miss_control(response = "include")
   )
-  df_cc <- droplevels(df[-(1:2), , drop = FALSE])
+  df_cc <- df[-(1:2), , drop = FALSE]
   fit_cc <- .na_weight_long_fit(df_cc, rep(1, nrow(df_cc)))
 
   expect_equal(fit_inc$tmb_data$weights_i[c(1, 2)], c(1, 1))

@@ -2053,7 +2053,13 @@ gllvmTMB <- function(
   }
   ## Refuse unit levels that were already empty in the supplied data (#1952).
   ## Any level still empty here lost its rows because every response is NA.
-  .abort_empty_unit_levels(data_original, site)
+  ## Only a latent() / indep() / dep() term on the unit gives such a level a
+  ## score, so a model without one (for example phylogenetic terms only, with
+  ## the levels taken from the tree) is left alone.
+  has_unit_tier <- any(vapply(parsed$covstructs, function(cs) {
+    cs$kind %in% c("rr", "diag") && identical(deparse(cs$group), site)
+  }, logical(1)))
+  if (has_unit_tier) .abort_empty_unit_levels(data_original, site)
   attr(data, "gllvmTMB_all_na_units") <- .empty_factor_levels(data[[site]])
   fit_once <- function(.control) gllvmTMB_multi_fit(
     parsed,

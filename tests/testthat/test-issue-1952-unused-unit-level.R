@@ -97,3 +97,13 @@ test_that("wide input separates all-NA units from unused unit levels (#1952)", {
   err <- expect_error(fit_wide(wide), class = "gllvmTMB_empty_unit_level")
   expect_match(conditionMessage(err), "has 1 level with no rows", fixed = TRUE)
 })
+
+test_that("unused unit levels are accepted without a term on the unit (#1952)", {
+  skip_on_cran()
+  dat <- .issue1952_data()
+  fit <- suppressMessages(gllvmTMB(
+    value ~ 0 + trait, data = dat, trait = "trait", unit = "unit",
+    control = gllvmTMBcontrol(se = FALSE)
+  ))
+  expect_equal(fit$opt$convergence, 0L)
+})

@@ -4,7 +4,7 @@
 
 * `gllvmTMB()` now stops when every observed response has a weight of zero. Before, such a fit used no data but still reported convergence with an objective of 0. Fits in which only some weights are zero are unchanged (refs #1950).
 
-* `gllvmTMB()` now stops when the `unit` factor has levels with no rows in `data`, names them, and suggests `droplevels()`. Before, each such level counted as a unit and appeared in `getLV()` and `ordiplot()` with a score of zero. A unit that has rows but whose responses are all `NA` is still accepted, and fits with `engine = "julia"` are unchanged (refs #1952).
+* `gllvmTMB()` now stops when a model with a `latent()`, `indep()` or `dep()` term on the `unit` factor is given `unit` levels that have no rows in `data`. The error names the levels and suggests `droplevels()`. Before, each such level counted as a unit and appeared in `getLV()` and `ordiplot()` with a score of zero. Models without such a term, units whose responses are all `NA`, and fits with `engine = "julia"` are unchanged (refs #1952).
 
 * `gllvmTMBcontrol(opt = ...)` now stops with an error that names `optArgs` and `optimizer`, instead of "argument 1 matches multiple formal arguments". Calls that worked before are unchanged (refs #1954).
 

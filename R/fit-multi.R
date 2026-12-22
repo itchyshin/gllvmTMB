@@ -1485,6 +1485,8 @@
 }
 
 .abort_empty_unit_levels <- function(data, unit) {
+  ## A missing unit label has its own error, which explains these empty levels.
+  if (anyNA(data[[unit]])) return(invisible(NULL))
   empty <- setdiff(
     .empty_factor_levels(data[[unit]]),
     attr(data, "gllvmTMB_all_na_units", exact = TRUE)

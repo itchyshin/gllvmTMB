@@ -1295,27 +1295,14 @@ test_that("a unit-level mi(x) with no mi_group() is still the Phase 2a path", {
   )
 }
 
-test_that("interior unused factor level in the unit level is refused (BUG-1, #1952)", {
+test_that("interior unused factor level in the unit level re-factors (BUG-1)", {
   skip_if_not_heavy()
   g <- .make_mi_interior_gap()
   dat <- g$data
   ## Sanity: the latent level (site) carries an interior gap before the fit.
   expect_true(g$gap_site %in% levels(dat$site))
   expect_false(g$gap_site %in% as.integer(dat$site))
-
-  err <- expect_error(.fit_mi_uni(dat, se = TRUE), class = "gllvmTMB_empty_unit_level")
-  expect_match(conditionMessage(err), as.character(g$gap_site), fixed = TRUE)
-  expect_match(conditionMessage(err), "droplevels()", fixed = TRUE)
-})
-
-test_that("a unit emptied by dropping NA responses re-factors (BUG-1)", {
-  skip_if_not_heavy()
-  ## Same interior gap as above, but made by response = "drop": the middle site
-  ## has rows in the data and every one of its responses is NA. The drop happens
-  ## inside gllvmTMB(), so this is not an unused level (#1952).
-  g <- .make_mi_interior_gap()
-  dat <- .inject_missing_x(.make_mi_uni())$data
-  dat$value[as.integer(dat$site) == g$gap_site] <- NA_real_
+  n_present <- length(unique(as.integer(dat$site)))
 
   ## BEFORE the fix this OOBs / crashes inside the TMB engine; AFTER it fits.
   fit <- .fit_mi_uni(dat, se = TRUE)
@@ -1323,7 +1310,7 @@ test_that("a unit emptied by dropping NA responses re-factors (BUG-1)", {
   ## (1) Correct unit count: the latent level is re-factored to PRESENT levels
   ## only (the dropped middle level is gone), NOT max(code) + 1.
   par <- fit$tmb_obj$env$parList(fit$opt$par)
-  expect_identical(stats::nobs(fit), nrow(g$data))
+  expect_identical(stats::nobs(fit), nrow(dat))
   ## One x_mis per missing UNIT (the 4 missing sites survive the gap drop).
   expect_length(par$x_mis, length(g$missing_site_orig))
   ## (2) Finite estimates everywhere (no OOB-poisoned values).

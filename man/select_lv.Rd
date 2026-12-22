@@ -75,35 +75,8 @@ A named list can target a subset. Use \code{tip} for ordinary
 term using \code{d = "auto"} needs a candidate vector. Where supported,
 rank zero retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
 
-\item{nb1_restarts}{Enable training-only optimizer restarts for log-link NB1
-blocked CV with missing response cells and two named fixed kernel terms at
-the same repeated unit. Include an explicit \code{1 +} for trait intercepts.
-Use ranks zero or one and trait-specific variances. Only rank (1, 1)
-uses restarts, recorded in \code{restart_attempts}. For each fold and refit,
-the native, two PCA starts and one optional variance retry share the
-\code{nlminb} iteration and evaluation budgets.}
-
-\item{gaussian_restarts}{Enable bounded training-only restarts for
-supported two-kernel Gaussian blocked-CV rank comparisons.}
-
-\item{count_restarts}{Use bounded training-only optimizer restarts for
-masked, repeated NB1 or zero-inflated NB2 under blocked CV. For NB1,
-supply two named fixed kernels on the same grouping and compare rank
-zero or one in each. Restarts affect the joint rank-one candidate.
-For zero-inflated NB2, supply a phylogenetic relationship matrix and
-an independent group effect on the same grouping. Restarts affect a
-rank-one relationship kernel and rank-zero ordinary group effect.
-Keep the explicit trait intercepts. The result records attempted and
-skipped starts and their native optimizer counts. A failed required
-fold withholds the selected fit.}
-
-
-\item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
-
 \item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
 favor the lower total rank, then the ranks in model term order.}
-
-\item{site_groups}{For crossed kernels with \code{criterion = "bic_sites"}, one site label per input row. The BIC sample size counts distinct labels among rows with at least one measured response.}
 
 \item{folds}{One fold label per input row for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.
@@ -111,6 +84,32 @@ With lognormal, zero-inflated counts, right-censored or
 zero-truncated Poisson, NB1, NB2, Gamma,
 Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed
 responses, all rows of each unit group must share a fold label.}
+
+\item{max_candidates}{Maximum candidate grid size. Positional searches default
+to 100 candidates.}
+
+\item{nb1_restarts}{Enable training-only optimizer restarts for log-link NB1
+blocked CV with missing response cells and two named fixed kernel terms at
+the same repeated unit. Include an explicit \verb{1 +} for trait intercepts.
+Use ranks zero or one and trait-specific variances. Only rank (1, 1)
+uses restarts, recorded in \code{restart_attempts}. For each fold and refit,
+the native, two PCA starts and one optional variance retry share the
+\code{nlminb} iteration and evaluation budgets.}
+
+\item{count_restarts}{Enable bounded training-only restarts for supported
+masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+For NB1, the restart applies to the joint rank-one candidate on two
+named kernels. For zero-inflated NB2, use a rank-one relationship
+kernel and a rank-zero ordinary group effect on the same grouping.
+Inspect the restart attempts alongside the fold scores. An ineligible
+required fold withholds the selected fit.}
+
+\item{gaussian_restarts}{Enable bounded training-only restarts for
+supported two-kernel Gaussian blocked-CV rank comparisons.}
+
+\item{site_groups}{For crossed kernels with \code{criterion = "bic_sites"}, one
+site label per input row. The BIC sample size counts distinct labels among
+rows with at least one measured response.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }

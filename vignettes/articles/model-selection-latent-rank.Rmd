@@ -1254,23 +1254,6 @@ stopifnot(site_bic$complete, identical(site_bic$table, site_fit$select_lv$table)
 site_bic$table
 ```
 
-The wide call above selects the ranks. With long-format data, you can
-refit those same ranks explicitly. This example takes the blocked-CV
-choice and uses `kernel_indep()` for the two rank-zero sources.
-
-```{r crossed-poisson-long-refit, eval=FALSE}
-long <- reshape(data, varying = paste0("t", 1:5), v.names = "value",
-                timevar = "trait", times = paste0("t", 1:5),
-                idvar = "measurement", direction = "long")
-long$trait <- factor(long$trait, levels = paste0("t", 1:5))
-long_model <- value ~ 0 + trait +
-  kernel_indep(left, K = K_left, name = "left") +
-  kernel_indep(right, K = K_right, name = "right") +
-  kernel_latent(third, K = K_third, name = "third", d = 1, unique = TRUE)
-long_fit <- gllvmTMB(long_model, long, trait = "trait",
-                    unit = "measurement", family = poisson(), control = control)
-```
-
 ## Compare Poisson ranks for two named kernels
 
 Here both kernels act on the same 20 groups. There is one row per
@@ -1493,6 +1476,11 @@ choose `(1, 1)`. The largest paired held-score gap is 0.00018 with
 Julia 1.10.14 and 1.07 with Julia 1.13.5. On 1.13.5 the whole difference
 is one fold of the `(1, 1)` candidate, which scores 1.07 higher than in R
 and on 1.10.14. The default gap is 3.0.
+
+These figures come from runs with Julia's default settings. When Julia
+runs with bounds checking on (`--check-bounds=yes`, as in its test suite),
+the gaps are 0.00019 on 1.10.14 and 0.00018 on 1.13.5, and the one-fold
+jump on 1.13.5 does not appear.
 
 To check sensitivity to the observation mask, omit the third measured
 trait-two count in each fold. On that 392-count fixture, the default

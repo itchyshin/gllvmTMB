@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* **Changed return value:** `fitted()` on a native `gllvmTMB()` fit now returns a numeric vector of fitted values in training-data row order, as `stats::fitted()` methods usually do, instead of a data frame. `fitted(fit)$est` no longer works: use `fitted(fit)`, or `predict(fit)` for the table with row identifiers. With `se.fit = TRUE` the standard errors are in the `"se.fit"` attribute. The fitted values and `predict()` are unchanged (refs #1919).
+
 * `getLoadings(rotate = "none")` now prints its rotation hint once per dataset, loading shape and level in an R session, instead of on every call. A second model on the same data with the same loading shape does not repeat the hint, even if its predictors differ. The loadings are unchanged (refs #1953).
 
 * `?gllvmTMBcontrol` now says which gradient `aghq_grad_tol` and `aghq_grad_tol_rel` check: the one with the quadrature points held fixed in the ordinary adaptation loop, and the full AGHQ objective's gradient after a cap-1 stall recovery or in the direct solver. Fits are unchanged (refs #1776).
@@ -89,8 +91,6 @@
   priors, are refused explicitly.
 
 * `phylo_*()` bar markers with an omitted `cluster`, as in `phylo_latent(0 + trait | taxon, tree = tree)` or `phylo_unique(1 + x | taxon, tree = tree)`, now group by the column on the right of the bar when it is in `data`, matching an explicit `cluster = "taxon"`. Previously the fit used a placeholder `species` column and checked the tree against that. A bar column missing from `data`, or `phylo_*()` terms that name different columns with `cluster` omitted, stop with a message naming the column or asking for one `cluster`. An explicit `cluster` is unchanged, and `kernel_*()` and `animal_*()` bar forms keep their existing behaviour (refs #1766).
-
-* `fitted()` on a native `gllvmTMB_multi` fit now returns a numeric vector of fitted values in training-data row order, matching the `stats::fitted()` convention for use in residuals and plots (`as.numeric(fitted(fit))` no longer fails). Row identifiers remain on `predict(fit)`; `predict()` return type is unchanged (refs #1919).
 
 * `simulate()` now stops when the stored per-row binomial trial-count vector length does not match the model rows, and `engine = "julia"` fits refuse a `N` matrix that is not traits x units. Correctly sized trial counts are unchanged (refs #1865).
 * `known_sigma_eps = 0` is now admitted for a narrowly defined native TMB Gaussian model with exactly two named `kernel_latent(..., unique = TRUE)` tiers, one observation per unit-trait cell, trait-specific intercepts, unit weights, and unpenalized ML with Laplace integration. The likelihood uses the supplied kernels without a diagonal floor and omits the observation-error covariance exactly. One-kernel, Julia, non-Gaussian, predictor, offset, prior, penalty, and non-unit-weight variants remain unsupported. Initial fixed-seed fits show substantial component-recovery error, so this route is experimental; interval calibration and broad recovery are not established.

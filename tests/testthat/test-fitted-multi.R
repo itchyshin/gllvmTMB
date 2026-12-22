@@ -117,7 +117,7 @@ test_that("#25 B2 REPAIR: fitted(fit, se.fit = TRUE) forwards ... to predict()",
   pr <- predict(fit, newdata = NULL, type = "response", se.fit = TRUE)
   ft <- fitted(fit, type = "response", se.fit = TRUE)
   expect_type(ft, "double")
-  expect_equal(ft, pr$est, check.attributes = FALSE)
+  expect_equal(ft, pr$est, ignore_attr = TRUE)
   expect_identical(attr(ft, "se.fit"), pr$se.fit)
   expect_identical(attr(ft, "se.fit.scale"), attr(pr, "se.fit.scale"))
   expect_identical(attr(ft, "se.fit.conditional"), attr(pr, "se.fit.conditional"))

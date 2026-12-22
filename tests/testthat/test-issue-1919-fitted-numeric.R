@@ -23,7 +23,12 @@ test_that("#1919: as.numeric(fitted(fit)) on traits() poisson wide fit", {
     unit = "site",
     control = gllvmTMBcontrol(se = FALSE, warn_runaway = FALSE)
   )))
-  stopifnot(isTRUE(fit$fit_health$converged))
+  ## `fit_health$converged` also needs an interior optimum, which these
+  ## independent counts do not have; fitted() only needs a stationary fit.
+  stopifnot(
+    isTRUE(fit$fit_health$optimizer_converged),
+    isTRUE(fit$fit_health$stationary_by_scaled_gradient)
+  )
 
   fv <- fitted(fit)
   expect_type(fv, "double")

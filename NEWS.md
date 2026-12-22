@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `simulate(fit, n = 2)` now stops with an error that says to use `nsim`, instead of R's "argument 2 matches multiple formal arguments" (refs #2046).
+
 * `simulate()` now returns `NA` on rows whose response was missing and masked under `missing = miss_control(response = "include")`, as `residuals()` already does. It used to draw a value there. Draws on observed rows are unchanged for the same `seed`. `predictive_check()` now leaves those rows out of its density, grouped-statistic and rootogram plots; it used to count them as observed zeros (refs #1941).
 
 * **Changed return value:** when the Hessian is not positive-definite (`pdHess = FALSE`), `summary()`, `vcov()` and `confint(method = "wald")` for fixed effects now give `NA` standard errors, covariances and limits with a warning, as `tidy()` already gave `NA`. They used to return finite numbers that are not reliable. Point estimates and `confint(method = "profile")` are unchanged (refs #2013).

@@ -55,11 +55,11 @@ the stored latent modes at the fitted parameters. Forced to
 \code{TRUE} when \code{newdata} is supplied (RE modes for unseen levels
 cannot be redrawn).}
 
-\item{...}{Currently unused.}
-
 \item{n}{Must not be used. A bare \verb{n =} argument partially matches both
 \code{nsim} and \code{newdata} in R; supplying it triggers a classed error that
 names \code{nsim} as the supported spelling.}
+
+\item{...}{Currently unused.}
 }
 \value{
 A matrix of dimension \verb{n_obs x nsim} (or \verb{nrow(newdata) x nsim}

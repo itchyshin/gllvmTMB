@@ -389,7 +389,12 @@ gllvm_julia_setup <- function(
 gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
   x_admitted <- .gllvm_julia_x_families_admitted(julia_bridge)
   families <- .GLLVM_JULIA_BRIDGE_FAMILIES
-  notes <- vapply(families, .gllvm_julia_capability_note, character(1))
+  notes <- vapply(
+    families,
+    .gllvm_julia_capability_note,
+    character(1),
+    x_admitted = x_admitted
+  )
   out <- data.frame(
     family = families,
     fit_no_x = TRUE,
@@ -584,7 +589,10 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
   drift
 }
 
-.gllvm_julia_capability_note <- function(family) {
+.gllvm_julia_capability_note <- function(
+  family,
+  x_admitted = .gllvm_julia_x_families_admitted()
+) {
   mask_clause <- if (family %in% .GLLVM_JULIA_MASK_CI_FAMILIES) {
     paste0(
       "response masks and masked no-X Wald/profile/bootstrap CI payloads ",
@@ -595,7 +603,7 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
   } else {
     "response masks remain gated; "
   }
-  x_clause <- if (family %in% .GLLVM_JULIA_X_FAMILIES) {
+  x_clause <- if (family %in% x_admitted) {
     "fixed-effect X point fits are routed for complete responses; "
   } else {
     "fixed-effect X remains gated; "
@@ -619,9 +627,13 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
   }
   ci_x_followup <- if (family %in% .GLLVM_JULIA_X_CI_FAMILIES) {
     "native parity promotion remains a follow-up"
+  } else if (
+    family %in% .GLLVM_JULIA_CI_NO_X_FAMILIES && family %in% x_admitted
+  ) {
+    "X-row CI and native parity promotion are follow-ups"
   } else if (family %in% .GLLVM_JULIA_CI_NO_X_FAMILIES) {
     "X, X-row CI, and native parity promotion are follow-ups"
-  } else if (family %in% .GLLVM_JULIA_X_FAMILIES) {
+  } else if (family %in% x_admitted) {
     "no-X CI, X-row CI, and native parity promotion are follow-ups"
   } else {
     "CI, X, and native parity promotion are follow-ups"

@@ -3291,9 +3291,10 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param allow_nongaussian_reml Permit `REML = TRUE` for non-Gaussian families.
 #'   Default `FALSE`; the restricted likelihood is defined by a Gaussian
 #'   marginalisation, so this is an escape hatch, not an endorsement.
-#' @param julia_bridge If `TRUE`, `engine = "julia"` may route NB1 and per-trait
-#'   ordinal fixed-effect `X` point fits (#488 steps 2–3). Default `FALSE` until
-#'   twin CI has Julia. Ignored on `engine = "tmb"`.
+#' @param julia_bridge If `TRUE`, `engine = "julia"` also accepts NB1 and
+#'   per-trait ordinal models with fixed-effect covariates. These are
+#'   experimental point fits without confidence intervals. The default `FALSE`
+#'   refuses them. Ignored when `engine = "tmb"`.
 #' @param ... Reserved for future use. Currently ignored with a warning.
 #'
 #' @return A `gllvmTMBcontrol` list.

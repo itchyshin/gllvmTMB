@@ -3013,6 +3013,23 @@ test_that("fixed-effect X for nb1 and ordinal is opt-in via control$julia_bridge
   ))
   expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_probit"])
   expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_cloglog"])
+
+  ## The notes column agrees with fixed_effect_X in both ledgers.
+  for (caps in list(caps_off, caps_on)) {
+    one_family <- caps$family != .GLLVM_JULIA_MIXED_FAMILY
+    expect_identical(
+      grepl("fixed-effect X point fits are routed", caps$notes)[one_family],
+      caps$fixed_effect_X[one_family]
+    )
+    expect_identical(
+      grepl("fixed-effect X remains gated", caps$notes)[one_family],
+      !caps$fixed_effect_X[one_family]
+    )
+  }
+  expect_match(
+    caps_on$notes[caps_on$family == "nb1"],
+    "; X-row CI and native parity promotion are follow-ups"
+  )
 })
 
 test_that("engine = 'julia' ordinal_probit with fixed-effect X matches native TMB (#488 step 3)", {

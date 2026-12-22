@@ -109,13 +109,14 @@ getLoadings <- function(
     advisory <- isTRUE(fit$needs_rotation_advice[[level]])
     shown <- .gllvmTMB_rotation_hint_shown(fit, level)
     if (advisory && !shown) {
+      ## Mark first: a handler may exit on the message and never return here.
+      .gllvmTMB_mark_rotation_hint_shown(fit, level)
       cli::cli_inform(c(
         "i" = "{.code Lambda_{level}} is identified only up to rotation (d_{level} = {fit[[paste0('d_', level)]]}).",
         "*" = "Use {.code rotate = \"varimax\"} for a quick rotation after fitting, or",
         "*" = "see {.fn suggest_lambda_constraint} for a default {.arg lambda_constraint} matrix to pass to a refit.",
         "*" = "{.fn extract_Sigma_{level}} is rotation-invariant and does not need this."
       ))
-      .gllvmTMB_mark_rotation_hint_shown(fit, level)
     }
   }
   ord <- extract_ordination(fit, level = .canonical_level_name(level))

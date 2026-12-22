@@ -8,7 +8,8 @@
 #' @keywords internal
 "_PACKAGE"
 
-## Session-scoped package state (one-shot advisories, keyed per fit).
+## Session-scoped package state (one-shot advisories, keyed by dataset,
+## loading shape and level).
 .gllvmTMB_state <- new.env(parent = emptyenv())
 .gllvmTMB_state$rotation_hints <- new.env(parent = emptyenv())
 

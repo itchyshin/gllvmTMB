@@ -100,6 +100,8 @@ test_that("phylo_dep is not diagnosed as a rotation-ambiguous latent fit", {
 })
 
 test_that("getLoadings(rotate = 'none') emits the informational message", {
+  gllvmTMB:::.gllvmTMB_reset_rotation_hints()
+  on.exit(gllvmTMB:::.gllvmTMB_reset_rotation_hints(), add = TRUE)
   set.seed(1)
   s <- simulate_site_trait(
     n_sites = 40,
@@ -165,6 +167,14 @@ test_that("getLoadings(rotate = 'none') emits rotation hint at most once per lev
     }
   )
   expect_length(msgs2, 1L)
+
+  ## A handler that exits on the message (no return to getLoadings()) still
+  ## counts as having shown the hint.
+  gllvmTMB:::.gllvmTMB_reset_rotation_hints()
+  caught <- tryCatch(getLoadings(fit, rotate = "none"),
+                     message = function(m) conditionMessage(m))
+  expect_match(caught, "only up to rotation", fixed = TRUE)
+  expect_no_message(getLoadings(fit, rotate = "none"))
 })
 
 test_that("getLoadings(rotate = 'varimax') does NOT emit the message", {

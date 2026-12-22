@@ -57,3 +57,19 @@ count of 9 without marking it explicit, so admission must require
 - Local AGHQ suite (G8) stopped without a verdict. Run it after the review
   fixes, once the Mac is quieter. No new Totoro batch until the pilot ends.
 - DRAC is not in the approved limits. Ask Shinichi before using it.
+
+## 21:15: pilot complete, one engine weakness found
+
+- Pilot: 500 of 500 datasets, no errors. Summary: `dev/aghq-general/pilot/summary.txt`.
+  It ran the engine of commit 5bc73ffb6. All mean variance biases are under 3%
+  with either method, and correlation error differs by at most 0.0033.
+- G7 is RED: 1 of 400 fits missed a better optimum by 1.5e-4 (cell 4,
+  replicate 26). The fit was reported as not converged. Cause: the optimum has
+  a unique SD of 0.042, and the restart from 0.1 fell back to zero. A patch
+  that restarts from the best trial point fixes that dataset. It is in the
+  session scratchpad until the reviewers finish, then goes into R/aghq-nested.R.
+- G7 then needs a fresh run, with new seeds, on the patched engine.
+- Confirmed by the statistics review: 9 nodes can be too few at very large
+  variances and nothing says so. Planned: re-evaluate with more nodes, warn.
+- Sparse-data comparison: designed (5acd96649), waiting for the engine fixes
+  and an outside read of its design. Totoro only, at most 28 cores.

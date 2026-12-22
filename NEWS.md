@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `?gllvmTMBcontrol` now says which gradient `aghq_grad_tol` and `aghq_grad_tol_rel` check: the one with the quadrature points held fixed in the ordinary adaptation loop, and the full AGHQ objective's gradient after a cap-1 stall recovery or in the direct solver. Fits are unchanged (refs #1776).
+
 * Help for `extract_Sigma()`, `extract_repeatability()`, `bootstrap_Sigma()` and `extract_residual_split()` now uses the scale names of de Villemereuil et al. (2016). `link_residual = "none"` gives latent-scale summaries. `link_residual = "auto"` gives liability-scale summaries for binomial, ordinal and multinomial traits; for Poisson, negative binomial, Gamma, Tweedie and Beta traits it adds a distribution-specific variance approximation. No number changes (refs #1276).
 
 * `pedigree_to_A()` and `pedigree_to_Ainv_sparse()` now name how to build a

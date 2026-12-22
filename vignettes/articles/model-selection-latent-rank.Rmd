@@ -890,8 +890,9 @@ The default does fail on other data. To see how often, we simulated 30
 datasets with this design: 20 groups, five traits, the same two kernels and
 observation SD, the same two omitted cells, and one or two latent axes drawn
 at random for each kernel. We ran the default and `gaussian_restarts` in both
-packages (Julia 1.10.14; Julia 1.13.5 gave the same counts, with one chosen
-rank different). With the default, R returned no winner on 11 of the 30
+packages (Julia 1.10.14; Julia 1.13.5 gave the same no-winner counts and,
+with the default, a different chosen rank on 2 datasets, which makes the 8
+below 7). With the default, R returned no winner on 11 of the 30
 datasets, each time because a training fit stopped with singular convergence in
 at least one fold, and Julia returned no winner on 1. On the 19 datasets where both returned a winner, they chose
 different ranks on 8. With the restart, R returned a winner on all 30 and

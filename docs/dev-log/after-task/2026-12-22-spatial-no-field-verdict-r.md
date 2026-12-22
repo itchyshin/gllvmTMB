@@ -27,7 +27,7 @@ change fitted values. Assumptions made without asking: none.
 
 ## 5. Checks Run
 
-- R 4.6.1 on Totoro, installed package: 16 assertions passed in the new file,
+- R 4.6.1 on Totoro, installed package: 20 assertions passed in the new file,
   with no failures or skips. Files that mention spatial terms were also run.
   `test-interval-calibration-ci09.R` failed there because the uploaded copy had
   no git history and no `docs` folder.
@@ -37,6 +37,8 @@ change fitted values. Assumptions made without asking: none.
 
 The original test file fails on main (3 failures, 1 error). A Julia
 log-likelihood moved by 0.001 and a flipped verdict each failed the comparison.
+A copy that compared with the supplied start instead of the selected restart's
+start failed 3 of the 20 assertions.
 
 ## 7a. Issue Ledger
 
@@ -50,12 +52,15 @@ The guard condition now uses the package's own flag for both spellings.
 ## 9. What Did Not Go Smoothly
 
 Tests used one restart only, so they did not cover the default control. A test
-with the default restarts was added.
+with the default restarts was added. A second review found that no jittered
+restart wins in that test, so it could not detect a comparison with the wrong
+start. A supplied start now lets a jittered restart win.
 
 ## 10. Known Residuals
 
 A badly scaled response can move the scales and still end at a poor fit that
-reports convergence. The guide says so and advises rescaling. Evidence is one
+reports convergence. The guide says so and advises rescaling. No package test
+reaches the branch where a further optimisation pass replaces the selected fit. Evidence is one
 16-site example.
 
 ## 11. Team Learning

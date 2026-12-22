@@ -48,12 +48,24 @@ test_that("the plateau check covers a shared variance and the default restarts",
   expect_identical(tied$convergence_status, "not_converged")
   expect_true(tied$fit_health$spatial_no_field_plateau)
 
-  # The default control uses jittered restarts. The check must use the start of
-  # the selected restart, not the template's original start.
-  set.seed(1)
+  # Default control: three starts, two of them jittered.
   restarted <- fit_model(separate, scaled)
   expect_identical(restarted$convergence_status, "not_converged")
   expect_true(restarted$fit_health$spatial_no_field_plateau)
+
+  # Supply scales of -0.5 so that a jittered restart can win. The check must
+  # compare with the start of the selected restart, not with zero or -0.5.
+  supplied <- restarted
+  moved <- grep("_spde$", names(supplied$opt$par))
+  supplied$opt$par[moved] <- -0.5
+  supplied$tmb_params$log_kappa_spde[] <- -0.5
+  supplied$tmb_params$log_tau_spde[] <- -0.5
+  jittered <- fit_model(separate, scaled, start_from = supplied)
+  final <- jittered$opt$par[grep("_spde$", names(jittered$opt$par))]
+  expect_true(all(abs(final) > 0.01))
+  expect_equal(jittered$spatial_scale_start, final, tolerance = 1e-4)
+  expect_true(jittered$fit_health$spatial_no_field_plateau)
+  expect_identical(jittered$convergence_status, "not_converged")
 })
 
 test_that("the plateau guard needs unchanged coordinates and a matching likelihood", {

@@ -46,9 +46,9 @@ test_that("nobs() and fitted() return aligned lengths", {
   fit <- .cov1125x4g_gauss()
   expect_equal(nobs(fit), nrow(fit$data))
   fitv <- fitted(fit)
-  expect_s3_class(fitv, "data.frame")
-  expect_equal(nrow(fitv), nrow(fit$data))
-  expect_true(all(is.finite(unlist(fitv))))
+  expect_type(fitv, "double")
+  expect_length(fitv, nrow(fit$data))
+  expect_true(all(is.finite(fitv)))
 })
 
 test_that("residuals() returns one row per training row", {

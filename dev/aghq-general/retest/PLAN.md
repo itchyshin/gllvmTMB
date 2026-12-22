@@ -4,8 +4,11 @@ Written on 22 December 2026, before the engine was changed. Shinichi approved bo
 
 **Changes.** The engine keeps its four starts and adds three with random loadings
 (normal, SD 0.6) and random unique SDs (uniform, 0.1 to 0.8), from seed 1. The retry
-applies when a unique SD ends below 0.01 (was 0.0001). Seed 1 was chosen before it was
-tried on any dataset and will not be changed to make a dataset pass.
+applies when a unique SD ends below 0.01 (was 0.0001). Seed 1 will not be
+changed to make a dataset pass. (Corrected later: an earlier script, `retry/case.R`, had
+already drawn the same starts from seed 1 on `s6-r027`, and two of the first three found
+the better optimum. So that case says nothing about the seed. The 600 new datasets were
+drawn later and are not affected.)
 
 **Data.** 600 new datasets, 100 per setting: two factors, eight traits, 100 sites; low
 counts and two-trial binomial; true unique SDs 0, 0.1 and 0.5. Unlike the first test,

@@ -17,7 +17,8 @@ Meta: 2026-12-22, Claude to the next session on this lane.
 |---|---|---|
 | Engine, admission, tests | In draft pull request itchyshin/gllvmTMB#2161, not approved to merge | `R/aghq-nested.R`, one branch in `R/fit-multi.R` |
 | API patch, 16 files | Applied 22 December, approved by Shinichi | `dev/aghq-general/api/` |
-| Gate G7 (restarts) | OPEN, red | `dev/aghq-general/pilot/fixed-engine/README.md` |
+| Gate G7 (restarts) | Not met with four starts, not rerun. New rules met with seven starts | `dev/aghq-general/retest/RESULTS.md` |
+| Missing cells, rank-two Poisson | Design only. Study rules need Shinichi's agreement | `dev/aghq-general/missing/DESIGN.md` |
 | Standard errors | Prototype only, not in the package | `dev/aghq-general/sparse/SE-RESULTS.md` (arithmetic checked by an outside reviewer) |
 | NB2 and Gamma | Not admitted | `dev/aghq-general/dispersion/DISPERSION.md` |
 | Register row | Draft text only | after-task report, section 10 |

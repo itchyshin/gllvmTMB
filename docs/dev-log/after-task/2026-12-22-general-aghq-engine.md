@@ -26,7 +26,9 @@ no code with it, and find out where it gives better answers than Laplace.
   stays the default.
 - **One planned gate is not met:** G7, restarts. In the 450 pilot datasets no restart beat a fit
   (in later data one did, see section 10), but some
-  stopped early and the fit did not say so (section 10).
+  stopped early and the fit did not say so (section 10). The engine then got three
+  more starts and a wider retry, and met new rules on 600 new datasets
+  (`dev/aghq-general/retest/RESULTS.md`). G7 itself was not rerun.
 - There are no standard errors yet. A prototype works for means and for most
   variances. For correlations it fails in very sparse data.
 
@@ -96,7 +98,7 @@ Not changed: `src/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation register.
   were over the limit. The engine was right; the reference grid was too coarse. After
   Shinichi's approval the check was repeated with a finer grid and the same limit.
 - Assumptions made without asking: nine nodes as the minimum; a unique SD below
-  1e-4 counts as zero; replicate counts set by timing runs.
+  1e-4 counts as zero (the retry now starts at 0.01); replicate counts set by timing runs.
 
 ## 4. Checks Run
 
@@ -119,7 +121,9 @@ Not changed: `src/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation register.
 | G9 | Binomial against fixed grids and `lme4::glmer` | MET, 5.7e-13 |
 | G11 | No protected file changed | MET before the API patch, which Shinichi approved. The patch edits `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`, `man/gllvmTMBcontrol.Rd` and one refusal message used by `confint()` |
 
-- **Full test suite:** all 862 test files pass. On Totoro 858 passed; the other
+- **Full test suite, after the change to seven starts:** 863 files, 37,281 checks passed;
+  the same four files need git history and pass in the worktree.
+- **Full test suite, first run:** all 862 test files pass. On Totoro 858 passed; the other
   four need git history, which that copy lacked, and passed in the real worktree
   (`dev/aghq-general/suite/`). The tests' own conditions skipped 932 checks in
   193 files, none of them AGHQ files.
@@ -207,7 +211,9 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   `check_gllvmTMB()` shows it. A new name does not meet this gate.
 - **Missed optimum.** In 240 new sparse datasets with two factors, one fit was 0.385
   log-likelihood below a second optimum and reported convergence with
-  `starts_agree = TRUE`. A wider retry does not help. See `dev/aghq-general/retry/RESULTS.md`.
+  `starts_agree = TRUE`. A wider retry alone did not help (`dev/aghq-general/retry/RESULTS.md`).
+  With three random starts added, the fit reaches the better optimum. This lowers the
+  risk and cannot remove it.
 - **G7E**, added later: the engine's full start routine from random starts on all
   450 datasets. Not met, by 1 of 1,350 restarts. A unique SD had stopped just above
   the size at which the engine lifts it off zero. See
@@ -216,7 +222,10 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   methods are poor. In four binomial settings with 200 sites, AGHQ had less bias but
   more spread, and its covariance matrix was slightly further from the truth.
   Three of those four are among the 11 wins.
-- It is slow: 5 to 118 times the processor time of Laplace with one or two
+- `print()`, `summary()` and `gllvmTMB_diagnose()` do not mention starts that disagree.
+  Only `check_gllvmTMB()` does, as information.
+- It is slow. These times are for the engine with four starts; with seven, fits took about
+  1.5 times as long. 5 to 118 times the processor time of Laplace with one or two
   factors, and 130 to 420 times with three. Three factors took a median of 31 to 65 minutes per fit with 200 sites and eight traits.
 - Not covered: missing cells, repeated rows, weights, other links, other
   families, phylogenetic, spatial or kernel terms, mixed families, one-trial

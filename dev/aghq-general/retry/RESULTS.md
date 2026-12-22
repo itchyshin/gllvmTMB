@@ -1,5 +1,9 @@
 # Results: a wider retry does not fix the restart gate
 
+**Later on 22 December:** Shinichi approved recommendations 1 and 2. They are in the engine, which
+now has seven starts, and were tested in `../retest/RESULTS.md`. The text below
+describes the engine with four starts.
+
 22 December 2026, Totoro. Rules in `PLAN.md`, tables in `results/`. The package was not changed.
 
 **The missed restart in G7E.** Replayed with the cut-off at 0.01, it reaches the fit's

@@ -837,11 +837,16 @@ link_residual_per_trait <- function(fit) {
 #'   Intercept-only `spatial_indep(0 + trait | coords)` at the default
 #'   `rho = 1` fits independent per-trait SPDE fields without a cross-trait
 #'   `Sigma` matrix; `extract_Sigma(level = "spatial")` refuses and names the
-#'   fitted `spatial_indep()` term, pointing to `fit$report$log_tau_spde` for
-#'   field scales and `fit$report$kappa` for the inverse range (practical range
-#'   is `sqrt(8) / kappa`). The same term with a spatial source
-#'   strength (fixed `rho < 1` or estimated `rho = NULL`) does return a
-#'   diagonal `Sigma` at `level = "spatial"`, with `source_strength`.
+#'   fitted `spatial_indep()` term, pointing to `exp(-fit$report$log_tau_spde)`
+#'   for the per-trait field scales (`log_tau_spde` is the log of a
+#'   precision-type parameter, so larger values mean a smaller field) and
+#'   `fit$report$kappa` for the inverse range (practical range is
+#'   `sqrt(8) / kappa`). The marginal field SD is approximately
+#'   `exp(-log_tau_spde) / (sqrt(4 * pi) * kappa)`. With a spatial source
+#'   strength (fixed `rho < 1` or estimated `rho = NULL`), which needs a
+#'   location column after the bar, as in
+#'   `spatial_indep(0 + trait | location, rho = 0.5)`, `level = "spatial"`
+#'   does return a diagonal `Sigma`, with `source_strength`.
 #'
 #'   For an ordinary individual-level random-regression fit with
 #'   `latent(1 + x | unit, d = K)`, `indep(1 + x | unit)`, or their long-form
@@ -1815,9 +1820,11 @@ extract_Sigma <- function(
       cli::cli_abort(c(
         "Fit has intercept-only {.fn spatial_indep} at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}.",
         "i" = paste0(
-          "For this term, read per-trait field scales ",
-          "from {.code fit$report$log_tau_spde} and the inverse range from {.code fit$report$kappa} ",
-          "(practical range is {.code sqrt(8) / fit$report$kappa})."
+          "For this term, the per-trait field scale is {.code exp(-fit$report$log_tau_spde)} ",
+          "(a larger {.code log_tau_spde} means a smaller field) and the inverse range is ",
+          "{.code fit$report$kappa} (practical range is {.code sqrt(8) / fit$report$kappa}). ",
+          "The marginal field SD is approximately ",
+          "{.code exp(-fit$report$log_tau_spde) / (sqrt(4 * pi) * fit$report$kappa)}."
         ),
         "i" = paste0(
           "For a {.code spatial_indep(1 + x | coords)} slope fit, ",

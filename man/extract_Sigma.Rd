@@ -138,11 +138,16 @@ note records the marginal-scale conversion.
 Intercept-only \code{spatial_indep(0 + trait | coords)} at the default
 \code{rho = 1} fits independent per-trait SPDE fields without a cross-trait
 \code{Sigma} matrix; \code{extract_Sigma(level = "spatial")} refuses and names the
-fitted \code{spatial_indep()} term, pointing to \code{fit$report$log_tau_spde} for
-field scales and \code{fit$report$kappa} for the inverse range (practical range
-is \code{sqrt(8) / kappa}). The same term with a spatial source
-strength (fixed \code{rho < 1} or estimated \code{rho = NULL}) does return a
-diagonal \code{Sigma} at \code{level = "spatial"}, with \code{source_strength}.
+fitted \code{spatial_indep()} term, pointing to \code{exp(-fit$report$log_tau_spde)}
+for the per-trait field scales (\code{log_tau_spde} is the log of a
+precision-type parameter, so larger values mean a smaller field) and
+\code{fit$report$kappa} for the inverse range (practical range is
+\code{sqrt(8) / kappa}). The marginal field SD is approximately
+\code{exp(-log_tau_spde) / (sqrt(4 * pi) * kappa)}. With a spatial source
+strength (fixed \code{rho < 1} or estimated \code{rho = NULL}), which needs a
+location column after the bar, as in
+\code{spatial_indep(0 + trait | location, rho = 0.5)}, \code{level = "spatial"}
+does return a diagonal \code{Sigma}, with \code{source_strength}.
 
 For an ordinary individual-level random-regression fit with
 \code{latent(1 + x | unit, d = K)}, \code{indep(1 + x | unit)}, or their long-form

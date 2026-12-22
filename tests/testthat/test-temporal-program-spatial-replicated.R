@@ -88,7 +88,8 @@ test_that("extract_Sigma(level = spatial) refuses spatial_indep and names the re
   )
   msg <- cli::ansi_strip(conditionMessage(err))
   expect_match(msg, "spatial_latent")
-  expect_match(msg, "log_tau_spde")
+  ## log_tau_spde is a log precision-type parameter: the scale is exp(-log_tau).
+  expect_match(gsub("\\s+", " ", msg), "exp(-fit$report$log_tau_spde)", fixed = TRUE)
   expect_match(msg, fixed = TRUE, "fit$report$kappa")
   ## The slope route is level = "spatial"; "spde_indep_slope" is only the
   ## returned label and is not an accepted `level`.

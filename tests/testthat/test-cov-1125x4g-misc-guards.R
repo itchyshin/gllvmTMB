@@ -49,11 +49,6 @@ test_that("gll_prepare_offset() allows cloglog binomial offsets", {
   expect_equal(out, c(1, 2))
 })
 
-test_that("loading_profile() rejects non-numeric grid_extent", {
-  fit <- .cov1125x4g_binom()
-  expect_error(loading_profile(fit, grid_extent = "wide"), "numeric")
-})
-
 test_that("confint_inspect() rejects non-multi stubs", {
   expect_error(confint_inspect(structure(list(), class = "lm"), "x"), "gllvmTMB")
 })

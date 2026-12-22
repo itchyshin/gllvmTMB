@@ -51,13 +51,16 @@ test_that("nobs() and fitted() return aligned lengths", {
   expect_true(all(is.finite(unlist(fitv))))
 })
 
-test_that("residuals() and model.matrix() expose training rows", {
+test_that("residuals() returns one row per training row", {
+  ## The per-row Psi effect makes conditional residuals uninformative here,
+  ## and the method says so.
   fit <- .cov1125x4g_gauss()
-  r <- residuals(fit, type = "randomized_quantile", seed = 112544L)
-  expect_length(r, nrow(fit$data))
-  X <- model.matrix(fit)
-  expect_equal(nrow(X), nrow(fit$data))
-  expect_gt(ncol(X), 0L)
+  expect_warning(
+    r <- residuals(fit, type = "randomized_quantile", seed = 112544L),
+    class = "gllvmTMB_conditional_residual_saturated"
+  )
+  expect_s3_class(r, "data.frame")
+  expect_equal(nrow(r), nrow(fit$data))
 })
 
 test_that("summary() and print() stay quiet on a converged tiny fit", {

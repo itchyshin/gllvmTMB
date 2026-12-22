@@ -19,9 +19,15 @@
   )))
 }
 
-test_that(".gllvmTMB_cc_simulation_available() detects the live simulate path", {
+test_that(".gllvmTMB_cc_simulation_available() needs newly simulated responses", {
+  ## The template has no SIMULATE block, so a real fit cannot simulate.
   fit <- .cov1125x4g_gauss()
-  expect_type(gllvmTMB:::.gllvmTMB_cc_simulation_available(fit), "logical")
+  expect_false(gllvmTMB:::.gllvmTMB_cc_simulation_available(fit))
+  stub <- list(
+    tmb_data = list(y = c(1, 2)),
+    tmb_obj = list(simulate = function(...) list(y = c(3, 4)))
+  )
+  expect_true(gllvmTMB:::.gllvmTMB_cc_simulation_available(stub))
 })
 
 test_that("gllvmTMB_check_consistency() aborts when simulation is unavailable", {
@@ -38,7 +44,7 @@ test_that("gllvmTMB_check_consistency() aborts when simulation is unavailable", 
   )
 })
 
-test_that("print.gllvmTMB_check_consistency() returns its input", {
+test_that("print.gllvmTMB_check_consistency() reports a clean result", {
   x <- structure(
     list(
       n_sim = 5L,
@@ -50,12 +56,14 @@ test_that("print.gllvmTMB_check_consistency() returns its input", {
     ),
     class = "gllvmTMB_check_consistency"
   )
-  expect_identical(print(x), x)
-  expect_equal(x$n_sim, 5L)
-  expect_equal(x$diagnostics, "no_centring_warning")
+  txt <- paste(cli::cli_fmt(out <- print(x)), collapse = " ")
+  expect_identical(out, x)
+  expect_match(txt, "n_sim: 5", fixed = TRUE)
+  expect_match(txt, "Marginal-score p-value: 0.12", fixed = TRUE)
+  expect_match(txt, "did not detect score non-centring", fixed = TRUE)
 })
 
-test_that("print.gllvmTMB_check_consistency() preserves flagged parameters", {
+test_that("print.gllvmTMB_check_consistency() names flagged parameters", {
   x <- structure(
     list(
       n_sim = 3L,
@@ -67,9 +75,11 @@ test_that("print.gllvmTMB_check_consistency() preserves flagged parameters", {
     ),
     class = "gllvmTMB_check_consistency"
   )
-  expect_identical(print(x), x)
-  expect_equal(x$flagged_parameters, "b_fix[1]")
-  expect_true("information_matrix_singular" %in% x$diagnostics)
+  txt <- paste(cli::cli_fmt(out <- print(x)), collapse = " ")
+  expect_identical(out, x)
+  expect_match(txt, "b_fix[1]", fixed = TRUE)
+  expect_match(txt, "NA (information matrix singular)", fixed = TRUE)
+  expect_no_match(txt, "did not detect score non-centring", fixed = TRUE)
 })
 
 test_that("confint_inspect() refuses non-multi fits", {

@@ -434,6 +434,19 @@
 #'   `"bic"`, `"bic_sites"`, or `"blocked_cv"`. The returned fit stores the comparison in
 #'   `fit$select_lv`. An unsuccessful grid raises an error with its comparison
 #'   in the `rank_selection` field.
+#' @param gaussian_restarts Enable bounded training-only restarts for
+#'   supported two-kernel Gaussian blocked-CV rank comparisons. See [select_lv()].
+#' @param count_restarts Enable bounded training-only restarts for supported
+#'   masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+#'   For NB1, the restart applies to the joint rank-one candidate on two
+#'   named kernels. For zero-inflated NB2, use a rank-one relationship
+#'   kernel and a rank-zero ordinary group effect on the same grouping.
+#'   Inspect the restart attempts alongside the fold scores. An ineligible
+#'   required fold withholds the selected fit.
+#' @param nb1_restarts For supported NB1 blocked CV rank selection, use the
+#'   training-only optimizer restart policy described in [select_lv()].
+#'   If `d = "auto"` generates a wider grid, use `rank_candidates` to
+#'   supply ranks zero or one for both kernel terms.
 #' @param max_candidates Maximum candidate grid size. Automatic structured and
 #'   positional searches default to 100 candidates.
 #' @param rank_folds Required with `rank_criterion = "blocked_cv"`. Supply one
@@ -853,8 +866,11 @@ gllvmTMB <- function(
   rank_candidates = NULL,
   rank_criterion = NULL,
   rank_folds = NULL,
-  max_candidates = NULL
+  max_candidates = NULL,
+  nb1_restarts = FALSE, count_restarts = FALSE, gaussian_restarts = FALSE
 ) {
+  .lv_validate_gaussian_restarts(gaussian_restarts)
+  .lv_validate_count_restarts(count_restarts, nb1_restarts)
   # deprecated alias for `cluster`
 
   ## ---- Resolve optional slot defaults ------------------------------------
@@ -1159,6 +1175,10 @@ gllvmTMB <- function(
         (length(auto_terms) == 1L && names(auto_terms) != "tip")) {
       generated <- .lv_auto_rank_candidates(auto_terms, formula, ntraits)
       if (length(generated)) {
+        if ((nb1_restarts || count_restarts) && any(vapply(generated, function(rank) any(rank > 1L), logical(1L)))) {
+          stop("The automatic rank grid includes a rank above one. Supply rank_candidates of zero or one for both NB1 kernel terms.",
+               call. = FALSE)
+        }
         automatic_structured <- TRUE
         rank_candidates <- generated
         rank_criterion <- rank_criterion %||% "bic"
@@ -1166,6 +1186,12 @@ gllvmTMB <- function(
     }
   }
 
+  if ((nb1_restarts || count_restarts) && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
+    stop("nb1_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  if (gaussian_restarts && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
+    stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+  }
   # The named selector needs the user's wide formula and response columns.
   if (!is.null(rank_candidates) || !is.null(rank_folds)) {
     if (is.null(rank_candidates) || !is.character(rank_criterion) ||
@@ -1195,9 +1221,12 @@ gllvmTMB <- function(
     }
     forwarded <- setdiff(names(as.list(match.call())[-1L]),
                          c("formula", "data", "unit", "site", "family", "REML", "engine",
-                           "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds", "max_candidates"))
+                           "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds", "max_candidates",
+                           "nb1_restarts", "count_restarts", "gaussian_restarts"))
     selector_args <- c(list(formula = formula, data = data, unit = unit, family = family,
                             ranks = rank_candidates, criterion = rank_criterion, folds = rank_folds,
+                            nb1_restarts = nb1_restarts, count_restarts = count_restarts,
+                            gaussian_restarts = gaussian_restarts,
                             max_candidates = max_candidates %||% if (automatic_structured) 100L),
                        mget(forwarded, envir = environment(), inherits = FALSE))
     selection <- do.call(select_lv, selector_args)

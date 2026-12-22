@@ -219,6 +219,12 @@
 #' @param ... Further arguments forwarded to [gllvmTMB()] for every fit in
 #'   the sweep (`trait =`, `unit =`, `family =`, `control =`, etc.). Must not
 #'   include `REML = TRUE` or non-unit likelihood `weights =` (see Details).
+#'   In a named Gaussian `blocked_cv` grid, `gaussian_restarts = TRUE`
+#'   enables a bounded restart policy for two positive-rank fixed kernel
+#'   terms with trait-specific variances, trait intercepts, one row per
+#'   shared group and fixed observation SD. Use default optimizer controls.
+#'   The result includes `restart_attempts` with fold labels, optimizer
+#'   budgets and fit diagnostics.
 #'   The print method ignores these arguments.
 #' @param d_max Single positive integer: the largest rank to try. Fitting is
 #'   only identifiable up to the number of traits `p` (a `p`-row loading
@@ -242,6 +248,22 @@
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
 #'   term using `d = "auto"` needs a candidate vector. Where supported,
 #'   rank zero retains a diagonal trait covariance for a term with `unique = TRUE`.
+#' @param gaussian_restarts Enable bounded training-only restarts for
+#'   supported two-kernel Gaussian blocked-CV rank comparisons.
+#' @param count_restarts Enable bounded training-only restarts for supported
+#'   masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+#'   For NB1, the restart applies to the joint rank-one candidate on two
+#'   named kernels. For zero-inflated NB2, use a rank-one relationship
+#'   kernel and a rank-zero ordinary group effect on the same grouping.
+#'   Inspect the restart attempts alongside the fold scores. An ineligible
+#'   required fold withholds the selected fit.
+#' @param nb1_restarts Enable training-only optimizer restarts for log-link NB1
+#'   blocked CV with missing response cells and two named fixed kernel terms at
+#'   the same repeated unit. Include an explicit `1 +` for trait intercepts.
+#'   Use ranks zero or one and trait-specific variances. Only rank (1, 1)
+#'   uses restarts, recorded in `restart_attempts`. For each fold and refit,
+#'   the native, two PCA starts and one optional variance retry share the
+#'   `nlminb` iteration and evaluation budgets.
 #' @param max_candidates Maximum candidate grid size. Positional searches default
 #'   to 100 candidates.
 #' @param tie_atol Absolute score tolerance for ties with `ranks`. Ties
@@ -731,7 +753,16 @@
 #' @export
 select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"),
                       ranks = NULL, tie_atol = 1e-8, folds = NULL,
-                      max_candidates = NULL) {
+                      max_candidates = NULL, nb1_restarts = FALSE, count_restarts = FALSE,
+                      gaussian_restarts = FALSE) {
+  .lv_validate_gaussian_restarts(gaussian_restarts)
+  if (gaussian_restarts && is.null(ranks)) {
+    stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  .lv_validate_count_restarts(count_restarts, nb1_restarts)
+  if ((nb1_restarts || count_restarts) && is.null(ranks)) {
+    stop("nb1_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+  }
   if (!is.null(ranks)) {
     if (!missing(d_max) || missing(criterion)) {
       cli::cli_abort("Supply an explicit {.arg criterion} with {.arg ranks} and omit {.arg d_max}.",
@@ -758,6 +789,8 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     }
     result <- do.call(.lv_select_structured, c(list(formula = formula, data = data, ranks = ranks,
                                                 criterion = criterion, tie_atol = tie_atol, folds = folds,
+                                                nb1_restarts = nb1_restarts, count_restarts = count_restarts,
+                                                gaussian_restarts = gaussian_restarts,
                                                 max_candidates = max_candidates %||%
                                                   if (is.null(names(ranks))) 100L else Inf),
                                            dots))
@@ -1018,4 +1051,10 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     }
   }
   invisible(x)
+}
+
+.lv_validate_gaussian_restarts <- function(enabled) {
+  if (!is.logical(enabled) || length(enabled) != 1L || is.na(enabled)) {
+    stop("gaussian_restarts must be TRUE or FALSE.", call. = FALSE)
+  }
 }

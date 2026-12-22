@@ -38,7 +38,10 @@ gllvmTMB(
   rank_candidates = NULL,
   rank_criterion = NULL,
   rank_folds = NULL,
-  max_candidates = NULL
+  max_candidates = NULL,
+  nb1_restarts = FALSE,
+  count_restarts = FALSE,
+  gaussian_restarts = FALSE
 )
 }
 \arguments{
@@ -441,6 +444,26 @@ The full grid is compared and omitted sources keep their formula ranks.}
 \code{"bic"}, \code{"bic_sites"}, or \code{"blocked_cv"}. The returned fit stores the comparison in
 \code{fit$select_lv}. An unsuccessful grid raises an error with its comparison
 in the \code{rank_selection} field.}
+
+\item{nb1_restarts}{For supported NB1 blocked CV rank selection, use the
+training-only optimizer restart policy described in \code{\link[=select_lv]{select_lv()}}.
+If \code{d = "auto"} generates a wider grid, use \code{rank_candidates} to
+supply ranks zero or one for both kernel terms.}
+
+\item{gaussian_restarts}{Enable bounded training-only restarts for
+supported two-kernel Gaussian blocked-CV rank comparisons.}
+
+\item{count_restarts}{Use bounded training-only optimizer restarts for
+masked, repeated NB1 or zero-inflated NB2 under blocked CV. For NB1,
+supply two named fixed kernels on the same grouping and compare rank
+zero or one in each. Restarts affect the joint rank-one candidate.
+For zero-inflated NB2, supply a phylogenetic relationship matrix and
+an independent group effect on the same grouping. Restarts affect a
+rank-one relationship kernel and rank-zero ordinary group effect.
+Keep the explicit trait intercepts. The result records attempted and
+skipped starts and their native optimizer counts. A failed required
+fold withholds the selected fit.}
+
 
 \item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
 

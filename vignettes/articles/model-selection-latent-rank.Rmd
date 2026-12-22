@@ -543,6 +543,20 @@ observed groups and both successes and failures per trait. The held score
 uses the measured held denominators and the training estimates of precision.
 Inspect `grid$folds` for counts, scores and messages.
 
+In the paired masked example, 40 groups each have two observation
+rows across five traits. With eight pairs omitted, each fold uses
+294 measured training pairs and 98 held pairs. Both packages scored
+all 16 candidate–fold combinations and chose ranks (0, 2) for the
+phylogenetic and ordinary terms, respectively. In each package, the
+fitting shortcut agrees with the explicit selector on the fold
+scores and selected fit.
+
+In a paired example with one observation per group, R scored 3 of 16
+required folds and Julia scored 4. Both withheld a winner and refit.
+Most failures reached the beta-binomial precision limit. Inspect
+`grid$folds$message` to see which traits and folds triggered the
+diagnostic.
+
 For Bernoulli logit responses, supply each trait as a plain 0/1 column
 in `traits()`. Both outcomes must occur among the observed cells
 of each trait. The selector keeps the scores of fits flagged by
@@ -558,6 +572,13 @@ the two ranks answer different questions. This synthetic example has five
 traits measured on 24 units. We use a fixed phylogenetic kernel and an
 observation SD of 0.1. The phylogenetic rank-zero candidate retains each
 trait's phylogenetic variance, with zero covariance between traits.
+
+In this formula, the first rank belongs to `phylo_latent()` and the
+second belongs to `latent()`. The example displays them as `phy` and
+`tip`. Inspect `grid$terms` to see the mapping. In the automatic
+formula examples below, put `d = "auto"` on each term to search.
+A numeric `d` fixes that term. An unnamed candidate list follows
+the order of the rank-bearing terms in the formula.
 
 ```{r structured-gaussian-ranks}
 rank_data <- function(name) {
@@ -806,6 +827,64 @@ parameters fitted to the training groups, so the held responses do not
 influence those estimates. All 16 fold scores are available and the
 example selects (1,1). A failed required fold leaves the grid undecided.
 
+For this design, `gaussian_restarts = TRUE` tries up to three
+starts per fit with a shared optimizer budget. The training fit
+for each fold is chosen by its training likelihood among starts
+that pass the fit checks. Inspect the attempt records alongside
+the fold scores.
+
+```{r measured-two-named-kernels-restarts, eval=FALSE}
+kernel_restart_cv <- select_lv(
+  kernel_model, kernel_data, unit = "group", cluster = "group",
+  ranks = list(left = 1:2, right = 1:2), criterion = "blocked_cv",
+  folds = kernel_data$fold, known_sigma_eps = 0.25,
+  missing = miss_control(response = "include"), control = gllvmTMBcontrol(se = FALSE),
+  gaussian_restarts = TRUE
+)
+kernel_restart_cv$table
+kernel_restart_cv$restart_attempts[[1L]]
+kernel_restart_cv$selected_ranks
+```
+
+To return the selected fit directly, use the same `gaussian_restarts`
+option with `gllvmTMB()` and pass `rank_candidates`, `rank_criterion`
+and `rank_folds`. Supply a positive candidate rank vector for each
+term marked `d = "auto"`, since the generated grid also includes rank
+zero for terms with separate trait variances. Inspect the comparison
+in `fit$select_lv`.
+
+This option uses fixed positive observation SD, trait intercepts,
+one measurement per shared group and positive ranks for both kernels.
+Use the default optimizer controls. In R, the reciprocal starts in
+the final refit use BFGS.
+
+The Julia companion uses the same two kernels and candidate grid.
+The entries in `rank_candidates` come from the terms' `name`
+arguments. In this example both terms have `d = "auto"`, and
+`habitat` has one candidate.
+
+```{r measured-two-named-kernel-formula, eval=FALSE}
+kernel_formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = left, name = "ancestry", d = "auto", unique = TRUE) +
+  kernel_latent(group, K = right, name = "habitat", d = "auto", unique = TRUE)
+kernel_auto <- gllvmTMB(
+  kernel_formula, kernel_data, unit = "group", cluster = "group",
+  rank_candidates = list(ancestry = 1:2, habitat = 1L),
+  rank_criterion = "blocked_cv", rank_folds = kernel_data$fold,
+  known_sigma_eps = 0.25, gaussian_restarts = TRUE,
+  missing = miss_control(response = "include"),
+  control = gllvmTMBcontrol(se = FALSE)
+)
+kernel_auto$select_lv$terms
+kernel_auto$select_lv$table
+```
+
+To hold `habitat` fixed, set its `d = 1` and use
+`rank_candidates = list(ancestry = 1:2)`. The returned ranks list
+only the searched term. The fit still includes the fixed habitat
+covariance, and the restart option still requires both ranks to
+be positive.
+
 To include diagonal-only trait covariances for either source, use
 `ranks = list(left = 0:1, right = 0:1)`. This four-candidate grid selects (0,0) on the same
 measured fixture. Each source retains one trait variance per trait
@@ -860,6 +939,15 @@ The fold table shows all 20 comparisons. A held left group contributes
 corresponding training data. A missing required fold score leaves the
 blocked comparison without a winner. Intervals from a selected fit are
 conditional on its chosen ranks.
+
+The left groups define the held folds in both calls. In R,
+`folds = data$left` defines the held groups and `unit = "measurement"`
+identifies each input row. Julia counts measurement columns in its group fields
+when `site_groups` is omitted. Here `site_groups = left` is unavailable
+because the other source projection varies within each left group.
+Use the measured-cell counts and fold labels to compare the same
+holdouts. Separate fitting can produce different means or covariances
+and therefore different held scores.
 
 ## Compare Poisson ranks for two named kernels
 
@@ -1033,6 +1121,47 @@ Julia. Blocked CV chooses (1,1) in R and (0,0) in Julia. The same
 training estimates produce the same held scores in both packages.
 The optimizers found different estimates for (1,1), especially in fold
 three. Inspect the fold scores and messages alongside the selected ranks.
+
+#### Try training-only restarts
+
+For these measured NB1 responses, you can try additional starts when
+both kernels have rank one. Each fit uses only training responses to
+form its starts and select an eligible training solution. Held counts
+enter only when the chosen training fit is scored. The other candidate
+ranks use the ordinary fit. Inspect the recorded attempts alongside the
+fold scores, especially when the leading losses are close. Keep the
+explicit `1 +` in the formula to fit one intercept per trait.
+
+The restart option requires repeated observations within the shared
+groups. With one observation per group, use the ordinary selector.
+In the 40-group check, both packages withheld a winner because
+required folds failed. Inspect the fold messages before interpreting
+the comparison.
+
+```{r repeated-nb1-rank-restarts, eval=FALSE}
+set.seed(4315)
+nb1_retry <- select_lv(
+  formula, nb1_data, ranks = ranks, criterion = "blocked_cv",
+  family = nbinom1(), unit = "group", cluster = "group",
+  folds = nb1_data$fold, missing = miss_control(response = "include"),
+  control = control, count_restarts = TRUE
+)
+nb1_retry$table
+nb1_retry$restart_attempts
+
+nb1_auto <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = K_left, name = "left", unique = TRUE, d = "auto") +
+  kernel_latent(group, K = K_right, name = "right", unique = TRUE, d = "auto")
+set.seed(4315)
+nb1_fit <- gllvmTMB(
+  nb1_auto, nb1_data, family = nbinom1(), unit = "group", cluster = "group",
+  rank_candidates = ranks, rank_criterion = "blocked_cv",
+  rank_folds = nb1_data$fold, missing = miss_control(response = "include"),
+  control = control, count_restarts = TRUE
+)
+stopifnot(identical(nb1_retry$table, nb1_fit$select_lv$table),
+          identical(nb1_retry$folds, nb1_fit$select_lv$folds))
+```
 
 ## Compare COM-Poisson ranks across clades
 
@@ -1617,6 +1746,39 @@ R blocked grid chose `(phy = 1, tip = 0)`. Julia chose
 `(phy = 1, tip = 1)`. Both scorers agreed when given the same
 fitted training parameters. One training fold reached a different
 optimizer solution and accounted for most of the held-score difference.
+
+#### Try training-only restarts for the masked comparison
+
+On this layout, `count_restarts` tries alternative starts when the
+relationship kernel has rank one and the independent group effect
+has rank zero. The fit chooses an eligible start by training
+likelihood, then scores its held counts. The other rank candidates
+use their ordinary fits. Inspect the attempt diagnostics alongside
+the fold scores. In the bounded R comparison, an unscaled curvature
+warning appeared on the selected start in fold one. At that fitted
+point, the prior-scaled conditional curvature passed the structured
+check. Check both diagnostics before interpreting a warning on
+other data.
+
+```{r structured-zinb2-count-restarts, eval=FALSE}
+set.seed(121479)
+zinb2_retry <- select_lv(
+  zinb2_model, zinb2_measured, unit = "group", cluster = "group",
+  ranks = zinb2_ranks, criterion = "blocked_cv", folds = zinb2_folds,
+  family = zi_nbinom2(), control = zinb2_control, count_restarts = TRUE
+)
+zinb2_retry$table
+zinb2_retry$restart_attempts
+
+set.seed(121479)
+zinb2_fit <- gllvmTMB(
+  zinb2_model, zinb2_measured, unit = "group", cluster = "group",
+  rank_candidates = zinb2_ranks, rank_criterion = "blocked_cv",
+  rank_folds = zinb2_folds, family = zi_nbinom2(),
+  control = zinb2_control, count_restarts = TRUE
+)
+stopifnot(identical(zinb2_retry$folds, zinb2_fit$select_lv$folds))
+```
 
 ## Compare ranks for zero-inflated binomial counts
 
@@ -2389,8 +2551,19 @@ delta_gamma_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score",
 delta_gamma_cv$selected_ranks
 ```
 
-All 16 held comparisons scored in the Linux check. R selected
-`phy = 1` and `tip = 0` by blocked CV on this fixture.
+With the default optimizers, both packages scored all 16 folds.
+R selected (1,0) and Julia selected (0,0) on this fixture.
+When the omissions moved to the third and fourth observations
+in each fold, both selected (1,0). Inspect the scores and messages
+for the individual folds when comparing near-tied candidates across
+packages.
+
+On this fixture, dropping any one fold from the score sum made the
+default R and Julia choices agree for the remaining three folds.
+The selected rank still depended on which fold was omitted.
+Use this calculation to see which held-out groups influence the
+choice. Report the full score and all required folds as the
+selection result.
 
 ## Compare ranks for Tweedie measurements
 

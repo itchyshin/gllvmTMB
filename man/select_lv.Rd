@@ -14,7 +14,10 @@ select_lv(
   ranks = NULL,
   tie_atol = 1e-08,
   folds = NULL,
-  max_candidates = NULL
+  max_candidates = NULL,
+  nb1_restarts = FALSE,
+  count_restarts = FALSE,
+  gaussian_restarts = FALSE
 )
 
 \method{print}{gllvmTMB_select_lv}(x, ...)
@@ -38,6 +41,12 @@ Use a wide \code{traits()} formula for uncensored families and a long
 \item{...}{Further arguments forwarded to \code{\link[=gllvmTMB]{gllvmTMB()}} for every fit in
 the sweep (\verb{trait =}, \verb{unit =}, \verb{family =}, \verb{control =}, etc.). Must not
 include \code{REML = TRUE} or non-unit likelihood \verb{weights =} (see Details).
+In a named Gaussian \code{blocked_cv} grid, \code{gaussian_restarts = TRUE}
+enables a bounded restart policy for two positive-rank fixed kernel
+terms with trait-specific variances, trait intercepts, one row per
+shared group and fixed observation SD. Use default optimizer controls.
+The result includes \code{restart_attempts} with fold labels, optimizer
+budgets and fit diagnostics.
 The print method ignores these arguments.}
 
 \item{d_max}{Single positive integer: the largest rank to try. Fitting is
@@ -64,6 +73,29 @@ A named list can target a subset. Use \code{tip} for ordinary
 \code{kernel_latent()}. Omitted terms keep their specified ranks. Each
 term using \code{d = "auto"} needs a candidate vector. Where supported,
 rank zero retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
+
+\item{nb1_restarts}{Enable training-only optimizer restarts for log-link NB1
+blocked CV with missing response cells and two named fixed kernel terms at
+the same repeated unit. Include an explicit \code{1 +} for trait intercepts.
+Use ranks zero or one and trait-specific variances. Only rank (1, 1)
+uses restarts, recorded in \code{restart_attempts}. For each fold and refit,
+the native, two PCA starts and one optional variance retry share the
+\code{nlminb} iteration and evaluation budgets.}
+
+\item{gaussian_restarts}{Enable bounded training-only restarts for
+supported two-kernel Gaussian blocked-CV rank comparisons.}
+
+\item{count_restarts}{Use bounded training-only optimizer restarts for
+masked, repeated NB1 or zero-inflated NB2 under blocked CV. For NB1,
+supply two named fixed kernels on the same grouping and compare rank
+zero or one in each. Restarts affect the joint rank-one candidate.
+For zero-inflated NB2, supply a phylogenetic relationship matrix and
+an independent group effect on the same grouping. Restarts affect a
+rank-one relationship kernel and rank-zero ordinary group effect.
+Keep the explicit trait intercepts. The result records attempted and
+skipped starts and their native optimizer counts. A failed required
+fold withholds the selected fit.}
+
 
 \item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
 

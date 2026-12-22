@@ -4733,7 +4733,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   bb_rows <- (family_id_vec == 8L) & !masked_response
   if (crossed_beta_binomial && any(!is.finite(n_trials[bb_rows]) | n_trials[bb_rows] < 2L)) {
     cli::cli_abort(
-      "Crossed beta-binomial fits require at least two trials per observed cell.",
+      c(
+        "Crossed beta-binomial fits require at least two trials per observed cell.",
+        ">" = "Check the success and failure counts. Every observed cell needs two or more trials."
+      ),
       class = "gllvmTMB_response_support"
     )
   }

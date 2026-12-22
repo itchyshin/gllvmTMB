@@ -116,6 +116,15 @@ test_that("crossed count and beta-binomial kernels refuse unsupported layouts", 
   nested <- value ~ 0 + trait + kernel_indep(left, K = K_left, name = "left") +
     kernel_indep(nested, K = K_left, name = "nested")
   expect_error(fit(nested, family = poisson()), class = "gllvmTMB_crossed_kernel_grouping")
+  long$n <- 24L
+  long$n[1L] <- 1L
+  long$value[1L] <- 1L
+  one_trial <- expect_error(
+    fit(update(two, cbind(value, n - value) ~ .), family = betabinomial()),
+    "at least two trials per observed cell", fixed = TRUE,
+    class = "gllvmTMB_response_support")
+  expect_match(conditionMessage(one_trial), "Check the success and failure counts",
+               fixed = TRUE)
 })
 
 test_that("the crossed beta-binomial retry is recorded and explicit optimizers are kept", {

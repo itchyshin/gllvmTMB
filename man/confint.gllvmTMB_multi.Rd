@@ -233,7 +233,9 @@ choices:
 numerical route can represent asymmetric likelihood shape, but its
 reference distribution and coverage remain target-specific.
 \item \code{method = "wald"}: Gaussian-approximation CIs from
-\code{sd_report}. Fastest; poor near boundaries.
+\code{sd_report}. Fastest; poor near boundaries. Fixed-effect bounds
+are \code{NA}, with a warning, when the Hessian is not
+positive-definite (\code{pdHess = FALSE}).
 \item \code{method = "bootstrap"}: fitted-model parametric bootstrap via
 \code{bootstrap_Sigma()}. Slowest; inspect failed refits, Monte Carlo
 resolution, and whether simulation covers every active model component.

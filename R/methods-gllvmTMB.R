@@ -492,7 +492,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 }
 
 ## Why Wald standard errors from `fit$sd_report` cannot be trusted, or NULL when
-## they can. Used by tidy(): a non-positive-definite Hessian still yields finite
+## they can. Used by tidy(), summary(), vcov() and fixed-effect Wald confint()
+## (#2013): a non-positive-definite Hessian still yields finite
 ## numbers from `sdreport()`, but they are not standard errors.
 .gllvmTMB_wald_unusable_reason <- function(fit) {
   sdr <- fit$sd_report
@@ -1184,6 +1185,11 @@ summary.gllvmTMB_multi <- function(object, ...) {
       df$Std.Err[] <- NA_real_
     } else if (!is.null(.gllvmTMB_wald_unusable_reason(object))) {
       df$Std.Err[] <- NA_real_
+      ## A missing sd_report is reported in `se_status` only; MSPL fits
+      ## print their own note.
+      if (!is.null(object$sd_report) && !.gllvmTMB_is_mspl(object)) {
+        .fixef_warn_nonpd_hessian()
+      }
     }
     out$fixef <- df
   }
@@ -1262,18 +1268,15 @@ summary.gllvmTMB_multi <- function(object, ...) {
       reason = object$sdreport_error %||% "no sd_report on this fit"
     )
   } else if (!is.null(wald_bad <- .gllvmTMB_wald_unusable_reason(object))) {
+    ## sd_report exists here, so the only reason left is pdHess = FALSE.
     list(
       available = FALSE,
-      reason = if (identical(wald_bad, "non_positive_definite_hessian")) {
-        paste(
-          "standard errors are not reliable:",
-          "the Hessian is not positive-definite (pdHess = FALSE)"
-        )
-      } else {
-        "standard errors are not available"
-      },
+      reason = paste(
+        "the Hessian is not positive-definite (pdHess = FALSE),",
+        "so standard errors are not reliable"
+      ),
       wald_unusable = wald_bad,
-      non_finite = identical(wald_bad, "non_positive_definite_hessian")
+      non_finite = TRUE
     )
   } else if (!is.null(out$fixef) && nrow(out$fixef) > 0L &&
              !any(is.finite(out$fixef$Std.Err))) {

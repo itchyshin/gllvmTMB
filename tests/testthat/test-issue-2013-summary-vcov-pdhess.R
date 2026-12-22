@@ -1,4 +1,5 @@
-## Issue #2013: summary() and vcov() must match tidy() when pdHess is FALSE.
+## Issue #2013: summary(), vcov() and fixed-effect Wald confint() must match
+## tidy() when pdHess is FALSE.
 
 .issue_2013_fit <- function() {
   set.seed(99)
@@ -17,25 +18,70 @@
   )))
 }
 
-test_that("summary() and vcov() withhold Wald SEs when pdHess is FALSE", {
-  skip_on_cran()
+## The same finite covariance with pdHess set by hand, so the cases do not
+## depend on what the optimiser returns.
+.issue_2013_pair <- function() {
   fit <- .issue_2013_fit()
-  if (!isTRUE(fit$sd_report$pdHess)) {
-    fit$sd_report$pdHess <- TRUE
-  }
-
-  bad <- fit
+  fit$sd_report$cov.fixed[] <- diag(0.04, nrow(fit$sd_report$cov.fixed))
+  good <- bad <- fit
+  good$sd_report$pdHess <- TRUE
   bad$sd_report$pdHess <- FALSE
-  expect_true(all(is.na(tidy(bad)$std.error)))
-  expect_true(all(is.na(summary(bad)$fixef$Std.Err)))
-  expect_false(summary(bad)$se_status$available)
+  list(good = good, bad = bad)
+}
+
+test_that("summary() withholds Wald SEs with a warning when pdHess is FALSE", {
+  skip_on_cran()
+  fits <- .issue_2013_pair()
+  expect_true(all(is.na(tidy(fits$bad)$std.error)))
   expect_warning(
-    V <- vcov(bad),
+    s <- summary(fits$bad),
     class = "gllvmTMB_wald_nonpd_hessian"
   )
-  expect_equal(
-    attr(V, "inference_status"),
-    "non_positive_definite_hessian"
+  expect_true(all(is.na(s$fixef$Std.Err)))
+  expect_true(all(is.finite(s$fixef$Estimate)))
+  expect_false(s$se_status$available)
+  expect_output(print(s), "pdHess = FALSE", fixed = TRUE)
+
+  expect_no_warning(
+    ok <- summary(fits$good),
+    class = "gllvmTMB_wald_nonpd_hessian"
   )
-  expect_true(all(is.na(diag(V))))
+  expect_true(all(is.finite(ok$fixef$Std.Err)))
+  expect_true(ok$se_status$available)
+})
+
+test_that("vcov() returns NA with a warning when pdHess is FALSE", {
+  skip_on_cran()
+  fits <- .issue_2013_pair()
+  expect_warning(V <- vcov(fits$bad), class = "gllvmTMB_wald_nonpd_hessian")
+  expect_equal(attr(V, "inference_status"), "non_positive_definite_hessian")
+  expect_true(all(is.na(V)))
+
+  expect_no_warning(V_ok <- vcov(fits$good))
+  expect_equal(dimnames(V), dimnames(V_ok))
+  expect_true(all(is.finite(V_ok)))
+})
+
+test_that("fixed-effect Wald confint() is NA with a warning when pdHess is FALSE", {
+  skip_on_cran()
+  fits <- .issue_2013_pair()
+  ## confint() also gives its general warning about missing limits.
+  suppressWarnings(expect_warning(
+    ci <- confint(fits$bad, method = "wald"),
+    class = "gllvmTMB_wald_nonpd_hessian"
+  ))
+  expect_true(all(is.na(ci)))
+  ## A `b_fix[k]` label is the same fixed effect.
+  suppressWarnings(expect_warning(
+    ci_label <- confint(fits$bad, parm = "b_fix[1]", method = "wald"),
+    class = "gllvmTMB_wald_nonpd_hessian"
+  ))
+  expect_true(all(is.na(ci_label)))
+
+  expect_no_warning(ci_ok <- confint(fits$good, method = "wald"))
+  expect_equal(dimnames(ci), dimnames(ci_ok))
+  expect_true(all(is.finite(ci_ok)))
+  expect_true(all(is.finite(
+    confint(fits$good, parm = "b_fix[1]", method = "wald")
+  )))
 })

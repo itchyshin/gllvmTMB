@@ -898,6 +898,19 @@
   invisible(NULL)
 }
 
+## #2013: the fixed-effect Wald readers (summary(), vcov(), confint()) withhold
+## the numbers, as tidy() does, instead of returning them with a warning.
+.fixef_warn_nonpd_hessian <- function() {
+  cli::cli_warn(
+    c(
+      "The Hessian is not positive-definite ({.code pdHess = FALSE}); fixed-effect Wald standard errors, covariances and intervals are returned as {.code NA}.",
+      "i" = "Diagnose with {.run gllvmTMB_diagnose(fit)}, or use {.code confint(fit, method = \"profile\")}, which does not use the Hessian."
+    ),
+    class = "gllvmTMB_wald_nonpd_hessian"
+  )
+  invisible(NULL)
+}
+
 .confint_colnames <- function(level) {
   c(
     sprintf("%.1f %%", 100 * (1 - level) / 2),
@@ -1443,6 +1456,12 @@
       "i" = "Use the matching {.fn extract_*} extractor with {.code method = \"wald\"} instead."
     ))
   }
+  ## `b_fix[k]` labels are fixed effects: withhold them like vcov() (#2013).
+  withheld <- chosen$tmb_parameter %in% "b_fix" &
+    !is.null(.gllvmTMB_wald_unusable_reason(object))
+  if (any(withheld)) {
+    .fixef_warn_nonpd_hessian()
+  }
   z <- stats::qnorm(1 - (1 - level) / 2)
   lower <- numeric(nrow(chosen))
   upper <- numeric(nrow(chosen))
@@ -1467,7 +1486,7 @@
       .gllvmTMB_sdreport_se_index(object, idx),
       error = function(e) NA_real_
     )
-    if (is.na(se) || !is.finite(se)) {
+    if (withheld[i] || is.na(se) || !is.finite(se)) {
       lower[i] <- NA_real_
       upper[i] <- NA_real_
     } else {
@@ -1493,7 +1512,9 @@
 #'     numerical route can represent asymmetric likelihood shape, but its
 #'     reference distribution and coverage remain target-specific.
 #'   \item \code{method = "wald"}: Gaussian-approximation CIs from
-#'     \code{sd_report}. Fastest; poor near boundaries.
+#'     \code{sd_report}. Fastest; poor near boundaries. Fixed-effect bounds
+#'     are \code{NA}, with a warning, when the Hessian is not
+#'     positive-definite (\code{pdHess = FALSE}).
 #'   \item \code{method = "bootstrap"}: fitted-model parametric bootstrap via
 #'     \code{bootstrap_Sigma()}. Slowest; inspect failed refits, Monte Carlo
 #'     resolution, and whether simulation covers every active model component.

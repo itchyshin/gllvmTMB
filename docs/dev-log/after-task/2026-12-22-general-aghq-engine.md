@@ -24,7 +24,8 @@ no code with it, and find out where it gives better answers than Laplace.
   7% and 2%.
 - Laplace is fine when data are rich (20 trials, or counts near 10), and it
   stays the default.
-- **One planned gate is not met:** G7, restarts. No restart beat a fit, but some
+- **One planned gate is not met:** G7, restarts. In the 450 pilot datasets no restart beat a fit
+  (in later data one did, see section 10), but some
   stopped early and the fit did not say so (section 10).
 - There are no standard errors yet. A prototype works for means and for most
   variances. For correlations it fails in very sparse data.
@@ -204,6 +205,9 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   engine already does for its own starts. The field was replaced on
   22 December by `starts_agree`, which can also say "not known", and
   `check_gllvmTMB()` shows it. A new name does not meet this gate.
+- **Missed optimum.** In 240 new sparse datasets with two factors, one fit was 0.385
+  log-likelihood below a second optimum and reported convergence with
+  `starts_agree = TRUE`. A wider retry does not help. See `dev/aghq-general/retry/RESULTS.md`.
 - **G7E**, added later: the engine's full start routine from random starts on all
   450 datasets. Not met, by 1 of 1,350 restarts. A unique SD had stopped just above
   the size at which the engine lifts it off zero. See

@@ -13,5 +13,6 @@ with(e, { for (i in 1:3) { s <- base; s[P$loading] <- rnorm(length(P$loading), 0
   a <- go(o$par); report("continued from there", a$par, a$value)
   for (h in c(0.02, 0.1)) { set.seed(1); v <- vapply(1:5, function(j) go(pmax(o$par + rnorm(length(o$par), 0, h), ifelse(seq_along(o$par) %in% P$diagonal, 1e-3, -Inf)))$value - f, 1)
     cat("nudged by", h, ": worse by", signif(v, 3), "\n") }
+  l <- o$par; l[P$diagonal] <- pmax(l[P$diagonal], 0.15); report("lifted, as a cut-off of 0.01 would", go(l)$par, go(l)$value)
   S <- function(t) { L <- matrix(0, P$n_traits, P$d); L[P$slot] <- t[P$loading]; tcrossprod(L) + diag(t[P$diagonal]^2) }
   cat("largest change in a variance or covariance", signif(max(abs(S(o$par) - S(base))), 3), "\n"); print(rbind(fit_sd = base[P$diagonal], restart_sd = o$par[P$diagonal])) })

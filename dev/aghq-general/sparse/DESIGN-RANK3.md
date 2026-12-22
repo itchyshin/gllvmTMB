@@ -35,3 +35,7 @@ the two methods had not.
   binomial and 0.0040 for counts. The limit of 0.01 stays, so the count setting
   may still end as "nodes not enough". Eleven nodes would have taken about twice
   as long.
+
+Report only, added 22 December before any error was read: covariance error with
+its paired standard error, shared and unique bias, and the share of fits with a
+unique variance at zero (`rank3-extra.R`). None of these enters the verdict.

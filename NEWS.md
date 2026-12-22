@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `engine = "julia"` can now fit NB1 (`nbinom1()`) and per-trait ordinal (`ordinal()`, `ordinal_probit()`) models with fixed-effect covariates, as point fits only. This is opt-in: pass `control = gllvmTMBcontrol(julia_bridge = TRUE)`; the default is `FALSE`, so existing calls are unchanged and still refuse these fits with `GJL-GATE-X-FAMILY`. On the twin checks (seed 11), ordinal and ordinal-probit log-likelihoods and slopes match the native TMB fit; the NB1 log-likelihood differs by about 0.23 (-873.017 TMB vs -873.247 Julia), because Julia's trait-2 dispersion sits at the Poisson limit. Confidence intervals for these fits, and binomial probit/cloglog with covariates, stay gated (refs #488, #1842).
+
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's

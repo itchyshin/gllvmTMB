@@ -52,6 +52,30 @@
   out[!duplicated(out), , drop = FALSE]
 }
 
+# These coordinates preserve the optimizer's map, including a shared tau.
+.gllvmTMB_spatial_scale_coordinates <- function(par) {
+  par[names(par) %in% c("log_kappa_spde", "log_tau_spde")]
+}
+
+.gllvmTMB_spatial_no_field_plateau <- function(object) {
+  start <- object$spatial_scale_start
+  if (length(start) < 2L || .gllvmTMB_has_penalty(object)) return(FALSE)
+  final <- .gllvmTMB_spatial_scale_coordinates(object$opt$par)
+  if (!identical(names(start), names(final)) ||
+      !isTRUE(all(abs(final - start) <= 1e-4))) return(FALSE)
+
+  data <- object$tmb_data
+  observed <- data$is_y_observed == 1L
+  if (!any(observed)) return(FALSE)
+  mean <- as.vector(data$X_fix %*% .gllvmTMB_b_fix_values(object)) +
+    .gllvmTMB_offset_vec(object)
+  sigma <- object$report$sigma_eps[1L]
+  if (!isTRUE(is.finite(sigma) && sigma > 0)) return(FALSE)
+  iid_loglik <- sum(stats::dnorm(data$y[observed], mean[observed], sigma, log = TRUE))
+  difference <- abs(-object$spatial_scale_objective - iid_loglik)
+  isTRUE(is.finite(difference) && difference <= 1e-3)
+}
+
 ## First match wins: not_converged > boundary > degenerate > converged. Boundary
 ## is tested before the Hessian so a boundary fit never reads `degenerate`.
 ## `se_nonfinite` is TRUE when standard errors exist but some are NA/NaN/Inf;
@@ -290,8 +314,10 @@
   } else {
     NA
   }
+  spatial_no_field_plateau <- .gllvmTMB_spatial_no_field_plateau(object)
   convergence_status <- .gllvmTMB_convergence_status(
-    optimizer_converged, obj_val, premature_termination, relative_gradient,
+    optimizer_converged && !spatial_no_field_plateau, obj_val,
+    premature_termination, relative_gradient,
     nrow(boundary_params), pd_hessian,
     !is.null(object$sd_report) && length(se) > 0L && any(!is.finite(se))
   )
@@ -320,6 +346,7 @@
     convergence_status = convergence_status,
     boundary_params = boundary_params,
     premature_termination = premature_termination,
+    spatial_no_field_plateau = spatial_no_field_plateau,
     pd_hessian = pd_hessian,
     sdreport_ok = !is.null(object$sd_report),
     sdreport_error = object$sdreport_error %||% NA_character_,
@@ -1704,6 +1731,14 @@
 #' known-DGP simulations will decide when broader interval or
 #' rank-selection claims can move beyond diagnostic status.
 #'
+#' For a Gaussian fit whose only random effect is one
+#' `spatial_indep()` field, the `spatial_no_field_plateau` row
+#' is `"FAIL"` when the range and field scales never left their starting
+#' values and the field did not change the likelihood. The fit then has
+#' `convergence_status = "not_converged"`. Rescale the response to a standard
+#' deviation near 1 and refit before reading those estimates. If the rescaled
+#' fit still reports no field, the data may contain no detectable field.
+#'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
 #' errors or curvature-based inference need more care; it is not by
 #' itself proof that the fitted mean, likelihood, or rotation-invariant
@@ -2113,6 +2148,15 @@ check_gllvmTMB <- function(
       "> 2 iterations at a finite, plausible objective",
       "optimizer stopped after <= 2 iterations at a non-finite or astronomically large objective; the reported convergence code is not trustworthy",
       "treat the fit as failed; rescale the response/offset or try different starts"
+    )))
+  }
+
+  if (isTRUE(health$spatial_no_field_plateau)) {
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      "spatial_no_field_plateau",
+      "FAIL",
+      message = "The spatial scales stayed near their optimizer starts and the likelihood matches the fixed-effects-only reference.",
+      action = "Rescale the Gaussian response to a standard deviation near 1 and refit before interpreting the range and field scales. If the result does not change, the data may contain no detectable spatial field."
     )))
   }
 

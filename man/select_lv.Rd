@@ -136,7 +136,10 @@ With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
 convergence flag), \code{pd_hessian}, \code{seconds}, and \code{error} (the error
 message when a fit failed, else \code{NA}). The legacy rank sweep also reports
-\code{logLik_gain} over the best smaller rank and a \code{rank_saturated} flag. With \code{criterion = "bic_sites"},
+\code{logLik_gain} (increase in \code{logLik} over the best smaller eligible \code{d},
+\code{Inf} for the smallest eligible \code{d}) and \code{rank_saturated} (\code{TRUE} when a
+higher \code{d} matches the best smaller-rank \code{logLik} to numerical
+precision, so the extra axis adds no empirical support). With \code{criterion = "bic_sites"},
 the table also includes \code{n_sites} and \code{bic_sites}. Eligible fits must
 agree on the observed unit count.}
 \item{selected_d}{The chosen rank under \code{criterion}.}
@@ -396,6 +399,12 @@ The crossed beta-binomial example uses complete responses, two fixed
 named kernels, trait intercepts, and at least two trials per cell.
 Use measured-cell BIC or blocked CV with whole groups of one source.
 Retain trait-specific source variances at ranks zero and one.
+When the default optimizer reports singular convergence, the selector
+retries that fit once with BFGS on the same data. This applies to each
+information-criterion candidate, each training fold and the selected refit.
+Explicit optimizer settings turn the retry off. A returned fit that used
+it carries the first message and log likelihood in
+\code{betabinomial_rank_restart}.
 
 Poisson blocked CV with phylogenetic and ordinary latent sources uses
 trait intercepts, one response row per unit, and a fold label for each unit.

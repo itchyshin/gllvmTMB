@@ -501,6 +501,12 @@
 #' named kernels, trait intercepts, and at least two trials per cell.
 #' Use measured-cell BIC or blocked CV with whole groups of one source.
 #' Retain trait-specific source variances at ranks zero and one.
+#' When the default optimizer reports singular convergence, the selector
+#' retries that fit once with BFGS on the same data. This applies to each
+#' information-criterion candidate, each training fold and the selected refit.
+#' Explicit optimizer settings turn the retry off. A returned fit that used
+#' it carries the first message and log likelihood in
+#' `betabinomial_rank_restart`.
 #'
 #' Poisson blocked CV with phylogenetic and ordinary latent sources uses
 #' trait intercepts, one response row per unit, and a fold label for each unit.
@@ -725,7 +731,10 @@
 #'     `npar`, `logLik`, `aic`, `bic`, `aicc`, `converged` (optimizer
 #'     convergence flag), `pd_hessian`, `seconds`, and `error` (the error
 #'     message when a fit failed, else `NA`). The legacy rank sweep also reports
-#'     `logLik_gain` over the best smaller rank and a `rank_saturated` flag. With `criterion = "bic_sites"`,
+#'     `logLik_gain` (increase in `logLik` over the best smaller eligible `d`,
+#'     `Inf` for the smallest eligible `d`) and `rank_saturated` (`TRUE` when a
+#'     higher `d` matches the best smaller-rank `logLik` to numerical
+#'     precision, so the extra axis adds no empirical support). With `criterion = "bic_sites"`,
 #'     the table also includes `n_sites` and `bic_sites`. Eligible fits must
 #'     agree on the observed unit count.}
 #'   \item{selected_d}{The chosen rank under `criterion`.}

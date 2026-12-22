@@ -1,23 +1,21 @@
 # gllvmTMB development
 
-* `select_lv()` and `gllvmTMB()` gain `delta_restarts = TRUE`, an optional
-  training-only restart for masked delta Gamma blocked-CV rank comparisons.
-  It applies to the rank-one phylogenetic, rank-zero ordinary candidate: the
-  default fit competes with two fits started from the lower-rank training
-  fits, and a restart replaces it only if the training log likelihood rises by
-  more than 1e-8. Every attempt is listed in `restart_attempts`. The default is
-  `FALSE` and leaves every score unchanged. On the recorded masked fixture the
-  option makes the R and Julia selectors agree on both omission patterns
-  (both select (0,0), largest fold-score gap 0.047).
-
-* The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Saved
-  results created before this diagnostic can still be printed.
+* `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
   Direct integration checked the profiles on three simulated panels.
   The diagnostic reports likelihood differences without confidence intervals.
 
+
+* A Gaussian `spatial_indep()` fit whose range and field scales never left their
+  starting values, with a likelihood equal to the model without a spatial field,
+  now reports `convergence_status = "not_converged"`. `check_gllvmTMB()` adds a
+  failing `spatial_no_field_plateau` row. Estimates and the log-likelihood do not
+  change. The check covers unweighted ML fits with an identity link in which the
+  spatial field, with separate or shared (`common = TRUE`) trait variances, is
+  the only random effect. It does not detect a poor fit whose spatial scales did
+  move.
 
 * Explicit AGHQ node counts now support a single ordinary rank-one
   `latent(..., unique = TRUE)` block in complete Poisson log-link panels
@@ -41,8 +39,45 @@
   The solver remains experimental. Reported Wald intervals use the
   package's existing curvature, and inference calibration remains partial.
 
+* `gllvmTMB()` and `select_lv()` now accept crossed named kernels for Poisson,
+  NB1, NB2 and beta-binomial responses with their default links. Each kernel is
+  fixed and uses its own grouping column. Models need trait intercepts and ranks
+  zero or one with trait-specific source variances. Poisson and NB2 accept three
+  or more crossed kernels; NB1 and beta-binomial accept two. NB1, NB2 and
+  beta-binomial rank selection needs complete responses. The rank-selection
+  guide shows one simulated example for each family, so check your own fits and
+  folds before relying on a selected rank.
+
 * `simulate(newdata = ...)` draws Poisson counts for ordinary latent
   Poisson fits and matches new-data traits by their fitted labels (#2031).
+
+* The rank-selection article now has one table of the response families,
+  covariance-source layouts and scores that the named-source `select_lv()`
+  accepts in R and in the Julia package GLLVModels.jl, with each unavailable
+  combination marked. It also states that the optional restarts
+  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off by default,
+  that the default can withhold a winner or pick a different rank from Julia on
+  the shared examples, and how far the second-mask comparisons reach. The table
+  also records that R takes COM-Poisson blocked CV for two fixed kernels at one
+  grouping. No default changed.
+
+* The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its
+  table gains `logLik_gain`, the increase in `logLik` over the best smaller
+  rank that fitted (`Inf` for the smallest rank), and `rank_saturated`, `TRUE`
+  when a higher rank matches that `logLik` to numerical precision so the extra
+  axis adds no empirical support. A saturated rank also raises a warning of
+  class `gllvmTMB_select_lv_rank_saturated`. Saved results created before this
+  diagnostic can still be printed (refs #1989).
+
+* `select_lv()` and `gllvmTMB()` gain `delta_restarts = TRUE`, an optional
+  training-only restart for masked delta Gamma blocked-CV rank comparisons.
+  It applies to the rank-one phylogenetic, rank-zero ordinary candidate: the
+  default fit competes with two fits started from the lower-rank training
+  fits, and a restart replaces it only if the training log likelihood rises by
+  more than 1e-8. Every attempt is listed in `restart_attempts`. The default is
+  `FALSE` and leaves every score unchanged. On the recorded masked fixture the
+  option makes the R and Julia selectors agree on both omission patterns
+  (both select (0,0), largest fold-score gap 0.047).
 
 * Wald intervals for phylogenetic signal include the shared phylogenetic
   variance in paired latent and diagonal models (#2118).

@@ -119,9 +119,10 @@ test_that("other bare or partial missing values get a valid example (#1912)", {
   err <- expect_error(fit("model"), regexp = "output of `miss_control\\(\\)`")
   expect_match(conditionMessage(err), 'response = "include"', fixed = TRUE)
   expect_no_match(conditionMessage(err), 'response = "model"', fixed = TRUE)
-  expect_error(
-    fit(list(response = "include")),
-    regexp = "output of `miss_control\\(\\)`"
+  ## A plain list keeps working, as it did before the check was added.
+  expect_equal(
+    suppressMessages(fit(list(response = "include")))$opt$objective,
+    suppressMessages(fit(miss_control(response = "include")))$opt$objective
   )
   expect_equal(
     suppressMessages(fit(NULL))$opt$objective,

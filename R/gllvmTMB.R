@@ -4012,11 +4012,10 @@ gllvmTMBcontrol <- function(
   ))
 }
 
-## Refuse a `missing =` value that is not miss_control() output, such as the bare
-## string "include", before `missing$response` fails on it (#1912).
+## Refuse a `missing =` value that is not a list, such as the bare string
+## "include", before `missing$response` fails on it (#1912).
 .gllvmTMB_assert_miss_control <- function(missing) {
-  required <- c("response", "predictor", "engine")
-  if (is.list(missing) && all(required %in% names(missing))) {
+  if (is.list(missing)) {
     return(invisible(missing))
   }
   hint <- if (identical(missing, "drop") || identical(missing, "include")) {

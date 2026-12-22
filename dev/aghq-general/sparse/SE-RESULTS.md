@@ -40,19 +40,49 @@ or 73%, from too few intervals to say more.
    average. Dropping the estimates beyond 0.99 leaves these settings at 89.6%
    and 92.4%. The cause is not established.
 
+How many of the two unique variances are at zero decides the first problem
+(`check/se-zeros.R`, all 2,400 fits):
+
+| Unique variances at zero in the pair | One shared factor | Two shared factors |
+|---|---|---|
+| none | 94.0% of 22,719 | 95.4% of 6,574 |
+| one | 96.3% of 4,453 | 96.4% of 1,671 |
+| both | 0.1% of 728 | 96.8% of 155 |
+
+So only pairs with both at zero under one shared factor need to be refused.
+
 These splits were made after seeing the results. An earlier version of this
 note gave the first problem as the whole cause; a reviewer showed that it is
 not.
+
+## Outside check of the arithmetic, 22 December
+
+A reviewer rebuilt the calculation on four small panels (binomial and Poisson,
+one and two factors) with a separate integral. The standard errors agreed to
+0.013% or better, and the true values and pooled coverages above were
+reproduced. A second reviewer rejected two of the first one's claims, including
+that one zero variance is enough to break an interval; the table above agrees
+with the second reviewer.
+
+Two limits were confirmed. In a parametric bootstrap (120 and 50 refits on two
+binomial panels), standard errors for means and variances matched the spread of
+the refits, but intervals for strong correlations were lopsided and the Wald
+interval missed that. The rule that treats a unique SD below 0.01 as zero has
+not been tested for SDs just above it. The prototype also skips a failed fit
+without counting it; none failed here. Three factors were not tested.
 
 ## What I would build next, if approved
 
 1. Standard errors for means, loadings-based variances and correlations from
    the same curvature.
-2. No interval, with a plain reason, for a correlation that the zero variances
-   force to 1 or -1. This does not repair the second problem, so correlations
+2. No interval, with a plain reason, for a correlation when both unique
+   variances are at zero and there is one shared factor, which forces it to 1 or
+   -1. This does not repair the second problem, so correlations
    in very sparse data would still need a profile or bootstrap interval, or a
    warning.
-3. A new study with different true values before any claim of coverage.
+3. A count of every fit that gives no standard error, never a silent skip.
+4. A new study with different true values before any claim of coverage. It would
+   run on Totoro or DRAC, timed first.
 
 ## Limits
 

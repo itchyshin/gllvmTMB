@@ -7,30 +7,29 @@ Meta: 2026-12-22, Claude to the next session on this lane.
 1. Read `docs/dev-log/after-task/2026-12-22-general-aghq-engine.md`. Its first
    page has the results and the six decisions waiting for Shinichi.
 2. Work in `~/local-scratch/lanes/gllvmTMB-general-aghq`, branch
-   `claude/general-aghq-design-1221`. It has local commits only.
+   `claude/general-aghq-design-1221`. It is pushed as a draft pull request,
+   itchyshin/gllvmTMB#2161, approved by Shinichi on 22 December.
 3. Do nothing that needs one of those decisions until he answers.
 
 ## State
 
 | Item | State | Where |
 |---|---|---|
-| Engine, admission, tests | CARRIED-OVER: committed, not pushed (push not approved) | `R/aghq-nested.R`, one branch in `R/fit-multi.R` |
+| Engine, admission, tests | In draft pull request itchyshin/gllvmTMB#2161, not approved to merge | `R/aghq-nested.R`, one branch in `R/fit-multi.R` |
 | API patch, 16 files | CARRIED-OVER: not applied, needs approval | `dev/aghq-general/api/` |
 | Gate G7 (restarts) | OPEN, red | `dev/aghq-general/pilot/fixed-engine/README.md` |
-| Standard errors | Prototype only, not in the package | `dev/aghq-general/sparse/SE-RESULTS.md` |
+| Standard errors | Prototype only, not in the package | `dev/aghq-general/sparse/SE-RESULTS.md` (arithmetic checked by an outside reviewer) |
 | NB2 and Gamma | Not admitted | `dev/aghq-general/dispersion/DISPERSION.md` |
 | Register row | Draft text only | after-task report, section 10 |
 
 ## If he approves
 
-- Push: `git push -u origin claude/general-aghq-design-1221`, then a draft pull
-  request. Main has moved since the branch point `af71e2f33`; merge it in and
-  rerun the AGHQ tests first.
 - API patch: `git apply dev/aghq-general/api/api-alignment.patch`, then
   `devtools::document()` and the AGHQ tests. It edits `R/aghq-psi-profile.R`, so
   tell the owner of the rank-one interval study first.
-- Standard errors: start from `dev/aghq-general/sparse/se-prototype.R`. Decide
-  first what to report when a correlation is forced to plus or minus one.
+- Standard errors: start from `dev/aghq-general/sparse/se-prototype.R`. Refuse
+  a correlation when both unique variances are at zero under one shared factor.
+  Run the coverage study on Totoro or DRAC, not on the Mac.
 
 ## Traps
 

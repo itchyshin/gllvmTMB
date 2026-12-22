@@ -1,5 +1,11 @@
 # gllvmTMB development
 
+* `pedigree_to_A()` and `pedigree_to_Ainv_sparse()` now name how to build a
+  valid three-column pedigree when the input is too narrow, and duplicate-ID
+  refusals from `pedigree_to_A()` name how to fix the table. Invalid
+  `gllvmTMB_check_consistency(n_sim = )` values now name a usable integer
+  replicate count (refs #1247).
+
 * The note printed when the default between-unit Psi is skipped no longer names internal parameters (`theta_diag_B[t]`, `s_B`), and it names only the kind of trait that was skipped (for example "2 categorical-contrast traits") instead of listing binary, categorical-contrast and ordinal traits together. A fit that skips more than one kind keeps the combined wording. The warning for an explicit `indep()` on single-observation ordinal traits also drops the internal names. Which traits get a between-unit Psi is unchanged (refs #1580).
 
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
@@ -143,11 +149,6 @@
   naming the parameter count when `n_sim` is not larger than it. Its help page
   now describes `$marginal_bias`, `$joint_p_value` and `estimate` as TMB
   defines them (#1582).
-* `pedigree_to_A()` and `pedigree_to_Ainv_sparse()` now name how to build a
-  valid three-column pedigree when the input is too narrow, and duplicate-ID
-  refusals from `pedigree_to_A()` name how to fix the table. Invalid
-  `gllvmTMB_check_consistency(n_sim = )` values now name a usable integer
-  replicate count (refs #1247).
 * `suggest_lambda_constraint()` and `suggest_lambda_constraints()` gain `unit_obs` to name the within-unit column on the formula path (default `"site_species"`, as in `gllvmTMB()`), and their no-term errors name the level as `"unit"` / `"unit_obs"` (#1587).
 * `check_gllvmTMB()` no longer reports `boundary_flags` as `PASS` "none" while a `boundary_phi_*` dispersion-ceiling row is `WARN`: the summary row now turns `WARN` and names those rows. `print(fit)` also points to `gllvmTMB_diagnose(fit)` when the optimiser did not converge cleanly (#1351).
 * `?compare_dep_vs_two_psi` and `?compare_indep_vs_two_psi` now say a flag means the two fits disagree, not that the paired model failed, and that the default `threshold = 0.10` is not calibrated (#1571).

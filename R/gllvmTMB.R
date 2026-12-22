@@ -2775,10 +2775,11 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
        expanded = TRUE, K = K, categories = cats, baseline = cats[1L])
 }
 
-## Guess a printable response-column name for long-format formula hints.
+## Guess a response-column name for long-format formula hints, never the trait
+## column itself.
 .gllvmTMB_suggest_long_response_col <- function(data, trait_col = "trait") {
   preferred <- c("value", "y", "response")
-  hit <- intersect(preferred, names(data))
+  hit <- setdiff(intersect(preferred, names(data)), c(trait_col, "trait"))
   if (length(hit) > 0L) return(hit[[1L]])
   num_cols <- names(data)[vapply(
     data,
@@ -2794,7 +2795,12 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     fixed_formula, data, trait_col = "trait") {
   lhs <- if (length(fixed_formula) >= 2L) fixed_formula[[2L]] else NULL
   if (!is.null(lhs) && .is_zero_plus_trait(lhs, trait_col = trait_col)) {
-    resp_col <- .gllvmTMB_suggest_long_response_col(data, trait_col = trait_col)
+    ## Backtick names such as `my value` so the suggested formula parses.
+    as_code <- function(x) deparse(as.name(x), backtick = TRUE)
+    resp_col <- as_code(
+      .gllvmTMB_suggest_long_response_col(data, trait_col = trait_col)
+    )
+    trait_col <- as_code(trait_col)
     fml_txt <- paste(deparse(fixed_formula), collapse = " ")
     cli::cli_abort(c(
       "Long-format {.fn gllvmTMB} formulas need a {.emph response} column on the left of {.code ~}, not {.code 0 + {trait_col}}.",

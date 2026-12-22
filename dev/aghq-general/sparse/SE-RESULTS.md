@@ -91,3 +91,9 @@ uncertainty. One true parameter set per setting. Rank-one Poisson belongs to
 the interval study in the other lane; its settings are included here only
 because the fits existed. In the sparsest settings the intervals are so wide
 that they say little: the median width for a correlation was 0.95 in cell 1.
+
+## Where the full table is
+
+The table of every estimate and standard error (`main/se.csv`, 64,501 lines, 6.5 MB) is not
+kept on `main`. It is in commit `730a1477c` of the branch `claude/general-aghq-design-1221`, and
+`se-prototype.R` makes it again. `check/se-zeros.R` needs it.

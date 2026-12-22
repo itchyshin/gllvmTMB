@@ -1,5 +1,5 @@
 ## Interval coverage for correlations by how many of the pair's two unique SDs are at zero, and by size.
-## Usage: Rscript --vanilla dev/aghq-general/sparse/check/se-zeros.R   (reads main/se.csv)
+## Usage: Rscript --vanilla dev/aghq-general/sparse/check/se-zeros.R   (reads main/se.csv; see SE-RESULTS.md for where it is)
 here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L]))
 a <- read.csv(file.path(here, "../main/se.csv")); k <- paste(a$cell, a$rep); a$hit <- abs(a$est - a$true) <= qnorm(.975) * a$se
 z <- split(a[a$what == "intercept", ], k[a$what == "intercept"])

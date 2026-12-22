@@ -104,3 +104,10 @@ Fix check finished: every claim held. The slow site search it found was
 already fixed in 4d8343ebf. API patch stored, not applied:
 `dev/aghq-general/api/`. Curie's agreement tests committed (39feabadd).
 Then: ledger evidence, after-task report, handover.
+
+## 22 December, final
+
+Draft pull request itchyshin/gllvmTMB#2161 is open. The API patch is applied
+with approval. Standard-error prototype checked by an outside reviewer. All
+planned slices are done; G7 (restart label) is unmet and reported. Merge,
+standard errors and the restart label wait for Shinichi.

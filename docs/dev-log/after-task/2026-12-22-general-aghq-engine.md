@@ -74,8 +74,9 @@ no code with it, and find out where it gives better answers than Laplace.
   `docs/dev-log/check-log.d/2026-12-22-general-aghq-engine.md`.
 
 The API patch then changed 12 files in `R/`, `man/gllvmTMBcontrol.Rd` and three
-test files, including small edits to `R/aghq-poisson-unique.R` and
-`R/aghq-psi-profile.R`.
+test files, including small edits to `R/aghq-poisson-unique.R`,
+`R/aghq-psi-profile.R` and the wording of one `confint()` refusal in
+`R/z-confint-gllvmTMB.R`. No interval changed.
 
 Not changed: `src/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation register.
 
@@ -114,7 +115,7 @@ Not changed: `src/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation register.
 | G7 | Restarts agree, or the fit says they do not | **NOT MET** |
 | G8 | All AGHQ test files | MET, 152 tests, 2,388 checks, none skipped |
 | G9 | Binomial against fixed grids and `lme4::glmer` | MET, 5.7e-13 |
-| G11 | No protected file changed | MET before the API patch, which edits two of them with approval |
+| G11 | No protected file changed | MET before the API patch, which Shinichi approved. The patch edits `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`, `man/gllvmTMBcontrol.Rd` and one refusal message used by `confint()` |
 
 - **Full test suite:** all 862 test files pass. On Totoro 858 passed; the other
   four need git history, which that copy lacked, and passed in the real worktree

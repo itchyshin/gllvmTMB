@@ -942,11 +942,11 @@ conditional on its chosen ranks.
 
 The left groups define the held folds in both calls. In R,
 `folds = data$left` defines the held groups and `unit = "measurement"`
-identifies each input row. Julia counts measurement columns in its group fields
-when `site_groups` is omitted. Here `site_groups = left` is unavailable
-because the other source projection varies within each left group.
-Use the measured-cell counts and fold labels to compare the same
-holdouts. Separate fitting can produce different means or covariances
+identifies each input row. For the Julia blocked-CV call, use the left groups as `folds` and
+leave `site_groups` unset. The right source varies within each left
+group. For `bic_sites`, supply the labels that define sites for the BIC
+penalty. Use the measured-cell counts and fold labels to compare the
+same holdouts. Separate fitting can produce different means or covariances
 and therefore different held scores.
 
 ## Compare Poisson ranks for two named kernels

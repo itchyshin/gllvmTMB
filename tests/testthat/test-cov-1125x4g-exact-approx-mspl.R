@@ -92,7 +92,8 @@ test_that(".gllvmTMB_mspl_S_diag() errors on short grids and zero variance", {
     c(1.1, 2.2, 3.5, 4.8), c(0L, 0L, 1L, 1L), c(0L, 1L, 0L, 1L)
   )
   expect_length(vals, 2L)
-  expect_equal(vals, c(var(c(1.1, 2.2)), var(c(3.5, 4.8))))
+  ## Mean squared deviation (divisor N, not N - 1).
+  expect_equal(vals, c(0.3025, 0.4225))
 })
 
 test_that("aghq union-find merges component ids", {

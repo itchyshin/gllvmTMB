@@ -8,21 +8,19 @@ test_that(".mn_classify_covstruct() marks equalto inadmissible", {
 })
 
 test_that(".mn_classify_covstruct() admits generic re_int at unit tier", {
-  cs <- list(kind = "re_int", extra = list())
+  cs <- list(kind = "re_int", group = quote(site), extra = list())
   out <- gllvmTMB:::.mn_classify_covstruct(cs, "site", "ss", "sp", "cl")
   expect_true(out$admitted)
   expect_equal(out$mode, "re_int")
 })
 
 test_that(".mn_classify_covstruct() refuses unit_obs re_int", {
-  cs <- list(kind = "re_int", extra = list())
+  cs <- list(kind = "re_int", group = quote(ss), extra = list())
   out <- gllvmTMB:::.mn_classify_covstruct(
     cs, site = "site", ss_name = "ss", species = "sp", cluster2_col = "cl"
   )
-  # tier depends on .mn_covstruct_tier; propto path returns admitted TRUE
-  cs2 <- list(kind = "propto", extra = list())
-  p <- gllvmTMB:::.mn_classify_covstruct(cs2, "site", "ss", "sp", "cl")
-  expect_true(p$admitted)
+  expect_false(out$admitted)
+  expect_equal(out$mode, "re_int")
 })
 
 test_that(".isdm_require_matrix() enforces shape and finiteness", {

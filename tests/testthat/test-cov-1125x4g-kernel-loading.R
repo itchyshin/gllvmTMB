@@ -28,7 +28,8 @@ test_that(".gllvmTMB_resolve_kernel_psi_sd_prior() validates table shape", {
       trait_names = c("a", "b"),
       multi_kernel = FALSE
     ),
-    "kernel, trait, and scale"
+    "kernel, trait, and either scale or shape and rate",
+    class = "gllvmTMB_kernel_psi_prior_invalid"
   )
   tbl <- data.frame(kernel = "k1", trait = "a", scale = 0)
   expect_error(

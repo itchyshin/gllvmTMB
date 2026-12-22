@@ -17,6 +17,7 @@
 * `fit$report$eta` of an adaptive Gauss-Hermite (AGHQ) fit now includes each unit's latent contribution, so it equals the link-scale `predict(fit)` on the training rows. It used to hold only the fixed-effect part. Estimates, standard errors, log-likelihoods and `predict()` are unchanged. `fit$tmb_obj$report()$eta` still returns the fixed-effect part (refs #1925).
 
 * `extract_Sigma()` and `extract_correlations()` on `engine = "julia"` fits now return `NA` only for the correlations of a trait whose variance is zero or not finite, as TMB fits do. Previously one such trait could make the whole correlation matrix `NA`. The covariances are unchanged (refs #1477).
+* Fits that enter the AGHQ cap-1 stall recovery, including default binomial `latent()` fits sent there by `laplace_auto_refit`, now run faster. The recovery builds one tape that re-reads the quadrature points, instead of rebuilding the tape about `2 * length(par)` times for each gradient. The objective, the convergence rule and the estimates are unchanged (refs #2049).
 
 * `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).
 

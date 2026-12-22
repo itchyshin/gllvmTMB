@@ -73,7 +73,7 @@
   } else if (!free) {
     "nested quadrature does not support fixed or constrained coefficients, loadings or variances"
   } else if (ridge) {
-    "nested quadrature with free unique variances has no loading ridge; use `aghq_ridge = Inf`"
+    "nested quadrature with free unique variances has no loading ridge"
   } else if (d > 3L) {
     "nested quadrature with free unique variances covers ranks 1 to 3"
   } else if (p < fewest[d]) {
@@ -83,7 +83,22 @@
   } else if (k < 9L) {
     "nested quadrature with free unique variances needs `aghq` of at least 9"
   }
-  if (is.null(reason)) list(kernel = kernel) else list(reason = reason)
+  if (is.null(reason)) return(list(kernel = kernel))
+  ## What the user can do about it, printed with the reason.
+  action <- if (is.null(kernel)) {
+    "Drop {.arg aghq} to keep the Laplace fit; it supports this family and link."
+  } else if (!complete) {
+    "Keep only sites that have an observed row for every trait, or drop {.arg aghq}."
+  } else if (!free) {
+    "Remove the constraint, or drop {.arg aghq}."
+  } else if (ridge) {
+    "Use {.code loading_ridge = Inf} with {.arg aghq} for an unpenalised AGHQ fit, or drop {.arg aghq} to keep the ridge."
+  } else if (d <= 3L && p >= fewest[d] && min(data$n_trials) >= kernel$min_size) {
+    "Use {.code aghq = 9} or more, or drop {.arg aghq}."
+  } else {
+    "Drop {.arg aghq} to keep the Laplace fit."
+  }
+  list(reason = reason, action = action)
 }
 
 .aghq_nested_log_sum <- function(M) {
@@ -158,45 +173,56 @@
   d <- ncol(Lam)
   K <- nrow(grid$nodes)
   nodes <- drop(rule$nodes)
-  y <- as.vector(Y)
-  size <- as.vector(N)
-  sigma <- rep(sd, each = n)
-  at <- function(Z) {
-    cell <- .aghq_nested_cell(y, as.vector(A + tcrossprod(Z, Lam)), size, sigma,
+  ## Slope of each site's log integrand in its shared scores, and the weights of
+  ## its curvature. Both are moments of the scalar rule.
+  at <- function(Z, i) {
+    m <- length(i)
+    cell <- .aghq_nested_cell(as.vector(Y[i, ]),
+                              as.vector(A[i, , drop = FALSE] + tcrossprod(Z, Lam)),
+                              as.vector(N[i, ]), rep(sd, each = m),
                               kernel, nodes, rule$logw, moments = TRUE)
     if (is.null(cell)) return(NULL)
-    list(f = rowSums(matrix(cell$log_g, n, p)) - rowSums(Z^2) / 2,
-         d1 = matrix(cell$d1, n, p),
+    list(slope = matrix(cell$d1, m, p) %*% Lam - Z,
          ## Nonnegative in exact arithmetic by log-concavity of g.
-         w = pmax(matrix(cell$weight, n, p), 0))
+         w = pmax(matrix(cell$weight, m, p), 0))
   }
   hessian <- function(w) diag(d) + crossprod(Lam, w * Lam)
   Z <- matrix(0, n, d)
-  now <- at(Z)
-  if (is.null(now) || any(!is.finite(now$f))) return(NULL)
+  now <- at(Z, seq_len(n))
+  if (is.null(now) || any(!is.finite(now$slope))) return(NULL)
+  ## Newton steps, halved until the slope shrinks. The rule's value is not used:
+  ## at large SDs it disagrees with the moments by the quadrature error, and a
+  ## search on it creeps. Finished sites are left alone.
+  live <- seq_len(n)
   for (it in seq_len(100L)) {
-    G <- now$d1 %*% Lam - Z
-    step <- G
-    for (i in seq_len(n)) step[i, ] <- solve(hessian(now$w[i, ]), G[i, ])
-    slope <- rowSums(step * G)
-    fraction <- rep(1, n)
+    size <- sqrt(rowSums(now$slope[live, , drop = FALSE]^2))
+    live <- live[size > 1e-10]
+    size <- size[size > 1e-10]
+    if (!length(live)) break
+    step <- t(vapply(live, function(i) solve(hessian(now$w[i, ]), now$slope[i, ]), numeric(d)))
+    dim(step) <- c(length(live), d)
+    fraction <- 1
+    todo <- seq_along(live)
     for (half in seq_len(30L)) {
-      trial <- at(Z + fraction * step)
-      short <- if (is.null(trial)) rep(TRUE, n) else
-        !(trial$f >= now$f + 1e-4 * fraction * slope - 1e-12)
-      if (!any(short)) break
-      fraction[short] <- fraction[short] / 2
+      i <- live[todo]
+      moved <- Z[i, , drop = FALSE] + fraction * step[todo, , drop = FALSE]
+      trial <- at(moved, i)
+      good <- if (is.null(trial)) rep(FALSE, length(i)) else
+        sqrt(rowSums(trial$slope^2)) < (1 - 1e-4 * fraction) * size[todo]
+      good[is.na(good)] <- FALSE
+      if (any(good)) {
+        Z[i[good], ] <- moved[good, ]
+        now$slope[i[good], ] <- trial$slope[good, ]
+        now$w[i[good], ] <- trial$w[good, ]
+      }
+      todo <- todo[!good]
+      if (!length(todo)) break
+      fraction <- fraction / 2
     }
-    ## The rule's value and its moment gradient differ by the quadrature error,
-    ## so a site can stop a little short of G = 0. The mode only centres nodes.
-    fraction[short] <- 0
-    move <- fraction * step
-    if (max(abs(move)) < 1e-9) break
-    Z <- Z + move
-    now <- at(Z)
-    if (is.null(now)) return(NULL)
+    ## A site that cannot improve has reached rounding; what is left is reported.
+    if (length(todo)) live <- live[-todo]
   }
-  mode_residual <- max(abs(now$d1 %*% Lam - Z))
+  mode_residual <- max(abs(now$slope))
   points <- array(0, c(n, K, d))
   log_det <- numeric(n)
   for (i in seq_len(n)) {

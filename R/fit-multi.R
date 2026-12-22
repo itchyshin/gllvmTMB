@@ -760,9 +760,11 @@
 
 .gllvmTMB_refuse_nested_inference <- function(object, caller) {
   if (isTRUE(object$aghq$nested_poisson)) {
+    caller <- sub("()", "", caller, fixed = TRUE)
     route <- if (startsWith(object$aghq$kernel %||% "poisson", "poisson")) "Poisson" else "binomial"
     cli::cli_abort(c(
       "{.fn {caller}} is unavailable for nested {route} AGHQ point fits.",
+      "i" = "This route has no standard errors yet. Its estimates, covariances, correlations and predictions can still be used.",
       ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based inference."
     ), class = "gllvmTMB_nested_poisson_inference_unsupported")
   }
@@ -9496,7 +9498,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ## irrelevant or actively misleading -- reproduced verbatim on a
         ## fit that ALREADY used `unique = FALSE` and still got told to use
         ## it. Pick the action line from the actual reason instead.
-        aghq_action <- if (grepl("^Stage 1a requires z_B|^nested quadrature .*(covers Poisson|needs one)", ineligible)) {
+        aghq_action <- if (!is.null(nested_general$action)) {
+          nested_general$action
+        } else if (grepl("^Stage 1a requires z_B", ineligible)) {
           "Ordinary {.fn latent} carries a per-trait Psi by default, which puts {.code s_B} in the random vector; AGHQ Stage 1a is loadings-only. Use {.code latent(..., unique = FALSE)} to make the model eligible, or drop {.arg aghq}."
         } else if (grepl("^(multinomial rows|zero-inflated rows|mi\\(\\) predictors|predictor-informed latent scores)", ineligible)) {
           "This model class is not yet supported by AGHQ. Drop {.arg aghq} (the default {.code integration = \"laplace\"} fits it)."

@@ -218,14 +218,16 @@ test_that("an SD that is best just above zero is not left at zero", {
 
 test_that("too few nodes for a large variance is reported", {
   skip_on_cran()
-  set.seed(91)
-  n <- 60L
-  eta <- 1 + outer(rnorm(n), c(2, 1.8, -1.9, 2.1)) + matrix(rnorm(4L * n, sd = 2.2), n)
-  data <- data.frame(size = 40,
-    trait = factor(rep(paste0("t", 1:4), each = n)), site = factor(rep(seq_len(n), 4L)))
-  data$y <- rbinom(4L * n, 40, plogis(2 * as.vector(eta) - 2))
+  # Few sites and one start keep this quick; the unique SDs are large.
+  withr::local_seed(91)
+  n <- 15L
+  eta <- outer(rnorm(n), c(1.5, -1.5, 1.5)) + matrix(rnorm(3L * n, sd = 4), n)
+  data <- data.frame(size = 4,
+    trait = factor(rep(paste0("t", 1:3), each = n)), site = factor(rep(seq_len(n), 3L)))
+  data$y <- rbinom(3L * n, 4, plogis(as.vector(eta)))
   expect_warning(
-    fit <- nested_call(data, 1L, stats::binomial()),
+    fit <- suppressWarnings(nested_call(data, 1L, stats::binomial(), aghq_multistart = FALSE),
+      classes = "gllvmTMB_aghq_not_converged"),
     class = "gllvmTMB_aghq_too_few_nodes")
   expect_gt(abs(fit$aghq$node_change), 0.01)
 })
@@ -289,4 +291,30 @@ test_that("a non-finite objective is reported, not an R error", {
   start[names(start) == "theta_diag_B"] <- log(start[names(start) == "theta_diag_B"])
   expect_null(.aghq_nested_fit(data, list(par = start), 1L, 9L,
     .aghq_nested_kernel_for(1L, 0L), list()))
+})
+
+test_that("a declined request says what to do about it", {
+  skip_on_cran()
+  data <- nested_long(nested_panel(98, 20L, 5L, 2L))
+  withr::local_options(rlib_warning_verbosity = "verbose")
+  advice <- function(data, ..., rank = 2L, family = stats::poisson()) {
+    messages <- character()
+    withCallingHandlers(nested_call(data, rank, family, ...), warning = function(w) {
+      messages <<- c(messages, gsub("[[:space:]]+", " ", conditionMessage(w)))
+      invokeRestart("muffleWarning")
+    })
+    grep("did not run", messages, value = TRUE)
+  }
+  few <- advice(data, aghq = 5L)
+  expect_match(few, "aghq = 9")
+  expect_match(advice(data[-3L, ]), "observed row for every trait")
+  expect_match(advice(data, aghq_ridge = 2), "loading_ridge = Inf")
+})
+
+test_that("the site search stays exact and quick at large unique SDs", {
+  # The search once compared the rule's value with its moments, which disagree
+  # at large SDs: it crept and left the centres off by up to 0.01.
+  panel <- nested_panel(99, 25L, 4L, 1L, "binomial", sd = rep(4, 4))
+  ans <- nested_problem(panel, 9L)$evaluate(panel$par, gradient = TRUE)
+  expect_lt(ans$mode_residual, 1e-8)
 })

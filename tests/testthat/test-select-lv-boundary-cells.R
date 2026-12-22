@@ -11,6 +11,11 @@
 ## The other families in a row, and the Julia side, come from the one-time
 ## comparison, not from this test. Fits are tiny (20 groups, 4 traits); all of
 ## the calls stop before fitting or fit in well under a second each.
+## Each cell above is run with one information score. A second block runs the
+## other two (aic, bic, bic_sites) on every such cell. A third block checks that
+## multinomial and zero-truncated NB1 are refused by name, and that crossed NB1,
+## NB2 and beta-binomial counts with a missing response, or a cell with one
+## trial, stop with an error.
 
 .bt_dir <- testthat::test_path("fixtures", "rank-boundary-table")
 .bt_nm <- function(x) formatC(x, width = 2, flag = "0")
@@ -41,13 +46,16 @@
   mixgb = list(f = function() list(t1 = gaussian(), t2 = gaussian(), t3 = binomial(), t4 = binomial())),
   mixgnb1 = list(f = function() list(t1 = gaussian(), t2 = gaussian(), t3 = nbinom1(), t4 = nbinom1())),
   mixbetagam = list(f = function() list(t1 = Beta(), t2 = Beta(), t3 = Gamma(link = "log"), t4 = Gamma(link = "log"))),
+  multinomial = list(f = function() multinomial(), data = "poisson"),
+  truncnb1 = list(f = function() truncated_nbinom1(), data = "nb1"),
   linkgaussianlog = list(f = function() gaussian(link = "log")), linkpoissonid = list(f = function() poisson(link = "identity")),
   linkgammainv = list(f = function() Gamma(link = "inverse")))
 
 ## Run one cell and say what happened: an error, or a result with its messages.
-.bt_run <- function(fid, struct, score) {
+.bt_run <- function(fid, struct, score, mutate = NULL) {
   spec <- .bt_families[[fid]]
-  raw <- utils::read.csv(file.path(.bt_dir, paste0(fid, ".csv")))
+  raw <- utils::read.csv(file.path(.bt_dir, paste0(if (is.null(spec$data)) fid else spec$data, ".csv")))
+  if (!is.null(mutate)) raw <- mutate(raw)
   for (g in c("g_one", "g_rep", "left", "right", "third")) {
     raw[[g]] <- factor(paste0(if (g %in% c("g_one", "g_rep")) "g" else substr(g, 1, 1), .bt_nm(raw[[g]])))
   }
@@ -175,4 +183,80 @@ test_that("COM-Poisson routes in R (tiny data, rejected at the fold audit before
   expect_error(select_lv(stats::as.formula(paste("traits(y1, y2, y3) ~ 1 +", sprintf(two, "I4"))), d, unit = "site",
                          family = COMPoisson(), ranks = list(phy = 0L, tip = 0L), criterion = "aic"),
                "currently requires blocked CV", fixed = TRUE)
+})
+
+test_that("table cells: aic, bic and bic_sites take the same route on every cell", {
+  skip_on_cran()
+  withr::local_options(cli.num_colors = 1L)
+  info <- c("aic", "bic", "bic_sites")
+  ## The score name appears in some refusal messages; compare the rest.
+  same_text <- function(x) gsub("\\b(aic|bic_sites|bic)\\b", "<score>", x)
+  cells <- unique(.bt_cells[.bt_cells$score %in% info, c("family", "structure")])
+  expect_gte(nrow(cells), 80L)
+  for (i in seq_len(nrow(cells))) {
+    f <- cells$family[i]; st <- cells$structure[i]
+    out <- lapply(stats::setNames(info, info), function(s) .bt_run(f, st, s))
+    label <- paste(f, st)
+    if (st == "animal") {
+      ## The animal route accepts complete Gaussian BIC only (see the table notes).
+      for (s in c("aic", "bic_sites")) {
+        expect_identical(out[[s]]$kind, "refused", label = paste(label, s))
+        expect_true(grepl("Animal rank selection requires complete Gaussian BIC", out[[s]]$text, fixed = TRUE),
+                    label = paste(label, s, "->", out[[s]]$text))
+      }
+      expect_identical(out$bic$kind, "result", label = paste(label, "bic"))
+      next
+    }
+    expect_identical(out$aic$kind, out$bic$kind, label = paste(label, "aic kind"))
+    expect_identical(same_text(out$aic$text), same_text(out$bic$text), label = paste(label, "aic text"))
+    clean <- out$bic$kind == "result" && !grepl(.bt_design, out$bic$text)
+    same_bs <- identical(out$bic_sites$kind, out$bic$kind) &&
+      identical(same_text(out$bic_sites$text), same_text(out$bic$text))
+    if (st %in% c("cross2", "cross3") && !clean && !same_bs) {
+      ## Crossed kernels outside the crossed list: site_groups is refused by name.
+      expect_identical(out$bic_sites$kind, "refused", label = paste(label, "bic_sites kind"))
+      expect_true(grepl("site_groups requires crossed kernels with criterion = 'bic_sites'", out$bic_sites$text, fixed = TRUE),
+                  label = paste(label, "bic_sites ->", out$bic_sites$text))
+    } else {
+      expect_identical(out$bic_sites$kind, out$bic$kind, label = paste(label, "bic_sites kind"))
+      expect_identical(same_text(out$bic_sites$text), same_text(out$bic$text), label = paste(label, "bic_sites text"))
+    }
+  }
+})
+
+test_that("families outside the table are refused by name", {
+  skip_on_cran()
+  withr::local_options(cli.num_colors = 1L)
+  for (fam in c("multinomial", "truncnb1")) {
+    for (st in c("one", "cross2", "phytip")) {
+      for (sc in c("bic", "blocked_cv")) {
+        out <- .bt_run(fam, st, sc)
+        label <- paste(fam, st, sc)
+        expect_identical(out$kind, "refused", label = label)
+        expect_true(grepl(paste0("Named rank selection cannot score ",
+                                 if (fam == "multinomial") "multinomial" else "truncated_nbinom1", " (link "), out$text, fixed = TRUE),
+                    label = paste(label, "->", out$text))
+      }
+    }
+  }
+})
+
+test_that("crossed NB1, NB2 and beta-binomial counts stop on a missing response or a one-trial cell", {
+  skip_on_cran()
+  withr::local_options(cli.num_colors = 1L)
+  missing_cell <- function(raw) { raw$t1[3] <- NA; raw }
+  one_trial <- function(raw) { raw$n1[3] <- 1L; raw$t1[3] <- min(raw$t1[3], 1L); raw }
+  for (fam in c("nb1", "nb2", "betabinomial")) {
+    for (sc in c("bic", "blocked_cv")) {
+      out <- .bt_run(fam, "cross2", sc, mutate = missing_cell)
+      expect_identical(out$kind, "refused", label = paste(fam, sc, "missing"))
+      expect_true(grepl("Crossed NB1, NB2 and beta-binomial rank selection requires complete responses", out$text, fixed = TRUE),
+                  label = paste(fam, sc, "->", out$text))
+    }
+  }
+  for (sc in c("bic", "blocked_cv")) {
+    out <- .bt_run("betabinomial", "cross2", sc, mutate = one_trial)
+    expect_identical(out$kind, "refused", label = paste("one trial", sc))
+    expect_true(grepl("with at least two trials", out$text, fixed = TRUE), label = paste("one trial", sc, "->", out$text))
+  }
 })

@@ -310,19 +310,214 @@ gllvm_julia_gate_registry <- function() {
     collapse = ""
   )
 }
+# --- Linux: Julia's own libunwind must be preloaded before R starts ----------
+#
+# Embedding Julia in R on Linux can crash R (segmentation fault inside
+# JuliaCall::julia_setup()) when the system libunwind is used instead of the
+# copy shipped with Julia. LD_PRELOAD is read by the dynamic loader at process
+# start, so it cannot be repaired from inside R; the honest fix is to detect the
+# missing preload before Julia starts and say exactly what to add.
+
+# Shared libraries mapped into this process ("" when the maps file is absent).
+.gllvm_julia_mapped_libs <- function(maps_file = "/proc/self/maps") {
+  if (!file.exists(maps_file)) {
+    return(character())
+  }
+  lines <- tryCatch(readLines(maps_file, warn = FALSE), error = function(e) character())
+  paths <- sub("^[^/]*", "", lines)
+  unique(paths[nzchar(paths)])
+}
+
+# "not_linux", "julia_running", "ok" or "missing".
+.gllvm_julia_libunwind_status <- function(
+  sysname = Sys.info()[["sysname"]],
+  mapped = .gllvm_julia_mapped_libs()
+) {
+  if (!identical(sysname, "Linux")) {
+    return("not_linux")
+  }
+  if (any(grepl("libjulia", basename(mapped), fixed = TRUE))) {
+    return("julia_running")
+  }
+  unwind <- mapped[grepl("libunwind", basename(mapped), fixed = TRUE)]
+  if (any(grepl("/julia/", unwind, fixed = TRUE))) "ok" else "missing"
+}
+
+# Path to a Julia binary: `julia_home/julia` when given, else `julia` on PATH.
+.gllvm_julia_binary <- function(julia_home = "") {
+  if (nzchar(julia_home)) {
+    return(file.path(julia_home, "julia"))
+  }
+  unname(Sys.which("julia"))
+}
+
+# Run Julia as a child process; returns stdout lines with attribute "status".
+.gllvm_julia_run <- function(julia_bin, args) {
+  out <- suppressWarnings(system2(julia_bin, args, stdout = TRUE, stderr = TRUE))
+  if (is.null(attr(out, "status"))) attr(out, "status") <- 0L
+  out
+}
+
+# Julia's Sys.BINDIR ("" when Julia cannot be run).
+.gllvm_julia_bindir <- function(julia_home = "") {
+  if (nzchar(julia_home)) {
+    return(julia_home)
+  }
+  julia_bin <- .gllvm_julia_binary()
+  if (!nzchar(julia_bin)) {
+    return("")
+  }
+  out <- tryCatch(
+    .gllvm_julia_run(julia_bin, c("--startup-file=no", "-e", shQuote("print(Sys.BINDIR)"))),
+    error = function(e) structure(character(), status = 1L)
+  )
+  if (!identical(as.integer(attr(out, "status")), 0L) || !length(out)) {
+    return("")
+  }
+  out[[length(out)]]
+}
+
+.gllvm_julia_libunwind_message <- function(bindir, preload = Sys.getenv("LD_PRELOAD", "")) {
+  lib <- if (nzchar(bindir)) {
+    file.path(dirname(bindir), "lib", "julia", "libunwind.so.8")
+  } else {
+    "<Julia's Sys.BINDIR>/../lib/julia/libunwind.so.8"
+  }
+  value <- if (nzchar(preload)) paste0(lib, ":", preload) else lib
+  paste0(
+    "engine = 'julia' on Linux needs Julia's own libunwind preloaded into R; ",
+    "without it R crashes (segmentation fault) when Julia starts. ",
+    "LD_PRELOAD is read only when a process starts, so it cannot be set from inside R. ",
+    "Quit R and start it again from a shell where this line has been run ",
+    "(for example, add it to ~/.bashrc):\n",
+    "  export LD_PRELOAD=", value, "\n",
+    "To skip this check, set options(gllvmTMB.julia_check_libunwind = FALSE)."
+  )
+}
+
+.gllvm_julia_check_libunwind <- function(
+  julia_home = "",
+  status = .gllvm_julia_libunwind_status()
+) {
+  if (isFALSE(getOption("gllvmTMB.julia_check_libunwind", TRUE))) {
+    return(invisible(status))
+  }
+  if (identical(status, "missing")) {
+    stop(.gllvm_julia_libunwind_message(.gllvm_julia_bindir(julia_home)), call. = FALSE)
+  }
+  invisible(status)
+}
+
+# --- one resolved Julia environment for JuliaCall and GLLVModels -----------
+#
+# JuliaCall loads RCall and Suppressor when Julia starts. If that happens in the
+# default environment and GLLVModels is then activated from its own checkout,
+# shared dependencies can resolve to different versions and precompilation
+# fails (for example `UndefVarError: laplacecdf`). Starting Julia in one
+# environment that holds GLLVModels, RCall and Suppressor avoids the clash.
+
+.gllvm_julia_env_dir <- function(jl_path, julia_bin = "") {
+  key_file <- tempfile()
+  on.exit(unlink(key_file), add = TRUE)
+  writeLines(c(normalizePath(jl_path, mustWork = FALSE), julia_bin), key_file)
+  key <- substr(unname(tools::md5sum(key_file)), 1L, 12L)
+  file.path(tools::R_user_dir("gllvmTMB", "cache"), "julia-env", key)
+}
+
+# TRUE when the environment must be (re)built: no manifest yet, or the
+# checkout's Project.toml is newer than the environment's manifest.
+.gllvm_julia_env_stale <- function(env_dir, jl_path) {
+  manifest <- file.path(env_dir, "Manifest.toml")
+  if (!file.exists(manifest)) {
+    return(TRUE)
+  }
+  project <- file.path(jl_path, "Project.toml")
+  file.exists(project) && isTRUE(file.mtime(project) > file.mtime(manifest))
+}
+
+.gllvm_julia_env_build <- function(env_dir, jl_path, julia_bin) {
+  if (!nzchar(julia_bin)) {
+    stop(
+      "engine = 'julia': cannot find a Julia binary to build the bridge environment. ",
+      "Put `julia` on PATH, or pass julia_home = '<Julia bin directory>'.",
+      call. = FALSE
+    )
+  }
+  dir.create(env_dir, recursive = TRUE, showWarnings = FALSE)
+  message(
+    "gllvmTMB: building the Julia environment for engine = 'julia' in ", env_dir,
+    " (GLLVModels.jl from ", jl_path, ", RCall, Suppressor). This is done once ",
+    "and can take several minutes."
+  )
+  code <- paste0(
+    "import Pkg; Pkg.develop(path = ARGS[1]); ",
+    "Pkg.add([\"RCall\", \"Suppressor\"]); Pkg.precompile()"
+  )
+  out <- .gllvm_julia_run(
+    julia_bin,
+    c(
+      "--startup-file=no",
+      paste0("--project=", shQuote(env_dir)),
+      "-e", shQuote(code),
+      shQuote(normalizePath(jl_path, mustWork = FALSE))
+    )
+  )
+  if (!identical(as.integer(attr(out, "status")), 0L)) {
+    stop(
+      "engine = 'julia': building the Julia environment in ", env_dir, " failed. ",
+      "Last Julia output:\n", paste(utils::tail(out, 20L), collapse = "\n"),
+      call. = FALSE
+    )
+  }
+  invisible(env_dir)
+}
+
+# Return the Julia project to start in, building the managed one if needed.
+.gllvm_julia_resolve_project <- function(julia_project, jl_path, julia_home) {
+  if (nzchar(julia_project)) {
+    return(julia_project)
+  }
+  julia_bin <- .gllvm_julia_binary(julia_home)
+  env_dir <- .gllvm_julia_env_dir(jl_path, julia_bin)
+  if (.gllvm_julia_env_stale(env_dir, jl_path)) {
+    .gllvm_julia_env_build(env_dir, jl_path, julia_bin)
+  }
+  env_dir
+}
+
 #' Set up JuliaCall and load the GLLVModels.jl engine (once per R session).
+#'
+#' Julia is started in one resolved Julia environment that holds GLLVModels.jl
+#' (developed from `jl_path`) together with RCall and Suppressor, the packages
+#' JuliaCall loads. Unless `julia_project` names such an environment, the first
+#' call builds one under `tools::R_user_dir("gllvmTMB", "cache")` (this runs
+#' Julia once and can take several minutes) and reuses it afterwards; it is
+#' rebuilt when the checkout's `Project.toml` is newer than its manifest.
+#' Starting Julia in the default environment and switching to the checkout later
+#' can fail to precompile shared dependencies.
+#'
+#' On Linux, Julia's own `libunwind` must be preloaded into R, or R crashes when
+#' Julia starts. `LD_PRELOAD` cannot be set once R is running, so before
+#' starting Julia this function checks for the preload and, if it is missing,
+#' stops with the exact `export LD_PRELOAD=...` line to run before starting R.
+#' Set `options(gllvmTMB.julia_check_libunwind = FALSE)` to skip the check.
 #'
 #' @param jl_path Path to the GLLVModels.jl project that provides `bridge_fit`
 #'   (default: option `gllvmTMB.GLLVModels.jl.path` or env
 #'   `GLLVMODELS_JL_PATH`). Earlier path settings remain accepted as
 #'   compatibility aliases.
 #' @param julia_home Julia `bin` directory (default: option `gllvmTMB.julia_home`
-#'   or env `JULIA_HOME`; if unset, JuliaCall auto-discovers).
+#'   or env `JULIA_HOME`; if unset, JuliaCall auto-discovers and `julia` on
+#'   `PATH` builds the environment).
+#' @param julia_project A resolved Julia environment that already holds
+#'   GLLVModels, RCall and Suppressor (default: option
+#'   `gllvmTMB.julia_project`). If empty, gllvmTMB builds and manages one.
 #' @return Invisibly `TRUE` once ready.
 #' @export
 gllvm_julia_setup <- function(
   jl_path = .gllvm_julia_project_path(),
-  julia_home = getOption("gllvmTMB.julia_home", Sys.getenv("JULIA_HOME", ""))
+  julia_home = getOption("gllvmTMB.julia_home", Sys.getenv("JULIA_HOME", "")),
+  julia_project = getOption("gllvmTMB.julia_project", "")
 ) {
   if (isTRUE(.gllvm_jl_env$ready)) {
     return(invisible(TRUE))
@@ -341,6 +536,14 @@ gllvm_julia_setup <- function(
       call. = FALSE
     )
   }
+  .gllvm_julia_check_libunwind(julia_home)
+  project <- .gllvm_julia_resolve_project(julia_project, jl_path, julia_home)
+  old_project <- Sys.getenv("JULIA_PROJECT", NA_character_)
+  on.exit(
+    if (is.na(old_project)) Sys.unsetenv("JULIA_PROJECT") else Sys.setenv(JULIA_PROJECT = old_project),
+    add = TRUE
+  )
+  Sys.setenv(JULIA_PROJECT = project)
   if (identical(julia_home, "")) {
     JuliaCall::julia_setup(installJulia = FALSE, verbose = FALSE)
   } else {
@@ -357,7 +560,7 @@ gllvm_julia_setup <- function(
       'catch err; error("gllvmTMB now loads GLLVModels.jl. Update the checkout at this path to GLLVModels.jl; ',
       'earlier path aliases select a path only and cannot load the current module. Original error: $(sprint(showerror, err))"); end'
     ),
-    .gllvm_julia_quote(jl_path)
+    .gllvm_julia_quote(project)
   ))
   .gllvm_jl_env$ready <- TRUE
   invisible(TRUE)
@@ -2786,7 +2989,8 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
 #' @param ci_nboot Number of parametric bootstrap replicates when
 #'   `ci_method = "bootstrap"`.
 #' @param ci_seed Seed passed to the Julia bootstrap CI route.
-#' @param ... Passed to [gllvm_julia_setup()] (`jl_path`, `julia_home`).
+#' @param ... Passed to [gllvm_julia_setup()] (`jl_path`, `julia_home`,
+#'   `julia_project`).
 #' @return A list of class `gllvmTMB_julia` with the bridge contract fields
 #'   (`loadings`, `Sigma`, `correlation`, `loglik`, `aic`, `bic`,
 #'   `converged`, ...). If `ci_method != "none"` and the row is admitted, the

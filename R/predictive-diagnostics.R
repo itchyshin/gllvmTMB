@@ -245,7 +245,7 @@ residuals.gllvmTMB_multi <- function(
     if (is.na(pmatch(type, allowed_types, duplicates.ok = FALSE))) {
       cli::cli_abort(c(
         "{.arg type} = {.val {type}} is not supported by {.fn residuals} for a {.cls gllvmTMB_multi} fit.",
-        "i" = "Ordinary GLM-style residual types ({.val response}, {.val pearson}, {.val deviance}, and similar) are not defined for multivariate stacked-trait models.",
+        "i" = "This method does not provide ordinary GLM-style residual types ({.val response}, {.val pearson}, {.val deviance}, and similar).",
         ">" = "Use {.val randomized_quantile} for exact family-CDF randomized-quantile residuals or {.val simulation_rank} for simulation-rank residuals; see {.fn residuals.gllvmTMB_multi}."
       ))
     }

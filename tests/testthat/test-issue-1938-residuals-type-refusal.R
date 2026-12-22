@@ -9,6 +9,7 @@ expect_residual_type_refusal <- function(expr) {
   expect_match(msg, "`type` = \"pearson\" is not supported", fixed = FALSE)
   expect_match(msg, "randomized_quantile", fixed = TRUE)
   expect_match(msg, "simulation_rank", fixed = TRUE)
+  expect_match(gsub("\\s+", " ", msg), "This method does not provide", fixed = TRUE)
   expect_no_match(msg, "should be one of", fixed = TRUE)
   invisible(err)
 }

@@ -106,7 +106,7 @@ register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
 | G5 | Change from 11 to 15 nodes (prototype) | MET, 1.2e-4 |
 | G6 | Convergence check and refusals | MET, 93 checks |
 | G7 | Restarts agree, or the fit says they do not | **NOT MET** |
-| G8 | Existing tests | MET, see below |
+| G8 | All AGHQ test files | MET, 152 tests, 2,388 checks, none skipped |
 | G9 | Binomial against fixed grids and `lme4::glmer` | MET, 5.7e-13 |
 | G11 | No protected file changed | MET |
 

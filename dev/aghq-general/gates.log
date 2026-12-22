@@ -88,3 +88,18 @@ interval files changed (refusal of nested fits, approved 21 Dec): R/profile-deri
 G11 MET
 exit 0
 ## G8 03:38:56
+   k aghq_objective oracle_nll    abs_error aghq_used par_shift
+1  3       12.20770   12.20764 5.370582e-05      TRUE         0
+2  9       12.20764   12.20764 8.721912e-13      TRUE         0
+3 25       12.20764   12.20764 1.243450e-14      TRUE         0
+  k aghq_objective brute_force_nll    abs_error convergence
+1 1       1.909543        1.909543 1.117735e-09           0
+2 3       1.909543        1.909543 2.933782e-09           0
+3 5       1.909543        1.909543 2.233913e-10           0
+4 7       1.909543        1.909543 7.648993e-12           0
+5 9       1.909543        1.909543 1.449951e-13           0
+GOLDEN 3 poisson null control: |objective diff| = 0.083227, ||Lambda diff||_F / ||Lambda||_F = 0.009549
+GOLDEN 3 par_shift = 4.759e-01  (quadrature moved the estimate)
+tests 152 passed 2388 failed 0 errors 0 skipped 0 
+G8 MET
+exit 0

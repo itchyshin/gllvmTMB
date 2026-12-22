@@ -32,3 +32,44 @@ test_that("reversed long formula names the response-column convention (#2001)", 
   )
   expect_false(identical(conditionMessage(err), conditionMessage(err_na)))
 })
+
+test_that("the reversed-formula hint never suggests the trait column (#2001)", {
+  d <- data.frame(
+    site = factor(rep(1:4, each = 2)),
+    y = factor(rep(c("t1", "t2"), 4)),
+    abundance = as.numeric(1:8)
+  )
+  err <- expect_error(
+    gllvmTMB(0 + y ~ 1, data = d, trait = "y", unit = "site"),
+    class = "gllvmTMB_reversed_long_formula"
+  )
+  expect_match(conditionMessage(err), "abundance ~ 0 + y + ...", fixed = TRUE)
+})
+
+test_that("the reversed-formula hint quotes non-syntactic names (#2001)", {
+  d <- data.frame(
+    site = factor(rep(1:4, each = 2)),
+    `my trait` = factor(rep(c("t1", "t2"), 4)),
+    `my value` = as.numeric(1:8),
+    check.names = FALSE
+  )
+  err <- expect_error(
+    gllvmTMB(0 + `my trait` ~ 1, data = d, trait = "my trait", unit = "site"),
+    class = "gllvmTMB_reversed_long_formula"
+  )
+  expect_match(
+    conditionMessage(err), "`my value` ~ 0 + `my trait` + ...", fixed = TRUE
+  )
+})
+
+test_that("screen_gllvmTMB() gives the same reversed-formula error (#2001)", {
+  d <- data.frame(
+    site = factor(rep(1:4, each = 2)),
+    trait = factor(rep(c("t1", "t2"), 4)),
+    value = rep(0:1, 4)
+  )
+  expect_error(
+    screen_gllvmTMB(0 + trait ~ 1, data = d, family = binomial(), unit = "site"),
+    class = "gllvmTMB_reversed_long_formula"
+  )
+})

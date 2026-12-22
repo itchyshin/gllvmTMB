@@ -71,3 +71,33 @@ test_that("#1982 non-spatial single-trial binomial: predict(newdata=training) ma
   testthat::expect_false(anyNA(pr_new))
   testthat::expect_equal(pr_new, pr_in, tolerance = 1e-8)
 })
+
+test_that("#1982 partly mapped s_B: predict(newdata) reads the fitted modes", {
+  testthat::skip_on_cran()
+  set.seed(2711)
+  df <- expand.grid(site = factor(1:40), trait = factor(c("g", "b")))
+  u <- stats::rnorm(40)
+  is_b <- df$trait == "b"
+  df$value <- u[as.integer(df$site)] + stats::rnorm(nrow(df), 0, 0.6)
+  df$value[is_b] <- stats::rbinom(sum(is_b), 1, stats::plogis(df$value[is_b]))
+  df$fam <- factor(ifelse(is_b, "b", "g"), levels = c("g", "b"))
+  families <- list(g = stats::gaussian(), b = stats::binomial())
+  attr(families, "family_var") <- "fam"
+  fit <- suppressWarnings(suppressMessages(gllvmTMB(
+    value ~ 0 + trait + latent(0 + trait | site, d = 1),
+    data = df, unit = "site", family = families,
+    silent = TRUE, control = gllvmTMBcontrol(se = FALSE, n_init = 1L)
+  )))
+  ## Only the single-trial binomial trait has its diagonal row mapped off.
+  testthat::expect_equal(sort(as.integer(fit$tmb_data$diag_B_skip)), c(0L, 1L))
+  env <- fit$tmb_obj$env
+  testthat::expect_equal(sum(names(env$last.par.best) == "s_B"), 40L)
+
+  ## `last.par` is wherever TMB last evaluated; predictions must not use it.
+  env$last.par <- env$last.par.best + 0.5
+  pr_in <- predict(fit, type = "link")$est
+  testthat::expect_no_warning(
+    pr_new <- suppressMessages(predict(fit, newdata = df, type = "link"))$est
+  )
+  testthat::expect_equal(pr_new, pr_in, tolerance = 1e-8)
+})

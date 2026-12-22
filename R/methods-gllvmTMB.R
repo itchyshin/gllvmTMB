@@ -2999,7 +2999,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #' TMB reports only *free* random effects in `last.par.best`. When every trait's
 #' `diag_B` / `diag_W` row is mapped off (single-trial binomial under the Psi
 #' gate, for example), `s_B` or `s_W` can be absent from that vector, and
-#' `matrix(numeric(0), ...)` becomes an all-`NA` grid — the #1982 defect.
+#' `matrix(numeric(0), ...)` becomes an all-`NA` grid (the #1982 defect).
 #' `parList()` still carries the full internal array with pinned rows at zero,
 #' matching what enters `report$eta`.
 #'
@@ -3011,8 +3011,9 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   if (length(par_slice) == len) {
     return(matrix(as.numeric(par_slice), nrow = n_row, ncol = n_col))
   }
-  env <- object$tmb_obj$env
-  pl <- env$parList(env$last.par.best)
+  ## `par` is the full vector, so it goes to `parList(par = )`; the first
+  ## argument of `parList()` takes the fixed parameters only.
+  pl <- object$tmb_obj$env$parList(par = par)
   mat <- pl[[name, exact = TRUE]]
   if (!is.null(mat) && is.matrix(mat) && identical(dim(mat), c(n_row, n_col))) {
     return(as.matrix(mat))

@@ -1,5 +1,9 @@
 # gllvmTMB development
 
+* `predict(newdata = )` no longer returns missing or wrong values when some
+  or all of the unit-level or within-unit diagonal effects are fixed, as for
+  single-trial binomial traits (refs #1982).
+
 * Fixed-effect calls written with a namespace, such as `splines::ns(x, 2)` or
   `stats::poly(x, 2)`, no longer stop with "the condition has length > 1".
   Unsupported helpers written that way, such as `mgcv::s()` and

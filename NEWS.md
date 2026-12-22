@@ -1,13 +1,6 @@
 # gllvmTMB development
 
-* `gllvmTMB()` and `select_lv()` now accept crossed named kernels for Poisson,
-  NB1, NB2 and beta-binomial responses with their default links. Each kernel is
-  fixed and uses its own grouping column. Models need trait intercepts and ranks
-  zero or one with trait-specific source variances. Poisson and NB2 accept three
-  or more crossed kernels; NB1 and beta-binomial accept two. NB1, NB2 and
-  beta-binomial rank selection needs complete responses. The rank-selection
-  guide shows one simulated example for each family, so check your own fits and
-  folds before relying on a selected rank.
+* `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
@@ -36,6 +29,15 @@
   run and retries from zero if the warm solve errors (#2139, #2148).
   The solver remains experimental. Reported Wald intervals use the
   package's existing curvature, and inference calibration remains partial.
+
+* `gllvmTMB()` and `select_lv()` now accept crossed named kernels for Poisson,
+  NB1, NB2 and beta-binomial responses with their default links. Each kernel is
+  fixed and uses its own grouping column. Models need trait intercepts and ranks
+  zero or one with trait-specific source variances. Poisson and NB2 accept three
+  or more crossed kernels; NB1 and beta-binomial accept two. NB1, NB2 and
+  beta-binomial rank selection needs complete responses. The rank-selection
+  guide shows one simulated example for each family, so check your own fits and
+  folds before relying on a selected rank.
 
 * `simulate(newdata = ...)` draws Poisson counts for ordinary latent
   Poisson fits and matches new-data traits by their fitted labels (#2031).

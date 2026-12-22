@@ -40,17 +40,18 @@ index 4351dea..267a193 100644
  
  .aghq_poisson_report_backend <- function(obj, fn, par) {
 diff --git a/R/aghq-psi-profile.R b/R/aghq-psi-profile.R
-index b1efd1f..128ce1f 100644
+index b1efd1f..dc7950d 100644
 --- a/R/aghq-psi-profile.R
 +++ b/R/aghq-psi-profile.R
-@@ -48,6 +48,12 @@
+@@ -48,6 +48,13 @@
  #' aghq_psi_profile(fit_wide, "a", c(0.02, 0.1))
  #' @export
  aghq_psi_profile <- function(fit, trait, variance) {
 +  if (inherits(fit, "gllvmTMB_multi") && isTRUE(fit$aghq$nested_general)) {
 +    cli::cli_abort(c(
 +      "This diagnostic is not available for the general nested AGHQ route.",
-+      "i" = "It profiles the rank-one Poisson route only."
++      "i" = "It profiles the rank-one Poisson route only.",
++      ">" = "The estimates remain usable. For a profile, refit with {.code gllvmTMBcontrol(aghq = FALSE)}."
 +    ), class = "gllvmTMB_aghq_psi_profile_fit")
 +  }
    if (!inherits(fit, "gllvmTMB_multi") || !isTRUE(fit$aghq$nested_poisson) ||

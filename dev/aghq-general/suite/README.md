@@ -1,0 +1,16 @@
+# Test suite, 22 December 2026
+
+`branch.csv`: all 862 test files on this branch's package code, one file per
+process on Totoro (`fullsuite.R`). 858 files passed. Four failed because the
+Totoro copy had no git history, which those tests read
+(`interval-calibration-ci09`, `bfgs-smoke-contract`, `gapclose-parity-ledger`,
+`g2d-six-species-harness`). The same four passed in the real worktree on the
+Mac: 174, 80, 32 and 30 checks, none failed.
+
+`with-api-patch.csv`: the 206 files that mention AGHQ, diagnosis, standard
+errors or fit checks, with `api/api-alignment.patch` applied. The two of those four files that are in
+this set failed for the same reason. `gapclose-next-steps` failed because one
+new refusal had no next step; that was fixed in the patch and the file then
+passed.
+
+Not run: `R CMD check` and other operating systems.

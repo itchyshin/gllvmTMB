@@ -64,3 +64,12 @@ test_that("supported binomial and logit Beta links are unchanged (#1864)", {
   res <- gllvmTMB:::link_residual_per_trait(fit_beta)
   expect_true(is.finite(res) && res > 0)
 })
+
+test_that("link_residual_per_trait() refuses beta-binomial off the logit link (#1864)", {
+  fit <- .make_mock_fit_link(family_id = 8L, link_id = 2L)
+  err <- expect_error(
+    gllvmTMB:::link_residual_per_trait(fit),
+    class = "gllvmTMB_link_residual_unsupported_link"
+  )
+  expect_match(rlang::cnd_message(err), "Beta-binomial", fixed = TRUE)
+})

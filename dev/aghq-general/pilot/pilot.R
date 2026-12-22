@@ -1,10 +1,12 @@
 ## Recovery pilot. REPORT ONLY: no pass mark, too few replicates for a claim.
-## Compute: Totoro, 28 single-thread workers. Usage: pilot.R <reps> <cores>
+## Compute: Totoro, 28 single-thread workers. Usage: pilot.R <reps> <cores> [<first replicate> <folder> <cells, comma separated>]
 ## Laplace and nested AGHQ see the same datasets. Every attempt keeps its row.
 stopifnot(Sys.getenv("OMP_NUM_THREADS") == "1", Sys.getenv("OPENBLAS_NUM_THREADS") == "1")
 here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L]))
 suppressMessages(library(gllvmTMB))
-a <- as.integer(commandArgs(TRUE)); reps <- a[1L]; cores <- a[2L]
+arg <- commandArgs(TRUE); reps <- as.integer(arg[1L]); cores <- as.integer(arg[2L])
+first <- if (length(arg) > 2L) as.integer(arg[3L]) else 1L
+if (length(arg) > 3L) { here <- file.path(here, arg[4L]); dir.create(here, showWarnings = FALSE) }
 cells <- data.frame(family = c("poisson", "poisson", "binomial", "binomial", "poisson"),
                     d = c(1L, 2L, 1L, 2L, 2L), p = c(5L, 8L, 5L, 8L, 8L), n = c(100L, 100L, 100L, 100L, 300L))
 dir.create(file.path(here, "rows"), showWarnings = FALSE)
@@ -60,7 +62,8 @@ one <- function(cell, rep) {
              row("nested", gllvmTMBcontrol(aghq = 9L, aghq_ridge = Inf, se = FALSE)))
   saveRDS(z, file.path(here, "rows", sprintf("c%d-r%03d.rds", cell, rep))); z
 }
-jobs <- expand.grid(cell = seq_len(nrow(cells)), rep = seq_len(reps))
+jobs <- expand.grid(cell = seq_len(nrow(cells)), rep = first - 1L + seq_len(reps))
+if (length(arg) > 4L) jobs <- jobs[jobs$cell %in% as.integer(strsplit(arg[5L], ",")[[1L]]), ]
 invisible(parallel::mclapply(seq_len(nrow(jobs)), function(i) tryCatch(one(jobs$cell[i], jobs$rep[i]),
   error = function(e) cat("job", i, conditionMessage(e), "\n")), mc.cores = cores, mc.preschedule = FALSE))
 A <- do.call(rbind, lapply(list.files(file.path(here, "rows"), full.names = TRUE), readRDS))

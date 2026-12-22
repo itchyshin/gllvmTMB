@@ -26,7 +26,7 @@ ok <- switch(id,
   G5 = { b <- csv("first-run/tiny-fits-results.csv"); m <- max(abs(b$ll11 - b$ll15))
          cat("largest change 11 to 15 nodes", m, "\n"); nrow(b) == 20L && m < 1e-3 },
   G6 = testthat_ok("^aghq-nested$"),
-  G7 = { b <- csv("pilot/restarts.csv"); cat("fits", nrow(b), "disagree", sum(b$spread > 1e-4),
+  G7 = { b <- csv("pilot/fixed-engine/restarts.csv"); cat("fits", nrow(b), "disagree", sum(b$spread > 1e-4),
          "of those labelled", sum(b$spread > 1e-4 & b$multimodal), "\n")
          nrow(b) >= 20L && all(b$spread <= 1e-4 | b$multimodal) },
   G8 = testthat_ok("aghq"),

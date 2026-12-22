@@ -46,10 +46,11 @@
 ## model has another shape, a list with `kernel` when it is admitted, and a
 ## list with `reason` when only one of this engine's own limits stands in the
 ## way. `explicit` is FALSE for the automatic Laplace refit, which passes a
-## numeric node count the user never asked for.
+## numeric node count the user never asked for. `ridge` is TRUE when the user
+## named a finite loading ridge, which this engine does not have.
 .aghq_nested_admission <- function(k, explicit, d, data, map, par_names, random,
-                                   structure_ok) {
-  if (!structure_ok || !identical(sort(random), c("s_B", "z_B")) || k < 2L) return(NULL)
+                                   structure_ok, ridge = FALSE) {
+  if (!structure_ok || !explicit || !identical(sort(random), c("s_B", "z_B")) || k < 2L) return(NULL)
   p <- data$n_traits
   n <- data$n_sites
   complete <- all(data$is_y_observed == 1L & data$weights_i == 1) &&
@@ -63,11 +64,16 @@
     sum(par_names == "theta_diag_B") == p &&
     all(par_names %in% c("b_fix", "theta_rr_B", "theta_diag_B"))
   kernel <- .aghq_nested_kernel_for(data$family_id_vec, data$link_id_vec)
-  if (!complete || !free || is.null(kernel)) return(NULL)
   ## Fewest traits for which p(p + 1)/2 covariances cover the parameters.
   fewest <- c(3L, 5L, 6L)
-  reason <- if (!explicit) {
-    "nested quadrature runs only when `aghq` is given as a number"
+  reason <- if (is.null(kernel)) {
+    "nested quadrature with free unique variances covers Poisson (log) and binomial (logit) only"
+  } else if (!complete) {
+    "nested quadrature needs one unweighted, observed row for every site and trait"
+  } else if (!free) {
+    "nested quadrature does not support fixed or constrained coefficients, loadings or variances"
+  } else if (ridge) {
+    "nested quadrature with free unique variances has no loading ridge; use `aghq_ridge = Inf`"
   } else if (d > 3L) {
     "nested quadrature with free unique variances covers ranks 1 to 3"
   } else if (p < fewest[d]) {
@@ -95,17 +101,22 @@
   ## falls with slope at most -1, so the root lies between 0 and its value at
   ## 0. Newton steps that leave the bracket, or that are not at least halving,
   ## are replaced by bisection (large counts otherwise creep in from above).
+  ## Far out, exp() overflows and the Newton step shrinks to nothing although
+  ## the slope is still large; that is not convergence, so it bisects too.
   u <- numeric(length(eta))
   h <- sigma * kernel$d1(y, eta, size)
   lo <- pmin(h, 0)
   hi <- pmax(h, 0)
   last <- rep(Inf, length(eta))
+  flat <- 1e-6 * (1 + abs(h))
   for (it in seq_len(200L)) {
     curvature <- 1 - sigma^2 * kernel$d2(y, eta + sigma * u, size)
     new <- u + h / curvature
-    out <- !is.finite(new) | new < lo | new > hi | abs(new - u) > last / 2
+    stuck <- !is.finite(curvature) | !is.finite(h) |
+      (abs(new - u) < 1e-10 & abs(h) > flat)
+    out <- stuck | !is.finite(new) | new < lo | new > hi | abs(new - u) > last / 2
     if (any(out)) new[out] <- (lo[out] + hi[out]) / 2
-    done <- last < 1e-10
+    done <- last < 1e-10 & !stuck
     new[done] <- u[done]
     last <- abs(new - u)
     moved <- max(last)
@@ -289,14 +300,25 @@
   at_zero <- problem$diagonal[par[problem$diagonal] < edge]
   free <- setdiff(seq_along(par), at_zero)
   here <- problem$evaluate(par)
+  ## `better` keeps, for each SD, the trial value that lowered the objective
+  ## most. The best SD can sit just off zero, so small values are tried too.
   drop <- 0
-  for (i in at_zero) for (sd in c(0.02, 0.1)) {
-    moved <- par
-    moved[i] <- sd
-    drop <- max(drop, here$value - problem$evaluate(moved)$value)
+  better <- par
+  for (i in at_zero) {
+    gain <- 0
+    for (sd in c(0.005, 0.02, 0.05, 0.1, 0.2)) {
+      moved <- par
+      moved[i] <- sd
+      now <- here$value - problem$evaluate(moved)$value
+      if (is.finite(now) && now > gain) {
+        gain <- now
+        better[i] <- sd
+      }
+    }
+    drop <- max(drop, gain)
   }
   list(gradient = gradient, grad_max = max(abs(gradient[free])),
-       boundary_drop = drop, n_boundary = length(at_zero),
+       boundary_drop = drop, better = better, n_boundary = length(at_zero),
        mode_residual = here$mode_residual)
 }
 
@@ -344,7 +366,8 @@
   list(first, second, third, fourth)
 }
 
-.aghq_nested_fit <- function(data, opt, d, k, kernel, control, tol = 1e-3) {
+.aghq_nested_fit <- function(data, opt, d, k, kernel, control) {
+  tol <- control$aghq_grad_tol %||% 1e-4
   start <- opt$par
   problem <- .aghq_nested_problem(data, names(start), d, k, kernel)
   diagonal <- problem$diagonal
@@ -376,15 +399,17 @@
   ## The moment gradient differs from the objective's own by a nearly constant
   ## amount near the optimum. Adding that difference removes the bias.
   corrections <- 0L
-  while ((check$grad_max > tol || check$boundary_drop > 1e-6) && corrections < 6L) {
+  ## A non-finite check is a failed check, never an R error.
+  passes <- function(check) isTRUE(check$grad_max <= tol) &&
+    check$boundary_drop <= 1e-6 && isTRUE(check$mode_residual <= 1e-3)
+  while (!passes(check) && is.finite(check$grad_max) && corrections < 6L) {
     corrections <- corrections + 1L
-    init <- par
-    if (check$boundary_drop > 1e-6) {
-      init[diagonal] <- pmax(init[diagonal], 0.1)
-    }
-    moment <- problem$evaluate(par, gradient = TRUE)$gradient
-    shift <- check$gradient - moment
-    shift[diagonal[par[diagonal] < 1e-4]] <- 0
+    ## Restart from the better point just found, not from a fixed lift: a
+    ## larger lift can fall back to zero past an optimum close to it.
+    init <- if (check$boundary_drop > 1e-6) check$better else par
+    slope <- if (identical(init, par)) check$gradient else .aghq_nested_central(problem, init)
+    shift <- slope - problem$evaluate(init, gradient = TRUE)$gradient
+    shift[diagonal[init[diagonal] < 1e-4]] <- 0
     again <- .aghq_nested_optimise(problem, init, floor_sd, shift, factr = 10)
     if (is.null(again) || again$value > value + 1e-7) break
     if (max(abs(again$par - par)) == 0) break
@@ -392,13 +417,18 @@
     value <- again$value
     check <- .aghq_nested_certify(problem, par, floor_sd)
   }
-  converged <- check$grad_max <= tol && check$boundary_drop <= 1e-6
+  converged <- passes(check)
   stop_reason <- if (converged) {
-    "converged: central-difference gradient within tolerance"
+    sprintf("converged: central-difference gradient %.2g; %d of %d unique SDs at zero",
+            check$grad_max, check$n_boundary, length(diagonal))
   } else {
-    sprintf("not converged: central-difference gradient %.2g, boundary drop %.2g",
-            check$grad_max, check$boundary_drop)
+    sprintf("not converged: central-difference gradient %.2g, boundary drop %.2g, mode residual %.2g",
+            check$grad_max, check$boundary_drop, check$mode_residual)
   }
+  ## The certificate concerns the k-node objective only. A rule with six more
+  ## nodes per dimension shows how far that objective is from the integral.
+  finer <- .aghq_nested_problem(data, names(start), d, k + 6L, kernel)
+  node_change <- value - finer$evaluate(par)$value
   stored <- par
   stored[diagonal] <- log(pmax(par[diagonal], floor_sd))
   names(stored) <- names(start)
@@ -425,6 +455,7 @@
     ridge_tau = NA_real_, penalised = FALSE,
     optimizer = "L-BFGS-B", converged = converged, stop_reason = stop_reason,
     grad_max = check$grad_max, grad_tol = tol,
+    node_change = node_change,
     boundary_drop = check$boundary_drop, n_boundary = check$n_boundary,
     mode_residual = check$mode_residual, corrections = corrections,
     n_starts = length(starts), start_used = best,

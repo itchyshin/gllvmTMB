@@ -127,6 +127,13 @@ test_that("rank-two nested AGHQ fits certify their own optimum", {
     expect_true(all(is.finite(predict(fit)$est)))
     expect_null(fit$sd_report)
     expect_error(confint(fit), class = "gllvmTMB_nested_poisson_inference_unsupported")
+    # Profile functions must refuse as well: these are point estimates only.
+    refused <- "gllvmTMB_nested_poisson_inference_unsupported"
+    expect_error(profile_ci_correlation(fit, i = 1, j = 2), class = refused)
+    expect_error(profile_ci_communality(fit), class = refused)
+    expect_error(profile_correlation(fit, i = 1, j = 2), class = refused)
+    expect_error(profile_communality(fit), class = refused)
+    expect_lt(abs(fit$aghq$node_change), 0.01)
     expect_error(aghq_psi_profile(fit, "t1", 0.1),
                  class = "gllvmTMB_aghq_psi_profile_fit")
   }
@@ -166,6 +173,10 @@ test_that("requests outside the nested route keep the Laplace fit and say why", 
   expect_match(mixed$reason, "two trials")
   missing_cell <- reason(poisson5[-3L, ], 2L)
   expect_false(missing_cell$used)
+  expect_match(missing_cell$reason, "every site and trait")
+  probit <- reason(transform(poisson5, y = pmin(y, 10), size = 10), 1L, stats::binomial("probit"))
+  expect_false(probit$used)
+  expect_match(probit$reason, "logit")
   # The automatic refit passes a node count the user did not ask for.
   admit <- function(explicit) {
     problem <- nested_panel(72, 25L, 5L, 2L)
@@ -175,5 +186,107 @@ test_that("requests outside the nested route keep the Laplace fit and say why", 
                            c("z_B", "s_B"), TRUE)
   }
   expect_null(admit(TRUE)$reason)
-  expect_match(admit(FALSE)$reason, "given as a number")
+  expect_null(admit(FALSE))
+})
+
+test_that("a named loading ridge is honoured by Laplace, not dropped", {
+  skip_on_cran()
+  data <- nested_long(nested_panel(81, 30L, 5L, 1L, "binomial"))
+  ridge <- suppressWarnings(nested_call(data, 1L, stats::binomial(), aghq_ridge = 0.3))
+  expect_false(ridge$aghq$used)
+  expect_match(ridge$aghq$reason, "no loading ridge")
+  expect_true(ridge$aghq$penalised)
+  expect_identical(ridge$aghq$ridge_tau, 0.3)
+  free <- nested_call(data, 1L, stats::binomial(), aghq_ridge = Inf)
+  expect_true(free$aghq$used)
+})
+
+test_that("an SD that is best just above zero is not left at zero", {
+  # A stand-in objective: a quartic with its minimum at 0.04 in one SD. A
+  # restart from 0.1 is not needed; the certificate must report the better value.
+  value <- function(par) sum((par[1:2] - 1)^2) + 50 * par[3]^4 - 0.16 * par[3]^2
+  problem <- list(diagonal = 3L, evaluate = function(par, gradient = FALSE)
+    list(value = value(par), mode_residual = 0))
+  check <- .aghq_nested_certify(problem, c(1, 1, 1e-6), 1e-6)
+  expect_gt(check$boundary_drop, 1e-6)
+  expect_identical(check$better[3], 0.05)
+  # When zero is best, nothing better is offered.
+  flat <- list(diagonal = 3L, evaluate = function(par, gradient = FALSE)
+    list(value = sum((par[1:2] - 1)^2) + par[3]^2, mode_residual = 0))
+  expect_identical(.aghq_nested_certify(flat, c(1, 1, 1e-6), 1e-6)$boundary_drop, 0)
+})
+
+test_that("too few nodes for a large variance is reported", {
+  skip_on_cran()
+  set.seed(91)
+  n <- 60L
+  eta <- 1 + outer(rnorm(n), c(2, 1.8, -1.9, 2.1)) + matrix(rnorm(4L * n, sd = 2.2), n)
+  data <- data.frame(size = 40,
+    trait = factor(rep(paste0("t", 1:4), each = n)), site = factor(rep(seq_len(n), 4L)))
+  data$y <- rbinom(4L * n, 40, plogis(2 * as.vector(eta) - 2))
+  expect_warning(
+    fit <- nested_call(data, 1L, stats::binomial()),
+    class = "gllvmTMB_aghq_too_few_nodes")
+  expect_gt(abs(fit$aghq$node_change), 0.01)
+})
+
+test_that("a fit that misses its tolerance says so everywhere", {
+  skip_on_cran()
+  data <- nested_long(nested_panel(95, 25L, 4L, 1L, "binomial"))
+  expect_warning(
+    fit <- nested_call(data, 1L, stats::binomial(), aghq_grad_tol = 1e-14),
+    class = "gllvmTMB_aghq_not_converged")
+  expect_false(fit$aghq$converged)
+  expect_identical(fit$opt$convergence, 1L)
+  expect_match(fit$aghq$stop_reason, "^not converged")
+  expect_identical(fit$aghq$grad_tol, 1e-14)
+})
+
+test_that("an offset enters the integral", {
+  panel <- nested_panel(96, 6L, 4L, 1L)
+  shift <- matrix(seq(-0.6, 0.6, length.out = 24L), 6L)
+  data <- panel$data
+  data$offset_vec <- shift[cbind(data$site_id, data$trait_id) + 1L]
+  value <- .aghq_nested_problem(data, names(panel$par), 1L, 15L,
+    .aghq_nested_kernel_for(2L, 0L))$evaluate(panel$par)$value
+  # Site by site, the offset is the same as moving that site's intercepts.
+  parts <- vapply(1:6, function(i) nested_reference(panel$Y[i, , drop = FALSE],
+    panel$beta + shift[i, ], panel$Lam, panel$sd, panel$size, "poisson"), numeric(1))
+  expect_lt(abs(value + sum(parts)), 1e-6)
+})
+
+test_that("the cell search survives overflow at large counts and SDs", {
+  kernel <- .aghq_nested_kernel_for(2L, 0L)
+  rule <- .gllvmTMB_aghq_grid(1L, 9L)
+  withr::local_seed(97)
+  y <- c(5452970, round(10^stats::runif(4000, 0, 8)))
+  eta <- c(-0.0705, stats::runif(4000, -3, 3))
+  sigma <- c(10, stats::runif(4000, 0.5, 10))
+  cell <- .aghq_nested_cell(y, eta, rep(1, 4001L), sigma, kernel,
+                            drop(rule$nodes), rule$logw, moments = TRUE)
+  expect_true(all(is.finite(cell$log_g)))
+  expect_true(all(is.finite(cell$d1)))
+  # A large count pins the linear predictor near log(y), so a fine trapezoid
+  # there is an independent reference.
+  big <- which(y > 1e4)
+  direct <- vapply(big, function(i) {
+    x <- log(y[i]) + seq(-14, 14, length.out = 4001L) / sqrt(y[i])
+    f <- stats::dpois(y[i], exp(x), log = TRUE) + stats::dnorm(x, eta[i], sigma[i], log = TRUE)
+    max(f) + log(sum(exp(f - max(f))) * (x[2] - x[1]))
+  }, numeric(1))
+  expect_lt(max(abs(cell$log_g[big] - direct)), 1e-6)
+})
+
+test_that("a non-finite objective is reported, not an R error", {
+  panel <- nested_panel(1, 6L, 4L, 1L, "binomial")
+  broken <- list(diagonal = 9:12, evaluate = function(par, gradient = FALSE)
+    list(value = Inf, gradient = NULL, mode_residual = Inf))
+  check <- .aghq_nested_certify(broken, panel$par, 1e-6)
+  expect_false(is.finite(check$grad_max))
+  data <- panel$data
+  data$y[1] <- NaN
+  start <- panel$par
+  start[names(start) == "theta_diag_B"] <- log(start[names(start) == "theta_diag_B"])
+  expect_null(.aghq_nested_fit(data, list(par = start), 1L, 9L,
+    .aghq_nested_kernel_for(1L, 0L), list()))
 })

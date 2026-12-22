@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `gllvmTMB(missing = "include")` now stops with a message pointing to `miss_control(response = "include")` instead of "$ operator is invalid for atomic vectors". A hand-built list that lacks `response`, `predictor` or `engine` is refused too, so build it with `miss_control()`; `missing = NULL` still means the default (refs #1912).
+
 * `gllvmTMB()` now names the wrong argument when a covariance keyword or a family is passed by position after the formula, for example "`unit_obs` must be a single column name", instead of failing with an opaque coercion error (refs #1906).
 
 * `weights = wt` now works in `gllvmTMB()` (long and `traits()` data), `screen_gllvmTMB()` and `ridge_path()` when `wt` is a column of `data`, as in `glmmTMB()`. The expression is evaluated in `data` first, so a column now takes precedence over a variable of the same name in the calling environment (refs #1920, #1940).

@@ -921,6 +921,7 @@ gllvmTMB <- function(
 
   estimator_missing <- missing(estimator)
   estimator <- match.arg(estimator)
+  if (is.null(missing)) missing <- miss_control()
   .gllvmTMB_assert_miss_control(missing)
 
   if (!is.logical(REML) || length(REML) != 1L || is.na(REML)) {
@@ -3966,6 +3967,24 @@ gllvmTMBcontrol <- function(
   ))
 }
 
+## Refuse a `missing =` value that is not miss_control() output, such as the bare
+## string "include", before `missing$response` fails on it (#1912).
+.gllvmTMB_assert_miss_control <- function(missing) {
+  required <- c("response", "predictor", "engine")
+  if (is.list(missing) && all(required %in% names(missing))) {
+    return(invisible(missing))
+  }
+  hint <- if (identical(missing, "drop") || identical(missing, "include")) {
+    "Use {.code missing = miss_control(response = {.val {missing}})} rather than {.code missing = {.val {missing}}}."
+  } else {
+    "For example, {.code missing = miss_control(response = \"include\")}."
+  }
+  cli::cli_abort(c(
+    "{.arg missing} must be the output of {.fn miss_control}.",
+    ">" = hint
+  ))
+}
+
 #' Missing-data control for [gllvmTMB()]
 #'
 #' Configures how [gllvmTMB()] treats missing **responses** and missing
@@ -4016,29 +4035,6 @@ gllvmTMBcontrol <- function(
 #' @seealso [gllvmTMB()] for the `missing =` argument; [gllvmTMBcontrol()] for
 #'   optimiser / initialisation control.
 #'
-.gllvmTMB_assert_miss_control <- function(missing) {
-  required <- c("response", "predictor", "engine")
-  ok <- is.list(missing) &&
-    !is.null(names(missing)) &&
-    all(required %in% names(missing))
-  if (ok) {
-    return(invisible(missing))
-  }
-  hint <- if (is.character(missing) && length(missing) == 1L && !is.na(missing)) {
-    c(
-      "i" = "Use {.code missing = miss_control(response = {.val {missing}})} rather than {.code missing = {.val {missing}}}."
-    )
-  } else {
-    c(
-      "i" = "For example, {.code missing = miss_control(response = \"include\")}."
-    )
-  }
-  cli::cli_abort(c(
-    "{.arg missing} must be the output of {.fn miss_control}.",
-    hint
-  ))
-}
-
 #' @export
 #' @examples
 #' miss_control()                          # defaults: drop / fail / laplace

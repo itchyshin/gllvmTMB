@@ -98,3 +98,33 @@ test_that("bare missing = character is refused with miss_control guidance (#1912
     regexp = "miss_control\\(response = [\"']include[\"']\\)"
   )
 })
+
+test_that("other bare or partial missing values get a valid example (#1912)", {
+  long <- expand.grid(
+    unit = factor(1:12),
+    trait = factor(paste0("sp", 1:3))
+  )
+  set.seed(1912)
+  long$y <- stats::rnorm(nrow(long))
+  fit <- function(missing) {
+    gllvmTMB::gllvmTMB(
+      y ~ 0 + trait,
+      data = long,
+      unit = "unit",
+      missing = missing,
+      control = gllvmTMBcontrol(se = FALSE)
+    )
+  }
+
+  err <- expect_error(fit("model"), regexp = "output of `miss_control\\(\\)`")
+  expect_match(conditionMessage(err), 'response = "include"', fixed = TRUE)
+  expect_no_match(conditionMessage(err), 'response = "model"', fixed = TRUE)
+  expect_error(
+    fit(list(response = "include")),
+    regexp = "output of `miss_control\\(\\)`"
+  )
+  expect_equal(
+    suppressMessages(fit(NULL))$opt$objective,
+    suppressMessages(fit(miss_control()))$opt$objective
+  )
+})

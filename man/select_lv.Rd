@@ -121,7 +121,10 @@ With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
 convergence flag), \code{pd_hessian}, \code{seconds}, and \code{error} (the error
 message when a fit failed, else \code{NA}). The legacy rank sweep also reports
-\code{logLik_gain} over the best smaller rank and a \code{rank_saturated} flag. With \code{criterion = "bic_sites"},
+\code{logLik_gain} (increase in \code{logLik} over the best smaller eligible \code{d},
+\code{Inf} for the smallest eligible \code{d}) and \code{rank_saturated} (\code{TRUE} when a
+higher \code{d} matches the best smaller-rank \code{logLik} to numerical
+precision, so the extra axis adds no empirical support). With \code{criterion = "bic_sites"},
 the table also includes \code{n_sites} and \code{bic_sites}. Eligible fits must
 agree on the observed unit count.}
 \item{selected_d}{The chosen rank under \code{criterion}.}

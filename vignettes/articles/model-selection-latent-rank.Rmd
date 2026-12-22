@@ -858,6 +858,17 @@ one measurement per shared group and positive ranks for both kernels.
 Use the default optimizer controls. In R, the reciprocal starts in
 the final refit use BFGS.
 
+The restart is off by default (`gaussian_restarts = FALSE`). With the
+default, each fold gets one start. A fold that fails its checks then
+leaves the comparison without a winner, and the default can pick a
+different rank from the Julia package on other data. On this example
+both settings score all 16 folds in R and in Julia and select (1,1).
+The restart is what brings the held scores together. The largest
+paired held-score gap between R and Julia is 0.00041 with the restart
+and 4.0 without it. On the same data with the two omitted cells
+restored (100 cells), the gap is 0.030 with the restart and 4.1
+without it. These comparisons come from one fixture.
+
 The Julia companion uses the same two kernels and candidate grid.
 The entries in `rank_candidates` come from the terms' `name`
 arguments. In this example both terms have `d = "auto"`, and
@@ -1474,13 +1485,25 @@ stopifnot(identical(nb1_retry$table, nb1_fit$select_lv$table),
           identical(nb1_retry$folds, nb1_fit$select_lv$folds))
 ```
 
+The restart is off by default (`count_restarts = FALSE`). With the
+default, R and Julia choose different ranks from the same data: R
+chooses `(1, 1)` and Julia `(0, 0)`. A required fold that fails would
+leave either package without a winner. With the restart on, both
+choose `(1, 1)`. The largest paired held-score gap is 0.00018 with
+Julia 1.10.14 and 1.07 with Julia 1.13.5. On 1.13.5 the whole difference
+is one fold of the `(1, 1)` candidate, which scores 1.07 higher than in R
+and on 1.10.14. The default gap is 3.0.
+
 To check sensitivity to the observation mask, omit the third measured
-trait-two count in each fold. On that 392-count fixture, the R opt-in
-and Julia opt-in with the extra BFGS start both select `(1, 1)` and
-return all 16 held scores. The largest paired held-score difference is
-0.05944. The default fits select different ranks on this fixture.
-Inspect the fold scores and the restart diagnostics when comparing
-the selected ranks across packages.
+trait-two count in each fold. On that 392-count fixture, the default
+fits again choose `(1, 1)` in R and `(0, 0)` in Julia, with a largest
+paired held-score gap of 1.96. With the restart on, R and Julia (with
+its extra BFGS start) both select `(1, 1)` and return all 16 held
+scores. The largest paired held-score difference is 0.0594. This
+agreement is for these two masks of one fixture. It does not show that
+the restart should be the default, and it does not carry over to
+other data. Inspect the fold scores and the restart diagnostics when
+comparing the selected ranks across packages.
 
 ## Compare COM-Poisson ranks across clades
 
@@ -2098,6 +2121,31 @@ zinb2_fit <- gllvmTMB(
 )
 stopifnot(identical(zinb2_retry$folds, zinb2_fit$select_lv$folds))
 ```
+
+The restart is off by default (`count_restarts = FALSE`). With the default, R chooses
+`(phy = 1, tip = 0)` and Julia chooses `(phy = 1, tip = 1)` on this
+fixture. With the restart on, both choose `(phy = 1, tip = 0)`.
+A second mask omits the third row of trait 1 and the fourth row of
+trait 3 in each fold, which leaves 424 measured counts. The default
+fits again choose `(1, 0)` in R and `(1, 1)` in Julia. The restart fits
+both choose `(1, 0)`, and the largest paired held-score gap falls from
+2.515 to 1.603.
+
+These statements cover this one simulated fixture. Two separate checks
+use a second simulated data set with 24 groups.
+
+- Inner folds. Three inner folds use groups 1 to 18 (212 training and 106
+  held cells per fit). R and Julia both score all 12 fold scores and both
+  select `(phy = 0, tip = 1)`, with and without the restart. The largest
+  paired fold-score gap is 0.577 without the restart and 0.000023 with it.
+- Outer predictive score. The six reserved groups (106 cells) are scored once
+  from a single fit of `(phy = 0, tip = 1)` to the 318 training cells. The
+  score is -238.153 in R and -238.142 in Julia. Both policies select the same
+  ranks, so this score cannot tell the two policies apart. R reported an
+  unscaled curvature warning on that fit while the prior-scaled check passed.
+
+Agreement on the inner folds does not establish agreement on the outer
+score, and neither check changes the default.
 
 ## Compare ranks for zero-inflated binomial counts
 
@@ -3310,6 +3358,60 @@ for each Poisson response. The held-block score uses the Gaussian
 residual SD from that training fit. Use `rank_criterion` and `rank_folds`
 with `gllvmTMB()` to return the selected fit directly. Inspect the
 measured cell counts and messages in `grid$folds`.
+
+## Which combinations the named-source selector accepts
+
+This table lists what the named-source selector accepted and refused
+when R and Julia were run on the same small datasets. Each row is a
+group of response families. Each column is a way of supplying the
+covariance sources. Each cell gives two answers separated by a slash:
+first the information scores (`aic`, `bic`, `bic_sites`), then
+`blocked_cv`. The answer is `Both` (works in R and Julia), `R` (R
+only), `Julia` (Julia only) or `Neither`.
+
+"Works" means the call scores the candidate ranks. It does not promise
+a winner: a particular dataset can still fail a fit check and leave the
+comparison without one. Where a combination is not available in R, R
+either stops with a message or returns no winner and says the design
+cannot be fitted. Julia stops with an `ArgumentError`.
+
+| Response family | One named source | Two or more named sources, one grouping | Crossed groupings | Phylogeny plus ordinary pair |
+|---|---|---|---|---|
+| Gaussian, estimated SD | Both / Julia | Both / Both | Julia / Neither | Both / Julia |
+| Gaussian, fixed SD (`known_sigma_eps` in R, `sigma_eps_fixed` in Julia) | Both / Julia | Both / Both | two groupings: Both / R; three: Julia / Neither | Both / Julia |
+| Poisson | Both / Julia | Both / Both | Both / Both | Both / Julia |
+| NB2 | Both / Julia | Both / Both | Both / Both | Both / Both |
+| NB1 | Both / Julia | Both / Both | two groupings: Both / Both; three: Julia / Julia | Both / Both |
+| Beta-binomial | Both / Julia | Julia / Julia | two groupings: Both / Both; three: Julia / Julia | Both / Both |
+| Beta, binomial (logit, probit, cloglog), Bernoulli, ordinal (logit, probit), Gamma, Exponential, lognormal, Student-t, censored Poisson, truncated Poisson, truncated NB2, zero-inflated Poisson, NB2 and binomial | Both / Julia | Julia / Julia | Julia / Julia | Both / Both |
+| Hurdle Poisson, NB2 and Beta; mixed Gaussian, Poisson, NB2, Gamma or binomial traits | Julia / Julia | Julia / Julia | Julia / Julia | Both / Both |
+| Delta lognormal, delta Gamma, Tweedie | Neither | Neither | Neither | Both / Both |
+| COM-Poisson | Neither | Neither | Neither | Neither / Julia |
+| Links other than the family default; Gaussian with NB1 traits; Beta with Gamma traits | Neither | Neither | Neither | Neither |
+
+Read the table with these limits.
+
+- Each cell comes from one small simulated dataset per family, run once
+  in each language. The route is what the table records. A different
+  dataset can change whether a winner is returned, not which route is
+  taken.
+- In R, the phylogeny-plus-ordinary column is the pair
+  `phylo_latent(vcv = ...)` plus `latent()` at one grouping. Julia takes
+  the same pair as two `SourceCovariance` sources. The R `animal_latent`
+  spelling is a further R-only route that accepts complete Gaussian
+  BIC, and Gaussian with NB2 or Gaussian with Gamma and NB2 BIC or
+  blocked CV; every other family is refused.
+- The sweep over unnamed ordinary latent terms (`d_max` in R, `Kmax` in
+  Julia) is outside this table. It is the only route that offers AICc.
+- Fold labels work differently. Julia needs `site_groups` for blocked
+  CV on dispersed, binomial, ordinal, zero-inflated, hurdle and grouped
+  Poisson responses. R accepts `site_groups` only for crossed kernels
+  with `criterion = "bic_sites"` and refuses it elsewhere.
+- For crossed kernels with `bic_sites`, R refuses unless you supply
+  `site_groups`, because crossed kernels have no shared site count.
+- A refusal from R that says `site_groups` requires crossed kernels can
+  also appear when the kernels are crossed but the family is outside the
+  crossed list. Read the family row of this table first.
 
 ## What To Report
 

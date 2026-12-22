@@ -1,5 +1,14 @@
 # gllvmTMB development
 
+* The rank-selection article now has one table of the response families,
+  covariance-source layouts and scores that the named-source `select_lv()`
+  accepts in R and in the Julia package GLLVModels.jl, with each unavailable
+  combination marked. It also states that the optional restarts
+  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off by default,
+  that the default can withhold a winner or pick a different rank from Julia on
+  the shared examples, and how far the second-mask comparisons reach. No code
+  path or default changed. A new test file pins eight of the listed limits.
+
 * The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Saved
   results created before this diagnostic can still be printed.
 

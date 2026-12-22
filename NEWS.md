@@ -1,5 +1,9 @@
 # gllvmTMB development
 
+* Printing a column subset of an `anova()` table now shows the columns that were
+  kept instead of failing, and says when the row notes on its p-values were
+  dropped (refs #2012).
+
 * `simulate()` now warns when it receives an argument it does not use, such as
   `family =`, instead of ignoring it silently. The draws are unchanged
   (refs #2004).

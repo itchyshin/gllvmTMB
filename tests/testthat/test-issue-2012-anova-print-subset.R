@@ -23,4 +23,18 @@ test_that("print(anova) works on column-subsetted tables (refs #2012)", {
   expect_s3_class(slim, "anova.gllvmTMB_multi")
   expect_output(print(slim), "Likelihood-ratio comparison")
   expect_no_error(print(slim))
+
+  ## A subset without any standard column still prints what was kept.
+  only_formula <- paste(
+    capture.output(print(av[, "formula", drop = FALSE])), collapse = "\n"
+  )
+  expect_match(only_formula, "value ~ 0 + trait", fixed = TRUE)
+  expect_no_match(only_formula, "0 columns")
+
+  ## A p-value without its row note says that the note was dropped.
+  expect_false(is.na(av$p.value[2]))
+  expect_output(print(av[, c("model", "p.value")]), "Row notes")
+  full <- capture.output(print(av))
+  expect_false(any(grepl("Row notes", full)))
+  expect_true(any(grepl("^Notes:", full)))
 })

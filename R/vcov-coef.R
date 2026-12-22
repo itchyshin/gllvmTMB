@@ -16,6 +16,9 @@
 #' covariance matrix, taken from the fit's TMB `sdreport()`.
 #'
 #' @param object A fitted multivariate model returned by [gllvmTMB()].
+#' @param corr If `TRUE`, return the correlation matrix of the fixed-effect
+#'   estimates ([stats::cov2cor()]) with the same names; if `FALSE` (default),
+#'   return the Wald covariance matrix.
 #' @param ... Ignored, present for S3 consistency.
 #'
 #' @return
@@ -25,6 +28,7 @@
 #' `vcov()`: a square numeric matrix with those same names on both margins.
 #' Rows and columns for coefficients held fixed via `Xcoef_fixed` are `NA` --
 #' a fixed parameter was not estimated, so it has no sampling covariance.
+#' With `corr = TRUE` the entries are correlations and those rows stay `NA`.
 #'
 #' @section Point estimates need no standard errors:
 #' `coef()` works on any fit, including one made with
@@ -110,7 +114,7 @@ coef.gllvmTMB_multi <- function(object, ...) {
 
 #' @rdname gllvmTMB_multi-vcov
 #' @export
-vcov.gllvmTMB_multi <- function(object, ...) {
+vcov.gllvmTMB_multi <- function(object, corr = FALSE, ...) {
   .gllvmTMB_mspl_assert_inference(object, "vcov")
   .gllvmTMB_require_unweighted_inference(object, "vcov", prior_curvature = TRUE)
   nm <- object$X_fix_names %||% character(0)
@@ -148,6 +152,12 @@ vcov.gllvmTMB_multi <- function(object, ...) {
   } else if (length(idx) >= length(nm)) {
     keep <- idx[seq_along(nm)]
     out[] <- cv[keep, keep, drop = FALSE]
+  }
+  if (isTRUE(corr)) {
+    ## Coefficients without a finite variance (held fixed via `Xcoef_fixed`)
+    ## stay NA. Assigning in place keeps the names and `inference_status`.
+    ok <- is.finite(diag(out))
+    out[ok, ok] <- stats::cov2cor(out[ok, ok, drop = FALSE])
   }
   out
 }

@@ -8,10 +8,14 @@
 \usage{
 \method{coef}{gllvmTMB_multi}(object, ...)
 
-\method{vcov}{gllvmTMB_multi}(object, ...)
+\method{vcov}{gllvmTMB_multi}(object, corr = FALSE, ...)
 }
 \arguments{
 \item{object}{A fitted multivariate model returned by \code{\link[=gllvmTMB]{gllvmTMB()}}.}
+
+\item{corr}{If \code{TRUE}, return the correlation matrix of the fixed-effect
+estimates (\code{\link[stats:cor]{stats::cov2cor()}}) with the same names; if \code{FALSE} (default),
+return the Wald covariance matrix.}
 
 \item{...}{Ignored, present for S3 consistency.}
 }
@@ -22,6 +26,7 @@
 \code{vcov()}: a square numeric matrix with those same names on both margins.
 Rows and columns for coefficients held fixed via \code{Xcoef_fixed} are \code{NA} --
 a fixed parameter was not estimated, so it has no sampling covariance.
+With \code{corr = TRUE} the entries are correlations and those rows stay \code{NA}.
 }
 \description{
 \code{coef()} returns the fixed-effect point estimates; \code{vcov()} returns their

@@ -7,39 +7,89 @@
 ## fit that predates AGHQ entirely, `fit$aghq` is simply absent (NULL).
 ## Every helper below treats NULL and `used = FALSE` identically: "Laplace".
 
+## The fields every `fit$aghq` carries, on every route and on the Laplace fit.
+## A route may add its own fields after these. `converged` is NA where the
+## route does not measure it; `ridge_tau` is Inf when there is no ridge.
+## Double brackets throughout: `$` would partly match `k` to `kernel`.
+.aghq_core_info <- function(info) {
+  info <- info %||% list()
+  used <- isTRUE(info[["used"]])
+  core <- list(
+    used = used,
+    k = info[["k"]] %||% NA_integer_,
+    route = info[["route"]] %||% if (used) "template" else "none",
+    blocks = info[["blocks"]] %||% character(0),
+    ridge_tau = info[["ridge_tau"]] %||% Inf,
+    penalised = isTRUE(info[["penalised"]]),
+    optimizer = info[["optimizer"]] %||% NA_character_,
+    converged = info[["converged"]] %||% NA,
+    stop_reason = info[["stop_reason"]] %||% NA_character_,
+    reason = info[["reason"]] %||% NA_character_,
+    n_starts = info[["n_starts"]] %||% NA_integer_,
+    start_used = info[["start_used"]] %||% NA_integer_
+  )
+  c(core, info[setdiff(names(info), names(core))])
+}
+
+## The route of a stored AGHQ fit, also for a fit saved before `route` existed.
+.aghq_route <- function(fit) {
+  info <- fit$aghq
+  if (is.null(info) || !isTRUE(info[["used"]])) return("none")
+  route <- info[["route"]]
+  if (!is.null(route)) return(route)
+  if (isTRUE(info[["nested_general"]])) "nested"
+  else if (isTRUE(info[["nested_poisson"]])) "poisson_rank1"
+  else "template"
+}
+
+## A convergence record the route itself measured, or NULL. The rank-one
+## Poisson route sets `converged` to TRUE by construction, so it has none.
+.aghq_measured_record <- function(fit) {
+  info <- fit$aghq
+  if (!isTRUE(info[["used"]]) || identical(.aghq_route(fit), "poisson_rank1")) {
+    return(NULL)
+  }
+  converged <- info[["converged"]]
+  if (length(converged) != 1L || is.na(converged)) return(NULL)
+  list(converged = isTRUE(converged),
+       stop_reason = as.character(info[["stop_reason"]] %||% NA_character_)[1L])
+}
+
+## How many unique SDs sit at zero, out of how many; NULL without unique SDs.
+.aghq_unique_sd_at_zero <- function(fit) {
+  par <- fit$opt$par
+  index <- which(names(par) == "theta_diag_B")
+  if (!length(index)) return(NULL)
+  n_zero <- fit$aghq[["n_boundary"]] %||% sum(exp(par[index]) < 1e-4)
+  c(zero = as.integer(n_zero), total = length(index))
+}
+
 ## A short human-readable label for the engine that produced `fit`. Used by
 ## print.gllvmTMB_multi(), summary.gllvmTMB_multi() (both in
-## R/methods-gllvmTMB.R) and attached to the logLik() object so AIC()/BIC()
-## can detect a cross-engine comparison.
-##
-## Deliberately reads only `fit$aghq$used`, `$k`, and `$reason` -- not
-## `$blocks`/`$passes`/`$mode_shift` -- because those are provenance detail
-## for `gllvmTMB_diagnose()`, not the one-line summary this label is for.
+## R/methods-gllvmTMB.R), anova() and attached to the logLik() object so
+## AIC()/BIC() can detect a cross-engine comparison. It names the route
+## (what the quadrature covers) and the loading ridge when there is one.
 .aghq_engine_label <- function(fit) {
   info <- fit$aghq
   if (is.null(info) || !isTRUE(info$used)) {
     return("Laplace")
   }
-  k <- info$k
-  ## The node count isn't a separate field in `fit$aghq`; it's embedded in
-  ## `$reason`'s "d = <d>, k = <k>, <nodes> node(s)" clause (R/fit-multi.R,
-  ## the `aghq_info <- list(... reason = sprintf("quadrature on z_B (d = %d, k
-  ## = %d, %d node%s); ...")` assignment). Parse it rather than recompute k^d,
-  ## since d is not itself stored on `fit$aghq` either.
-  n_nodes <- NA_integer_
-  reason <- info$reason
-  if (is.character(reason) && length(reason) == 1L) {
-    m <- regmatches(reason, regexpr("[0-9]+(?=\\s*nodes?\\b)", reason, perl = TRUE))
-    if (length(m) == 1L && nzchar(m)) {
-      n_nodes <- suppressWarnings(as.integer(m))
-    }
-  }
-  if (!is.null(k) && !is.na(k) && !is.na(n_nodes)) {
-    sprintf("AGHQ (k = %d, %d nodes)", as.integer(k), n_nodes)
-  } else if (!is.null(k) && !is.na(k)) {
-    sprintf("AGHQ (k = %d)", as.integer(k))
+  k <- info[["k"]]
+  what <- if (.aghq_route(fit) %in% c("nested", "poisson_rank1")) {
+    "free unique variances"
   } else {
-    "AGHQ"
+    "loadings only"
+  }
+  tau <- info[["ridge_tau"]]
+  ridge <- if (is.numeric(tau) && length(tau) == 1L && is.finite(tau) && tau > 0) {
+    sprintf(", ridge tau = %s", format(tau))
+  } else {
+    ""
+  }
+  if (!is.null(k) && !is.na(k)) {
+    sprintf("AGHQ (k = %d, %s%s)", as.integer(k), what, ridge)
+  } else {
+    sprintf("AGHQ (%s%s)", what, ridge)
   }
 }
 

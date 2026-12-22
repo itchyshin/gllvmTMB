@@ -1,9 +1,8 @@
 # Aligning the new AGHQ engine with Laplace
 
-**Status: `api-alignment.patch` is ready and tested, but not applied. It needs
-Shinichi's approval, because it changes files outside the approved list,
-including one function (`aghq_psi_profile()`) in a file owned by the interval
-study.**
+**Status: applied on 22 December 2026 after Shinichi's approval. It includes one
+added refusal in `aghq_psi_profile()`, in a file owned by the interval study;
+rank-one Poisson profiles are unchanged.**
 
 Boole with Wickham, Emmy and Pat compared the new engine with Laplace and with
 the three older AGHQ routes on 21 December 2026. Emmy wrote the patch, a fresh
@@ -41,7 +40,7 @@ fits before and after and found the numbers identical.
 | Refusals have a Poisson-only class | A general class comes first; the old one is kept |
 | A refusal can read `predict(se.fit = TRUE)()` | `predict(se.fit = TRUE)` |
 | `check_gllvmTMB()` shows four WARN rows for missing standard errors | INFO, "withheld", on both routes that have none |
-| Nothing says that three factors are slow | The help says 2 to 7 minutes on panels of 25 to 80 sites. This needs a second figure before release: with 200 sites and eight traits the median was 31 to 65 minutes |
+| Nothing says that three factors are slow | The help says 2 to 7 minutes on panels of 25 to 80 sites. It now also says 30 to 65 minutes with 200 sites and eight traits |
 
 Two existing test files had to change: one pinned the old label, the other
 compared a diagnostic table that now differs by design.

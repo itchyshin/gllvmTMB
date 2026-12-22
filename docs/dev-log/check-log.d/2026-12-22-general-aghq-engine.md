@@ -24,3 +24,9 @@ but 96 had a restart that stopped more than 1e-4 short, and none was labelled.
 Claim boundary: AGHQ-POIS-01 stays partial. Nothing here supports standard
 errors, intervals, missing cells, other families or structured terms. The
 register, NEWS, help pages and articles were not changed.
+
+To the rank-one Poisson interval lane: the API patch on this branch adds one
+refusal at the top of `aghq_psi_profile()` for fits from the new route, and
+gives rank-one fits the shared `fit$aghq` fields (`R/aghq-poisson-unique.R`).
+Estimates and profiles for rank-one Poisson fits do not change. If you edit
+either file, expect a small merge.

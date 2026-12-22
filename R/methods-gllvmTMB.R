@@ -1249,6 +1249,11 @@ summary.gllvmTMB_multi <- function(object, ...) {
   } else {
     list(available = TRUE, reason = NULL)
   }
+  ## Where standard_errors() would refuse, the summary must not point to it.
+  if (isFALSE(out$se_status$available)) {
+    out$se_status$refused <- .gllvmTMB_standard_errors_refused(object)
+    out$se_status$advice <- .gllvmTMB_no_standard_errors_advice(object)
+  }
 
   if (!is.null(object$source_strength)) out$source_strength <- .structured_rho_metadata(object)
   class(out) <- "summary.gllvmTMB_multi"
@@ -1343,7 +1348,14 @@ print.summary.gllvmTMB_multi <- function(x, digits = 3, ...) {
         sep = ""
       )
     } else if (isFALSE(x$se_status$available)) {
-      if (isTRUE(x$se_status$non_finite)) {
+      if (isTRUE(x$se_status$refused)) {
+        cat(
+          "\n  Std.Err is empty: ", sub("[.]$", "", x$se_status$reason), ".",
+          "\n  Standard errors cannot be computed for this fit; the estimates remain usable.",
+          if (nzchar(x$se_status$advice)) paste0("\n ", x$se_status$advice), "\n",
+          sep = ""
+        )
+      } else if (isTRUE(x$se_status$non_finite)) {
         cat(
           "\n  Std.Err is empty: ", x$se_status$reason, ".",
           "\n  This is a property of the fit, not a missing step -- ",
@@ -1508,7 +1520,7 @@ logLik.gllvmTMB_multi <- function(object, ...) {
   attr(ll, "at_maximum") <- TRUE
   ## Which integration engine produced this value (Arc 0 AGHQ). "Laplace" on
   ## a fit that predates AGHQ (fit$aghq is NULL) or explicitly used it
-  ## (fit$aghq$used == FALSE); "AGHQ (k = ..., N nodes)" otherwise. AIC()/
+  ## (fit$aghq$used == FALSE); the AGHQ node count, route and ridge otherwise. AIC()/
   ## BIC() (R/aghq-report.R) read this indirectly via .aghq_engine_label()
   ## to warn once when a comparison mixes engines.
   attr(ll, "engine") <- .aghq_engine_label(object)
@@ -2874,14 +2886,32 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   )
   grad_finite <- length(g) > 0L && all(is.finite(g))
   flags$max_gradient <- if (grad_finite) max(abs(g)) else NA_real_
-  flags$converged <- isTRUE(
-    .gllvmTMB_build_fit_health(object)$converged && grad_finite
-  )
+  ## An AGHQ route that measured its own convergence is judged on that record.
+  aghq_record <- if (is_mspl) NULL else .aghq_measured_record(object)
+  flags$converged <- if (is.null(aghq_record)) {
+    isTRUE(.gllvmTMB_build_fit_health(object)$converged && grad_finite)
+  } else {
+    aghq_record$converged
+  }
+  flags$aghq_record <- aghq_record
   cat(sprintf(
     "%-44s %s\n",
-    "Converged (optimiser, objective, gradient):",
+    if (is.null(aghq_record)) {
+      "Converged (optimiser, objective, gradient):"
+    } else {
+      "Converged (AGHQ record):"
+    },
     if (flags$converged) "PASS" else "FAIL"
   ))
+  if (!is.null(aghq_record)) {
+    cat(sprintf("%-44s %s\n", "AGHQ stop reason:", aghq_record$stop_reason))
+    unique_zero <- .aghq_unique_sd_at_zero(object)
+    if (!is.null(unique_zero)) {
+      flags$unique_sd_at_zero <- unique_zero
+      cat(sprintf("%-44s %d of %d\n", "Unique SDs at zero:",
+                  unique_zero[["zero"]], unique_zero[["total"]]))
+    }
+  }
   if (grad_finite) {
     cat(sprintf(
       "%-44s %s (max |gr| = %.3g%s)\n",
@@ -2912,12 +2942,16 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
       object$sd_report$pdHess
   }
   flags$pd_hessian <- pd
+  no_se_route <- !is.null(aghq_record) && !sdreport_ok
+  if (no_se_route) flags$pd_hessian <- NA
   cat(sprintf(
     "%-44s %s\n",
     "Hessian positive-definite:",
-    if (is_mspl) "WITHHELD (MSPL point estimate)" else if (pd) "PASS" else "WARN"
+    if (is_mspl) "WITHHELD (MSPL point estimate)" else if (no_se_route) {
+      "NOT APPLICABLE (no standard errors on this AGHQ route)"
+    } else if (pd) "PASS" else "WARN"
   ))
-  if (!sdreport_ok && !is_mspl) {
+  if (!sdreport_ok && !is_mspl && !no_se_route) {
     cat(sprintf(
       "%-44s WARN (%s)\n",
       "sdreport available:",
@@ -2951,7 +2985,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
     cat(sprintf(
       "%-44s %s (max SE = %.3g)\n",
       sprintf("Max fixed-effect SE < %g:", se_thresh),
-      if (!is.na(flags$max_se) && flags$max_se < se_thresh) "PASS" else "WARN",
+      if (no_se_route) "NOT APPLICABLE" else if (!is.na(flags$max_se) && flags$max_se < se_thresh) "PASS" else "WARN",
       flags$max_se
     ))
   }
@@ -5563,7 +5597,8 @@ predict_missing <- function(
       "Missing-response uncertainty is not available for AGHQ fits.",
       "i" = "The available uncertainty routes have not been validated for AGHQ fits.",
       ">" = "Use {.code se = FALSE} for point predictions, or refit with Laplace."
-    ), class = "gllvmTMB_aghq_missing_se_unsupported")
+    ), class = c("gllvmTMB_aghq_inference_unsupported",
+                 "gllvmTMB_aghq_missing_se_unsupported"))
   }
 
   md <- object$missing_data

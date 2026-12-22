@@ -33,9 +33,9 @@ no code with it, and find out where it gives better answers than Laplace.
 
 1. **Merge?** The branch is pushed as a draft pull request (approved 22
    December). Merging changes what `aghq = 9` does for these models, so it needs a separate yes.
-2. **Apply the API patch?** Recommended: yes, before anyone uses the new route.
-   Without it `gllvmTMB_diagnose()` says that a good fit did not converge. The
-   patch also edits `R/aghq-psi-profile.R`, which the interval study owns. See
+2. **API patch: applied 22 December, approved by Shinichi.** Before it,
+   `gllvmTMB_diagnose()` said that a good fit did not converge. It adds one
+   refusal to `R/aghq-psi-profile.R`, which the interval study owns. See
    `dev/aghq-general/api/API-ALIGNMENT.md`.
 3. **One ridge default for all AGHQ routes?** Recommended: document the
    difference now, and study the ridge before changing it.
@@ -73,8 +73,11 @@ no code with it, and find out where it gives better answers than Laplace.
 - Lane notes: `docs/dev-log/lanes/claude-general-aghq/`, this report, and
   `docs/dev-log/check-log.d/2026-12-22-general-aghq-engine.md`.
 
-Not changed: `src/`, `man/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation
-register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
+The API patch then changed 12 files in `R/`, `man/gllvmTMBcontrol.Rd` and three
+test files, including small edits to `R/aghq-poisson-unique.R` and
+`R/aghq-psi-profile.R`.
+
+Not changed: `src/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation register.
 
 ## 3a. Decisions and Rejected Alternatives
 
@@ -111,7 +114,7 @@ register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
 | G7 | Restarts agree, or the fit says they do not | **NOT MET** |
 | G8 | All AGHQ test files | MET, 152 tests, 2,388 checks, none skipped |
 | G9 | Binomial against fixed grids and `lme4::glmer` | MET, 5.7e-13 |
-| G11 | No protected file changed | MET |
+| G11 | No protected file changed | MET before the API patch, which edits two of them with approval |
 
 - **Full test suite:** all 862 test files pass. On Totoro 858 passed; the other
   four need git history, which that copy lacked, and passed in the real worktree

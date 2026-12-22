@@ -475,10 +475,12 @@
   finite <- values[is.finite(values)]
   list(opt = opt, fn = fn, info = list(
     used = TRUE, k = as.integer(k), blocks = c("z_B", "s_B"),
-    ## Marks every nested route for the methods that read it. `ridge_tau` is
-    ## NA, not Inf, so aghq_psi_profile() (rank-one Poisson only) refuses.
+    ## Marks every nested route for the methods that read it. No ridge is
+    ## applied, so `ridge_tau` is Inf like every other unpenalised fit;
+    ## aghq_psi_profile() refuses this route by name.
+    route = "nested",
     nested_poisson = TRUE, nested_general = TRUE, kernel = kernel$name, d = d,
-    ridge_tau = NA_real_, penalised = FALSE,
+    ridge_tau = Inf, penalised = FALSE,
     optimizer = "L-BFGS-B", converged = converged, stop_reason = stop_reason,
     grad_max = check$grad_max, grad_tol = tol,
     node_change = node_change,

@@ -694,7 +694,7 @@ extract_ordination <- function(
     paste0(what, " is not available on an AGHQ fit."),
     "i" = "Quadrature integrates the unit scores out, so the fit has no joint covariance for them. The point scores from {.fn getLV} and {.fn extract_ordination} are conditional modes.",
     ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} (or {.code laplace_auto_refit = FALSE}) for score uncertainty."
-  ), class = class)
+  ), class = c("gllvmTMB_aghq_inference_unsupported", class))
 }
 
 ## `fallback` is the AGHQ route's stored conditional modes (d x n): that tape

@@ -16,7 +16,7 @@ Meta: 2026-12-22, Claude to the next session on this lane.
 | Item | State | Where |
 |---|---|---|
 | Engine, admission, tests | In draft pull request itchyshin/gllvmTMB#2161, not approved to merge | `R/aghq-nested.R`, one branch in `R/fit-multi.R` |
-| API patch, 16 files | CARRIED-OVER: not applied, needs approval | `dev/aghq-general/api/` |
+| API patch, 16 files | Applied 22 December, approved by Shinichi | `dev/aghq-general/api/` |
 | Gate G7 (restarts) | OPEN, red | `dev/aghq-general/pilot/fixed-engine/README.md` |
 | Standard errors | Prototype only, not in the package | `dev/aghq-general/sparse/SE-RESULTS.md` (arithmetic checked by an outside reviewer) |
 | NB2 and Gamma | Not admitted | `dev/aghq-general/dispersion/DISPERSION.md` |
@@ -24,9 +24,6 @@ Meta: 2026-12-22, Claude to the next session on this lane.
 
 ## If he approves
 
-- API patch: `git apply dev/aghq-general/api/api-alignment.patch`, then
-  `devtools::document()` and the AGHQ tests. It edits `R/aghq-psi-profile.R`, so
-  tell the owner of the rank-one interval study first.
 - Standard errors: start from `dev/aghq-general/sparse/se-prototype.R`. Refuse
   a correlation when both unique variances are at zero under one shared factor.
   Run the coverage study on Totoro or DRAC, not on the Mac.

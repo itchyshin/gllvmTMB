@@ -261,13 +261,16 @@ gllvmTMB_wide <- function(
 
   fmla <- stats::as.formula(paste("value ~", rhs_text))
 
+  ## gllvmTMB() looks the `weights` expression up in `data` first, so use a
+  ## name that a column of `X` will not share.
+  .gllvmTMB_w_long <- w_long
   gllvmTMB(
     fmla,
     data = long_df,
     unit = "site",
     family = family,
     phylo_vcv = phylo_vcv,
-    weights = w_long,
+    weights = .gllvmTMB_w_long,
     REML = REML,
     ...
   )

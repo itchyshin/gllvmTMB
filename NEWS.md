@@ -25,6 +25,8 @@
 
 * The data-informed svd restart now also runs when `lambda_constraint` fixes some unit-level loadings. It fills only the free loadings, pinned values are unchanged, and it is kept only when it converges to a lower objective, so such fits can now reach a better optimum with different estimates (refs #1585).
 
+* `indep(..., common = TRUE)` and `scalar()` on the `cluster` and `cluster2` slots now estimate one shared trait variance at that grouping. They were previously accepted and then fitted as one variance per trait, so existing fits of this form will give different estimates, a different log-likelihood and fewer degrees of freedom. `extract_Sigma()` returns the shared value on every diagonal entry. Default `indep()` at those slots still estimates a separate variance per trait, and multinomial traits still refuse `common = TRUE` there. For these pooled fits, `confint()` on `Sigma_cluster` or `Sigma_cluster2` returns `NA` for the Wald and profile bounds, because one parameter does not line up with the per-trait diagonal (refs #2083).
+
 # gllvmTMB 0.9.3
 
 * `select_lv()` previews rank comparison across named covariance sources.
@@ -58,8 +60,6 @@
 * `confint()` now offers parametric bootstrap percentile limits for direct Psi variances on complete-data exact-zero paired Gaussian fits. It preserves zero draws and reports failed refits. Coverage remains unverified.
 
 # gllvmTMB 0.9.2
-
-* `indep(..., common = TRUE)` and `scalar()` on the `cluster` and `cluster2` slots now estimate one shared trait variance at that grouping. `extract_Sigma()` returns that value on every diagonal entry, and the fit counts one free variance parameter there. Default `indep()` at those slots still estimates a separate variance per trait. In: the pooled point estimate for non-multinomial families that already fit `indep()` on those slots. Partial: interval calibration for that pooled variance is not established. Multinomial `common = TRUE` at those slots stays refused (refs #2083).
 
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the

@@ -33,9 +33,12 @@ Assumptions made without asking: none.
 
 - R 4.6.1 on Totoro, one BLAS and one OpenMP thread, installed package, run
   at `7739db954`. The four crossed files passed 63 assertions: 8 (Poisson), 12
-  (NB1), 10 (NB2) and 33 (beta-binomial), with no failures, errors or skips. At
-  the current head the Poisson file has 16 assertions (a later change added
-  site-BIC tests), so the four files hold 71.
+  (NB1), 10 (NB2) and 33 (beta-binomial), with no failures, errors or skips.
+  Rerun at `49ab14692` (the head of the rank-guide wording branch, installed
+  package, same settings), the four files hold 76 assertions: 16 (Poisson), 12
+  (NB1), 15 (NB2) and 33 (beta-binomial), with no failures, errors or skips. The
+  Poisson file gained eight after `7739db954` (site-BIC tests) and the NB2 file
+  gained five.
 - Paired run at `7739db954` in R and `834bc43e3` in Julia: the selected ranks
   agree for all five comparisons, and 69 of 69 numerical checks passed with
   Julia's `Optim.BFGS()` optimizer. With the Julia default optimizer one fold

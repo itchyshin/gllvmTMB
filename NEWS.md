@@ -48,6 +48,18 @@
   guide shows one simulated example for each family, so check your own fits and
   folds before relying on a selected rank.
 
+* `select_lv()` and `gllvmTMB()` (through `rank_candidates`) take four new
+  arguments for rank selection with named covariance sources:
+  `gaussian_restarts`, `count_restarts`, `nb1_restarts` and `site_groups`.
+  The three restart arguments are off by default, so no comparison changes
+  unless you turn one on. Each refits a candidate from extra starting values,
+  using only the training groups of each fold: `gaussian_restarts` for two
+  fixed kernels with Gaussian blocked cross-validation, `count_restarts` for
+  masked repeated NB1 and zero-inflated NB2 blocked cross-validation, and
+  `nb1_restarts` for masked NB1 with two named kernels. `site_groups` gives one
+  site label per row, so `criterion = "bic_sites"` can count sites when the
+  kernels are crossed; `select_lv()` refuses it elsewhere (refs #2140).
+
 * `simulate(newdata = ...)` draws Poisson counts for ordinary latent
   Poisson fits and matches new-data traits by their fitted labels (#2031).
 

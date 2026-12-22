@@ -140,3 +140,24 @@ test_that("#1138: a default (unique = TRUE) fit re-adds both slope tiers", {
     class = "gllvmTMB_predict_newdata_re_dropped"
   )
 })
+
+test_that("#1138: rr_B_slope gives NA for a known unit with a missing slope covariate", {
+  skip_on_cran()
+  skip_if_not_installed("TMB")
+  df <- make_rr_B_slope_1138_data()
+  fit <- fit_rr_B_slope_1138(
+    df,
+    value ~ 0 + trait + latent(1 + temperature | individual, d = 2, unique = FALSE)
+  )
+  full <- suppressMessages(predict(fit, newdata = df[1:4, ]))$est
+  nd <- df[1:4, ]
+  nd$individual <- as.character(nd$individual)
+  nd$temperature[c(2, 3)] <- NA
+  nd$individual[3] <- "NEW1"
+  p_na <- suppressMessages(predict(fit, newdata = nd))$est
+  fixed_only <- predict(fit, newdata = nd, re_form = ~0)$est
+  expect_identical(is.na(p_na), c(FALSE, TRUE, FALSE, FALSE))
+  expect_equal(p_na[c(1, 4)], full[c(1, 4)])
+  ## An unseen unit has no slope effect, so its covariate is not needed.
+  expect_equal(p_na[3], fixed_only[3])
+})

@@ -4028,7 +4028,8 @@ predict.gllvmTMB_multi <- function(
       ## where row o of Z_B_lat is 1 at 2t and x(o) at 2t + 1
       ## (R/fit-multi.R:6450-6456). It is added here, between rr_B and
       ## diag_B, in the same order as the template so training rows agree
-      ## to rounding. Rows whose slope covariate is missing get no contribution.
+      ## to rounding. A missing slope covariate stays NA in that row, as in
+      ## the other slope tiers.
       xs_col <- object$use$rr_B_slope_col
       if (isTRUE(object$use$rr_B_slope) && !is.null(xs_col) &&
             xs_col %in% names(nd) && !is.null(object$report$Lambda_B_slope)) {
@@ -4040,7 +4041,7 @@ predict.gllvmTMB_multi <- function(
         )
         x_s <- as.numeric(nd[[xs_col]])
         ok_s <- !is.na(st_id) & st_id >= 0 & st_id < object$n_sites &
-          !is.na(tr_id) & is.finite(x_s)
+          !is.na(tr_id)
         for (i in which(ok_s)) {
           s <- st_id[i] + 1L
           r <- 2L * tr_id[i] + 1L

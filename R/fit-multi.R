@@ -4959,7 +4959,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       if (length(empty_cats) > 0L)
         cli::cli_warn(c(
           "{fam_label_t}: trait {t} has no observations in {cli::qty(length(empty_cats))}categor{?y/ies} {empty_cats} of 1..{Kt}.",
-          "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) and still pass convergence checks.",
+          "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
       ordinal_K_per_trait[t]      <- Kt

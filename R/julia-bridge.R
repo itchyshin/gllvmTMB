@@ -416,23 +416,40 @@ gllvm_julia_gate_registry <- function() {
 # fails (for example `UndefVarError: laplacecdf`). Starting Julia in one
 # environment that holds GLLVModels, RCall and Suppressor avoids the clash.
 
-.gllvm_julia_env_dir <- function(jl_path, julia_bin = "") {
+# "1.12.6" for the Julia at `julia_bin` ("" when it cannot be run). The path
+# alone does not identify Julia: juliaup keeps it when the version changes.
+.gllvm_julia_version <- function(julia_bin) {
+  if (!nzchar(julia_bin)) {
+    return("")
+  }
+  out <- tryCatch(.gllvm_julia_run(julia_bin, "--version"), error = function(e) character())
+  version <- grep("^julia version ", out, value = TRUE)
+  if (length(version)) sub("^julia version ", "", version[[1L]]) else ""
+}
+
+.gllvm_julia_env_dir <- function(jl_path, julia_bin = "", julia_version = "") {
   key_file <- tempfile()
   on.exit(unlink(key_file), add = TRUE)
-  writeLines(c(normalizePath(jl_path, mustWork = FALSE), julia_bin), key_file)
+  writeLines(c(normalizePath(jl_path, mustWork = FALSE), julia_bin, julia_version), key_file)
   key <- substr(unname(tools::md5sum(key_file)), 1L, 12L)
   file.path(tools::R_user_dir("gllvmTMB", "cache"), "julia-env", key)
 }
 
-# TRUE when the environment must be (re)built: no manifest yet, or the
-# checkout's Project.toml is newer than the environment's manifest.
+# Written only after a complete build. Manifest.toml cannot serve as the marker:
+# Pkg.develop() writes it before the later build steps, which may still fail.
+.gllvm_julia_env_marker <- function(env_dir) {
+  file.path(env_dir, "gllvmTMB-build-complete")
+}
+
+# TRUE when the environment must be (re)built: no complete build yet, or the
+# checkout's Project.toml is newer than the last complete build.
 .gllvm_julia_env_stale <- function(env_dir, jl_path) {
-  manifest <- file.path(env_dir, "Manifest.toml")
-  if (!file.exists(manifest)) {
+  marker <- .gllvm_julia_env_marker(env_dir)
+  if (!file.exists(marker)) {
     return(TRUE)
   }
   project <- file.path(jl_path, "Project.toml")
-  file.exists(project) && isTRUE(file.mtime(project) > file.mtime(manifest))
+  file.exists(project) && isTRUE(file.mtime(project) > file.mtime(marker))
 }
 
 .gllvm_julia_env_build <- function(env_dir, jl_path, julia_bin) {
@@ -444,6 +461,8 @@ gllvm_julia_gate_registry <- function() {
     )
   }
   dir.create(env_dir, recursive = TRUE, showWarnings = FALSE)
+  marker <- .gllvm_julia_env_marker(env_dir)
+  unlink(marker)
   message(
     "gllvmTMB: building the Julia environment for engine = 'julia' in ", env_dir,
     " (GLLVModels.jl from ", jl_path, ", RCall, Suppressor). This is done once ",
@@ -469,6 +488,7 @@ gllvm_julia_gate_registry <- function() {
       call. = FALSE
     )
   }
+  writeLines("complete", marker)
   invisible(env_dir)
 }
 
@@ -478,7 +498,7 @@ gllvm_julia_gate_registry <- function() {
     return(julia_project)
   }
   julia_bin <- .gllvm_julia_binary(julia_home)
-  env_dir <- .gllvm_julia_env_dir(jl_path, julia_bin)
+  env_dir <- .gllvm_julia_env_dir(jl_path, julia_bin, .gllvm_julia_version(julia_bin))
   if (.gllvm_julia_env_stale(env_dir, jl_path)) {
     .gllvm_julia_env_build(env_dir, jl_path, julia_bin)
   }
@@ -491,8 +511,10 @@ gllvm_julia_gate_registry <- function() {
 #' (developed from `jl_path`) together with RCall and Suppressor, the packages
 #' JuliaCall loads. Unless `julia_project` names such an environment, the first
 #' call builds one under `tools::R_user_dir("gllvmTMB", "cache")` (this runs
-#' Julia once and can take several minutes) and reuses it afterwards; it is
-#' rebuilt when the checkout's `Project.toml` is newer than its manifest.
+#' Julia once and can take several minutes) and reuses it afterwards. Building
+#' needs `julia` on `PATH` or `julia_home`. Each Julia version has its own
+#' environment. It is rebuilt when the last build did not finish or when the
+#' checkout's `Project.toml` is newer than the last complete build.
 #' Starting Julia in the default environment and switching to the checkout later
 #' can fail to precompile shared dependencies.
 #'
@@ -507,8 +529,8 @@ gllvm_julia_gate_registry <- function() {
 #'   `GLLVMODELS_JL_PATH`). Earlier path settings remain accepted as
 #'   compatibility aliases.
 #' @param julia_home Julia `bin` directory (default: option `gllvmTMB.julia_home`
-#'   or env `JULIA_HOME`; if unset, JuliaCall auto-discovers and `julia` on
-#'   `PATH` builds the environment).
+#'   or env `JULIA_HOME`; if unset, `julia` must be on `PATH`, unless
+#'   `julia_project` is given).
 #' @param julia_project A resolved Julia environment that already holds
 #'   GLLVModels, RCall and Suppressor (default: option
 #'   `gllvmTMB.julia_project`). If empty, gllvmTMB builds and manages one.

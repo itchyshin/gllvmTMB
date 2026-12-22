@@ -17,8 +17,8 @@ gllvm_julia_setup(
 compatibility aliases.}
 
 \item{julia_home}{Julia \code{bin} directory (default: option \code{gllvmTMB.julia_home}
-or env \code{JULIA_HOME}; if unset, JuliaCall auto-discovers and \code{julia} on
-\code{PATH} builds the environment).}
+or env \code{JULIA_HOME}; if unset, \code{julia} must be on \code{PATH}, unless
+\code{julia_project} is given).}
 
 \item{julia_project}{A resolved Julia environment that already holds
 GLLVModels, RCall and Suppressor (default: option
@@ -32,8 +32,10 @@ Julia is started in one resolved Julia environment that holds GLLVModels.jl
 (developed from \code{jl_path}) together with RCall and Suppressor, the packages
 JuliaCall loads. Unless \code{julia_project} names such an environment, the first
 call builds one under \code{tools::R_user_dir("gllvmTMB", "cache")} (this runs
-Julia once and can take several minutes) and reuses it afterwards; it is
-rebuilt when the checkout's \code{Project.toml} is newer than its manifest.
+Julia once and can take several minutes) and reuses it afterwards. Building
+needs \code{julia} on \code{PATH} or \code{julia_home}. Each Julia version has its own
+environment. It is rebuilt when the last build did not finish or when the
+checkout's \code{Project.toml} is newer than the last complete build.
 Starting Julia in the default environment and switching to the checkout later
 can fail to precompile shared dependencies.
 }

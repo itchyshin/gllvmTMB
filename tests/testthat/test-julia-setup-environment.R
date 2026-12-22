@@ -140,6 +140,9 @@ test_that("the managed environment path is stable and keyed on the checkout", {
   expect_identical(a1, a2)
   expect_false(identical(a1, b))
   expect_false(identical(a1, d))
+  v1 <- .gllvm_julia_env_dir("/x/GLLVModels.jl", "/usr/bin/julia", "1.12.6")
+  v2 <- .gllvm_julia_env_dir("/x/GLLVModels.jl", "/usr/bin/julia", "1.13.5")
+  expect_false(identical(v1, v2))
   expect_match(a1, "julia-env", fixed = TRUE)
 })
 
@@ -148,9 +151,15 @@ test_that("the environment is rebuilt only when missing or older than the checko
   chk <- withr::local_tempdir()
   writeLines("name = \"GLLVModels\"", file.path(chk, "Project.toml"))
   expect_true(.gllvm_julia_env_stale(env, chk))
+  # A manifest alone is not a complete build.
   writeLines("# manifest", file.path(env, "Manifest.toml"))
+  expect_true(.gllvm_julia_env_stale(env, chk))
+  marker <- .gllvm_julia_env_marker(env)
+  writeLines("complete", marker)
   Sys.setFileTime(file.path(chk, "Project.toml"), Sys.time() - 3600)
-  Sys.setFileTime(file.path(env, "Manifest.toml"), Sys.time())
+  # An old manifest that Pkg left untouched does not force another build.
+  Sys.setFileTime(file.path(env, "Manifest.toml"), Sys.time() - 7200)
+  Sys.setFileTime(marker, Sys.time())
   expect_false(.gllvm_julia_env_stale(env, chk))
   Sys.setFileTime(file.path(chk, "Project.toml"), Sys.time() + 60)
   expect_true(.gllvm_julia_env_stale(env, chk))
@@ -203,7 +212,8 @@ test_that("a user-supplied julia_project is used as is; otherwise the managed on
       built <<- built + 1L
       invisible(env_dir)
     },
-    .gllvm_julia_binary = function(julia_home = "") "/usr/bin/julia"
+    .gllvm_julia_binary = function(julia_home = "") "/usr/bin/julia",
+    .gllvm_julia_version = function(julia_bin) "1.12.6"
   )
   expect_identical(
     .gllvm_julia_resolve_project("/my/env", "/x/GLLVModels.jl", ""),
@@ -213,7 +223,63 @@ test_that("a user-supplied julia_project is used as is; otherwise the managed on
   withr::local_envvar(R_USER_CACHE_DIR = withr::local_tempdir())
   managed <- .gllvm_julia_resolve_project("", "/x/GLLVModels.jl", "")
   expect_identical(built, 1L)
-  expect_identical(managed, .gllvm_julia_env_dir("/x/GLLVModels.jl", "/usr/bin/julia"))
+  expect_identical(
+    managed,
+    .gllvm_julia_env_dir("/x/GLLVModels.jl", "/usr/bin/julia", "1.12.6")
+  )
+})
+
+test_that("the Julia version is read from julia --version", {
+  local_mocked_bindings(
+    .gllvm_julia_run = function(julia_bin, args) {
+      expect_identical(args, "--version")
+      structure(c("a juliaup notice", "julia version 1.12.6"), status = 0L)
+    }
+  )
+  expect_identical(.gllvm_julia_version("/usr/bin/julia"), "1.12.6")
+  expect_identical(.gllvm_julia_version(""), "")
+  local_mocked_bindings(
+    .gllvm_julia_run = function(julia_bin, args) stop("cannot run")
+  )
+  expect_identical(.gllvm_julia_version("/usr/bin/julia"), "")
+})
+
+test_that("a build that fails after writing a manifest is retried, then reused", {
+  withr::local_envvar(R_USER_CACHE_DIR = withr::local_tempdir())
+  chk <- withr::local_tempdir()
+  project <- file.path(chk, "Project.toml")
+  writeLines("name = \"GLLVModels\"", project)
+  Sys.setFileTime(project, Sys.time() - 3600)
+  builds <- 0L
+  build_status <- 1L
+  local_mocked_bindings(
+    .gllvm_julia_binary = function(julia_home = "") "/usr/bin/julia",
+    .gllvm_julia_version = function(julia_bin) "1.12.6",
+    .gllvm_julia_run = function(julia_bin, args) {
+      builds <<- builds + 1L
+      env <- .gllvm_julia_env_dir(chk, "/usr/bin/julia", "1.12.6")
+      writeLines("# manifest", file.path(env, "Manifest.toml"))
+      structure("ERROR: Pkg.add failed", status = build_status)
+    }
+  )
+  resolve <- function() suppressMessages(.gllvm_julia_resolve_project("", chk, ""))
+  expect_error(resolve(), "Pkg.add failed")
+  expect_error(resolve(), "Pkg.add failed")
+  expect_identical(builds, 2L)
+  build_status <- 0L
+  env <- resolve()
+  expect_identical(builds, 3L)
+  expect_identical(resolve(), env)
+  expect_identical(builds, 3L)
+
+  # A failed rebuild of a once complete environment is retried too.
+  Sys.setFileTime(project, Sys.time() + 60)
+  build_status <- 1L
+  expect_error(resolve(), "Pkg.add failed")
+  Sys.setFileTime(project, Sys.time() - 3600)
+  build_status <- 0L
+  resolve()
+  expect_identical(builds, 5L)
 })
 
 test_that("setup checks the preload before Julia starts and starts Julia in the environment", {

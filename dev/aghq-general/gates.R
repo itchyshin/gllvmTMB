@@ -30,9 +30,12 @@ ok <- switch(id,
   G5 = { b <- csv("first-run/tiny-fits-results.csv"); m <- max(abs(b$ll11 - b$ll15))
          cat("largest change 11 to 15 nodes", m, "\n"); nrow(b) == 20L && m < 1e-3 },
   G6 = testthat_ok("^aghq-nested$"),
-  G7 = { b <- csv("pilot/fixed-engine/restarts.csv"); cat("fits", nrow(b), "disagree", sum(b$spread > 1e-4),
-         "of those labelled", sum(b$spread > 1e-4 & b$multimodal), "\n")
-         nrow(b) >= 20L && all(b$spread <= 1e-4 | b$multimodal) },
+  G7 = { b <- csv("pilot/fixed-engine/restarts.csv"); v <- abs(as.matrix(b[c("alt1", "alt2", "alt3")]))
+         ## Every restart must finish and land within 1e-4 of the fit, unless the fit says "multimodal".
+         bad <- apply(v, 1L, function(x) anyNA(x) || any(x > 1e-4))
+         cat("fits", nrow(b), "failed restarts", sum(is.na(v)), "fits with a restart over 1e-4 away or failed", sum(bad),
+             "of those labelled", sum(bad & b$multimodal), "better optimum missed", sum(b$spread > 1e-4, na.rm = TRUE), "\n")
+         nrow(b) >= 20L && all(!bad | b$multimodal) },
   G8 = testthat_ok("aghq"),
   G9 = identical(run("binomial-check.R"), "BINOMIAL PASS"),
   G11 = { f <- system2("git", c("-C", shQuote(file.path(here, "..", "..")), "diff", "--name-only", "af71e2f33"), stdout = TRUE)

@@ -34,7 +34,7 @@ one <- function(cell, rep) {
       family = if (x$family == "poisson") poisson() else binomial(), control = control))), error = identity)
     r <- data.frame(cell = cell, family = x$family, d = x$d, p = x$p, n = x$n, rep = rep, engine = engine,
                     seconds = proc.time()[[3L]] - t0, status = "error", converged = NA, used = NA, boundary = NA,
-                    loglik = NA, grad = NA, multimodal = NA, missed = NA,
+                    loglik = NA, grad = NA, multimodal = NA, missed = NA, alt1 = NA, alt2 = NA, alt3 = NA,
                     var_bias = NA, shared_bias = NA, unique_bias = NA, cor_rmse = NA, sigma_rmse = NA, max_loading = NA)
     if (inherits(fit, "error")) { r$status <- substr(conditionMessage(fit), 1, 80); return(r) }
     th <- fit$opt$par; L <- fit$report$Lambda_B; u <- exp(2 * th[names(th) == "theta_diag_B"]); H <- tcrossprod(L) + diag(u)
@@ -54,7 +54,9 @@ one <- function(cell, rep) {
       v <- vapply(1:3, function(i) { s <- base
         s[P$loading] <- rnorm(length(P$loading), 0, 0.6); s[P$diagonal] <- runif(length(P$diagonal), 0.1, 0.8)
         o <- gllvmTMB:::.aghq_nested_optimise(P, s, 1e-6); if (is.null(o)) NA_real_ else o$value }, 1)
-      r$missed <- max(0, fit$opt$objective - min(v, na.rm = TRUE))
+      ## Positive: the restart ended worse than the fit; negative: better; NA: it failed.
+      r[c("alt1", "alt2", "alt3")] <- v - fit$opt$objective
+      r$missed <- if (all(is.na(v))) NA_real_ else max(0, fit$opt$objective - min(v, na.rm = TRUE))
     }
     r
   }
@@ -68,6 +70,7 @@ invisible(parallel::mclapply(seq_len(nrow(jobs)), function(i) tryCatch(one(jobs$
   error = function(e) cat("job", i, conditionMessage(e), "\n")), mc.cores = cores, mc.preschedule = FALSE))
 A <- do.call(rbind, lapply(list.files(file.path(here, "rows"), full.names = TRUE), readRDS))
 write.csv(A, file.path(here, "pilot.csv"), row.names = FALSE)
-N <- A[A$engine == "nested" & !is.na(A$missed), ]
-write.csv(data.frame(cell = N$cell, rep = N$rep, spread = N$missed, multimodal = N$multimodal),
+N <- A[A$engine == "nested" & A$used %in% TRUE, ]
+write.csv(data.frame(cell = N$cell, rep = N$rep, spread = N$missed, multimodal = N$multimodal,
+                     alt1 = N$alt1, alt2 = N$alt2, alt3 = N$alt3),
           file.path(here, "restarts.csv"), row.names = FALSE)

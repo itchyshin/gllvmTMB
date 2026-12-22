@@ -113,7 +113,11 @@ register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
 - **Full test suite:** all 862 test files pass. On Totoro 858 passed; the other
   four need git history, which that copy lacked, and passed in the real worktree
   (`dev/aghq-general/suite/`).
-- @@RCMD@@
+- `R CMD check` on Totoro, without the test suite (run separately), vignettes or
+  the PDF manual: 0 errors, 0 warnings, 1 note, both with and without the API
+  patch. The note, about `tail()` in `.confint_named_kernel_psi_bootstrap`, comes
+  from code already on `main`. The proposed help example was not run; it is
+  marked `\donttest`.
 - Reviews: a four-part review with refutation, a check of the fixes, an API
   review, a check of the API patch, and a final review of the statistics, the
   code and the claims.

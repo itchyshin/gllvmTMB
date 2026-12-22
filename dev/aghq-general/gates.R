@@ -23,6 +23,10 @@ ok <- switch(id,
   G3 = identical(run("test-kernels.R"), "KERNELS PASS"),
   G4 = { b <- csv("gate-rerun.csv"); bad <- sum(!(abs(b$gap) <= 1e-3))
          print(summary(b$gap)); cat("panels", nrow(b), "outside 1e-3:", bad, "\n"); nrow(b) == 20L && bad <= 2L },
+  G4P = { b <- csv("package-gate.csv"); for (k in c(9L, 15L)) { x <- b[b$k == k, ]
+            cat("nodes", k, "panels", nrow(x), "AGHQ used", sum(x$used %in% TRUE), "converged", sum(x$converged %in% TRUE),
+                "outside 1e-3:", sum(!(abs(x$gap) <= 1e-3)), "largest gap", max(abs(x$gap)), "\n") }
+          all(table(b$k) == 20L) && all(b$used %in% TRUE) && all(tapply(!(abs(b$gap) <= 1e-3), b$k, sum) <= 2L) },
   G5 = { b <- csv("first-run/tiny-fits-results.csv"); m <- max(abs(b$ll11 - b$ll15))
          cat("largest change 11 to 15 nodes", m, "\n"); nrow(b) == 20L && m < 1e-3 },
   G6 = testthat_ok("^aghq-nested$"),

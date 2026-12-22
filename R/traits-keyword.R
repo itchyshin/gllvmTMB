@@ -482,6 +482,8 @@ rewrite_traits_lhs <- function(
     ))
   }
 
+  .gllvmTMB_reject_namespaced_covstruct_keywords(formula[[3L]])
+
   ## ---- Capture the traits(...) call expression from the LHS ---------
   ## traits(<expr>, <expr>, ...) — pass the expression list verbatim to
   ## tidyselect::eval_select via a synthesised `c(...)` call.

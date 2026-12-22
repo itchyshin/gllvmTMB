@@ -41,3 +41,16 @@ Expected: under 3 hours on 24 cores. A failed rule is reported and not changed.
   A second search (ten starts, loadings with SD 1.5, unique SDs from 0 to 2) looks
   further away. It is reported without a rule.
 - The share of fits labelled FALSE is reported beside V1, since labels excuse a miss.
+
+## Reference search at 15 nodes, requested by Shinichi after the first results
+
+The first search fitted its starts at nine nodes and only compared them at 15. This one
+does both at 15 nodes (`search15.jl`), on the same 600 datasets, with new seeds: 20
+starts drawn as before, and one start from the new engine's estimate.
+
+- V5. No fit with `starts_agree = TRUE` misses a better optimum: the best of the 20 is not
+  more than 1e-4 above where the engine's own estimate leads at 15 nodes.
+- Reported: misses among fits labelled FALSE, how far the engine's estimate moves when
+  refitted at 15 nodes, failures, timeouts and running time.
+
+A missing or failed dataset counts as a miss.

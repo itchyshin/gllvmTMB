@@ -21,9 +21,14 @@ cell and then fixed. "Modest" loadings are 0.35 to 0.8 and unique SDs 0.3 to
 | 12 | Poisson | 0.3 | large | 1 | 6 | 800 |
 | 13 | binomial logit | 20 trials | modest | 1 | 6 | 200 |
 | 14 | Poisson | 10 | modest | 1 | 6 | 200 |
+| 15 | binomial logit | 2 trials | large | 1 | 3 | 200 |
+| 16 | Poisson | 0.3 | large | 1 | 3 | 200 |
 
 Cells 11 and 12 ask whether a Laplace error shrinks with more sites. Cells 13
-and 14 are data-rich controls, where the two methods should agree.
+and 14 are data-rich controls, where the two methods should agree; if they do
+not, look for a fault before reading any other cell. Cells 15 and 16 use the
+fewest traits the model allows, where earlier loadings-only work found Laplace
+at its worst.
 
 **Estimands.** Total trait variance (loadings plus unique, link scale), its
 shared and unique parts, and between-trait correlations.
@@ -37,16 +42,29 @@ new engine. Each AGHQ optimum is re-evaluated at 15 nodes.
 square error of correlations; failures, zero unique variances and loadings
 above 10, all out of every attempt.
 
-**Rule, fixed now.** In a cell, "AGHQ is materially better" needs either
-(a) Laplace mean bias in total variance beyond 10% in size, with AGHQ at least
-5 percentage points closer to zero, on the median as well as the mean; or
-(b) correlation error at least 10% lower with AGHQ.
-In each case the paired difference must exceed two Monte Carlo standard
-errors. Otherwise the cell reads "no material difference". A cell in which
-more than 5% of AGHQ optima change by over 0.01 log-likelihood at 15 nodes is
-reported as "9 nodes not enough" and is not used for the rule.
+**Rule, fixed now.** In a cell, one method is "materially better" than the other if either
+(a) the other's mean bias in total variance is beyond 10% in size, and its own
+is at least 5 percentage points closer to zero, on the median as well as the
+mean; or (b) its correlation error is lower by at least 10% and by at least
+0.01. In each case the paired difference must exceed two Monte Carlo standard
+errors. The rule is the same in both directions, and a cell can favour one
+method on variance and the other on correlation. Otherwise the cell reads "no
+material difference", with the standard error printed so that low power shows.
+A cell in which more than 5% of AGHQ optima change by over 0.01
+log-likelihood at 15 nodes, or cannot be checked, reads "9 nodes not enough".
+A cell in which fewer than 95% of planned datasets give a fit from both
+methods, with AGHQ actually used, reads "not decided: failures".
 
-**Limits.** One truth per cell, two families, no covariates, no one-trial
+**Convergence.** The rank-one Poisson solver reports convergence whenever its
+optimiser stops normally, while the new engine certifies its gradient. The two
+convergence counts are not comparable.
+
+**Amended 21 Dec, 21:25, before any run,** after an outside review: the rule
+was one-sided, silently dropped fits that fell back to Laplace, and had no
+floor on the correlation gain. Cells 15 and 16 were added.
+
+**Limits.** Earlier (July) campaigns had no unique variances, so their numbers
+do not carry over. One truth per cell, two families, no covariates, no one-trial
 binary data. This says nothing about intervals.
 
 **Compute.** Totoro, at most 28 single-thread workers, timed first, under

@@ -7,15 +7,15 @@ a <- commandArgs(TRUE); reps <- as.integer(a[1L]); cores <- as.integer(a[2L]); s
 out <- file.path(here, a[3L]); dir.create(file.path(out, "rows"), recursive = TRUE, showWarnings = FALSE)
 b <- "binomial"; q <- "poisson"
 cells <- data.frame(
-  family = c(b, b, b, b, q, q, q, q, b, q, b, q, b, q),
-  level  = c(2, 2, 4, 4, .3, .3, 1, 1, 2, .3, 2, .3, 20, 10),   # trials, or typical count
-  scale  = c(1, 1.8, 1, 1.8, 1, 1.8, 1, 1.8, 1.8, 1.8, 1.8, 1.8, 1, 1),
-  d = c(rep(1L, 8), 2L, 2L, rep(1L, 4)), p = c(rep(6L, 8), 8L, 8L, rep(6L, 4)),
-  n = c(rep(200L, 10), 800L, 800L, 200L, 200L))
+  family = c(b, b, b, b, q, q, q, q, b, q, b, q, b, q, b, q),
+  level  = c(2, 2, 4, 4, .3, .3, 1, 1, 2, .3, 2, .3, 20, 10, 2, .3),   # trials, or typical count
+  scale  = c(1, 1.8, 1, 1.8, 1, 1.8, 1, 1.8, 1.8, 1.8, 1.8, 1.8, 1, 1, 1.8, 1.8),
+  d = c(rep(1L, 8), 2L, 2L, rep(1L, 6)), p = c(rep(6L, 8), 8L, 8L, rep(6L, 4), 3L, 3L),
+  n = c(rep(200L, 10), 800L, 800L, rep(200L, 4)))
 truth <- function(cell) {
   x <- cells[cell, ]
   ## Cells 11 and 12 reuse the truth of cells 2 and 6, so only n differs.
-  set.seed(7000L + c(1:10, 2L, 6L, 13L, 14L)[cell])
+  set.seed(7000L + c(1:10, 2L, 6L, 13:16)[cell])
   L <- matrix(runif(x$p * x$d, 0.35, 0.8), x$p, x$d)
   if (x$d == 2L) { L[, 2L] <- L[, 2L] * rep_len(c(1, -1), x$p); L[1L, 2L] <- 0 }
   list(beta = if (x$family == q) log(x$level) + runif(x$p, -0.3, 0.3) else runif(x$p, -0.8, 0.8),

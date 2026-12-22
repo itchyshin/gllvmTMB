@@ -278,6 +278,9 @@ values and the field did not change the likelihood. The fit then has
 \code{convergence_status = "not_converged"}. Rescale the response to a standard
 deviation near 1 and refit before reading those estimates. If the rescaled
 fit still reports no field, the data may contain no detectable field.
+The row is not computed for other families or links, REML or adaptive
+Gauss-Hermite fits, weighted or penalised fits, or models with more than
+one spatial term or any other random effect.
 
 A \code{WARN} row, including \code{pdHess = FALSE}, means that Wald standard
 errors or curvature-based inference need more care; it is not by

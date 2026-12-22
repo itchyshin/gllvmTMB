@@ -31,12 +31,15 @@ Assumptions made without asking: none.
 
 ## 5. Checks Run
 
-- R 4.6.1 on Totoro, one BLAS and one OpenMP thread, installed package. The four
-  crossed files passed 8 (Poisson), 12 (NB1), 10 (NB2) and 31 (beta-binomial)
-  assertions, with no failures, errors or skips.
-- Paired run at the previous heads, `93e46e4c4` in R and `2477e9e2a` in Julia:
-  the selected ranks agree for all five comparisons. Of 69 numerical checks, 67
-  passed. The two failures are the fold described in section 10.
+- R 4.6.1 on Totoro, one BLAS and one OpenMP thread, installed package, run
+  at `7739db954`. The four crossed files passed 63 assertions: 8 (Poisson), 12
+  (NB1), 10 (NB2) and 33 (beta-binomial), with no failures, errors or skips. At
+  the current head the Poisson file has 16 assertions (a later change added
+  site-BIC tests), so the four files hold 71.
+- Paired run at `7739db954` in R and `834bc43e3` in Julia: the selected ranks
+  agree for all five comparisons, and 69 of 69 numerical checks passed with
+  Julia's `Optim.BFGS()` optimizer. With the Julia default optimizer one fold
+  score differs by 0.677 (section 10).
 
 ## 6. Tests of the Tests
 
@@ -65,10 +68,10 @@ limit and used far too many cores on a shared machine. It was stopped.
 ## 10. Known Residuals
 
 Right-group beta-binomial CV, ranks `(0, 1)`, second fold: R scores -81.675 and
-the Julia default scores -82.352. On the training data R reaches -224.9379 with
-its default, BFGS and eight starts. Julia's default stops at -224.9544 and
-reports convergence. Julia with `optimizer = BFGS()` gives the R score on all
-eight folds. The selected ranks are the same either way.
+the Julia default scores -82.352, a difference of 0.677. On the training data
+R reaches -224.9379 with its default, BFGS and eight starts. Julia's default
+stops at -224.9544 and reports convergence. Julia with `optimizer = BFGS()`
+gives the R score on all eight folds. The selected ranks are the same either way.
 
 `man/select_lv.Rd` was edited by hand to match the roxygen comments, because the
 test machine has roxygen2 7.3.3 and the package uses 8.0.0.

@@ -1,11 +1,11 @@
 ## Sparse-data comparison; see DESIGN.md. Totoro, at most 28 single-thread workers.
-## Usage: sparse.R <reps> <cores> <output folder>
+## Usage: sparse.R <reps> <cores> <output folder> [<cells file>]
 stopifnot(Sys.getenv("OMP_NUM_THREADS") == "1", Sys.getenv("OPENBLAS_NUM_THREADS") == "1")
 here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L]))
 suppressMessages(library(gllvmTMB))
 a <- commandArgs(TRUE); reps <- as.integer(a[1L]); cores <- as.integer(a[2L]); stopifnot(cores <= 28L)
 out <- file.path(here, a[3L]); dir.create(file.path(out, "rows"), recursive = TRUE, showWarnings = FALSE)
-source(file.path(here, "cells.R"))
+source(file.path(here, if (is.na(a[4L])) "cells.R" else a[4L]))
 one <- function(cell, rep) {
   x <- cells[cell, ]; t <- truth(cell); dat <- draw(cell, rep)
   d <- x$d; fam <- if (x$family == q) poisson() else binomial()

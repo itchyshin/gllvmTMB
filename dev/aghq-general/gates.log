@@ -1,0 +1,90 @@
+## G1 03:35:46
+fixtures 20 largest gap at 15 nodes 2.465612e-08 
+G1 MET
+exit 0
+## G2 03:35:47
+rank 1 = shipped rank-one objective (k = 25)               2.842e-14  (< 1e-08) ok
+rank 2 vs fixed grid, k = 15, seed 1                       1.220e-09  (< 1e-06) ok
+rank 2 vs fixed grid, k = 15, seed 2                       9.823e-09  (< 1e-06) ok
+rank 2 vs fixed grid, k = 15, seed 3                       3.227e-09  (< 1e-06) ok
+rank 3 vs fixed grid, k = 15                               2.431e-08  (< 1e-05) ok
+binomial rank 2 vs fixed grid, k = 15                      4.209e-11  (< 1e-06) ok
+zero unique SD, rank 2, k = 15                             6.542e-11  (< 1e-06) ok
+rank 2 with a zero column = rank 1                         0.000e+00  (< 1e-08) ok
+same value as the prototype                                5.684e-14  (< 1e-08) ok
+same gradient as the prototype                             6.994e-14  (< 1e-06) ok
+moment gradient vs central difference, k = 15              3.420e-06  (< 1e-04) ok
+200 x 5, k = 9 value+gradient s: 0.129 
+chunked panel = sum of its halves                          4.547e-12  (< 1e-08) ok
+extreme counts give a finite value                         0.000e+00  (< 5e-01) ok
+ENGINE PASS
+G2 MET
+exit 0
+## G3 03:35:59
+            value       d1       d2
+poisson  2.06e-15 2.73e-10 2.65e-10
+binomial 5.09e-15 4.24e-09 4.74e-10
+broken copies, largest error: 20.21461 39.99013 
+PACKAGE KERNELS PASS
+binomial_logit tail symmetry max err 1.05e-13
+binomial_probit tail symmetry max err 0.00e+00
+                           kernel       d1       d2     daux    max_d2 closed_form tails_finite   ok
+poisson_log           poisson_log 3.01e-10 5.13e-10       NA -6.14e-06    1.53e-16         TRUE TRUE
+binomial_logit     binomial_logit 8.44e-09 1.02e-09       NA -6.14e-06    2.97e-15         TRUE TRUE
+binomial_probit   binomial_probit 2.17e-10 1.44e-08       NA -2.58e-31    1.39e-15         TRUE TRUE
+binomial_cloglog binomial_cloglog 3.34e-10 1.70e-09       NA  0.00e+00    1.20e-15         TRUE TRUE
+nbinom2_log           nbinom2_log 8.70e-09 2.42e-09 1.12e-08 -5.53e-07    1.07e-14         TRUE TRUE
+gamma_log               gamma_log 7.49e-10 9.50e-10 2.55e-09 -1.84e-08    3.53e-16         TRUE TRUE
+negative control, broken poisson d1: ok = FALSE 
+negative control, broken binomial d2: ok = FALSE 
+KERNELS PASS
+G3 MET
+exit 0
+## G4 03:36:00
+      Min.    1st Qu.     Median       Mean    3rd Qu.       Max. 
+-3.447e-04 -2.169e-04 -1.373e-04 -1.586e-04 -9.142e-05 -3.128e-05 
+panels 20 outside 1e-3: 0 
+G4 MET
+exit 0
+## G4P 03:36:00
+nodes 9 panels 20 AGHQ used 20 converged 20 outside 1e-3: 0 largest gap 0.0003446867 
+nodes 15 panels 20 AGHQ used 20 converged 20 outside 1e-3: 0 largest gap 5.102699e-06 
+G4P MET
+exit 0
+## G4B 03:36:01
+binomial rank 1 panels 20 AGHQ used 20 converged 20 outside 1e-3: 0 largest gap 0.0002614329 
+binomial rank 2 panels 20 AGHQ used 20 converged 20 outside 1e-3: 1 largest gap 0.001080591 
+binomial rank 3 panels 20 AGHQ used 20 converged 20 outside 1e-3: 0 largest gap 0.0002705422 
+poisson rank 3 panels 20 AGHQ used 20 converged 20 outside 1e-3: 1 largest gap 0.001967287 
+G4B MET
+exit 0
+## G5 03:36:01
+largest change 11 to 15 nodes 0.0001214059 
+G5 MET
+exit 0
+## G6 03:36:01
+tests 17 passed 93 failed 0 errors 0 skipped 0 
+G6 MET
+exit 0
+## G7 03:38:32
+fits 450 failed restarts 0 fits with a restart over 1e-4 away or failed 96 of those labelled 0 better optimum missed 0 
+G7 NOT MET
+exit 1
+## G9 03:38:32
+fixed grid, rank 1, seed 1                               7.518e-12 (< 1e-06) ok
+fixed grid, rank 1, seed 2                               1.361e-11 (< 1e-06) ok
+fixed grid, rank 1, seed 3                               3.979e-12 (< 1e-06) ok
+fixed grid, rank 2, seed 1                               2.415e-10 (< 1e-06) ok
+fixed grid, rank 2, seed 2                               6.580e-12 (< 1e-06) ok
+fixed grid, rank 2, seed 3                               7.044e-11 (< 1e-06) ok
+glmer nAGQ = 25, log-likelihood at its own estimates     5.684e-13 (< 1e-04) ok
+glmer estimates are stationary for the nested rule       3.946e-06 (< 2e-02) ok
+BINOMIAL PASS
+G9 MET
+exit 0
+## G11 03:38:39
+files changed 102 forbidden 0  
+interval files changed (refusal of nested fits, approved 21 Dec): R/profile-derived-curves.R R/profile-derived.R 
+G11 MET
+exit 0
+## G8 03:38:56

@@ -180,7 +180,9 @@ is_traits_lhs <- function(formula) {
 
 .traits_compact_formula_has_intercept <- function(rhs, eval_env) {
   rhs_formula <- stats::as.formula(call("~", rhs), env = eval_env)
-  base::attr(stats::terms(rhs_formula), "intercept") == 1L
+  base::attr(
+    stats::terms(rhs_formula, allowDotAsName = TRUE), "intercept"
+  ) == 1L
 }
 
 .traits_is_one <- function(expr) {

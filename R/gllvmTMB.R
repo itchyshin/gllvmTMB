@@ -114,6 +114,8 @@
 #'   Joined fields are available to fixed effects but cannot be coefficient
 #'   bases, grouping columns, or covariance sources. In wide input, key this
 #'   table by the synthetic column name `trait` and omit the `trait` argument.
+#'   A main effect of such a field needs `0 +`, as in
+#'   `traits(...) ~ 0 + pathway`, because trait intercepts already contain it.
 #' @param trait Name of the column holding the trait factor (the
 #'   "trait" dimension of the unit × trait response matrix). Default
 #'   `"trait"`.
@@ -1719,6 +1721,7 @@ gllvmTMB <- function(
       unwrap = TRUE
     )
   }
+  .column_data_assert_not_trait_aliased(formula, trait, column_vars)
   column_coef_spec <- .parse_column_coef_formula(
     formula = formula,
     trait_col = trait,

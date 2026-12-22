@@ -559,3 +559,40 @@ test_that("public phylo coefficient syntax requires an explicit source", {
     ), class = "gllvmTMB_column_coef_source_invalid"
   )
 })
+
+test_that("a column_data main effect with trait intercepts names the 0 + form (#1757)", {
+  skip_if_not_installed("tidyr")
+  wide <- .coef_foundation_wide()
+  meta <- .coef_foundation_column_data()
+  fit <- function(formula, data = wide, ...) {
+    suppressMessages(gllvmTMB(
+      formula, data = data, column_data = meta, unit = "site",
+      family = gaussian(), silent = TRUE,
+      control = gllvmTMBcontrol(se = FALSE), ...
+    ))
+  }
+  expect_error(
+    fit(traits(sp_a, sp_b, sp_c) ~ pathway),
+    "~ 0 \\+ pathway", class = "gllvmTMB_rank_deficient_design"
+  )
+  expect_error(
+    fit(traits(sp_a, sp_b, sp_c) ~ latitude + leaf_area, REML = TRUE),
+    "~ 0 \\+ leaf_area", class = "gllvmTMB_rank_deficient_design"
+  )
+  ## The coefficient helpers check overlap later; the same advice comes first.
+  expect_error(
+    fit(traits(sp_a, sp_b, sp_c) ~ pathway + column_coef(1 + latitude | trait)),
+    "~ 0 \\+ pathway", class = "gllvmTMB_rank_deficient_design"
+  )
+  expect_error(
+    fit(value ~ 0 + trait + pathway, data = .coef_foundation_long()),
+    "~ 0 \\+ pathway", class = "gllvmTMB_rank_deficient_design"
+  )
+
+  means <- fit(traits(sp_a, sp_b, sp_c) ~ 0 + pathway)
+  expect_identical(colnames(means$X_fix), c("pathwayC3", "pathwayC4"))
+  ## An interaction with row data is not constant within a trait.
+  slopes <- fit(traits(sp_a, sp_b, sp_c) ~ latitude:pathway)
+  expect_equal(ncol(slopes$X_fix), 5L)
+  expect_equal(sum(grepl("^trait", colnames(slopes$X_fix))), 3L)
+})

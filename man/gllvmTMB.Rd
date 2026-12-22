@@ -410,7 +410,9 @@ changes the default ML fit.}
 must have the same name as \code{trait} and exactly match the response columns.
 Joined fields are available to fixed effects but cannot be coefficient
 bases, grouping columns, or covariance sources. In wide input, key this
-table by the synthetic column name \code{trait} and omit the \code{trait} argument.}
+table by the synthetic column name \code{trait} and omit the \code{trait} argument.
+A main effect of such a field needs \verb{0 +}, as in
+\code{traits(...) ~ 0 + pathway}, because trait intercepts already contain it.}
 
 \item{known_sigma_eps}{Optional known observation-error standard deviation.
 Supply one finite nonnegative number when the same error standard deviation

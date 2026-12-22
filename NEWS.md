@@ -15,6 +15,8 @@
   Direct integration checks the likelihood on a small example. Standard
   errors and intervals are unavailable for this experimental point fit.
 
+* Documented a known limitation for `ordinal_probit()` and `ordinal_logit()`: when the highest ordinal category has no observations, K is taken from the largest observed code and no fit-time warning is given (unlike empty intermediate categories). Recode or merge unused top levels before fitting (refs #1397).
+
 # gllvmTMB 0.9.3
 
 * `select_lv()` previews rank comparison across named covariance sources.

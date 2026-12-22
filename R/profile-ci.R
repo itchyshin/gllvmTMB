@@ -39,7 +39,7 @@
 #' @keywords internal
 #' @noRd
 .qchisq_threshold <- function(level) {
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort(
       "{.arg level} must be a single value in (0, 1); got {level}."
     )
@@ -76,7 +76,7 @@
 ## correction for gllvmTMB. Callers must require an explicit, scientifically
 ## justified df and label the result as a sensitivity analysis.
 .qt_threshold <- function(level, df) {
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort(
       "{.arg level} must be a single value in (0, 1); got {level}."
     )

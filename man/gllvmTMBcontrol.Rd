@@ -305,7 +305,12 @@ explicit \code{aghq = FALSE} is incompatible.}
 
 \item{aghq_shift_tol, aghq_grad_tol, aghq_f_tol}{Convergence tolerances for the
 adaptation loop: the quadrature-point shift, the gradient at the adaptation
-point, and the change in objective. Defaults \code{1e-4}, \code{1e-4}, \code{1e-9}.}
+point, and the change in objective. Defaults \code{1e-4}, \code{1e-4}, \code{1e-9}.
+In the ordinary adaptation loop, \code{aghq_grad_tol} and \code{aghq_grad_tol_rel}
+are checked against the gradient with the quadrature points held fixed;
+the gradient of the full AGHQ objective can be larger. Two stops use the
+full objective's gradient instead: recovery after a cap-1 stall, and the
+direct solver (stop reason containing "fully adapted").}
 
 \item{aghq_grad_tol_rel}{Relative gradient tolerance, tested as
 \verb{max|grad| / max(1, |objective|)}. Default \code{1e-6}. The gradient of a

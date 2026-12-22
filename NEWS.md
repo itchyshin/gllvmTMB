@@ -32,6 +32,15 @@
   The solver remains experimental. Reported Wald intervals use the
   package's existing curvature, and inference calibration remains partial.
 
+* `gllvmTMB()` and `select_lv()` now accept crossed named kernels for Poisson,
+  NB1, NB2 and beta-binomial responses with their default links. Each kernel is
+  fixed and uses its own grouping column. Models need trait intercepts and ranks
+  zero or one with trait-specific source variances. Poisson and NB2 accept three
+  or more crossed kernels; NB1 and beta-binomial accept two. NB1, NB2 and
+  beta-binomial rank selection needs complete responses. The rank-selection
+  guide shows one simulated example for each family, so check your own fits and
+  folds before relying on a selected rank.
+
 * `simulate(newdata = ...)` draws Poisson counts for ordinary latent
   Poisson fits and matches new-data traits by their fitted labels (#2031).
 

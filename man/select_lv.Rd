@@ -323,6 +323,35 @@ probability mass. Each training response for blocked CV needs at
 least two distinct positive amounts. Set \code{cluster} to the unit
 column. Use \code{tweedie(p = 1.5)} for fixed power or \code{tweedie()} to
 estimate a power per response in each training fit.
+For crossed Poisson log models, use distinct, fixed named kernels,
+trait intercepts, and ranks zero or one with trait-specific source
+variances. Use a separate measurement unit and omit the observation SD.
+Blocked CV holds out complete groups of one source and requires
+measured training responses in the associated groups of each other source.
+The three-source tutorial example uses explicit BFGS controls.
+
+For complete crossed NB2 log counts, the tutorial uses \code{nbinom2()}
+with two fixed named kernels, trait intercepts, and the same
+trait-specific source variances. Use measured-cell BIC and hold out
+complete groups of one source for blocked CV. A required fold that
+fails, including at the Poisson-size limit, prevents CV selection.
+
+The crossed NB1 tutorial uses the same complete-data layout with
+the NB1 log likelihood. The NB1 dispersion diagnostic applies to
+each training fit. A required fold at the Poisson limit cannot
+supply an eligible held score.
+
+The crossed beta-binomial example uses complete responses, two fixed
+named kernels, trait intercepts, and at least two trials per cell.
+Use measured-cell BIC or blocked CV with whole groups of one source.
+Retain trait-specific source variances at ranks zero and one.
+When the default optimizer reports singular convergence, the selector
+retries that fit once with BFGS on the same data. This applies to each
+information-criterion candidate, each training fold and the selected refit.
+Explicit optimizer settings turn the retry off. A returned fit that used
+it carries the first message and log likelihood in
+\code{betabinomial_rank_restart}.
+
 Poisson blocked CV with phylogenetic and ordinary latent sources uses
 trait intercepts, one response row per unit, and a fold label for each unit.
 Two named \code{kernel_latent()} terms with distinct fixed matrices supplied

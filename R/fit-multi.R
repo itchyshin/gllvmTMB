@@ -1995,6 +1995,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (length(columns) == 1L) columns else NA_character_
   }, character(1L))
   crossed_kernels <- length(unique(stats::na.omit(kernel_columns))) > 1L
+  crossed_log_count <- crossed_kernels &&
+    (all(family_id_vec == 2L & link_id_vec == 0L) || all(family_id_vec == 5L & link_id_vec == 0L))
+  crossed_nb1 <- crossed_kernels && all(family_id_vec == 15L & link_id_vec == 0L)
+  crossed_beta_binomial <- crossed_kernels && all(family_id_vec == 8L & link_id_vec == 0L)
   crossed_groups <- NULL
   if (crossed_kernels) {
     tier_names <- kernel_source_names[kernel_tier_idx]
@@ -2007,14 +2011,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     latent_ranks <- vapply(parsed$covstructs[kernel_latent_idx], function(cs) {
       isTRUE(as.numeric(cs$extra$d %||% 1L) == 1)
     }, logical(1L))
-    if (length(kernel_names) != 2L || length(kernel_tier_idx) != 2L ||
+    n_crossed <- if (crossed_log_count) length(kernel_names) else 2L
+    if (length(kernel_names) != n_crossed || length(kernel_tier_idx) != n_crossed ||
         anyDuplicated(tier_names) || anyNA(same_source) ||
-        !identical(kernel_columns, same_source) || length(unique(tier_columns)) != 2L ||
+        !identical(kernel_columns, same_source) || length(unique(tier_columns)) != n_crossed ||
         !all(named_kernel) || !all(unlist(bare_groups)) || !all(psi_by_source == 1L) ||
         any(is_kernel_unique & kernel_source_modes == "unique" & !is_auto_phylo_psi) ||
         !all(latent_ranks)) {
       cli::cli_abort(c(
-        "Crossed kernels require two distinctly named intercept-only kernel sources.",
+        "Crossed kernels require distinctly named intercept-only kernel sources.",
         ">" = "Use one {.fn kernel_indep} or {.code kernel_latent(d = 1, unique = TRUE)} per grouping column, with a different {.arg name} for each."
       ), class = "gllvmTMB_crossed_kernel_unsupported")
     }
@@ -2022,8 +2027,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     trait_means <- identical(attr(fixed_terms, "term.labels"), trait) ||
       (length(attr(fixed_terms, "term.labels")) == 0L &&
        attr(fixed_terms, "intercept") == 1L)
-    if (is.null(known_sigma_eps) || known_sigma_eps <= 0 ||
-        any(family_id_vec != 0L | link_id_vec != 0L) ||
+    gaussian_crossed <- !is.null(known_sigma_eps) && known_sigma_eps > 0 &&
+      all(family_id_vec == 0L & link_id_vec == 0L)
+    if ((!gaussian_crossed && !((crossed_log_count || crossed_nb1 || crossed_beta_binomial) && is.null(known_sigma_eps))) ||
         !identical(estimator, "ml") || isTRUE(REML) ||
         !identical(engine, "tmb") || !identical(control$integration, "laplace") ||
         !is.null(control$loading_ridge) || !is.null(control$fixed_effect_priors) ||
@@ -2033,8 +2039,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         !is.null(lambda_constraint) || !is.null(Xcoef_fixed) ||
         !is.null(parsed$offset_expr) || !is.null(parsed$structured_rho) || !trait_means) {
       cli::cli_abort(c(
-        "Crossed kernels require native Gaussian identity ML with Laplace integration and positive fixed observation SD.",
-        ">" = "Supply positive {.arg known_sigma_eps} and intercept-only means. Omit REML, offsets, non-unit weights, priors, and extra covariance specifications."
+        "Crossed kernels require native Gaussian identity, Poisson log, NB1 log, NB2 log or beta-binomial logit ML with Laplace integration.",
+        ">" = "Use intercept-only means and supply positive {.arg known_sigma_eps} for Gaussian only. Omit REML, offsets, non-unit weights, priors, and extra covariance specifications."
       ), class = "gllvmTMB_crossed_kernel_unsupported")
     }
     crossed_groups <- lapply(tier_columns, function(column) {
@@ -2049,11 +2055,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     })
     names(crossed_groups) <- tier_names
     group_pairs <- unique(as.data.frame(crossed_groups))
-    if (any(vapply(group_pairs, anyDuplicated, integer(1L)) == 0L)) {
+    crossing <- utils::combn(seq_along(crossed_groups), 2L, function(pair) {
+      jointly <- unique(group_pairs[pair])
+      all(vapply(jointly, anyDuplicated, integer(1L)) > 0L)
+    })
+    if (!all(crossing)) {
       cli::cli_abort(c(
-        "The two kernel groupings must cross in the fitted records.",
+        "Each pair of kernel groupings must cross in the fitted records.",
         "i" = "At least one level in each grouping must occur with multiple levels of the other.",
-        ">" = "Use one grouping column for shared groups, or supply records with two crossed grouping columns."
+        ">" = "Use one grouping column for shared groups, or supply records with crossed grouping columns."
       ), class = "gllvmTMB_crossed_kernel_grouping")
     }
     for (r in seq_along(crossed_groups)) {
@@ -2115,7 +2125,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     log_count <- log_poisson || log_nb2 || log_nb1
     estimated_gaussian_sd <- is.null(known_sigma_eps) && all(family_id_vec == 0L & link_id_vec == 0L)
     fitted_kernel_split <- FALSE
-    if ((log_count || estimated_gaussian_sd) && !crossed_kernels && all(named_kernel) &&
+    if ((log_count || crossed_beta_binomial || estimated_gaussian_sd) &&
+        (!crossed_kernels || crossed_log_count || crossed_nb1 || crossed_beta_binomial) && all(named_kernel) &&
         identical(estimator, "ml") && !isTRUE(REML) && identical(engine, "tmb") &&
         identical(control$integration, "laplace") && is.null(known_V) &&
         is.null(control$kernel_psi_sd_prior) && is.null(control$loading_ridge) &&
@@ -2126,8 +2137,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         isTRUE(as.numeric(cs$extra$d %||% 1L) == 1)
       }, logical(1L)))
     }
+    split_count <- if (crossed_log_count) length(kernel_names) else 2L
     if (!is.null(known_sigma_eps) || fitted_kernel_split) {
-      if (length(kernel_tier_idx) == 2L && length(kernel_names) == 2L &&
+      if (length(kernel_tier_idx) == split_count && length(kernel_names) == split_count &&
           (crossed_kernels || (!is.null(species) && species %in% names(data)))) {
         trait_col <- if (is.character(trait) && length(trait) == 1L &&
                          trait %in% names(data)) trait else "trait"
@@ -2158,8 +2170,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             as.logical(is_y_observed)
           }
           observed[is.na(observed)] <- FALSE
-          eligible <- observed & !is.na(trait_values) &
-            !is.na(source_groups[[1L]]) & !is.na(source_groups[[2L]])
+          eligible <- observed & !is.na(trait_values) & stats::complete.cases(source_groups)
           declared_traits <- if (is.factor(data[[trait_col]])) {
             levels(data[[trait_col]])
           } else {
@@ -2210,18 +2221,26 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             ## including cross-lineage K_HP blocks, cannot separate its two
             ## kernel-specific variances. Require independent K patterns on
             ## the observed same-trait blocks for every declared trait.
-            known_error_kernel_split <- all(psi_pattern_ranks[1L, ] == 2L) &&
+            known_error_kernel_split <- all(psi_pattern_ranks[1L, ] == split_count) &&
               (!estimated_gaussian_sd || any(psi_pattern_ranks[2L, ] == 3L))
           }
         }
       }
     }
-    if ((!known_error_kernel_split || sum(is_kernel_unique) != 2L) && log_count) {
+    if ((!known_error_kernel_split || sum(is_kernel_unique) != split_count) && crossed_beta_binomial) {
+      cli::cli_abort(c(
+        "Crossed beta-binomial kernels must be separable on the observed cells.",
+        "i" = "Each response trait needs distinct same-trait kernel patterns with trait-specific source variances.",
+        ">" = "Check the crossed grouping and supplied kernels for each trait."
+      ))
+    }
+    if ((!known_error_kernel_split || sum(is_kernel_unique) != split_count) && log_count) {
       count_family <- if (log_poisson) "Poisson" else if (log_nb2) "NB2" else "NB1"
       cli::cli_abort(c(
         "The requested multi-kernel uniqueness terms cannot be fitted under this design.",
         "i" = paste0("Log-", count_family,
-                     " ML requires two separable named kernels on the same grouping with ranks zero or one."),
+                     if (crossed_log_count || crossed_nb1) " ML requires separable crossed kernel patterns for every observed trait." else
+                       " ML requires two separable named kernels on the same grouping with ranks zero or one."),
         ">" = "Use unit weights and at least three measured traits for a positive rank."
       ))
     }
@@ -2232,7 +2251,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ">" = "Check the same-trait replicates and kernel patterns, or supply a fixed observation SD with {.arg known_sigma_eps}."
       ))
     }
-    if (!known_error_kernel_split || sum(is_kernel_unique) != 2L) {
+    if (!known_error_kernel_split || sum(is_kernel_unique) != split_count) {
       cli::cli_abort(c(
         "The requested multi-kernel uniqueness terms cannot be fitted under this design.",
         "i" = "Two named Gaussian kernel tiers require a fixed observation SD and distinct same-trait kernel patterns for every declared trait.",
@@ -4712,6 +4731,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Beta-binomial rows: y must be a non-negative integer in [0, n_trials],
   ## same support as binomial() (#1356 sibling of the binomial integrality gap).
   bb_rows <- (family_id_vec == 8L) & !masked_response
+  if (crossed_beta_binomial && any(!is.finite(n_trials[bb_rows]) | n_trials[bb_rows] < 2L)) {
+    cli::cli_abort(
+      c(
+        "Crossed beta-binomial fits require at least two trials per observed cell.",
+        ">" = "Check the success and failure counts. Every observed cell needs two or more trials."
+      ),
+      class = "gllvmTMB_response_support"
+    )
+  }
   if (any(bb_rows)) {
     if (any(y[bb_rows] < 0) ||
         any(y[bb_rows] > n_trials[bb_rows]) ||

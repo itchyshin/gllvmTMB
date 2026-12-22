@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* With `missing = miss_control(response = "include")`, `gllvmTMB()` now ignores a missing or infinite weight on a row whose response is `NA`, as the default `"drop"` mode already did. This holds for long and `traits()` data and for every family, including binomial, where `weights` are trial counts; `gllvmTMB_wide()` with binomial trial counts and `NA` responses no longer stops either. A non-finite weight on an observed response is still an error (refs #2051).
+
 * `gllvmTMB()` now stops when every observed response has a weight of zero. Before, such a fit used no data but still reported convergence with an objective of 0. Fits in which only some weights are zero are unchanged (refs #1950).
 
 * `gllvmTMB()` now stops when the `unit` factor has levels with no rows in `data`, names them, and suggests `droplevels()`. Before, each such level counted as a unit and appeared in `getLV()` and `ordiplot()` with a score of zero. A unit that has rows but whose responses are all `NA` is still accepted, and fits with `engine = "julia"` are unchanged (refs #1952).

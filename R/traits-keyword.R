@@ -678,7 +678,8 @@ rewrite_traits_lhs <- function(
   ## gllvmTMB_wide()). Under "drop" the NA cells are removed, so the weight
   ## vector is replicated and then subset by the NA mask to length n_obs.
   ## Under "include" every cell is kept, so the long stack has the FULL
-  ## nrow * ntraits rows and the weight vector is replicated with no NA drop;
+  ## nrow * ntraits rows and the weight vector is replicated with no NA drop
+  ## (a non-finite weight on a masked cell is replaced by 1, #2051);
   ## the masked rows are gated out of the likelihood (the weight value at a
   ## masked row is irrelevant -- its NLL contribution is already zero).
   weights_long <- normalise_weights(
@@ -691,11 +692,8 @@ rewrite_traits_lhs <- function(
     },
     n_units = nrow(data),
     n_traits = length(trait_cols),
-    na_mask = if (drop_na_cells) {
-      na_mat
-    } else {
-      NULL
-    }
+    na_mask = na_mat,
+    drop_masked = drop_na_cells
   )
 
   if (cbind_mode) {

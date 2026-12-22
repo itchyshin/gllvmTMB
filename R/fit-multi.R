@@ -4130,7 +4130,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (has_binom && !is.null(weights) && is.numeric(weights) &&
         length(weights) == nrow(data)) {
       n_trials <- as.numeric(weights)
-      if (any(!is.finite(n_trials)) || any(n_trials <= 0))
+      ## A masked row (response = "include") needs no trial count; it gets a
+      ## safe sentinel below. gllvmTMB_wide() writes 0 there (#589, #2051).
+      n_trials_obs <- if (is.null(is_y_observed)) n_trials else
+        n_trials[as.logical(is_y_observed)]
+      if (any(!is.finite(n_trials_obs)) || any(n_trials_obs <= 0))
         cli::cli_abort(c(
           "`weights` (used as binomial size) must be positive and finite.",
           ">" = "Pass a positive finite trial count per row, e.g. {.code weights = n_trials}."

@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* **Changed estimate:** for `ordinal_probit()` and `ordinal_logit()` traits, `predict(type = "response")` and `fitted()` now return the expected category on the 1 to K scale, computed from the fitted cutpoints, with or without `newdata`. They used to return `pnorm(eta)` or `plogis(eta)`, a number between 0 and 1 that is not a category quantity once K > 2. With `se.fit = TRUE` the standard error is the delta-method standard error of the expected category. `type = "link"` and `predict_missing()` are unchanged (refs #1949).
+
 * `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).
 
 * `predict(newdata = )` now keeps the unit and species labels supplied in `newdata` when a level was not in the training data, instead of returning `NA` for them. A message counts the rows with an unseen or missing unit level and says they get population-level predictions (zero unit effect), and the unit tiers are reported as re-added only when at least one row matches a training unit. A column that contains an unseen level is returned as character. The predicted values are unchanged (refs #1946).

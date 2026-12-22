@@ -616,8 +616,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
       out[i] <- .tab_recorded_mean(e, tab_phi[i], tab_delta[i])
       if (fid == 23L) out[i] <- (1 - zi_row[i]) * out[i]
     } else if (fid == 14L) {
-      ## ordinal_probit carries no single-row response mean; keep the latent
-      ## (probit) scale rather than fabricate one.
+      ## ordinal_probit: placeholder on the latent (probit) scale. predict()
+      ## overwrites these rows with the expected category
+      ## (`.gllvmTMB_ordinal_expected_category()`), which needs the cutpoints.
       out[i] <- stats::pnorm(e)
     } else if (fid == 20L) {
       ## ordinal_logit: same "no single-row response mean" situation as
@@ -3643,6 +3644,13 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #'   offset is re-evaluated against `newdata`, so this is exact rather than
 #'   an approximation.
 #'
+#'   For [ordinal_probit()] / [ordinal_logit()] traits `"response"` is the
+#'   **expected category** \eqn{E[k] = \sum_k k \cdot P(\mathrm{category}\ k
+#'   \mid \eta, \tau)} on the 1 to K scale, computed from the fitted
+#'   cutpoints (see [extract_cutpoints()]), not a probability. This holds
+#'   with and without `newdata`, and `se.fit` is the delta-method standard
+#'   error of that expected category.
+#'
 #'   On a mixed-family fit the returned `est` column mixes scales by design
 #'   (expected counts beside probabilities). The fit's family/source column
 #'   is returned alongside it so each row's scale is identifiable.
@@ -4432,11 +4440,10 @@ predict.gllvmTMB_multi <- function(
           tab_delta = object$tmb_data$tab_delta[tids_row + 1L],
           tab_phi = object$report$phi_beta[tids_row + 1L]
         )
-        if (any(fid_vec %in% c(14L, 20L))) {
-          ecat <- .gllvmTMB_ordinal_expected_category_vec(object, eta_link)
-          ord <- fid_vec %in% c(14L, 20L)
-          out$est[ord] <- ecat[ord]
-        }
+        ## ordinal_probit / ordinal_logit rows: expected category (#1949).
+        out$est <- .gllvmTMB_ordinal_expected_category(
+          object, out$est, eta_link, fid_vec, tids_row + 1L
+        )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)
       }
@@ -4471,14 +4478,18 @@ predict.gllvmTMB_multi <- function(
         }
         tr_tab <- match(as.character(out[[object$trait_col]]),
                         levels(object$data[[object$trait_col]]))
+        eta_link <- out$est
         out$est <- .apply_linkinv_per_row(
-          out$est,
+          eta_link,
           per_row$fid,
           per_row$lid,
           sigma_eps = object$report$sigma_eps,
           zi = zi_row_nd,
           tab_delta = object$tmb_data$tab_delta[tr_tab],
           tab_phi = object$report$phi_beta[tr_tab]
+        )
+        out$est <- .gllvmTMB_ordinal_expected_category(
+          object, out$est, eta_link, per_row$fid, tr_tab
         )
       } else if (!is.null(fid_vec) && !is.null(tids_train) &&
             object$trait_col %in% names(out)) {
@@ -4515,14 +4526,18 @@ predict.gllvmTMB_multi <- function(
         } else {
           rep(NA_real_, n_tr)
         }
+        eta_link <- out$est
         out$est <- .apply_linkinv_per_row(
-          out$est,
+          eta_link,
           fid_by_trait[tr_out],
           lid_by_trait[tr_out],
           sigma_eps = object$report$sigma_eps,
           zi = zi_by_trait[tr_out],
           tab_delta = object$tmb_data$tab_delta[tr_out],
           tab_phi = object$report$phi_beta[tr_out]
+        )
+        out$est <- .gllvmTMB_ordinal_expected_category(
+          object, out$est, eta_link, fid_by_trait[tr_out], tr_out
         )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)
@@ -4550,6 +4565,10 @@ predict.gllvmTMB_multi <- function(
           eta, fid_vec, lid_vec,
           sigma_eps = object$report$sigma_eps,
           zi = zi_row_se
+        )
+        ## ordinal rows: derivative of the expected category, to match `est`.
+        deriv <- .gllvmTMB_ordinal_expected_category(
+          object, deriv, eta, fid_vec, tids_se + 1L, deriv = TRUE
         )
         out$se.fit <- se_link * abs(deriv)
       } else {
@@ -5853,9 +5872,8 @@ predict_missing <- function(
   ## response mean, so `predict(object, type = "response")` (via
   ## `.apply_linkinv_per_row()`) falls back to the latent probit/logit-scale
   ## `pnorm(eta)`/`plogis(eta)` -- not a category quantity once K > 2.
-  ## Scoped to predict_missing()'s masked-row output only: replace those
-  ## rows' `est` with the expected category. The generic predict() path is
-  ## untouched.
+  ## Replace those rows' `est` with the expected category. predict() does
+  ## the same for its own rows via `.gllvmTMB_ordinal_expected_category()`.
   if (identical(type, "response")) {
     fid_vec <- object$tmb_data$family_id_vec
     if (!is.null(fid_vec) && length(fid_vec) == n_model &&
@@ -5865,6 +5883,49 @@ predict_missing <- function(
   }
 
   rownames(out) <- NULL
+  out
+}
+
+## Expected category for the ordinal_probit (fid 14) / ordinal_logit (fid 20)
+## rows of a `predict(type = "response")` result, on any row set (training
+## rows or `newdata`). `eta` is the link-scale predictor, `fid` the per-row
+## family id and `trait` the per-row 1-based trait index; `out` is returned
+## with its ordinal rows replaced and every other row untouched. With
+## cutpoints c_1 = 0 < c_2 < ... < c_{K-1} and CDF F (pnorm or plogis),
+##   E[k]        = K - sum_j F(c_j - eta)
+##   dE[k]/deta  =     sum_j f(c_j - eta)      (`deriv = TRUE`)
+## which is the same quantity as `.predict_missing_ordinal_response()`
+## below. An ordinal row whose trait is unknown gets NA, never a probability.
+.gllvmTMB_ordinal_expected_category <- function(object, out, eta, fid, trait,
+                                                deriv = FALSE) {
+  ord_idx <- which(fid %in% c(14L, 20L))
+  if (!length(ord_idx)) {
+    return(out)
+  }
+  n_cuts_pt <- as.integer(object$tmb_data$n_ordinal_cuts_per_trait)
+  off_pt <- as.integer(object$tmb_data$ordinal_offset_per_trait)
+  taus <- as.numeric(object$report$ordinal_cutpoints %||% numeric(0))
+  for (i in ord_idx) {
+    t <- as.integer(trait[i])
+    if (is.na(t) || t < 1L || t > length(n_cuts_pt)) {
+      out[i] <- NA_real_
+      next
+    }
+    kt_minus_2 <- n_cuts_pt[t]
+    tau_free <- if (kt_minus_2 > 0L) {
+      taus[(off_pt[t] + 1L):(off_pt[t] + kt_minus_2)]
+    } else {
+      numeric(0)
+    }
+    cuts <- c(0, tau_free)
+    out[i] <- if (isTRUE(deriv)) {
+      dens_fun <- if (fid[i] == 20L) stats::dlogis else stats::dnorm
+      sum(dens_fun(cuts - eta[i]))
+    } else {
+      cdf_fun <- if (fid[i] == 20L) stats::plogis else stats::pnorm
+      length(cuts) + 1 - sum(cdf_fun(cuts - eta[i]))
+    }
+  }
   out
 }
 
@@ -5881,41 +5942,6 @@ predict_missing <- function(
 ## omits such traits from its per-cutpoint data frame entirely. The CDF
 ## (pnorm for fid 14, plogis for fid 20) is chosen per-row from its own
 ## family; non-ordinal rows in `out` are untouched.
-.gllvmTMB_ordinal_expected_category_vec <- function(object, eta) {
-  fid_vec <- object$tmb_data$family_id_vec
-  tids <- object$tmb_data$trait_id
-  if (is.null(fid_vec) || is.null(tids) ||
-      length(fid_vec) != length(eta) || length(tids) != length(eta)) {
-    return(eta)
-  }
-  n_cuts_pt <- as.integer(object$tmb_data$n_ordinal_cuts_per_trait)
-  off_pt <- as.integer(object$tmb_data$ordinal_offset_per_trait)
-  taus <- as.numeric(object$report$ordinal_cutpoints %||% numeric(0))
-  out <- eta
-  ord_idx <- which(fid_vec %in% c(14L, 20L))
-  if (!length(ord_idx)) {
-    return(out)
-  }
-  for (i in ord_idx) {
-    t <- as.integer(tids[i]) + 1L
-    if (is.na(t) || t > length(n_cuts_pt)) {
-      next
-    }
-    kt_minus_2 <- n_cuts_pt[t]
-    tau_free <- if (kt_minus_2 > 0L) {
-      base_off <- off_pt[t]
-      taus[(base_off + 1L):(base_off + kt_minus_2)]
-    } else {
-      numeric(0)
-    }
-    bnds <- c(-Inf, 0, tau_free, Inf)
-    cdf_fun <- if (fid_vec[i] == 20L) stats::plogis else stats::pnorm
-    probs <- diff(cdf_fun(bnds - eta[i]))
-    out[i] <- sum(seq_along(probs) * probs)
-  }
-  out
-}
-
 .predict_missing_ordinal_response <- function(object, out, fid_vec, trait_lbl) {
   ord_idx <- which(fid_vec[out$model_row] %in% c(14L, 20L))
   if (length(ord_idx) == 0L || is.null(trait_lbl) || !trait_lbl %in% names(out)) {

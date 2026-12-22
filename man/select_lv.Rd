@@ -124,7 +124,10 @@ training fits. The attempt with the highest eligible training likelihood
 is kept, and a later attempt must improve it by more than \code{1e-8}. Every
 attempt is listed in \code{restart_attempts}. The full-data refit is not
 restarted. Where the restart does not improve the native fit, the scores
-are unchanged. An ineligible required fold withholds the selected fit.}
+are unchanged. An ineligible required fold withholds the selected fit.
+The restarts use \code{nlminb}, so a \code{control} that sets another optimizer is
+refused. The option cannot be combined with \code{count_restarts},
+\code{nb1_restarts} or \code{gaussian_restarts}.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }

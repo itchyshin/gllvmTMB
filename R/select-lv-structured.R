@@ -1390,6 +1390,10 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
+  if (delta_restart && !is.null(dots$control) &&
+      !identical(dots$control$optimizer %||% "nlminb", "nlminb")) {
+    stop("delta_restarts requires the default nlminb optimizer.", call. = FALSE)
+  }
   if (isTRUE(gaussian_restarts)) {
     default_control <- is.null(dots$control) ||
       identical(dots$control, gllvmTMBcontrol(se = dots$control$se))

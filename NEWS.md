@@ -55,7 +55,8 @@
   covariance-source layouts and scores that the named-source `select_lv()`
   accepts in R and in the Julia package GLLVModels.jl, with each unavailable
   combination marked. It also states that the optional restarts
-  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off by default,
+  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`, `delta_restarts`) are
+  off by default,
   that the default can withhold a winner or pick a different rank from Julia on
   the shared examples, and how far the second-mask comparisons reach. The table
   also records that R takes COM-Poisson blocked CV for two fixed kernels at one
@@ -75,9 +76,11 @@
   default fit competes with two fits started from the lower-rank training
   fits, and a restart replaces it only if the training log likelihood rises by
   more than 1e-8. Every attempt is listed in `restart_attempts`. The default is
-  `FALSE` and leaves every score unchanged. On the recorded masked fixture the
-  option makes the R and Julia selectors agree on both omission patterns
-  (both select (0,0), largest fold-score gap 0.047).
+  `FALSE` and leaves every score unchanged. The restarts use `nlminb`, so a
+  `control` that sets another optimizer is refused, and the option cannot be
+  combined with `count_restarts`, `nb1_restarts` or `gaussian_restarts`. On the
+  recorded masked fixture the option makes the R and Julia selectors agree on
+  both omission patterns (both select (0,0), largest fold-score gap 0.047).
 
 * Wald intervals for phylogenetic signal include the shared phylogenetic
   variance in paired latent and diagonal models (#2118).

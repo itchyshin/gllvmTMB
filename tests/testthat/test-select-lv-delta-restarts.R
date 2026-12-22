@@ -50,6 +50,12 @@ test_that("delta restarts refuse bad values and unsupported settings", {
                "ranks zero or one|free coordinates")
   expect_error(delta_restart_select(fixture, delta_restarts = TRUE, ranks = list(phy = 0:1)),
                "masked phylo_latent")
+  expect_error(select_lv(fixture$formula, fixture$data, unit = "group", cluster = "group",
+                         family = delta_gamma(), ranks = list(phy = 0:1, tip = 0:1),
+                         criterion = "blocked_cv", folds = fixture$data$fold,
+                         control = gllvmTMBcontrol(se = FALSE, optimizer = "optim"),
+                         delta_restarts = TRUE),
+               "requires the default nlminb optimizer")
   no_intercept <- fixture
   no_intercept$formula <- traits(t1, t2, t3) ~ 0 +
     phylo_latent(0 + trait | group, vcv = fixture$K, unique = TRUE) +
@@ -145,4 +151,48 @@ test_that("delta restarts agree with the recorded GLLVModels.jl selector on both
     expect_lt(max(abs(table$blocked_cv - reference[[mask]])), 0.1)
     expect_identical(unlist(result$selected_ranks), c(phy = 0L, tip = 0L))
   }
+})
+
+test_that("the replacement rule and the fold 3 choices are pinned", {
+  skip_on_cran()
+  # The documented rule: an attempt replaces the kept fit only if it is eligible and its
+  # training log likelihood is higher by more than 1e-8. Recomputed here from the recorded
+  # attempts, so a changed threshold or a dropped eligibility check changes the choice.
+  rule <- function(attempts) {
+    chosen <- if (isTRUE(attempts$native$eligible)) "native"
+    best <- if (isTRUE(attempts$native$eligible)) attempts$native$loglik else -Inf
+    for (label in c("transferred_0.7", "transferred_1")) {
+      a <- attempts[[label]]
+      if (isTRUE(a$eligible) && is.finite(a$loglik) && a$loglik > best + 1e-8) {
+        best <- a$loglik
+        chosen <- label
+      }
+    }
+    chosen
+  }
+  grid <- list(phy = 1L, tip = 0L)
+  by_fold <- function(result, fold) Filter(function(x) x$fold == fold, result$restart_attempts)[[1L]]
+  original <- delta_restart_select(delta_restart_fixture("original"), ranks = grid, delta_restarts = TRUE)
+  alternate <- delta_restart_select(delta_restart_fixture("alternate"), ranks = grid, delta_restarts = TRUE)
+  for (result in list(original, alternate)) {
+    for (entry in result$restart_attempts) {
+      expect_identical(entry$chosen_start, rule(entry$attempts))
+    }
+  }
+  # Original mask, fold 3: no restart beats the native fit, so the native fit is kept.
+  fold3 <- by_fold(original, 3L)
+  expect_identical(fold3$chosen_start, "native")
+  expect_lt(abs(fold3$attempts$native$loglik - (-405.61402)), 1e-4)
+  # Alternate mask, fold 3: transferred_0.7 has a higher training likelihood than the
+  # native fit by far more than 1e-8 (about 1.5e-6) but is not eligible, so it is not used.
+  fold3 <- by_fold(alternate, 3L)
+  expect_identical(fold3$chosen_start, "native")
+  expect_false(fold3$attempts$transferred_0.7$eligible)
+  expect_gt(fold3$attempts$transferred_0.7$loglik, fold3$attempts$native$loglik + 1e-8)
+  expect_lt(abs(fold3$attempts$native$loglik - (-401.59674)), 1e-4)
+  # The held score of the (1, 0) cell with the restart on. R values from this fixture; the
+  # recorded Julia values are 552.10837 and 552.07311, and the cells differ in fold 3 only.
+  cell <- function(result) result$table$blocked_cv[result$table$phy == 1L & result$table$tip == 0L]
+  expect_lt(abs(cell(original) - 552.0614626), 1e-4)
+  expect_lt(abs(cell(alternate) - 552.0733052), 1e-4)
 })

@@ -2906,21 +2906,25 @@ delta_gamma_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score",
 delta_gamma_cv$selected_ranks
 ```
 
-With the default optimizers, both packages scored all 16 folds.
-R selected (1,0) and Julia selected (0,0) on this fixture.
-When the omissions moved to the third and fourth observations
-in each fold, both selected (1,0). Inspect the scores and messages
-for the individual folds when comparing near-tied candidates across
-packages.
+With the default optimizers, both packages scored all 16 folds (four
+candidate ranks in four folds each). Write a rank as (phy, tip): the
+number of phylogenetic factors first, then the number of ordinary
+factors. The code above leaves out the first and second observations in
+each fold; call this the first pattern of omitted cells. For it, R
+selected (1,0) and Julia selected (0,0). The second pattern leaves out
+the third and fourth observations in each fold; for it, both selected
+(1,0). When two candidates are nearly tied, inspect the scores and
+messages for the individual folds before comparing the packages.
 
-The difference comes from one fold. In fold 4 of the first omission
-pattern, the default R fit of the (1,0) candidate stopped at a training
-log likelihood of -403.91, while Julia reached -402.81. The held-out
-score is better at R's lower stopping point, so the default R choice of
-(1,0) rests on that stopping point.
+The R and Julia choices differ because of one fold. In fold 4 of the
+first pattern, the default R fit of (1,0) stopped at a training log
+likelihood of -403.91, while the Julia fit reached -402.81. A higher
+training log likelihood means a better fit to the training data, so the
+R optimizer stopped early. That early stop gives a better score on the
+held-out cells, so the default R choice of (1,0) depends on it.
 
-To compare the packages at the same training optimum, switch on the
-optional restart. It is off by default.
+To compare the packages when both fits reach the same training
+optimum, switch on the optional restart. It is off by default.
 
 ```{r measured-delta-gamma-restart, eval=FALSE}
 delta_gamma_restart <- select_lv(
@@ -2931,8 +2935,15 @@ delta_gamma_restart <- select_lv(
 )
 delta_gamma_restart$table[, c("phy", "tip", "blocked_cv")]
 delta_gamma_restart$selected_ranks
-delta_gamma_restart$restart_attempts[[4]]$attempts$native$loglik
-delta_gamma_restart$restart_attempts[[4]]$chosen_start
+restart_fold <- function(fit, fold) {
+  Filter(function(x) x$fold == fold, fit$restart_attempts)[[1L]]
+}
+fold4 <- restart_fold(delta_gamma_restart, 4)
+fold4$attempts$native$loglik
+fold4$chosen_start
+fold3 <- restart_fold(delta_gamma_restart, 3)
+vapply(fold3$attempts, function(a) a$loglik, numeric(1))
+fold3$chosen_start
 ```
 
 The restart applies to the (1,0) candidate in each training fold. In
@@ -2941,31 +2952,75 @@ each fold the default fit competes with two fits that start from the
 log likelihood that passes the usual checks is kept. A restart must
 improve the likelihood by more than 1e-8 to replace the default fit.
 The other candidates and the full-data refit are fitted as before.
-`restart_attempts` lists every attempt with its log likelihood, so you
-can see which start was kept in each fold. The same option,
-`delta_restarts = TRUE`, is available in the Julia selector. It needs
+`restart_attempts` has one entry per training fold and lists every
+attempt with its log likelihood, so you can see which start was kept.
+The restarts always use the `nlminb` optimizer, so the option refuses
+a control object that sets another optimizer. The same option,
+`delta_restarts = TRUE`, is available in the Julia selector, with the
+same replacement rule. The two packages record different fields for
+each attempt and use different iteration budgets, so compare the
+log likelihoods and the kept start, not the layout. The option needs
 masked delta Gamma data, `phylo_latent()` and `latent()` terms with
 trait-specific diagonals, explicit blocked-CV folds, trait intercepts and
-ranks zero or one.
+ranks zero or one. It cannot be combined with `count_restarts`,
+`nb1_restarts` or `gaussian_restarts`.
 
-With the restart on, R and Julia both selected (0,0) for both omission
-patterns. The largest difference between their fold scores was 0.047
-for the first pattern and 0.0002 for the second. The first-pattern gap
-is the (1,0) candidate in fold 3. There the training log likelihood of
-the fit R kept is -405.6140 and that of the fit Julia kept is -405.6138,
-a difference of 0.0002, but the held-out scores differ by 0.047. The
-training likelihood is almost flat in that fold, so two nearly equal fits
-give different held-out scores. The restart changed the R choice for the
-first pattern, and the choice of both packages for the second, from
-(1,0) to (0,0). In each case the restart reached a higher training
-likelihood, and the held-out score there is worse. The restart makes the
-two packages agree on the fit; it does not make a rank look better.
+Now repeat the selection on the second pattern, which leaves out the
+third and fourth observations in each fold.
 
-On the second omission pattern, the default agreement on (1,0) came from
-fits that both stopped early: in fold 4 both default fits stopped at a
-training log likelihood of -400.08, and the restart reached -398.81. Only
-the (1,0) candidate is restarted, so the other candidates may stop early
-in the same way.
+```{r measured-delta-gamma-second-pattern, eval=FALSE}
+delta_gamma_second <- read.csv(system.file(
+  "extdata", "structured-rank-delta-gamma.csv", package = "gllvmTMB"
+))
+for (fold in sort(unique(delta_gamma_second$fold))) {
+  rows <- which(delta_gamma_second$fold == fold)
+  delta_gamma_second$t1[rows[3L]] <- NA_real_
+  delta_gamma_second$t3[rows[4L]] <- NA_real_
+}
+delta_gamma_second_restart <- select_lv(
+  delta_formula, delta_gamma_second, unit = "group", cluster = "group",
+  family = delta_gamma(), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "blocked_cv", folds = delta_gamma_second$fold,
+  control = gllvmTMBcontrol(se = FALSE), delta_restarts = TRUE
+)
+delta_gamma_second_restart$table[, c("phy", "tip", "blocked_cv")]
+delta_gamma_second_restart$selected_ranks
+fold4 <- restart_fold(delta_gamma_second_restart, 4)
+fold4$attempts$native$loglik
+fold4$attempts[[fold4$chosen_start]]$loglik
+```
+
+With the restart on, R and Julia both selected (0,0) for both patterns.
+The comparisons of fold scores in the rest of this section come from
+running the same selection in both packages and comparing the two fold
+tables; the code above shows only the R side. The largest difference
+between the two packages' fold scores was 0.047 for the first pattern
+and 0.0002 for the second. The first-pattern gap is the (1,0) candidate
+in fold 3. There the training log likelihood of the fit R kept is
+-405.6140 and that of the fit Julia kept is -405.6138, a difference of
+0.0002, but the held-out scores differ by 0.047. In that fold the
+training log likelihood changes very little between neighbouring fits,
+so two nearly equal fits can score the held-out cells differently.
+
+The restart changed the choice from (1,0) to (0,0) for R in the first
+pattern and for both packages in the second. In each case the restart
+reached a higher training log likelihood, and the held-out score at
+that better fit is worse than at the early stop. So the default choice
+of (1,0) rested on an optimizer that stopped early, not on better
+prediction. The restart is meant to put both packages at the same
+optimum so that their rank choices can be compared. It is not a way to
+favour any rank.
+
+On the second pattern, the default agreement on (1,0) came from fits
+that both stopped early: in fold 4 both default fits stopped at a
+training log likelihood of -400.08, and the restart reached -398.81.
+Only the (1,0) candidate is restarted, so the other candidates may stop
+early in the same way.
+
+This agreement is for these two patterns of one fixture. It does not
+show that the restart should be the default, and it does not carry over
+to other data. Inspect the fold scores and the restart attempts when
+comparing the selected ranks across packages.
 
 On this fixture, dropping any one fold from the score sum made the
 default R and Julia choices agree for the remaining three folds.

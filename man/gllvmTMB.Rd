@@ -478,7 +478,8 @@ rank-one phylogenetic, rank-zero ordinary candidate of a masked delta
 Gamma blocked-CV comparison. Off by default. Each training fold keeps the
 native fit and adds two fits started from the lower-rank training fits. The
 attempt with the highest eligible training likelihood is used. The result
-records every attempt in \code{restart_attempts}. See \code{\link[=select_lv]{select_lv()}}.}
+records every attempt in \code{restart_attempts}. It cannot be combined with
+\code{count_restarts}, \code{nb1_restarts} or \code{gaussian_restarts}. See \code{\link[=select_lv]{select_lv()}}.}
 }
 \value{
 A \code{gllvmTMB} object. Every native fit, with or without

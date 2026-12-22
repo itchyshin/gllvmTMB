@@ -448,7 +448,8 @@
 #'   Gamma blocked-CV comparison. Off by default. Each training fold keeps the
 #'   native fit and adds two fits started from the lower-rank training fits. The
 #'   attempt with the highest eligible training likelihood is used. The result
-#'   records every attempt in `restart_attempts`. See [select_lv()].
+#'   records every attempt in `restart_attempts`. It cannot be combined with
+#'   `count_restarts`, `nb1_restarts` or `gaussian_restarts`. See [select_lv()].
 #' @param nb1_restarts For supported NB1 blocked CV rank selection, use the
 #'   training-only optimizer restart policy described in [select_lv()].
 #'   If `d = "auto"` generates a wider grid, use `rank_candidates` to

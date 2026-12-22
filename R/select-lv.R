@@ -270,6 +270,9 @@
 #'   attempt is listed in `restart_attempts`. The full-data refit is not
 #'   restarted. Where the restart does not improve the native fit, the scores
 #'   are unchanged. An ineligible required fold withholds the selected fit.
+#'   The restarts use `nlminb`, so a `control` that sets another optimizer is
+#'   refused. The option cannot be combined with `count_restarts`,
+#'   `nb1_restarts` or `gaussian_restarts`.
 #' @param nb1_restarts Enable training-only optimizer restarts for log-link NB1
 #'   blocked CV with missing response cells and two named fixed kernel terms at
 #'   the same repeated unit. Include an explicit `1 +` for trait intercepts.

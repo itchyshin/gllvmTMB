@@ -3475,15 +3475,20 @@ Read the table with these limits.
   checked only for these three. Both tests pin it.
 - Crossed NB1, NB2 and beta-binomial counts with a missing response are
   handled differently. R refuses them with "requires complete
-  responses". Julia accepts them. With one missing cell in the
-  two-grouping layout (one small dataset per family), Julia returned a
-  result for the information scores (for NB2 the candidate fits were
-  flagged incomplete). Blocked CV recorded failed folds and returned no
-  winner: 3 of 8 folds for NB1, 6 of 8 for NB2 and 2 of 8 for
-  beta-binomial, each with the Poisson-limit or binomial-limit message.
-  Julia 1.10.14 and 1.13.5 gave the same counts. A beta-binomial cell
-  with a single trial is different: both packages stop with an error
-  before any fold is scored.
+  responses". Julia accepts them and scores them. Most of what Julia
+  reports on these small datasets is not caused by the missing cell. With
+  no missing response, blocked CV already recorded failed folds and
+  returned no winner for NB2 (6 of 8 folds, with the information scores
+  flagged incomplete) and for beta-binomial (2 of 8), each with the
+  Poisson-limit or binomial-limit message. NB1 scored all 8 folds on the
+  complete data. We tried two positions for the missing cell. With the first
+  trait missing in the third column of the response matrix, NB1 failed 3 of 8
+  folds and returned no winner, and the NB2 and beta-binomial counts matched
+  the complete data. With the second trait missing in the seventh column, NB1
+  scored all 8 folds and returned a winner, NB2 failed 4 of 8 and
+  beta-binomial 2 of 8. Julia 1.10.14 and 1.13.5 gave the same counts. A
+  beta-binomial cell with a single trial is different: both packages stop
+  with an error before any fold is scored.
 - COM-Poisson takes blocked CV only. R needs exactly two fixed kernels at
   one grouping and the default fitting controls, and refuses the
   `phylo_latent()` plus `latent()` spelling. Julia needs a kernel source

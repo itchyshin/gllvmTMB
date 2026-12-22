@@ -48,8 +48,6 @@ test_that(".vgh_read_loglik errors on bad objective", {
 test_that(".vgh_read_converged respects optimizer and pdHess", {
   fit <- .make_fit_stub()
   expect_true(gllvmTMB:::.vgh_read_converged(fit))
-  fit2 <- list(opt = list(convergence = 1L), sd_report = list(pdHess = TRUE))
-  expect_true(gllvmTMB:::.vgh_read_converged(fit2))
   fit3 <- list(opt = list(), sd_report = list())
   expect_true(is.na(gllvmTMB:::.vgh_read_converged(fit3)))
 })

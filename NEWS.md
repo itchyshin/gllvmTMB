@@ -68,8 +68,8 @@
   accepts in R and in the Julia package GLLVModels.jl, with each unavailable
   combination marked. It also states that the optional restarts
   (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off by default,
-  that the default can withhold a winner or pick a different rank from Julia on
-  the shared examples, and how far the second-mask comparisons reach. The table
+  that the default can pick a different rank from Julia on the shared count
+  examples and can withhold a winner on simulated Gaussian data, and how far the second-mask comparisons reach. The table
   also records that R takes COM-Poisson blocked CV for two fixed kernels at one
   grouping. No default changed.
 

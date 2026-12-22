@@ -878,14 +878,29 @@ the final refit use BFGS.
 
 The restart is off by default (`gaussian_restarts = FALSE`). With the
 default, each fold gets one start. A fold that fails its checks then
-leaves the comparison without a winner, and the default can pick a
-different rank from the Julia package on other data. On this example
+leaves the comparison without a winner. On this example
 both settings score all 16 folds in R and in Julia and select (1,1).
 The restart is what brings the held scores together. The largest
 paired held-score gap between R and Julia is 0.00041 with the restart
 and 4.0 without it. On the same data with the two omitted cells
 restored (100 cells), the gap is 0.030 with the restart and 4.1
 without it. These comparisons come from one fixture.
+
+The default does fail on other data. To see how often, we simulated 30
+datasets with this design: 20 groups, five traits, the same two kernels and
+observation SD, the same two omitted cells, and one or two latent axes drawn
+at random for each kernel. We ran the default and `gaussian_restarts` in both
+packages (Julia 1.10.14; Julia 1.13.5 gave the same counts, with one chosen
+rank different). With the default, R returned no winner on 11 of the 30
+datasets, each time because a training fit stopped with singular convergence in
+at least one fold, and Julia returned no winner on 1. On the 19 datasets where both returned a winner, they chose
+different ranks on 8. With the restart, R returned a winner on all 30 and
+changed its choice on 1 of the 19 datasets where its default had returned one.
+Julia's restart did worse on these data: it returned no winner on 19 of the 30,
+each time because at least one fold ended with "No eligible Gaussian kernel fit
+after three starts". The two packages chose the same ranks on 10 of the 11
+datasets where both restarts returned a winner. Read these counts as one
+simulation design, not as a rate for your data.
 
 The Julia companion uses the same two kernels and candidate grid.
 The entries in `rank_candidates` come from the terms' `name`
@@ -1034,7 +1049,8 @@ The two candidate grids are complete on this fixture. Both measured-cell
 BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
 read its `message` in `cv$folds`. The selector withholds a CV winner while
-any required fold has no score. Rerun with a different optimizer setting,
+any required fold has no score. Rerun with
+`control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L, optimizer = "optim", optArgs = list(method = "BFGS"))`,
 as in the Poisson example below, or with different folds, and report which
 folds failed.
 
@@ -1094,8 +1110,9 @@ The two candidate grids are complete on this fixture. Measured-cell BIC selects 
 left group, and there are five folds per candidate. If a fold fails,
 inspect its message. The selector withholds a CV winner when a required
 fold fails. For example, a fit with lower dispersion can reach the
-Poisson limit. Read the fold's `message`, rerun with a different optimizer
-setting or different folds, and report the fold that failed.
+Poisson limit. Read the fold's `message`, rerun with
+`control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L, optimizer = "optim", optArgs = list(method = "BFGS"))`
+or with different folds, and report the fold that failed.
 
 ## Compare beta-binomial ranks for two crossed groups
 
@@ -1154,11 +1171,17 @@ The two candidate grids are complete on this fixture. Both measured-cell
 BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
 read its `message` in `cv$folds`. The selector withholds a CV winner while
-any required fold has no score. If that happens, rerun with a different
-optimizer setting, as in the Poisson example below, or with different
-folds, and report which folds failed. With other trial counts or other
+any required fold has no score. If that happens, rerun with
+`control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L, optimizer = "optim", optArgs = list(method = "BFGS"))`,
+as in the Poisson example below, or with different folds, and report which
+folds failed. With other trial counts or other
 data, a fit can fail a different check, so read the message instead of
 expecting this fixture's result.
+
+A cell with only one trial is not a failed fold. Both packages stop with an
+error before any fold is scored: R asks for at least two trials per observed
+cell, and Julia raises an `ArgumentError` with the same requirement. A
+missing response is different, as the limits after the table explain.
 
 Holding out right groups tests a different prediction task. Both
 packages score all eight right-group folds on this fixture and select
@@ -3419,17 +3442,47 @@ Read the table with these limits.
   Poisson, NB2, NB1, beta-binomial, Gamma, zero-inflated Poisson, hurdle
   Poisson, a Gaussian and Poisson mixture, delta Gamma, Tweedie,
   COM-Poisson, Gamma with an inverse link, Gaussian with NB1 traits, and
-  Beta with Gamma traits). It checks every column, for the information
-  scores and for blocked CV, and one case for each distinct refusal
-  message. It checks only whether the call is refused or takes the
-  route, not whether a winner comes back. The other families in a row
-  come from the one-time comparison and are not tested. The Julia test
-  also leaves out 17 accepted-route cells that took more than about two
-  and a half seconds each (mostly crossed-kernel Gaussian, beta-binomial,
-  NB1 and mixed cells, and a few blocked CV cells); those rest on the
-  one-time comparison too, and a very small COM-Poisson example is
-  tested in place of the slow COM-Poisson cell. The R test also covers
-  the `animal_latent` route.
+  Beta with Gamma traits). It checks every column and one case for each
+  distinct refusal message. It checks only whether the call is refused or
+  takes the route, not whether a winner comes back. The other families
+  in a row come from the one-time comparison and are not tested.
+- The first answer in each cell covers `aic`, `bic` and `bic_sites`
+  together. The R test runs all three on every cell that uses an
+  information score. `aic` and `bic` take the same route on every cell.
+  `bic_sites` differs in two places, both described below: crossed
+  kernels in a family outside the crossed list, and the `animal_latent`
+  route, which takes complete Gaussian BIC only. The Julia test runs each
+  cell with `bic` and repeats `aic` and `bic_sites` on 60 of the 80 cells
+  that use an information score. The other 20 (mostly crossed-kernel
+  Gaussian, beta-binomial, NB1 and mixed cells) took more than about
+  three seconds in a timing run and are tested with `bic` only. A one-off
+  probe of all 80 cells took the same route with all three scores.
+- The Julia test also runs 16 accepted-route cells that took 3 to 30
+  seconds each (crossed-kernel Gaussian, beta-binomial, NB1 and mixed
+  cells, and a few blocked CV cells). One accepted-route cell is not
+  run: COM-Poisson with the phylogeny-plus-ordinary pair and blocked CV
+  (about 40 seconds). A very small COM-Poisson example is tested in its
+  place. The R test also covers the `animal_latent` route.
+- Families that are in neither column are refused by name. R refuses
+  `multinomial()` and `truncated_nbinom1()`; Julia refuses `Multinomial()`
+  and `OrderedBeta()`. Each message reads "Named rank selection cannot
+  score" followed by the family and the score, and appeared for every
+  layout and both kinds of score we tried (one source, crossed and the
+  phylogeny-plus-ordinary pair). R has no ordered Beta family and Julia has
+  no zero-truncated NB1 family, so there is nothing to compare there.
+  Any other family outside the table gets the same message, which we
+  checked only for these three. Both tests pin it.
+- Crossed NB1, NB2 and beta-binomial counts with a missing response are
+  handled differently. R refuses them with "requires complete
+  responses". Julia accepts them. With one missing cell in the
+  two-grouping layout (one small dataset per family), Julia returned a
+  result for the information scores (for NB2 the candidate fits were
+  flagged incomplete). Blocked CV recorded failed folds and returned no
+  winner: 3 of 8 folds for NB1, 6 of 8 for NB2 and 2 of 8 for
+  beta-binomial, each with the Poisson-limit or binomial-limit message.
+  Julia 1.10.14 and 1.13.5 gave the same counts. A beta-binomial cell
+  with a single trial is different: both packages stop with an error
+  before any fold is scored.
 - COM-Poisson takes blocked CV only. R needs exactly two fixed kernels at
   one grouping and the default fitting controls, and refuses the
   `phylo_latent()` plus `latent()` spelling. Julia needs a kernel source

@@ -102,7 +102,7 @@ register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
 | G3 | Shipped family tables, and broken copies that must fail | MET |
 | G4 | 20 fits against an independent optimiser (prototype) | MET, largest gap 3.4e-4, limit 1e-3 |
 | G4P | The same 20 through the package | MET, 3.4e-4 at 9 nodes, 5.1e-6 at 15 |
-| G4B | Binomial ranks 1 to 3 and Poisson rank 3 against an independent optimiser | @@G4B@@ |
+| G4B | Binomial ranks 1 to 3 and Poisson rank 3 against an independent optimiser | MET on the second run: 20, 19, 20 and 19 of 20 within 1e-3 (needs 18) |
 | G5 | Change from 11 to 15 nodes (prototype) | MET, 1.2e-4 |
 | G6 | Convergence check and refusals | MET, 93 checks |
 | G7 | Restarts agree, or the fit says they do not | **NOT MET** |
@@ -118,6 +118,8 @@ register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
   patch. The note, about `tail()` in `.confint_named_kernel_psi_bootstrap`, comes
   from code already on `main`. The proposed help example was not run; it is
   marked `\donttest`.
+- `dev/aghq-general/optimum-gate.csv` records the reference's own error for
+  every dataset, measured on a finer grid.
 - Reviews: a four-part review with refutation, a check of the fixes, an API
   review, a check of the API patch, and a final review of the statistics, the
   code and the claims.
@@ -155,7 +157,12 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
 - I went over a core limit. One script used about 250 Totoro cores for 3.5
   minutes; my limit was 30. Later scripts refuse to start unless threads are set.
 - The first reference grid was checked at one easy point only, which caused the
-  false alarm on K2.
+  false alarm on K2. I then repeated the mistake: the first G4B run failed for
+  Poisson with three factors on 20 of 20 datasets, because that reference was
+  too coarse for large counts. A more precise reference, with the limit
+  unchanged, gave 19 of 20. The one outside (0.0020) is a dataset where the
+  reference's own error is about 0.002. The first run is kept in
+  `dev/aghq-general/optimum-gate-first-run.csv`.
 - The first engine was very slow at large variances (over 8 minutes on a small
   panel). The fix made that step up to about 190 times faster.
 - A gate that could not fail (G7) stood until the results looked too good.

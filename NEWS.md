@@ -1,5 +1,13 @@
 # gllvmTMB development
 
+* `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
+
+* `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
+  unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
+  Direct integration checked the profiles on three simulated panels.
+  The diagnostic reports likelihood differences without confidence intervals.
+
+
 * A Gaussian `spatial_indep()` fit whose range and field scales never left their
   starting values, with a likelihood equal to the model without a spatial field,
   now reports `convergence_status = "not_converged"`. `check_gllvmTMB()` adds a
@@ -8,12 +16,6 @@
   spatial field, with separate or shared (`common = TRUE`) trait variances, is
   the only random effect. It does not detect a poor fit whose spatial scales did
   move.
-
-* `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
-  unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
-  Direct integration checked the profiles on three simulated panels.
-  The diagnostic reports likelihood differences without confidence intervals.
-
 
 * Explicit AGHQ node counts now support a single ordinary rank-one
   `latent(..., unique = TRUE)` block in complete Poisson log-link panels

@@ -172,7 +172,12 @@ test_that("item 5: fit_health does not report the Laplace restart as the AGHQ st
   no <- start_row(FALSE, 0.25)
   expect_identical(no$status, "INFO")
   expect_match(no$message, "0.25 worse")
-  expect_match(start_row(NA, NA_real_)$message, "not known")
+  unknown <- start_row(NA, NA_real_)
+  expect_identical(unknown$status, "INFO")
+  expect_match(unknown$message, "not known")
+  expect_match(start_row("?", NA_real_)$message, "not known")
+  # A route that does not record agreement keeps its row and says nothing new.
+  expect_identical(.aghq_starts_note(align_get("poisson1")$aghq), "")
   laplace <- align_get("laplace")
   expect_true(is.finite(laplace$fit_health$selected_restart))
 })

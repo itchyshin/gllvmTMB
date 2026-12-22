@@ -3307,7 +3307,7 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   kept. `FALSE` uses the Laplace warm start only, reproducing the behaviour of
 #'   earlier versions. The extra start costs one additional adaptation run, and
 #'   exists because the Laplace optimum is sometimes itself a runaway that the
-#'   quadrature would otherwise inherit.
+#'   quadrature would otherwise inherit. The `"nested"` route runs four fixed starts.
 #' @param aghq_escalate_patience Number of accepted passes before the iteration
 #'   cap is escalated. Default `3L`.
 #' @param aghq_rho_min Minimum trust-region-style acceptance ratio for a pass.

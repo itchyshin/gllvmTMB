@@ -59,13 +59,13 @@
 .aghq_starts_note <- function(info) {
   if (!"starts_agree" %in% names(info)) return("")
   agree <- info[["starts_agree"]]
-  if (is.na(agree)) {
-    "; whether other starts agree is not known (one start ran, or some failed)"
-  } else if (agree) {
+  if (isTRUE(agree)) {
     "; all reached the same objective, which does not rule out another optimum"
-  } else {
+  } else if (isFALSE(agree)) {
     sprintf("; at least one stopped %.2g worse in log-likelihood, and the best was kept",
-            info[["start_spread"]])
+            info[["start_spread"]] %||% NA_real_)
+  } else {
+    "; whether other starts agree is not known (one start ran, or some failed)"
   }
 }
 

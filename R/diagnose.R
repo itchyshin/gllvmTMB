@@ -2174,7 +2174,7 @@ check_gllvmTMB <- function(
       if (isTRUE(object$aghq$used)) .gllvmTMB_check_row(
         "aghq_start",
         if (is.finite(object$aghq$start_used %||% NA_real_) &&
-            !isFALSE(object$aghq[["starts_agree"]])) "PASS" else "INFO",
+            isTRUE(object$aghq[["starts_agree"]] %||% TRUE)) "PASS" else "INFO",
         object$aghq$start_used %||% NA_integer_,
         "finite start id",
         paste0(sprintf("AGHQ start with the best final objective, of %s run",

@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* **Changed behaviour:** `confint(method = "bootstrap")` on fixed effects, and on a direct variance or dispersion parameter such as `sigma_eps`, now stops with an error of class `gllvmTMB_fixef_bootstrap_not_implemented`. It used to print a note, ignore `nsim` and `seed`, and return the Wald interval. Use `method = "wald"` or `method = "profile"` for these parameters. The bootstrap for covariance matrices, including `parm = "Sigma_unit"`, is unchanged (refs #2073).
+
 * `simulate(fit, n = 2)` now stops with an error that says to use `nsim`, instead of R's "argument 2 matches multiple formal arguments" (refs #2046).
 
 * `simulate()` now returns `NA` on rows whose response was missing and masked under `missing = miss_control(response = "include")`, as `residuals()` already does. It used to draw a value there. Draws on observed rows are unchanged for the same `seed`. `predictive_check()` now leaves those rows out of its density, grouped-statistic and rootogram plots; it used to count them as observed zeros (refs #1941).
@@ -126,8 +128,6 @@
 * `confint()` now offers parametric bootstrap percentile limits for direct Psi variances on complete-data exact-zero paired Gaussian fits. It preserves zero draws and reports failed refits. Coverage remains unverified.
 
 # gllvmTMB 0.9.2
-
-* `confint(method = "bootstrap")` on fixed effects, and on a direct variance or dispersion parameter, stops with class `gllvmTMB_fixef_bootstrap_not_implemented`. The message names `method = "wald"` and `method = "profile"`. `nsim` and `seed` do not produce an interval on that path. Covariance-matrix bootstrap, including `parm = "Sigma_unit"`, is unchanged. In: this refusal. Partial: a parametric bootstrap for those parameters is still not implemented (refs #2073).
 
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the

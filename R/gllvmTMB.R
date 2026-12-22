@@ -3356,7 +3356,8 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   per-trait ordinal models with fixed-effect covariates. These are
 #'   experimental point fits without confidence intervals. The default `FALSE`
 #'   refuses them. Ignored when `engine = "tmb"`.
-#' @param ... Reserved for future use. Currently ignored with a warning.
+#' @param ... Reserved for future use. Currently ignored with a warning,
+#'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
 #'
 #' @return A `gllvmTMBcontrol` list.
 #'
@@ -3804,6 +3805,12 @@ gllvmTMBcontrol <- function(
       "{.arg init_jitter} must be one finite non-negative number.",
       ">" = "Use {.code init_jitter = 0} to disable jitter between restarts."
     ))
+  }
+  if (isTRUE(list(...)[["REML"]])) {
+    cli::cli_abort(c(
+      "{.arg REML} is not an argument of {.fn gllvmTMBcontrol}.",
+      ">" = "Pass it to {.fn gllvmTMB} directly: {.code gllvmTMB(..., REML = TRUE)}."
+    ), class = "gllvmTMB_control_reml")
   }
   if (...length() > 0L) {
     cli::cli_warn(

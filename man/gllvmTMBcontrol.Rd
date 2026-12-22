@@ -36,7 +36,6 @@ gllvmTMBcontrol(
   laplace_warn_thresh = 2,
   laplace_auto_refit = TRUE,
   allow_nongaussian_reml = FALSE,
-  REML = FALSE,
   loading_ridge = NULL,
   fixed_effect_priors = NULL,
   kernel_psi_sd_prior = NULL,
@@ -397,11 +396,6 @@ AGHQ fit, so use \code{laplace_auto_refit = FALSE} for it.}
 Default \code{FALSE}; the restricted likelihood is defined by a Gaussian
 marginalisation, so this is an escape hatch, not an endorsement.}
 
-\item{REML}{Same meaning as the top-level \code{REML} argument to \code{gllvmTMB()}.
-Default \code{FALSE}. When \code{REML} is passed only here, it sets the fit route;
-when both the top-level argument and this control field are supplied, they
-must agree or fitting stops with an error.}
-
 \item{loading_ridge}{Integration-neutral alias for \code{aghq_ridge}. Use this
 spelling to request the same loading MAP penalty on a Laplace fit without
 suggesting that the penalty belongs to AGHQ. The default \code{NULL} preserves
@@ -514,7 +508,8 @@ per-trait ordinal models with fixed-effect covariates. These are
 experimental point fits without confidence intervals. The default \code{FALSE}
 refuses them. Ignored when \code{engine = "tmb"}.}
 
-\item{...}{Reserved for future use. Currently ignored with a warning.}
+\item{...}{Reserved for future use. Currently ignored with a warning,
+except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
 }
 \value{
 A \code{gllvmTMBcontrol} list.

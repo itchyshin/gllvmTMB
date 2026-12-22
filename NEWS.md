@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `gllvmTMBcontrol(REML = TRUE)` now stops with an error that says to pass `REML` to `gllvmTMB()`. It used to be ignored with a general warning about extra arguments, and the model was fitted by ML (refs #1910).
+
 * **Estimates change for some wide formulas.** `traits(...) ~ env` and `traits(...) ~ env + latent(...)` now follow the usual R intercept rule and fit one intercept per trait, the same model as `~ 1 + env`. The same holds for `traits(...) ~ latent(...)`. Before, `~ env` fitted no intercepts and `~ latent(...)` alone fitted one intercept shared by all traits, without a warning, so estimates, log-likelihoods and AIC from such calls differ from earlier versions. Formulas that already start with `1` or `0` are unchanged, and `~ 0 + env`, `~ env - 1` and `~ +0 + env` still fit no trait intercepts. A main effect of a `column_data` field, such as `traits(...) ~ pathway`, now stops as rank-deficient because the trait intercepts already contain it: write `~ 0 + pathway` for one mean per pathway (refs #1757).
 
 * `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).

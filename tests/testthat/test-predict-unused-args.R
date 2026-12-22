@@ -55,5 +55,5 @@ test_that("#1911 predict() accepts re.form as an alias of re_form; se_fit still 
   )
   ## fitted() forwards `...`; re.form reaches predict() as an alias.
   expect_no_warning(ft_pop <- fitted(fit, re.form = NA))
-  expect_equal(ft_pop$est, pop$est)
+  expect_equal(ft_pop, pop$est)
 })

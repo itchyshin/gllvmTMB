@@ -3728,7 +3728,8 @@ predict.gllvmTMB_multi <- function(
     if (!missing(re_form)) {
       cli::cli_abort(c(
         "{.arg re_form} and {.arg re.form} were both supplied.",
-        "i" = "{.arg re.form} is an alias of {.arg re_form}; pass only one of them."
+        "i" = "{.arg re.form} is an alias of {.arg re_form}.",
+        ">" = "Pass only one of them."
       ), class = "gllvmTMB_predict_re_form_twice")
     }
     re_form <- dots[["re.form"]]

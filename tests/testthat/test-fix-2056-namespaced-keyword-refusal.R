@@ -70,12 +70,28 @@ test_that("unqualified phylo_latent still parses (#2056)", {
   expect_true("fixed" %in% names(parsed))
 })
 
-test_that("namespaced fixed-effect calls are unchanged from main (#1966)", {
-  withr::local_envvar(c("_R_CHECK_LENGTH_1_CONDITION_" = "true"))
-  skip_if_not_installed("splines")
-  f <- value ~ 0 + trait + splines::ns(x, 2)
+test_that("gllvmTMB() itself refuses a namespace-qualified keyword (#2056)", {
+  df <- expand.grid(unit = factor(1:6), trait = factor(c("a", "b", "c")))
+  df$value <- seq_len(nrow(df)) / 10
   expect_error(
-    gllvmTMB:::parse_multi_formula(f),
-    "the condition has length > 1"
+    gllvmTMB(
+      value ~ 0 + trait + gllvmTMB::latent(0 + trait | unit, d = 1),
+      data = df, unit = "unit"
+    ),
+    class = "gllvmTMB_namespaced_covstruct_keyword"
+  )
+})
+
+test_that("another package's function is not taken for a keyword (#2056)", {
+  expect_no_error(
+    gllvmTMB:::.gllvmTMB_reject_namespaced_covstruct_keywords(
+      quote(0 + trait + base::diag(x))
+    )
+  )
+  expect_error(
+    gllvmTMB:::.gllvmTMB_reject_namespaced_covstruct_keywords(
+      quote(0 + trait + gllvmTMB::diag(0 + trait | unit))
+    ),
+    class = "gllvmTMB_namespaced_covstruct_keyword"
   )
 })

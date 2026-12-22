@@ -12,11 +12,13 @@
   unique(c(head, nested))
 }
 
+## The symbol in `gllvmTMB::symbol`, or NULL. Another package's prefix does not
+## count: base::diag() is not a covariance keyword.
 .gllvmTMB_namespace_qualified_symbol <- function(head) {
   if (!is.call(head)) return(NULL)
   op <- head[[1L]]
   if (!(is.name(op) && as.character(op) %in% c("::", ":::"))) return(NULL)
-  if (length(head) < 3L) return(NULL)
+  if (length(head) < 3L || !identical(as.character(head[[2L]]), "gllvmTMB")) return(NULL)
   sym <- head[[3L]]
   if (is.name(sym)) as.character(sym) else NULL
 }
@@ -27,7 +29,7 @@
     cli::cli_abort(c(
       "Covariance keywords must not be namespace-qualified in the formula.",
       "x" = "Found {.code {deparse(e)}}.",
-      ">" = "Write {.code {ns_fn}(...)} without a {.code pkg::} prefix; qualification inside arguments is still fine."
+      ">" = "Write {.code {ns_fn}(...)} without the {.code gllvmTMB::} prefix; qualification inside arguments is still fine."
     ), class = "gllvmTMB_namespaced_covstruct_keyword")
   }
   invisible(TRUE)

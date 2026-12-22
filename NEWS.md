@@ -6,11 +6,20 @@
   combination marked. It also states that the optional restarts
   (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off by default,
   that the default can withhold a winner or pick a different rank from Julia on
-  the shared examples, and how far the second-mask comparisons reach. No code
-  path or default changed. A new test file pins eight of the listed limits.
+  the shared examples, and how far the second-mask comparisons reach. The table
+  also records that R takes COM-Poisson blocked CV for two fixed kernels at one
+  grouping. No code path or default changed. Two new test files pin the table:
+  one checks eight listed limits, the other re-runs one family from each row of
+  the table for every column and score, plus each distinct refusal message
+  (about 35 seconds).
 
-* The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Saved
-  results created before this diagnostic can still be printed.
+* The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its
+  table gains `logLik_gain`, the increase in `logLik` over the best smaller
+  rank that fitted (`Inf` for the smallest rank), and `rank_saturated`, `TRUE`
+  when a higher rank matches that `logLik` to numerical precision so the extra
+  axis adds no empirical support. A saturated rank also raises a warning of
+  class `gllvmTMB_select_lv_rank_saturated`. Saved results created before this
+  diagnostic can still be printed (refs #1989).
 
 * `gllvmTMB()` and `select_lv()` now accept crossed named kernels for Poisson,
   NB1, NB2 and beta-binomial responses with their default links. Each kernel is

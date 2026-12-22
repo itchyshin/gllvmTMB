@@ -3386,7 +3386,7 @@ cannot be fitted. Julia stops with an `ArgumentError`.
 | Beta, binomial (logit, probit, cloglog), Bernoulli, ordinal (logit, probit), Gamma, Exponential, lognormal, Student-t, censored Poisson, truncated Poisson, truncated NB2, zero-inflated Poisson, NB2 and binomial | Both / Julia | Julia / Julia | Julia / Julia | Both / Both |
 | Hurdle Poisson, NB2 and Beta; mixed Gaussian, Poisson, NB2, Gamma or binomial traits | Julia / Julia | Julia / Julia | Julia / Julia | Both / Both |
 | Delta lognormal, delta Gamma, Tweedie | Neither | Neither | Neither | Both / Both |
-| COM-Poisson | Neither | Neither | Neither | Neither / Julia |
+| COM-Poisson | Neither | Neither / R | Neither | Neither / Julia |
 | Links other than the family default; Gaussian with NB1 traits; Beta with Gamma traits | Neither | Neither | Neither | Neither |
 
 Read the table with these limits.
@@ -3395,6 +3395,29 @@ Read the table with these limits.
   in each language. The route is what the table records. A different
   dataset can change whether a winner is returned, not which route is
   taken.
+- Part of the table is checked by a test in each package, and part is
+  not. Each test reruns the same 47 small datasets and checks one family
+  from each row (Gaussian with estimated SD, Gaussian with fixed SD,
+  Poisson, NB2, NB1, beta-binomial, Gamma, zero-inflated Poisson, hurdle
+  Poisson, a Gaussian and Poisson mixture, delta Gamma, Tweedie,
+  COM-Poisson, Gamma with an inverse link, Gaussian with NB1 traits, and
+  Beta with Gamma traits). It checks every column, for the information
+  scores and for blocked CV, and one case for each distinct refusal
+  message. It checks only whether the call is refused or takes the
+  route, not whether a winner comes back. The other families in a row
+  come from the one-time comparison and are not tested. The Julia test
+  also leaves out 17 accepted-route cells that took more than about two
+  and a half seconds each (mostly crossed-kernel Gaussian, beta-binomial,
+  NB1 and mixed cells, and a few blocked CV cells); those rest on the
+  one-time comparison too, and a very small COM-Poisson example is
+  tested in place of the slow COM-Poisson cell. The R test also covers
+  the `animal_latent` route.
+- COM-Poisson takes blocked CV only. R needs exactly two fixed kernels at
+  one grouping and the default fitting controls, and refuses the
+  `phylo_latent()` plus `latent()` spelling. Julia needs a kernel source
+  plus one identity (ordinary) group source, which is the last column.
+  Two ordinary kernels at one grouping therefore work in R only, and a
+  kernel plus an identity kernel works in both.
 - In R, the phylogeny-plus-ordinary column is the pair
   `phylo_latent(vcv = ...)` plus `latent()` at one grouping. Julia takes
   the same pair as two `SourceCovariance` sources. The R `animal_latent`
@@ -3403,6 +3426,8 @@ Read the table with these limits.
   blocked CV; every other family is refused.
 - The sweep over unnamed ordinary latent terms (`d_max` in R, `Kmax` in
   Julia) is outside this table. It is the only route that offers AICc.
+  Julia's sweep now refuses the R names `d_max`, `K_max` and `method`
+  with a message that names `Kmax` or `criterion`.
 - Fold labels work differently. Julia needs `site_groups` for blocked
   CV on dispersed, binomial, ordinal, zero-inflated, hurdle and grouped
   Poisson responses. R accepts `site_groups` only for crossed kernels

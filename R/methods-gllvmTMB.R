@@ -942,6 +942,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 #'   objective; a loading ridge is penalised MAP; and non-unit likelihood
 #'   weights define an estimating objective. Ordinary likelihood comparison is
 #'   unavailable on each of those restricted surfaces.
+#' * `logLik()`, and so `AIC()`, `BIC()` and `deviance()`, warns (class
+#'   `gllvmTMB_logLik_not_converged`) when `fit$fit_health$convergence_status`
+#'   is not `"converged"`. The value is still returned.
 #' * For non-Gaussian and mixed-family fits, the native-Laplace `logLik()` is
 #'   a Laplace *approximation* to the marginal log-likelihood, not the exact
 #'   value. Its error can be tens to hundreds of log-likelihood units, and it
@@ -1527,15 +1530,11 @@ logLik.gllvmTMB_multi <- function(object, ...) {
     if (isTRUE(object$REML)) "REML" else "ML"
   attr(ll, "REML") <- isTRUE(object$REML)
   attr(ll, "at_maximum") <- TRUE
-  health <- object$fit_health %||% .gllvmTMB_build_fit_health(object)
-  if (!isTRUE(health$converged)) {
-    attr(ll, "at_maximum") <- FALSE
-    status <- health$convergence_status %||% "not_converged"
-    cli::cli_warn(c(
-      "{.fn logLik} is finite but this fit is not converged (status {.val {status}}).",
-      "i" = "The optimiser may report code 0 while a boundary or degenerate component makes the fit unsuitable for likelihood comparison.",
-      ">" = "Inspect {.code fit$fit_health} and {.fn check_gllvmTMB}; refit with simpler structure or more data before using AIC, BIC, or LRT."
-    ), class = "gllvmTMB_logLik_not_converged")
+  ## Package code (rank selection, profiles) fits many candidates and reports
+  ## their status itself, so only calls from outside the package warn. AIC() and
+  ## BIC() reach this method from the stats namespace and do warn.
+  if (!identical(topenv(parent.frame()), topenv())) {
+    .gllvmTMB_warn_convergence_status(object)
   }
   ## Which integration engine produced this value (Arc 0 AGHQ). "Laplace" on
   ## a fit that predates AGHQ (fit$aghq is NULL) or explicitly used it
@@ -1598,6 +1597,20 @@ logLik.gllvmTMB_multi <- function(object, ...) {
   }
   class(ll) <- "logLik"
   ll
+}
+
+## Warn that a likelihood value comes from a fit outside the convergence rule.
+## A fit saved before `convergence_status` existed carries no status: no warning.
+.gllvmTMB_warn_convergence_status <- function(object) {
+  status <- object$fit_health$convergence_status %||% "converged"
+  if (!identical(status, "converged")) {
+    cli::cli_warn(c(
+      "The log-likelihood comes from a fit that did not pass the convergence rule (status {.val {status}}).",
+      "i" = "The value is returned unchanged, but AIC, BIC and likelihood-ratio comparisons that use it can mislead.",
+      ">" = "Inspect {.code fit$fit_health$boundary_params} and {.fn check_gllvmTMB} before comparing models."
+    ), class = "gllvmTMB_logLik_not_converged")
+  }
+  invisible(NULL)
 }
 
 #' @rdname gllvmTMB_multi-methods
@@ -4633,6 +4646,7 @@ fitted.gllvmTMB_multi <- function(object, type = c("response", "link"), ...) {
 #'   is inherited unchanged.
 #' @export
 deviance.gllvmTMB_multi <- function(object, ...) {
+  .gllvmTMB_warn_convergence_status(object)
   -2 * as.numeric(stats::logLik(object, ...))
 }
 

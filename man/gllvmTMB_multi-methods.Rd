@@ -62,6 +62,9 @@ likelihood-contributing response cells. AGHQ has a distinct integration
 objective; a loading ridge is penalised MAP; and non-unit likelihood
 weights define an estimating objective. Ordinary likelihood comparison is
 unavailable on each of those restricted surfaces.
+\item \code{logLik()}, and so \code{AIC()}, \code{BIC()} and \code{deviance()}, warns (class
+\code{gllvmTMB_logLik_not_converged}) when \code{fit$fit_health$convergence_status}
+is not \code{"converged"}. The value is still returned.
 \item For non-Gaussian and mixed-family fits, the native-Laplace \code{logLik()} is
 a Laplace \emph{approximation} to the marginal log-likelihood, not the exact
 value. Its error can be tens to hundreds of log-likelihood units, and it

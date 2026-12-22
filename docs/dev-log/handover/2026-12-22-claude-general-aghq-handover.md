@@ -32,7 +32,8 @@ Meta: 2026-12-22, Claude to the next session on this lane.
 
 - Check any reference grid at the fitted optimum and with large counts. A coarse
   grid caused two false failures here.
-- `multimodal = FALSE` means only that the engine's own four starts agree.
+- `starts_agree = TRUE` means only that the engine's own starts agree (seven since
+  the afternoon of 22 December). It does not rule out a better optimum.
 - Rank-one Poisson goes to the older solver, which has a ridge by default. For a
   fair comparison pass `aghq_ridge = Inf`.
 - Set `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` before any run.

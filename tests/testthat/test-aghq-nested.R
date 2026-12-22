@@ -356,8 +356,17 @@ test_that("the starts are four fixed and three random ones, and repeatable", {
   rm(".Random.seed", envir = globalenv())
   .aghq_nested_starts(problem, warm, TRUE)
   expect_false(exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+  # The same with another generator, including one that R warns about.
+  suppressWarnings(RNGkind("Marsaglia-Multicarry"))
+  rm(".Random.seed", envir = globalenv())
+  expect_no_warning(.aghq_nested_starts(problem, warm, TRUE))
+  expect_false(exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+  expect_identical(RNGkind()[1L], "Marsaglia-Multicarry")
   expect_length(starts, 7L)
   extra <- starts[5:7]
+  # Seed 1 was fixed before the retest. A new seed or spread needs a new retest.
+  expected <- withr::with_seed(1, lapply(1:3, function(i) c(warm[1:5], rnorm(9, 0, 0.6), runif(5, 0.1, 0.8))))
+  expect_equal(extra, expected, tolerance = 1e-14)
   expect_length(unique(lapply(extra, function(s) s[problem$loading])), 3L)
   for (s in extra) {
     expect_identical(s[1:5], warm[1:5])
@@ -385,4 +394,7 @@ test_that("a unique SD that stops just above zero is lifted and fitted again", {
   # The first end is kept when the lift does not help, and no lift is made for larger SDs.
   expect_identical(run(c(0.000102, 0.4), 11)$fit$value, 10)
   expect_length(run(c(0.02, 0.4))$tried, 1L)
+  # A start that never reached a finite objective is a failed start.
+  local_mocked_bindings(.aghq_nested_optimise = function(...) list(par = c(1, 0.4, 0.4), value = 1e100))
+  expect_null(.aghq_nested_from_start(problem, c(1, 0.5, 0.5), 1e-6))
 })

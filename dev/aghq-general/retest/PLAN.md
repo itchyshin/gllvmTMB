@@ -31,3 +31,13 @@ here, the comparison between old and new says little, and only the new engine's
 own count is informative: none in 600 would put the rate below 0.5% (95% bound).
 
 Expected: under 3 hours on 24 cores. A failed rule is reported and not changed.
+
+## Added after a review, while the run was going and before its results were read
+
+- V4 times the whole call, Laplace fit included, because that is what a user waits for.
+  The engine's own part slows down by more.
+- R's and Julia's values at the same parameters must agree within 1e-6, or V1 counts for nothing.
+- The search draws its starts from the same distribution as the engine's random starts.
+  A second search (ten starts, loadings with SD 1.5, unique SDs from 0 to 2) looks
+  further away. It is reported without a rule.
+- The share of fits labelled FALSE is reported beside V1, since labels excuse a miss.

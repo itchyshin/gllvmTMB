@@ -378,7 +378,7 @@
   first <- warm
   first[problem$diagonal] <- pmax(first[problem$diagonal], 0.1)
   if (!multistart) return(list(first))
-  ## Deterministic alternatives: a sign-patterned loading block, a damped warm
+  ## Fixed alternatives: a sign-patterned loading block, a damped warm
   ## block with larger unique SDs, and an inflated one with small unique SDs.
   signs <- cbind(rep(1, p), outer(seq_len(p), 0:1, function(j, a)
     ifelse(((j - 1L) %/% 2^a) %% 2 == 1, -1, 1)))
@@ -400,7 +400,7 @@
   kind <- RNGkind()[1:2]   # the sampler kind is not changed below
   seed <- get0(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
   on.exit({
-    do.call(RNGkind, as.list(kind))
+    suppressWarnings(do.call(RNGkind, as.list(kind)))   # some old generators warn
     if (is.null(seed)) rm(".Random.seed", envir = .GlobalEnv) else
       assign(".Random.seed", seed, envir = .GlobalEnv)
   })

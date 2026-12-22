@@ -592,9 +592,10 @@ link_residual_per_trait <- function(fit) {
 #' \eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top} component. Calling
 #' `extract_Sigma(fit, level, part = "total")` then returns just the shared
 #' component. This is useful for an intentionally loadings-only target. It should
-#' not be described as a full liability-scale covariance unless the relevant
-#' family/link residual is also included (`link_residual = "auto"`). Without
-#' that addition, `part = "total"` is the **latent-scale** fitted covariance
+#' not be described as a full liability-scale covariance (binomial, ordinal and
+#' multinomial traits) unless the link residual is also included
+#' (`link_residual = "auto"`). Without that addition,
+#' `part = "total"` is the **latent-scale** fitted covariance
 #' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} only).
 #' Whether the diagonal is incomplete depends on the estimand and response
 #' family.
@@ -604,11 +605,13 @@ link_residual_per_trait <- function(fit) {
 #' `latent(..., unique = TRUE)` default for
 #' \eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}.
 #'
-#' For non-Gaussian families (binomial, Poisson, Gamma) a family/link-implicit
-#' residual variance has a closed-form approximation that `link_residual =
-#' "auto"` adds to the diagonal of \eqn{\boldsymbol\Sigma}, giving the
-#' **liability-scale** interpretation of de Villemereuil, Schielzeth, Nakagawa
-#' and Morrissey (2016, Eq. 24); see the `link_residual` argument below.
+#' For non-Gaussian families a family/link-implicit residual variance has a
+#' closed form or an approximation that `link_residual = "auto"` adds to the
+#' diagonal of \eqn{\boldsymbol\Sigma}. For binomial, ordinal and multinomial
+#' traits this gives the **liability scale** of de Villemereuil, Schielzeth,
+#' Nakagawa and Morrissey (2016, Eq. 24). For Poisson, negative binomial, Gamma,
+#' Tweedie and Beta traits it adds a distribution-specific variance approximation
+#' instead; see the `link_residual` argument below.
 #'
 #' ## The `part` argument
 #'
@@ -652,15 +655,20 @@ link_residual_per_trait <- function(fit) {
 #'
 #' ## Family-aware link residuals
 #'
-#' For non-Gaussian responses each trait carries a fixed link-implicit variance
-#' \eqn{\sigma^2_d} on the **liability scale** (de Villemereuil et al. 2016).
-#' Adding it to the per-trait diagonal of \eqn{\boldsymbol\Sigma} when
-#' `link_residual = "auto"` defines the marginal **liability-scale** covariance;
+#' For non-Gaussian responses `link_residual = "auto"` adds a per-trait variance
+#' \eqn{\sigma^2_d} to the diagonal of \eqn{\boldsymbol\Sigma}. What the sum means
+#' depends on the family. For binomial, ordinal and multinomial traits
+#' \eqn{\sigma^2_d} is a constant fixed by the link, and the result is the
+#' marginal **liability-scale** covariance (de Villemereuil et al. 2016, Eq. 24).
+#' For Poisson, negative binomial, Gamma, Tweedie and Beta traits
+#' \eqn{\sigma^2_d} is a distribution-specific variance approximation on the link
+#' scale that depends on the fitted mean, the dispersion or both; the result is
+#' not a liability scale. Beta-binomial and delta traits add both kinds of term.
 #' `"none"` leaves the fitted **latent-scale** covariance
 #' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} without
-#' \eqn{\sigma^2_d}; their Eq. 4). It can make the denominator explicit, but it
-#' does not make different response families directly commensurate without
-#' additional scientific assumptions.
+#' \eqn{\sigma^2_d}; their Eq. 4). Adding \eqn{\sigma^2_d} can make the
+#' denominator explicit, but it does not make different response families
+#' directly commensurate without additional scientific assumptions.
 #'
 #' Per-family formulas (Nakagawa & Schielzeth 2010; Nakagawa, Johnson &
 #' Schielzeth 2017):
@@ -754,8 +762,10 @@ link_residual_per_trait <- function(fit) {
 #'   folded into `latent()` by default).
 #' @param link_residual For non-Gaussian fits. `"auto"` (default) adds a
 #'   per-trait link-specific implicit residual variance \eqn{\sigma^2_d} to the
-#'   diagonal of `Sigma`, giving the marginal **liability-scale** interpretation
-#'   (de Villemereuil et al. 2016, Eq. 24); in mixed-family fits each
+#'   diagonal of `Sigma`. For binomial, ordinal and multinomial traits this gives
+#'   the marginal **liability-scale** interpretation (de Villemereuil et al. 2016,
+#'   Eq. 24); for Poisson, negative binomial, Gamma, Tweedie and Beta traits it
+#'   adds a distribution-specific variance approximation. In mixed-family fits each
 #'   unambiguous trait gets the residual implied by its family/link (see
 #'   "Family-aware link residuals" below for the full table). `"none"` returns
 #'   the fitted model covariance on the **latent scale** without

@@ -8,10 +8,13 @@ This audit captures the design rationale for the **per-trait
 link-residual variance** as implemented in
 `link_residual_per_trait()` (`R/extract-sigma.R:99`). The
 function returns the per-trait scalar added to the diagonal of
-Σ on the **liability scale** (de Villemereuil, Schielzeth, Nakagawa
-& Morrissey 2016, Eq. 24) when `link_residual = "auto"`; the
-fitted covariance without that addition is the **latent scale**
-(Eq. 4). Current values:
+Σ when `link_residual = "auto"`. For binomial, ordinal and
+multinomial traits the result is on the **liability scale**
+(de Villemereuil, Schielzeth, Nakagawa & Morrissey 2016, Eq. 24).
+For Poisson, negative binomial, Gamma, Tweedie and Beta traits the
+scalar is a distribution-specific variance approximation, not a
+liability-scale variance. The fitted covariance without that
+addition is the **latent scale** (Eq. 4). Current values:
 
 | Family | Link residual $\sigma^2_d$ |
 |---|---|

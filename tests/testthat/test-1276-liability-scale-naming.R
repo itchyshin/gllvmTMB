@@ -71,3 +71,16 @@ test_that("extract_residual_split roxygen keeps liability wording for sigma2_d",
   expect_match(block, "(?i)liability", perl = TRUE)
   expect_match(block, "sigma2_d", fixed = TRUE)
 })
+
+test_that("liability wording is restricted to binomial, ordinal and multinomial traits", {
+  for (name in c("extract_Sigma", "extract_repeatability", "bootstrap_Sigma",
+                 "extract_residual_split")) {
+    rd <- gsub("\\s+", " ", .rd_1276(name))
+    expect_match(rd, "binomial, ordinal and multinomial traits", fixed = TRUE)
+    expect_match(
+      rd,
+      "Poisson, negative binomial, Gamma, Tweedie and Beta traits .{0,80}distribution-specific variance approximation"
+    )
+    expect_no_match(rd, "fixed link-implicit variance", fixed = TRUE)
+  }
+})

@@ -30,10 +30,12 @@
 #'
 #' @section Latent versus liability scale:
 #' The denominator \eqn{v_{W,t}} includes \eqn{\sigma^2_{d,t}} from the
-#' family/link, so for non-Gaussian traits the repeatability matches the
-#' **liability scale** of de Villemereuil, Schielzeth, Nakagawa and Morrissey
-#' (2016, Eq. 24). The **latent scale** (their Eq. 4) excludes that
-#' link-implicit variance; for trait covariances on that scale use
+#' family/link. For binomial, ordinal and multinomial traits the repeatability is
+#' therefore on the **liability scale** of de Villemereuil, Schielzeth, Nakagawa
+#' and Morrissey (2016, Eq. 24). For Poisson, negative binomial, Gamma, Tweedie
+#' and Beta traits \eqn{\sigma^2_{d,t}} is a distribution-specific variance
+#' approximation, not a liability-scale variance. The
+#' **latent scale** (their Eq. 4) excludes that link-implicit variance; for trait covariances on that scale use
 #' [extract_Sigma()] with `link_residual = "none"`.
 #'
 #' @section Interval calibration:

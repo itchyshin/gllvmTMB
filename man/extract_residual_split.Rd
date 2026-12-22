@@ -28,13 +28,16 @@ observation-level diagonal term, else 0.}
 For an additive overdispersion (OLRE) model
 \deqn{\eta_{it} = \mathbf{X}\boldsymbol\beta + \ldots + e_{it},
        \quad e_{it} \sim N(0, \sigma^2_e),}
-the total residual variance for trait \eqn{t} on the \strong{liability scale}
-(when \eqn{\sigma^2_d > 0}) is
+the total residual variance for trait \eqn{t} is
 \deqn{\sigma^2_{d,t} + \sigma^2_{e,t},}
 where \eqn{\sigma^2_d} is the \strong{distribution-specific (theoretical)}
-component that depends only on the family/link, and \eqn{\sigma^2_e}
+component implied by the family/link, and \eqn{\sigma^2_e}
 is the \strong{estimated OLRE variance} -- the per-trait diagonal of the
-within-unit residual covariance \eqn{\boldsymbol{\Psi}_W}.
+within-unit residual covariance \eqn{\boldsymbol{\Psi}_W}. The total is on
+the \strong{liability scale} (de Villemereuil et al. 2016, Eq. 24) only for
+binomial, ordinal and multinomial traits. For Poisson, negative binomial,
+Gamma, Tweedie and Beta traits \eqn{\sigma^2_d} is a distribution-specific
+variance approximation.
 }
 \details{
 The function detects whether the fit includes a genuine observation-level
@@ -98,8 +101,8 @@ fit <- gllvmTMB(
   unit_obs = "site_species",
   family   = poisson()
 )
-## Per trait: sigma2_d is the variance the Poisson distribution itself
-## implies on the latent scale (from the link), sigma2_e is the
+## Per trait: sigma2_d is the approximate variance the Poisson
+## distribution itself implies on the log scale, sigma2_e is the
 ## estimated OLRE variance, and sigma2_total is their sum
 extract_residual_split(fit)
 }

@@ -42,9 +42,11 @@ folded into \code{latent()} by default).}
 
 \item{link_residual}{For non-Gaussian fits. \code{"auto"} (default) adds a
 per-trait link-specific implicit residual variance \eqn{\sigma^2_d} to the
-diagonal of \code{Sigma}, giving the marginal \strong{liability-scale}
-interpretation (de Villemereuil et al. 2016, Eq. 24); in mixed-family fits
-each unambiguous trait gets the residual implied by its family/link (see
+diagonal of \code{Sigma}. For binomial, ordinal and multinomial traits this gives
+the marginal \strong{liability-scale} interpretation (de Villemereuil et al. 2016,
+Eq. 24); for Poisson, negative binomial, Gamma, Tweedie and Beta traits it
+adds a distribution-specific variance approximation. In mixed-family fits each
+unambiguous trait gets the residual implied by its family/link (see
 "Family-aware link residuals" below for the full table). \code{"none"} returns
 the fitted model covariance on the \strong{latent scale} without
 link-residual additions (\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top +
@@ -184,9 +186,10 @@ If the formula deliberately uses
 \eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top} component. Calling
 \code{extract_Sigma(fit, level, part = "total")} then returns just the shared
 component. This is useful for an intentionally loadings-only target. It should
-not be described as a full liability-scale covariance unless the relevant
-family/link residual is also included (\code{link_residual = "auto"}). Without
-that addition, \code{part = "total"} is the \strong{latent-scale} fitted covariance
+not be described as a full liability-scale covariance (binomial, ordinal and
+multinomial traits) unless the link residual is also included
+(\code{link_residual = "auto"}). Without that addition,
+\code{part = "total"} is the \strong{latent-scale} fitted covariance
 (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} only).
 Whether the diagonal is incomplete depends on the estimand and response
 family.
@@ -196,11 +199,13 @@ when a reduced-rank tier has no Psi component. Use the ordinary
 \code{latent(..., unique = TRUE)} default for
 \eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}.
 
-For non-Gaussian families (binomial, Poisson, Gamma) a family/link-implicit
-residual variance has a closed-form approximation that \code{link_residual =
-"auto"} adds to the diagonal of \eqn{\boldsymbol\Sigma}, giving the
-\strong{liability-scale} interpretation of de Villemereuil, Schielzeth, Nakagawa
-and Morrissey (2016, Eq. 24); see the \code{link_residual} argument below.
+For non-Gaussian families a family/link-implicit residual variance has a
+closed form or an approximation that \code{link_residual = "auto"} adds to the
+diagonal of \eqn{\boldsymbol\Sigma}. For binomial, ordinal and multinomial
+traits this gives the \strong{liability scale} of de Villemereuil, Schielzeth,
+Nakagawa and Morrissey (2016, Eq. 24). For Poisson, negative binomial, Gamma,
+Tweedie and Beta traits it adds a distribution-specific variance approximation
+instead; see the \code{link_residual} argument below.
 }
 
 \subsection{The \code{part} argument}{
@@ -247,15 +252,20 @@ the variance-decomposition consistency checks in
 
 \subsection{Family-aware link residuals}{
 
-For non-Gaussian responses each trait carries a fixed link-implicit variance
-\eqn{\sigma^2_d} on the \strong{liability scale} (de Villemereuil et al. 2016).
-Adding it to the per-trait diagonal of \eqn{\boldsymbol\Sigma} when
-\code{link_residual = "auto"} defines the marginal \strong{liability-scale}
-covariance; \code{"none"} leaves the fitted \strong{latent-scale} covariance
+For non-Gaussian responses \code{link_residual = "auto"} adds a per-trait variance
+\eqn{\sigma^2_d} to the diagonal of \eqn{\boldsymbol\Sigma}. What the sum means
+depends on the family. For binomial, ordinal and multinomial traits
+\eqn{\sigma^2_d} is a constant fixed by the link, and the result is the
+marginal \strong{liability-scale} covariance (de Villemereuil et al. 2016, Eq. 24).
+For Poisson, negative binomial, Gamma, Tweedie and Beta traits
+\eqn{\sigma^2_d} is a distribution-specific variance approximation on the link
+scale that depends on the fitted mean, the dispersion or both; the result is
+not a liability scale. Beta-binomial and delta traits add both kinds of term.
+\code{"none"} leaves the fitted \strong{latent-scale} covariance
 (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} without
-\eqn{\sigma^2_d}; their Eq. 4). It can make the denominator explicit, but it
-does not make different response families directly commensurate without
-additional scientific assumptions.
+\eqn{\sigma^2_d}; their Eq. 4). Adding \eqn{\sigma^2_d} can make the
+denominator explicit, but it does not make different response families
+directly commensurate without additional scientific assumptions.
 
 Per-family formulas (Nakagawa & Schielzeth 2010; Nakagawa, Johnson &
 Schielzeth 2017):

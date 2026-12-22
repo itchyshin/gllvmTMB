@@ -202,9 +202,11 @@
   if (!isTRUE(object$sd_report$pdHess)) {
     return(FALSE)
   }
+  ## As in `.confint_require_sdreport()`, only a covariance that is present
+  ## and entirely non-finite overrides `pdHess = TRUE`.
   cv <- tryCatch(object$sd_report$cov.fixed, error = function(e) NULL)
   if (is.null(cv) || length(cv) == 0L) {
-    return(FALSE)
+    return(TRUE)
   }
   any(is.finite(diag(as.matrix(cv))))
 }
@@ -305,13 +307,7 @@
     NULL
   }
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
-  pd_hessian <- if (
-    !is.null(object$sd_report) && !is.null(object$sd_report$pdHess)
-  ) {
-    isTRUE(object$sd_report$pdHess)
-  } else {
-    NA
-  }
+  pd_hessian <- .gllvmTMB_pd_hessian(object)
   convergence_status <- .gllvmTMB_convergence_status(
     optimizer_converged, obj_val, premature_termination, relative_gradient,
     nrow(boundary_params), pd_hessian,

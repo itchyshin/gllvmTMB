@@ -19,6 +19,8 @@
 
 * `check_gllvmTMB()` and `fit$fit_health` now flag an ordinal fit in which two adjacent cutpoints coincide, for example because an intermediate category was never observed. The flag, `boundary_ordinal_cutpoint`, is raised when a cutpoint log-increment falls below `log(sd_thresh)` (about -9.2), and it also covers the `mi()` cumulative-logit cutpoints. Such fits used to pass every check with an increment standard error near 9500. They now have `fit_health$convergence_status = "boundary"` and `converged = FALSE`, and the `boundary_flags` row shows WARN. Flagged fits are no longer eligible for the automatic warm restart, so estimates can differ slightly when the first optimiser run stopped with a gradient of 0.01 or more. An unobserved top category is still not detected (refs #1397).
 
+* `fit$fit_health$pd_hessian`, `sanity_multi()` and `check_gllvmTMB()` no longer report a positive-definite Hessian when TMB returns `pdHess = TRUE` but every fixed-effect variance is non-finite. They now agree with `vcov()` and `confint()`, which already refuse such a fit. These fits are also no longer eligible for the automatic warm restart (refs #1903).
+
 # gllvmTMB 0.9.3
 
 * `select_lv()` previews rank comparison across named covariance sources.

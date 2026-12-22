@@ -1213,6 +1213,55 @@ test_that("Julia bridge covariance and raw ordination accessors are routed narro
   expect_equal(mixed_sigma$Sigma, mixed$Sigma)
 })
 
+test_that("Julia bridge blanks only the degenerate trait's correlations (#1477)", {
+  traits <- c("oak", "maple", "pine")
+  expect_blanked <- function(R, reference) {
+    expected <- .safe_cov2cor(reference, traits)
+    expect_identical(which(is.na(diag(expected))), c(maple = 2L))
+    expect_equal(R, expected, tolerance = 1e-12)
+    expect_true(all(is.na(R["maple", ])) && all(is.na(R[, "maple"])))
+    expect_false(anyNA(R[c("oak", "pine"), c("oak", "pine")]))
+  }
+
+  ## Zero loadings: the shared covariance has a zero variance for one trait.
+  fit <- fake_raw_extractor_julia_fit()
+  fit$loadings[2L, ] <- 0
+  for (link_residual in c("auto", "none")) {
+    out <- suppressMessages(extract_Sigma(fit, link_residual = link_residual))
+    expect_blanked(out$R, tcrossprod(fit$loadings))
+  }
+
+  ## Mixed-family fit: the Gaussian trait has no loading, so its variance is
+  ## zero once the native link-residual no-op is applied.
+  mixed <- fake_raw_extractor_julia_fit(
+    family = c("poisson", "gaussian", "binomial"),
+    include_sigma = TRUE,
+    sigma_diag = c(0.4, 0.2, 0.1)
+  )
+  mixed$loadings[2L, ] <- 0
+  mixed$Sigma <- tcrossprod(mixed$loadings) + diag(c(0.4, 0.2, 0.1))
+  mixed$correlation <- stats::cov2cor(mixed$Sigma)
+  out <- suppressMessages(extract_Sigma(mixed))
+  expect_equal(unname(diag(out$Sigma))[2L], 0)
+  expect_blanked(out$R, out$Sigma)
+
+  ## Retained covariance with a zero or non-finite variance, with and without a
+  ## correlation from the engine (which divides by an infinite variance).
+  for (bad in c(0, Inf, NA)) {
+    retained <- fake_raw_extractor_julia_fit(
+      include_sigma = TRUE,
+      sigma_diag = c(0.4, 0.2, 0.1)
+    )
+    retained$Sigma[2L, 2L] <- bad
+    out <- suppressMessages(extract_Sigma(retained))
+    expect_blanked(out$R, retained$Sigma)
+    D <- sqrt(diag(retained$Sigma))
+    retained$correlation <- retained$Sigma / outer(D, D)
+    out <- suppressMessages(extract_Sigma(retained))
+    expect_blanked(out$R, retained$Sigma)
+  }
+})
+
 test_that("Julia bridge raw extractor payloads preserve labels and fallback calculations", {
   cases <- list(
     reconstructed = fake_raw_extractor_julia_fit(

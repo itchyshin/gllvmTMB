@@ -34,9 +34,9 @@ at its worst.
 shared and unique parts, and between-trait correlations.
 
 **Methods.** The same datasets go to plain Laplace (`aghq = FALSE`, so no
-automatic refit) and to AGHQ with 9 nodes and no loading ridge. Rank-one
+automatic refit) and to AGHQ with 9 or more nodes and no loading ridge. Rank-one
 Poisson uses the solver already in the package; every other AGHQ cell uses the
-new engine. Each AGHQ optimum is re-evaluated at 15 nodes.
+new engine. Each AGHQ optimum is re-evaluated with six more nodes.
 
 **Measures.** Mean and median relative bias in total variance; root mean
 square error of correlations; failures, zero unique variances and loadings
@@ -51,7 +51,8 @@ errors. The rule is the same in both directions, and a cell can favour one
 method on variance and the other on correlation. Otherwise the cell reads "no
 material difference", with the standard error printed so that low power shows.
 A cell in which more than 5% of AGHQ optima change by over 0.01
-log-likelihood at 15 nodes, or cannot be checked, reads "9 nodes not enough".
+log-likelihood with six more nodes, or cannot be checked, reads "nodes not
+enough".
 A cell in which fewer than 95% of planned datasets give a fit from both
 methods, with AGHQ actually used, reads "not decided: failures".
 
@@ -62,6 +63,14 @@ convergence counts are not comparable.
 **Amended 21 Dec, 21:25, before any run,** after an outside review: the rule
 was one-sided, silently dropped fits that fell back to Laplace, and had no
 floor on the correlation gain. Cells 15 and 16 were added.
+
+**Second amendment, 21 Dec, 22:23, after the timing run and before the main run.**
+One dataset per cell was timed. The change with six more nodes was 0.004
+(cell 6), 0.003 (cell 8), 0.007 (cell 10) and 0.016 (cell 12), close to or over
+the 0.01 limit. The limit stays. Cells 6, 8 and 12 now use 15 nodes and cell 10
+uses 11; the check compares each cell with six more nodes than it used. The
+timing datasets are replicate 1 of each cell and are refitted. Replicates: 150
+per cell, about 2.5 hours on 28 cores.
 
 **Limits.** Earlier (July) campaigns had no unique variances, so their numbers
 do not carry over. One truth per cell, two families, no covariates, no one-trial

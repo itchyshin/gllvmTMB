@@ -14,7 +14,7 @@ R <- do.call(rbind, lapply(split(a, a$cell), function(x) {
   s <- function(v) list(mean = mean(v$var_bias), median = median(v$var_bias), cor = sqrt(mean(v$cor_rmse^2)), cor2 = mean(v$cor_rmse^2))
   sl <- s(l); sg <- s(g); sb <- se(g$var_bias - l$var_bias); sc <- se(g$cor_rmse^2 - l$cor_rmse^2)
   nodes <- if (sum(ok)) mean(!(abs(g$node_change) <= .01) | is.na(g$node_change)) else NA
-  verdict <- if (sum(ok) < .95 * planned || sum(ok) < 2L) "not decided: failures" else if (nodes > .05) "9 nodes not enough" else {
+  verdict <- if (sum(ok) < .95 * planned || sum(ok) < 2L) "not decided: failures" else if (nodes > .05) "nodes not enough" else {
     A <- better(sg, sl, sb, sc); P <- better(sl, sg, sb, sc)
     v <- c(if (any(A)) paste("AGHQ better:", paste(names(A)[A], collapse = " and ")), if (any(P)) paste("Laplace better:", paste(names(P)[P], collapse = " and ")))
     if (length(v)) paste(v, collapse = "; ") else "no material difference" }

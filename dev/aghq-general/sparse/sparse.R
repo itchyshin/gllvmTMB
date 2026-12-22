@@ -27,12 +27,12 @@ one <- function(cell, rep) {
     r$cor_rmse <- sqrt(mean((cov2cor(H) - cov2cor(S))[lower.tri(S)]^2)); r$sigma_rmse <- sqrt(mean((H - S)^2))
     if (r$used) r$node_change <- tryCatch({
       K <- gllvmTMB:::.aghq_nested_kernel_for(fit$tmb_data$family_id_vec, fit$tmb_data$link_id_vec)
-      P <- gllvmTMB:::.aghq_nested_problem(fit$tmb_data, names(th), d, 15L, K)
+      P <- gllvmTMB:::.aghq_nested_problem(fit$tmb_data, names(th), d, x$nodes + 6L, K)
       e <- th; e[P$diagonal] <- exp(e[P$diagonal]); -P$evaluate(e)$value - r$loglik }, error = function(e) NA_real_)
     list(r, L = L, u = unname(u), beta = unname(th[names(th) == "b_fix"]))
   }
   z <- list(row("laplace", gllvmTMBcontrol(aghq = FALSE, se = FALSE)),
-            row("aghq", gllvmTMBcontrol(aghq = 9L, aghq_ridge = Inf, se = FALSE)))
+            row("aghq", gllvmTMBcontrol(aghq = x$nodes, aghq_ridge = Inf, se = FALSE)))
   saveRDS(z, file.path(out, "rows", sprintf("c%02d-r%03d.rds", cell, rep)))
 }
 jobs <- expand.grid(cell = seq_len(nrow(cells)), rep = seq_len(reps))

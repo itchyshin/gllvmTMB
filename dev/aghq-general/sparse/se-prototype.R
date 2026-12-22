@@ -17,7 +17,7 @@ one <- function(file) {
   tmb <- list(n_sites = n, n_traits = p, site_id = as.integer(dat$site) - 1L, trait_id = as.integer(dat$trait) - 1L,
               y = dat$y, n_trials = dat$size, offset_vec = numeric(n * p), X_fix = X)
   th <- c(z$beta, z$L[slot], sqrt(z$u)); nm <- rep(c("b_fix", "theta_rr_B", "theta_diag_B"), c(p, nrow(slot), p))
-  P <- gllvmTMB:::.aghq_nested_problem(tmb, nm, d, 9L, gllvmTMB:::.aghq_nested_kernel_for(if (x$family == q) 2L else 1L, 0L))
+  P <- gllvmTMB:::.aghq_nested_problem(tmb, nm, d, x$nodes, gllvmTMB:::.aghq_nested_kernel_for(if (x$family == q) 2L else 1L, 0L))
   same <- abs(-P$evaluate(th)$value - z[[1L]]$loglik)      # the rebuilt data must be the fitted data
   zero <- P$diagonal[z$u < 1e-4]; free <- setdiff(seq_along(th), zero); h <- 1e-3
   H <- vapply(free, function(i) { a <- c <- th; a[i] <- a[i] + h; c[i] <- c[i] - h

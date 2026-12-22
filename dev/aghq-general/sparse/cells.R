@@ -15,6 +15,8 @@ truth <- function(cell) {
   list(beta = if (x$family == q) log(x$level) + runif(x$p, -0.3, 0.3) else runif(x$p, -0.8, 0.8),
        L = L * x$scale, sd = runif(x$p, 0.3, 0.6) * x$scale)
 }
+## Nodes per dimension: more where the timing run put 9 nodes near the limit.
+cells$nodes <- c(9L, 9L, 9L, 9L, 9L, 15L, 9L, 15L, 9L, 11L, 9L, 15L, 9L, 9L, 9L, 9L)
 ## One dataset. The seed depends only on cell and replicate.
 draw <- function(cell, rep) {
   x <- cells[cell, ]; t <- truth(cell); set.seed(200000L * cell + rep); m <- x$n * x$p

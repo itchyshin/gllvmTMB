@@ -64,6 +64,8 @@ uses a smaller K without a fit-time warning. Empty \emph{intermediate} categorie
 are warned at fit time instead. Before fitting, merge an unused top level
 into a neighbour or recode to consecutive integers \code{1..K} so every level
 you intend to model has at least one observation.
+The \code{boundary_ordinal_cutpoint} flag in \code{\link[=check_gllvmTMB]{check_gllvmTMB()}} covers a collapsed
+intermediate cutpoint only, so it does not catch an unused top level either.
 }
 \examples{
 ordinal_probit()

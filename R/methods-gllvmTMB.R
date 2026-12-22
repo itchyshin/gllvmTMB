@@ -1962,6 +1962,11 @@ tidy.gllvmTMB_multi <- function(
 #'   `missing = miss_control(response = "include")` are `NA` in every draw,
 #'   as in [residuals.gllvmTMB_multi()]. Use [predict.gllvmTMB_multi()] for
 #'   fitted values on those rows.
+#'
+#'   On right-censored rows of a [censored_poisson()] fit, each count is drawn
+#'   from the uncensored Poisson distribution and then capped at that row's
+#'   censoring limit. A value below the limit is therefore expected, and means
+#'   that the new count was not censored.
 #' @importFrom stats simulate
 #' @export
 simulate.gllvmTMB_multi <- function(

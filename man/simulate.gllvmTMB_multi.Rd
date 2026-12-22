@@ -81,6 +81,11 @@ Rows whose response was missing and masked under
 \code{missing = miss_control(response = "include")} are \code{NA} in every draw,
 as in \code{\link[=residuals.gllvmTMB_multi]{residuals.gllvmTMB_multi()}}. Use \code{\link[=predict.gllvmTMB_multi]{predict.gllvmTMB_multi()}} for
 fitted values on those rows.
+
+On right-censored rows of a \code{\link[=censored_poisson]{censored_poisson()}} fit, each count is drawn
+from the uncensored Poisson distribution and then capped at that row's
+censoring limit. A value below the limit is therefore expected, and means
+that the new count was not censored.
 }
 \description{
 Draws \code{nsim} new response vectors from a fitted model. By default

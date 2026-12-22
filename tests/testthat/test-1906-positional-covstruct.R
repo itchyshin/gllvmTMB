@@ -11,15 +11,30 @@ test_that("#1906 positional covstruct/family args yield a gllvmTMB cli error", {
     n_predictors = 0,
     seed = 1126
   )
-  expect_error(
-  gllvmTMB(
-    value ~ 1,
-    indep(),
-    latent(1 | site, d = 1),
-    gaussian(),
-    data = sim$data
-  ),
+  err <- expect_error(
+    gllvmTMB(
+      value ~ 1,
+      indep(),
+      latent(1 | site, d = 1),
+      gaussian(),
+      data = sim$data
+    ),
     class = "gllvmTMB_misplaced_covstruct",
-    regexp = "data.frame|formula"
+    regexp = "formula"
   )
+  ## `data` is fine here: only the slots that received a term are named.
+  msg <- conditionMessage(err)
+  expect_match(msg, "`trait` must be a single column name", fixed = TRUE)
+  expect_match(msg, "`unit_obs` must be a single column name", fixed = TRUE)
+  expect_no_match(msg, "`data` must be", fixed = TRUE)
+  expect_no_match(msg, "`cluster` must be", fixed = TRUE)
+})
+
+test_that("#1906 a non-data-frame `data` is the only argument named", {
+  err <- expect_error(
+    gllvmTMB(value ~ 0 + trait, data = list(value = 1), unit = "site"),
+    class = "gllvmTMB_misplaced_covstruct"
+  )
+  expect_match(conditionMessage(err), "`data` must be a <data.frame>", fixed = TRUE)
+  expect_no_match(conditionMessage(err), "single column name", fixed = TRUE)
 })

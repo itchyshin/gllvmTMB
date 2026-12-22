@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* Refusal messages for temporal models in `gllvmTMB()` and in `predict(newdata = )` now name the keyword you wrote (`temporal_indep()`, `temporal_dep()` or `temporal_latent()`) instead of always `temporal_latent()` (refs #1921, #1922).
+
 * A long formula written the wrong way round, such as `0 + trait ~ x`, now stops with an error that says to put the response column on the left of `~`, in `gllvmTMB()` and `screen_gllvmTMB()`. It used to report "All response rows are missing" (refs #2001).
 
 * A namespace-qualified covariance keyword on the formula RHS (for example `gllvmTMB::phylo_latent(...)`) now stops with a message to write the unqualified keyword instead of failing with an opaque `the condition has length > 1` parser error (refs #2056).

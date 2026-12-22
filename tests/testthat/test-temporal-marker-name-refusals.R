@@ -63,6 +63,26 @@ test_that("non-Gaussian temporal_indep admission names temporal_indep not tempor
   expect_false(grepl("temporal_latent", pois_line, fixed = TRUE))
 })
 
+test_that("integration and covariance-provider gates name the marker used", {
+  dat <- .three_trait_panel()
+  aghq_line <- .first_error_line(gllvmTMB(
+    value ~ 0 + trait + temporal_dep(0 + trait | series, time = occasion),
+    data = dat, unit = "series", family = gaussian(),
+    control = gllvmTMBcontrol(aghq = 5)
+  ))
+  expect_match(aghq_line, "temporal_dep", fixed = TRUE)
+  expect_match(aghq_line, "native TMB Laplace integration", fixed = TRUE)
+  expect_no_match(aghq_line, "temporal_latent", fixed = TRUE)
+
+  provider_line <- .first_error_line(gllvmTMB(
+    value ~ 0 + trait + temporal_indep(0 + trait | series, time = occasion),
+    data = dat, unit = "series", family = gaussian(), phylo_vcv = diag(2)
+  ))
+  expect_match(provider_line, "temporal_indep", fixed = TRUE)
+  expect_match(provider_line, "another covariance provider", fixed = TRUE)
+  expect_no_match(provider_line, "temporal_latent", fixed = TRUE)
+})
+
 test_that("two-trait temporal_indep and temporal_dep fits name the marker used", {
   dat <- .two_trait_panel()
   indep_line <- .first_error_line(gllvmTMB(

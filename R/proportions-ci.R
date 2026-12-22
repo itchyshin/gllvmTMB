@@ -469,7 +469,7 @@
   comps_present <- v$comps_present
   pt_mat <- v$pt_mat
 
-  if (!is.numeric(nsim) || nsim < 2L) {
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 2L) {
     cli::cli_abort("{.arg nsim} must be an integer >= 2; got {.val {nsim}}.")
   }
   nsim <- as.integer(nsim)

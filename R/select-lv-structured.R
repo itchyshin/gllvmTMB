@@ -1180,6 +1180,9 @@
                                   max_candidates = Inf, gaussian_restarts = FALSE,
                                   nb1_restarts = FALSE, count_restarts = FALSE, site_groups = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
+  if (!is.null(site_groups) && criterion != "bic_sites") {
+    stop("site_groups requires crossed kernels with criterion = 'bic_sites'.", call. = FALSE)
+  }
   family <- .gllvmTMB_resolve_family_constructors(family)
   if (gaussian_restarts &&
       (!inherits(family, "family") || !identical(family$family, "gaussian") ||
@@ -1683,7 +1686,7 @@
   if (crossed_terms && beta_binomial && !all(measured)) {
     stop("Crossed Beta-binomial rank selection requires complete responses.", call. = FALSE)
   }
-  if (!is.null(site_groups) && (!crossed_terms || criterion != "bic_sites")) {
+  if (!is.null(site_groups) && !crossed_terms) {
     stop("site_groups requires crossed kernels with criterion = 'bic_sites'.", call. = FALSE)
   }
   if (crossed_terms && criterion == "bic_sites") {

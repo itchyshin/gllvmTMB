@@ -1,14 +1,16 @@
 ## #1138: `predict(newdata = )` re-adds the per-trait phylogenetic tier
 ## (`phylo_diag`, the folded Psi of `phylo_latent(..., unique = TRUE)`). The
 ## acceptance criterion is the issue's own: on the training rows the rebuilt
-## linear predictor equals `report$eta` with max|diff| == 0.
+## linear predictor equals `report$eta`, to within floating-point rounding.
 ##
 ## Conventions pinned here (src/gllvmTMB.cpp):
 ##   PARAMETER_MATRIX(g_phy_diag)  -- n_aug_phy x n_traits
 ##   eta(o) += exp(log_sd_phy_diag(t(o))) * g_phy_diag(species_aug_id(o), t(o))
 ## added as its OWN step after the shared `phylo_rr` block. `phylo_diag` is
 ## only ever active beside `phylo_rr`, and adding the two as one pre-summed
-## term rounds differently from adding them one after the other.
+## term rounds differently from adding them one after the other. That last-bit
+## difference is below the tolerance used here; these tests pin the cell lookup
+## and the split into two tiers.
 ##
 ## Every fit here uses d = 1 for the shared block, so this file isolates the
 ## per-trait tier; the sum over shared factors at d > 1 is pinned in
@@ -100,7 +102,7 @@
   )))
 }
 
-test_that("#1138: training rows match report$eta exactly (no tiers= API)", {
+test_that("#1138: training rows match report$eta to within rounding (no tiers= API)", {
   fx <- .phylo_diag_1138_fixture()
   dat <- fx$data
   tree <- fx$tree
@@ -127,7 +129,7 @@ test_that("#1138: training rows match report$eta exactly (no tiers= API)", {
     expect_gt(max(abs(eta - fixed_only)), 1e-3, label = label)
 
     on_newdata <- suppressMessages(predict(fit, newdata = dat))$est
-    expect_equal(max(abs(on_newdata - eta)), 0, tolerance = 1e-10, info = label)
+    expect_lt(max(abs(on_newdata - eta)), 1e-14, label = label)
 
     ## Both phylogenetic tiers are named as re-added, and nothing is reported
     ## as omitted.
@@ -161,7 +163,7 @@ test_that("#1138: phylo_diag follows the row's species and trait, not its positi
   ## A subset in a scrambled row order must still pick up the right cell.
   rows <- c(71L, 3L, 44L, 18L, 80L, 9L, 57L, 26L, 62L, 35L, 1L, 84L, 50L)
   on_subset <- suppressMessages(predict(fit, newdata = dat[rows, ]))$est
-  expect_equal(max(abs(on_subset - eta[rows])), 0, tolerance = 1e-10)
+  expect_lt(max(abs(on_subset - eta[rows])), 1e-14)
 
   ## A species the fit never saw gets the fixed-effects-only value in its own
   ## row, and leaves every other row exactly as it was.
@@ -171,7 +173,7 @@ test_that("#1138: phylo_diag follows the row's species and trait, not its positi
   with_unseen <- suppressMessages(predict(fit, newdata = nd))$est
   fixed_only <- predict(fit, newdata = nd, re_form = ~0)$est
   expect_identical(with_unseen[2L], fixed_only[2L])
-  expect_equal(max(abs(with_unseen[-2L] - eta[rows][-2L])), 0, tolerance = 1e-10)
+  expect_lt(max(abs(with_unseen[-2L] - eta[rows][-2L])), 1e-14)
 })
 
 test_that("#1138: the two phylogenetic blocks still sum to the combined contribution", {

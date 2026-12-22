@@ -71,9 +71,12 @@
       return(invisible(NULL))
     }
     if (is.pairlist(e) || is.call(e) || is.expression(e)) {
-      for (arg in as.list(e)) {
-        if (!is.null(arg)) {
-          walk(arg)
+      ## Index, and skip empty arguments (`x[, 1]`): binding one to a loop
+      ## variable and then using it is an error.
+      el <- as.list(e)
+      for (i in seq_along(el)) {
+        if (!identical(el[[i]], quote(expr = ))) {
+          walk(el[[i]])
         }
       }
     }

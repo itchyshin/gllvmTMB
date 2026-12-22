@@ -4270,12 +4270,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   } else {
     weights_i <- rep(1.0, n_obs)
   }
-  contrib_lik <- is_y_observed == 1L & weights_i > 0
-  if (!any(contrib_lik)) {
+  ## Some zero weights are fine; with no positive weight on any observed
+  ## response the likelihood is constant and any estimate "converges" (#1950).
+  if (!any(is_y_observed == 1L & weights_i > 0)) {
     cli::cli_abort(c(
-      "Every observation has zero likelihood weight or a masked response, so nothing contributes to the objective.",
-      "i" = "With {.arg weights}, each row needs a positive weight on an observed response cell.",
-      ">" = "Drop all-zero weights, restore at least one observed response, or check {.arg missing} settings."
+      "Every observed response has zero likelihood weight, so no data enter the fit.",
+      "i" = "Some {.arg weights} may be zero; at least one observed response needs a positive weight.",
+      ">" = "Check how {.arg weights} was computed, or omit it for an unweighted fit."
     ), class = "gllvmTMB_all_zero_likelihood_weight")
   }
   weighted_objective <- any(

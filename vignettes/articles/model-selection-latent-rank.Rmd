@@ -3346,4 +3346,3 @@ whether a lower rank generated the data.
   *IEEE Transactions on Automatic Control* **19**, 716-723.
 * Schwarz, G. (1978). Estimating the dimension of a model. *The Annals
   of Statistics* **6**, 461-464.
-

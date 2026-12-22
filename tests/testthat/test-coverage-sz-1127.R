@@ -139,8 +139,10 @@ test_that("safe_deparse() and extract_call_name() format language objects", {
     quote(phylo_latent(0 + trait | species, d = 2, unique = TRUE)),
     max_width = 12
   )
-  expect_equal(nchar(wide), 14L)
-  expect_match(wide, "\\.\\.\\.$")
+  ## No exact width here: the result can currently be longer than max_width
+  ## (issue #1893), and this test must not require that.
+  expect_match(wide, "^phylo_.*\\.\\.\\.$")
+  expect_lt(nchar(wide), 20L)
 })
 
 test_that("ggplot2_installed() reflects requireNamespace", {

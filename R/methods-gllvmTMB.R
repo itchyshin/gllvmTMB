@@ -4082,8 +4082,8 @@ predict.gllvmTMB_multi <- function(
       ## :3574-3580 adds eta(o) += sum_j Z_B_diag(o, j) * s_B_slope(j, s),
       ## where row o of Z_B_diag is 1 at 2t and x(o) at 2t + 1
       ## (R/fit-multi.R:6484-6490). It is added after diag_B, in the same
-      ## order as the template, so training rows agree to rounding. Rows whose
-      ## slope covariate is missing get no contribution.
+      ## order as the template, so training rows agree to rounding. A missing
+      ## slope covariate stays NA in that row, as in the other slope tiers.
       xd_col <- object$use$diag_B_slope_col
       if (isTRUE(object$use$diag_B_slope) && !is.null(xd_col) &&
             xd_col %in% names(nd)) {
@@ -4094,7 +4094,7 @@ predict.gllvmTMB_multi <- function(
         )
         x_d <- as.numeric(nd[[xd_col]])
         ok_d <- !is.na(st_id) & st_id >= 0 & st_id < object$n_sites &
-          !is.na(tr_id) & 2L * tr_id + 2L <= nrow(s_Bs) & is.finite(x_d)
+          !is.na(tr_id) & 2L * tr_id + 2L <= nrow(s_Bs)
         if (any(ok_d)) {
           r <- 2L * tr_id[ok_d] + 1L
           s <- st_id[ok_d] + 1L

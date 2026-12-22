@@ -30,7 +30,7 @@ Where the two languages differ, the guide says so.
 Not changed, for Shinichi to decide:
 
 1. Several two-source layouts that Julia fits return, in R, a result with no
-   winner and the message "cannot be fitted under this design" (153 probe cells).
+   winner and the message "cannot be fitted under this design".
    Turning that into an error changes what R returns for input it accepts today.
 2. For crossed kernels with a family outside the crossed list, `bic_sites` with
    `site_groups` stops with "site_groups requires crossed kernels". The sentence
@@ -72,8 +72,9 @@ files from #2111), refs GLLVModels.jl #2084 (all added lines present).
   is the same. The guide states both numbers.
 - The first Julia probe for Delta and Tweedie did not pass `site_groups`, so it
   looked as if Julia refused them. They were rerun with the labels.
-- One `tools::checkRd` call ran on the Mac by mistake; it printed nothing and
-  was repeated on Totoro.
+- The R focused run has one failure that the lane base already had: a mocked
+  `d_max` test now sees the rank-saturation warning (refs #1998). It is listed
+  for a decision and was not edited.
 
 ## 9. Known Limitations And Next Actions
 

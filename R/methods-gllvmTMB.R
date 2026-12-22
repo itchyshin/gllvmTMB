@@ -1885,8 +1885,9 @@ tidy.gllvmTMB_multi <- function(
 #'   the stored latent modes at the fitted parameters. Forced to
 #'   `TRUE` when `newdata` is supplied (RE modes for unseen levels
 #'   cannot be redrawn).
-#' @param ... Unused. Named arguments (for example `family`) trigger a one-shot
-#'   classed warning; [simulate()] always uses the fitted per-row famil(ies).
+#' @param ... Unused. Anything passed here (for example `family`) is ignored with
+#'   a warning of class `gllvmTMB_simulate_unused_arg`; `simulate()` always uses
+#'   the family fitted to each row.
 #'
 #' @return A matrix of dimension `n_obs x nsim` (or `nrow(newdata) x nsim`
 #'   when `newdata` is supplied). **Per-row family coverage (#1079):** rows
@@ -2088,7 +2089,7 @@ simulate.gllvmTMB_multi <- function(
     stats::setNames(gsub("([{}])", "\\1\\1", bullets), rep("!", length(bullets)))
   )
   if ("family" %in% items) {
-    msg <- c(msg, "i" = "{.fn simulate} always uses the fitted per-row famil{?ies}.")
+    msg <- c(msg, "i" = "{.fn simulate} always uses the family fitted to each row.")
   }
   cli::cli_warn(msg, class = "gllvmTMB_simulate_unused_arg")
   invisible(NULL)

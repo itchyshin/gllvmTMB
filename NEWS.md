@@ -1,5 +1,9 @@
 # gllvmTMB development
 
+* `simulate()` now warns when it receives an argument it does not use, such as
+  `family =`, instead of ignoring it silently. The draws are unchanged
+  (refs #2004).
+
 * `predict(newdata = )` no longer returns missing or wrong values when some
   or all of the unit-level or within-unit diagonal effects are fixed, as for
   single-trial binomial traits (refs #1982).

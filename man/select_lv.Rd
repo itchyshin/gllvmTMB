@@ -345,6 +345,12 @@ The crossed beta-binomial example uses complete responses, two fixed
 named kernels, trait intercepts, and at least two trials per cell.
 Use measured-cell BIC or blocked CV with whole groups of one source.
 Retain trait-specific source variances at ranks zero and one.
+When the default optimizer reports singular convergence, the selector
+retries that fit once with BFGS on the same data. This applies to each
+information-criterion candidate, each training fold and the selected refit.
+Explicit optimizer settings turn the retry off. A returned fit that used
+it carries the first message and log likelihood in
+\code{betabinomial_rank_restart}.
 
 Poisson blocked CV with phylogenetic and ordinary latent sources uses
 trait intercepts, one response row per unit, and a fold label for each unit.

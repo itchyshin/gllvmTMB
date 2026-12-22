@@ -1638,11 +1638,11 @@
   }
   crossed_terms <- (gaussian || poisson || nbinom1 || nbinom2 || beta_binomial) &&
     length(unique(.gllvmTMB_kernel_bare_groups(formula)$group)) > 1L
-  if (crossed_terms && beta_binomial && !all(measured)) {
-    stop("Crossed Beta-binomial rank selection requires complete responses.", call. = FALSE)
+  if (crossed_terms && (nbinom1 || nbinom2 || beta_binomial) && !all(measured)) {
+    stop("Crossed NB1, NB2 and beta-binomial rank selection requires complete responses.", call. = FALSE)
   }
   if (crossed_terms && criterion == "bic_sites") {
-    stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
+    stop("Crossed kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
          call. = FALSE)
   }
   repeated_poisson_cv <- poisson_cv && anyDuplicated(data[[unit]]) > 0L
@@ -1883,7 +1883,9 @@
       restarted <- tryCatch(fit_model(retry), error = function(err) NULL)
       if (!is.null(restarted) && isTRUE(restarted$opt$convergence == 0L) &&
           isTRUE(stats::logLik(restarted) >= stats::logLik(fit) - 1e-7) &&
-          (!beta_binomial || is.null(.lv_native_laplace_rank_diagnostic(restarted, label)))) {
+          is.null(.lv_native_laplace_rank_diagnostic(restarted, label))) {
+        restarted$betabinomial_rank_restart <- list(loglik = as.numeric(stats::logLik(fit)),
+                                                   message = fit$opt$message)
         fit <- restarted
       }
     }
@@ -2637,12 +2639,12 @@
 
 .lv_crossed_gaussian_layout <- function(formula, terms, grid, data, unit, dots, columns, poisson = FALSE) {
   if (!all(columns %in% names(data))) {
-    stop("Crossed Gaussian rank selection needs both kernel grouping columns in data.", call. = FALSE)
+    stop("Crossed-kernel rank selection needs both kernel grouping columns in data.", call. = FALSE)
   }
   pair <- data[unname(columns)]
   if (anyNA(pair) || anyDuplicated(pair) || anyDuplicated(data[[unit]]) ||
       !all(vapply(pair, function(x) is.factor(x) || is.character(x), logical(1L)))) {
-    stop("Crossed Gaussian rank selection needs complete factor or character groupings, unique units, and one row per source-group pair.",
+    stop("Crossed-kernel rank selection needs complete factor or character groupings, unique units, and one row per source-group pair.",
          call. = FALSE)
   }
   crossing <- utils::combn(seq_along(pair), 2L, function(columns) {
@@ -2660,7 +2662,7 @@
       eval(terms[[i]]$matched$d %||% 1L, environment(formula))
     }
     if (!isTRUE(all(ranks %in% 0:1)) || !isTRUE(terms[[i]]$unique) || terms[[i]]$common) {
-      stop("Crossed Gaussian rank selection supports ranks zero and one with trait-specific variances for both sources.",
+      stop("Crossed-kernel rank selection supports ranks zero and one with trait-specific variances for both sources.",
            call. = FALSE)
     }
   }
@@ -2676,7 +2678,7 @@
     all(vapply(split(folds, x), function(fold) length(unique(fold)) == 1L, logical(1L)))
   }, logical(1L)))
   if (length(held) != 1L) {
-    stop("Crossed Gaussian blocked CV must hold out whole groups of exactly one source.",
+    stop("Crossed-kernel blocked CV must hold out whole groups of exactly one source.",
          call. = FALSE)
   }
   held
@@ -2709,7 +2711,7 @@
                  "at the same unit grouping, one row per unit, trait intercepts, and a fixed positive observation SD."),
            call. = FALSE)
     }
-    stop(paste("Crossed Gaussian rank selection requires exactly two named fixed kernel sources",
+    stop(paste("Crossed-kernel rank selection requires exactly two named fixed kernel sources",
                "on separate grouping columns, trait intercepts, and a fixed positive observation SD.",
                "Omit cluster and supply a separate unit column."), call. = FALSE)
   }

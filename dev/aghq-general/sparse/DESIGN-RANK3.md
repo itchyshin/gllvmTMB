@@ -36,6 +36,8 @@ the two methods had not.
   may still end as "nodes not enough". Eleven nodes would have taken about twice
   as long.
 
+Outcome: 89 of 90 datasets finished before the 3-hour stop. See `RESULTS.md`.
+
 Report only, added 22 December before any error was read: covariance error with
 its paired standard error, shared and unique bias, and the share of fits with a
 unique variance at zero (`rank3-extra.R`). None of these enters the verdict.

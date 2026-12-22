@@ -18,7 +18,8 @@ no code with it, and find out where it gives better answers than Laplace.
   The last review found no error in its numbers.
 - It beats Laplace when data are sparse. AGHQ was materially better in 11 of
   16 settings and Laplace in none; the new engine covers nine of those settings
-  and was better in seven. With two trials and large variances, Laplace
+  and was better in seven. A smaller run with three factors gave the same
+  picture: better in both sparse settings, equal in the control. With two trials and large variances, Laplace
   underestimated the variance by 25% at 200 sites and 30% at 800. AGHQ was within
   7% and 2%.
 - Laplace is fine when data are rich (20 trials, or counts near 10), and it
@@ -201,8 +202,8 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   methods are poor. In four binomial settings with 200 sites, AGHQ had less bias but
   more spread, and its covariance matrix was slightly further from the truth.
   Three of those four are among the 11 wins.
-- It is slow: 5 to 118 times the processor time of Laplace. Three factors take
-  minutes per fit.
+- It is slow: 5 to 118 times the processor time of Laplace. Three factors took
+  a median of 31 to 65 minutes per fit with 200 sites and eight traits.
 - Not covered: missing cells, repeated rows, weights, other links, other
   families, phylogenetic, spatial or kernel terms, mixed families, one-trial
   binary data. This work does NOT cover standard errors, intervals or model
@@ -217,4 +218,4 @@ Draft register row, not applied:
 > `test-aghq-laplace-agreement.R` | Explicit node count of at least 9, complete
 > unit-weight panels, trait minimum 3, 5 and 6 by rank. Fitted optima agree with
 > independent integration. Recovery was compared with Laplace at one set of true
-> values per setting, for one and two factors. No standard errors or intervals.
+> values per setting, for one to three factors. No standard errors or intervals.

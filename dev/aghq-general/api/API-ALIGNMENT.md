@@ -41,7 +41,7 @@ fits before and after and found the numbers identical.
 | Refusals have a Poisson-only class | A general class comes first; the old one is kept |
 | A refusal can read `predict(se.fit = TRUE)()` | `predict(se.fit = TRUE)` |
 | `check_gllvmTMB()` shows four WARN rows for missing standard errors | INFO, "withheld", on both routes that have none |
-| Nothing says that three factors are slow | The help says 2 to 7 minutes on panels of 25 to 80 sites |
+| Nothing says that three factors are slow | The help says 2 to 7 minutes on panels of 25 to 80 sites. This needs a second figure before release: with 200 sites and eight traits the median was 31 to 65 minutes |
 
 Two existing test files had to change: one pinned the old label, the other
 compared a diagnostic table that now differs by design.

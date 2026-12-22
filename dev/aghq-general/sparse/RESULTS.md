@@ -57,6 +57,32 @@ standard error about 1 point), so do not count them as clear wins on variance.
 - **It costs more.** Processor time was 5 to 118 times that of Laplace, with a
   median of 8 seconds to 6 minutes per fit.
 
+## Three factors (added 22 December)
+
+Eight traits, 200 sites, 30 datasets per setting, same rule
+(`DESIGN-RANK3.md`, `rank3/`). AGHQ was better in both sparse settings and the
+control agreed. All of these use the new engine.
+
+| Setting | Bias in variance, Laplace | AGHQ | Correlation error, Laplace | AGHQ | Verdict |
+|---|---|---|---|---|---|
+| 2 trials, large | -20% | +8% | 0.146 | 0.127 | AGHQ: both |
+| count 0.3, large | -3% | 0% | 0.132 | 0.115 | AGHQ: correlation |
+| 20 trials (control) | -2% | -1% | 0.085 | 0.085 | no material difference |
+
+- Standard errors of the mean biases are 1 to 3 points, so with 30 datasets a
+  modest difference could have been missed.
+- The covariance matrix was closer under AGHQ for counts (0.51 against 0.55) and
+  could not be told apart with 2 trials (0.74 against 0.70, standard error of
+  the difference 0.03).
+- One count dataset (replicate 30) had not finished at the 3-hour limit. The
+  rule needs 95% of 30, and 29 is enough. Its AGHQ correlation error would have
+  to exceed 0.20 to change the verdict; the largest seen was 0.18.
+- More nodes moved the log-likelihood by more than 0.01 in one fit of 30 and one
+  of 29 (0.012 in each). The limit is 5% of fits, so both settings pass, narrowly.
+- At least one unique variance was at zero in 90 to 100% of fits in the sparse
+  settings, with either method.
+- A fit took a median of 31 to 65 minutes, 130 to 420 times as long as Laplace.
+
 ## Checks
 
 - `check/recheck-main.R` rebuilt every error from the saved loadings and unique

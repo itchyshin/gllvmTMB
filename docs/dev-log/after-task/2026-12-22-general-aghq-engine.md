@@ -1,0 +1,199 @@
+# After Task: a general AGHQ engine, and where it beats Laplace
+
+**Branch**: `claude/general-aghq-design-1221` (local commits only; not pushed)
+**Date**: `2026-12-22`
+**Roles (engaged)**: `Ada / Gauss / Fisher / Curie / Boole / Wickham / Emmy / Pat / Rose`
+
+## 1. Goal
+
+Build one adaptive quadrature (AGHQ) engine that several non-Gaussian families
+can share, for the default `latent()` with its free unique variances, with one
+to three shared factors and complete data. Check it against methods that share
+no code with it, and find out where it gives better answers than Laplace.
+
+### The short version
+
+- The engine works. `gllvmTMBcontrol(aghq = 9)` now fits Poisson with two or
+  three factors, and binomial (logit, at least two trials) with one to three.
+  The last review found no error in its numbers.
+- It beats Laplace when data are sparse. AGHQ was materially better in 11 of
+  16 settings and Laplace in none; the new engine covers nine of those settings
+  and was better in seven. With two trials and large variances, Laplace
+  underestimated the variance by 25% at 200 sites and 30% at 800. AGHQ was within
+  7% and 2%.
+- Laplace is fine when data are rich (20 trials, or counts near 10), and it
+  stays the default.
+- **One planned gate is not met:** G7, restarts. No restart beat a fit, but some
+  stopped early and the fit did not say so (section 10).
+- There are no standard errors yet. A prototype works for means and for most
+  variances. For correlations it fails in very sparse data.
+
+### Decisions for Shinichi
+
+1. **Push the branch and open a draft pull request?** Recommended: yes. Merging
+   changes what `aghq = 9` does for these models, so it needs a separate yes.
+2. **Apply the API patch?** Recommended: yes, before anyone uses the new route.
+   Without it `gllvmTMB_diagnose()` says that a good fit did not converge. The
+   patch also edits `R/aghq-psi-profile.R`, which the interval study owns. See
+   `dev/aghq-general/api/API-ALIGNMENT.md`.
+3. **One ridge default for all AGHQ routes?** Recommended: document the
+   difference now, and study the ridge before changing it.
+4. **Build standard errors next?** Recommended: yes, for means and variances,
+   with a new study before any claim.
+5. **NB2 and Gamma with one observation per site and trait.** The package now
+   fits both a free unique variance and a free dispersion. For NB2 these can
+   rarely be told apart. This affects Laplace too and deserves its own issue
+   (`dev/aghq-general/dispersion/DISPERSION.md`).
+6. **Add a register row at `partial`?** Draft text is in section 10.
+
+## 2. Implemented
+
+- `R/aghq-nested.R`: the engine. Each family is a small table entry with its
+  log-likelihood and two derivatives. A fit is called converged only after its
+  slope has been measured by central differences. It also refits the
+  log-likelihood with six more nodes and warns if that moves it by over 0.01.
+- `R/fit-multi.R`: one new branch that admits these models when the user types a
+  node count of at least 9. Every refusal names its reason and what to do.
+- `profile_ci_correlation()`, `profile_ci_communality()`, `profile_correlation()`
+  and `profile_communality()` refuse these fits instead of returning
+  Laplace-based intervals (approved on 21 December). `confint()` was not edited,
+  but the shared refusal message it shows was reworded.
+- Studies: accuracy gates, a 500-dataset pilot, the 2,400-dataset sparse-data
+  comparison, a standard-error prototype, a restart check, a study of NB2 and
+  Gamma dispersion, and a trial of the same method inside a TMB template.
+
+## 3. Files Changed
+
+- Package code: `R/aghq-nested.R` (new), `R/fit-multi.R`, `R/profile-derived.R`,
+  `R/profile-derived-curves.R`.
+- Tests: `tests/testthat/test-aghq-nested.R`, `test-aghq-laplace-agreement.R`,
+  `helper-aghq-nested.R` (all new).
+- Studies and evidence: `dev/aghq-general/`.
+- Lane notes: `docs/dev-log/lanes/claude-general-aghq/`, this report, and
+  `docs/dev-log/check-log.d/2026-12-22-general-aghq-engine.md`.
+
+Not changed: `src/`, `man/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation
+register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
+
+## 3a. Decisions and Rejected Alternatives
+
+- We chose an R engine over a TMB template. Fixed rules decided it. The template
+  trial gave exact gradients, but its value depends on where the mode search
+  starts, and it would change code that every user compiles. Confidence: high
+  for now; the trial is kept in `dev/aghq-general/tmb-spike/`.
+- The new route has no ridge. A penalty would change what is estimated, and
+  the comparison with Laplace would no longer be fair. Confidence: medium; it
+  differs from the older routes.
+- The build stopped and restarted once. Rule K2 fired on the first run: 8 of 20 panels
+  were over the limit. The engine was right; the reference grid was too coarse. After
+  Shinichi's approval the check was repeated with a finer grid and the same limit.
+- Assumptions made without asking: nine nodes as the minimum; a unique SD below
+  1e-4 counts as zero; replicate counts set by timing runs.
+
+## 4. Checks Run
+
+`Rscript --vanilla dev/aghq-general/gates.R <gate>`; the full output is in
+`dev/aghq-general/gates.log`.
+
+| Gate | What it shows | Result |
+|---|---|---|
+| G1 | 20 fixed-parameter cases against direct integration (prototype) | MET, largest gap 2.5e-8 |
+| G2 | Shipped engine: rank one equals the older route; ranks 1 to 3 against fixed grids | MET |
+| G3 | Shipped family tables, and broken copies that must fail | MET |
+| G4 | 20 fits against an independent optimiser (prototype) | MET, largest gap 3.4e-4, limit 1e-3 |
+| G4P | The same 20 through the package | MET, 3.4e-4 at 9 nodes, 5.1e-6 at 15 |
+| G4B | Binomial ranks 1 to 3 and Poisson rank 3 against an independent optimiser | @@G4B@@ |
+| G5 | Change from 11 to 15 nodes (prototype) | MET, 1.2e-4 |
+| G6 | Convergence check and refusals | MET, 93 checks |
+| G7 | Restarts agree, or the fit says they do not | **NOT MET** |
+| G8 | Existing tests | MET, see below |
+| G9 | Binomial against fixed grids and `lme4::glmer` | MET, 5.7e-13 |
+| G11 | No protected file changed | MET |
+
+- **Full test suite:** all 862 test files pass. On Totoro 858 passed; the other
+  four need git history, which that copy lacked, and passed in the real worktree
+  (`dev/aghq-general/suite/`).
+- @@RCMD@@
+- Reviews: a four-part review with refutation, a check of the fixes, an API
+  review, a check of the API patch, and a final review of the statistics, the
+  code and the claims.
+
+## 5. Tests of the Tests
+
+- Reverting each review fix made at least one test fail.
+- Six deliberate faults in the engine each made the agreement tests fail.
+- The ten API tests failed on the code without the patch.
+- The sparse-data rule was tried on seven made-up cases, including one that
+  favours Laplace.
+
+## 6. Consistency Audit
+
+- `git diff --name-only af71e2f33` against the protected paths: none touched.
+- `rg -n 'refuse_nested_inference' R`: every interval function that would have
+  returned Laplace-based numbers for these fits now refuses.
+- `rg -n 'multimodal' R tests`: set in one place and read nowhere in the package.
+- Gates that looked only one way: one found (G7) and fixed. Gates that tested a
+  copy: G3 now tests the shipped code, and G4P and G4B cover what G1, G4 and G5
+  show only for the prototype.
+
+## 7. Roadmap Tick
+
+N/A.
+
+## 7a. GitHub Issue Ledger
+
+No issue was opened, commented on or closed: nothing was approved for GitHub.
+Related and open: calibrated intervals (itchyshin/gllvmTMB#1739) and the older
+AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
+
+## 8. What Did Not Go Smoothly
+
+- I went over a core limit. One script used about 250 Totoro cores for 3.5
+  minutes; my limit was 30. Later scripts refuse to start unless threads are set.
+- The first reference grid was checked at one easy point only, which caused the
+  false alarm on K2.
+- The first engine was very slow at large variances (over 8 minutes on a small
+  panel). The fix made that step up to about 190 times faster.
+- A gate that could not fail (G7) stood until the results looked too good.
+- My first explanation of the poor correlation intervals was wrong in part, and
+  a reviewer caught it.
+
+## 9. Team Learning (per AGENTS.md Standing Review Roles)
+
+- **Curie**: write each check so that it fails when every run fails. A row of
+  exact zeros is a reason to look, not to celebrate.
+- **Fisher**: check a reference at the fitted optimum as well as at the start.
+- **Gauss**: moment gradients are cheap and good for the search, but measure
+  convergence on the reported objective itself.
+- **Boole and Emmy**: the numbers lined up with Laplace at once; the messages
+  around them did not.
+- **Rose**: record which version of the engine produced each result file.
+
+## 10. Known Limitations And Next Actions
+
+- **G7.** In 96 of 450 datasets at least one of three random restarts stopped
+  below the fit, and the fit's `multimodal` field said FALSE. No restart did
+  better. In a follow-up, 140 restarts ended worse, 139 of them with a unique SD
+  at zero; all 140 reached the fit's answer after one move off zero, which the
+  engine already does for its own starts. The field should be renamed or
+  explained.
+- AGHQ does not always help. With two trials and modest variances both
+  methods are poor. With two trials and 200 sites, AGHQ had less bias but more
+  spread, and its covariance matrix was no closer to the truth.
+- It is slow: 5 to 118 times the processor time of Laplace. Three factors take
+  minutes per fit.
+- Not covered: missing cells, repeated rows, weights, other links, other
+  families, phylogenetic, spatial or kernel terms, mixed families, one-trial
+  binary data. This work does NOT cover standard errors, intervals or model
+  tests for these fits. Model comparison by AIC was not studied.
+- Not run: other operating systems; a wider set of true values.
+
+Draft register row, not applied:
+
+> AGHQ-NEST-01 | Nested AGHQ for one ordinary latent block with free
+> trait-specific variances: Poisson log ranks 2 to 3, binomial logit with at
+> least two trials ranks 1 to 3 | `partial` | `test-aghq-nested.R`;
+> `test-aghq-laplace-agreement.R` | Explicit node count of at least 9, complete
+> unit-weight panels, trait minimum 3, 5 and 6 by rank. Fitted optima agree with
+> independent integration. Recovery was compared with Laplace at one set of true
+> values per setting, for one and two factors. No standard errors or intervals.

@@ -114,6 +114,8 @@
 #'   Joined fields are available to fixed effects but cannot be coefficient
 #'   bases, grouping columns, or covariance sources. In wide input, key this
 #'   table by the synthetic column name `trait` and omit the `trait` argument.
+#'   A main effect of such a field needs `0 +`, as in
+#'   `traits(...) ~ 0 + pathway`, because trait intercepts already contain it.
 #' @param trait Name of the column holding the trait factor (the
 #'   "trait" dimension of the unit × trait response matrix). Default
 #'   `"trait"`.
@@ -1719,6 +1721,7 @@ gllvmTMB <- function(
       unwrap = TRUE
     )
   }
+  .column_data_assert_not_trait_aliased(formula, trait, column_vars)
   column_coef_spec <- .parse_column_coef_formula(
     formula = formula,
     trait_col = trait,
@@ -3353,7 +3356,8 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   per-trait ordinal models with fixed-effect covariates. These are
 #'   experimental point fits without confidence intervals. The default `FALSE`
 #'   refuses them. Ignored when `engine = "tmb"`.
-#' @param ... Reserved for future use. Currently ignored with a warning.
+#' @param ... Reserved for future use. Currently ignored with a warning,
+#'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
 #'
 #' @return A `gllvmTMBcontrol` list.
 #'
@@ -3801,6 +3805,12 @@ gllvmTMBcontrol <- function(
       "{.arg init_jitter} must be one finite non-negative number.",
       ">" = "Use {.code init_jitter = 0} to disable jitter between restarts."
     ))
+  }
+  if (isTRUE(list(...)[["REML"]])) {
+    cli::cli_abort(c(
+      "{.arg REML} is not an argument of {.fn gllvmTMBcontrol}.",
+      ">" = "Pass it to {.fn gllvmTMB} directly: {.code gllvmTMB(..., REML = TRUE)}."
+    ), class = "gllvmTMB_control_reml")
   }
   if (...length() > 0L) {
     cli::cli_warn(

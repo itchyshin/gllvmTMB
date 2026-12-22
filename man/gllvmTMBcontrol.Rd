@@ -508,7 +508,8 @@ per-trait ordinal models with fixed-effect covariates. These are
 experimental point fits without confidence intervals. The default \code{FALSE}
 refuses them. Ignored when \code{engine = "tmb"}.}
 
-\item{...}{Reserved for future use. Currently ignored with a warning.}
+\item{...}{Reserved for future use. Currently ignored with a warning,
+except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
 }
 \value{
 A \code{gllvmTMBcontrol} list.

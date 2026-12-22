@@ -1,5 +1,12 @@
 # gllvmTMB development
 
+* `gllvm_julia_fit()` now refuses a Gaussian fit when `mask` has any `FALSE`
+  cell, as `gllvmTMB(engine = "julia")` already did. The Julia bridge fixes
+  each trait intercept at its observed mean instead of estimating it jointly,
+  so the result was not the maximum-likelihood fit. Use `engine = "tmb"` for
+  Gaussian data with missing responses. All-`TRUE` masks and masks for other
+  families work as before (#488).
+
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
   Direct integration checked the profiles on three simulated panels.

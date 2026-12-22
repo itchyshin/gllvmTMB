@@ -799,6 +799,25 @@ gllvm_julia_capabilities <- function() {
   .gllvm_julia_warn_gamma_shared_shape(fam, p)
 }
 
+# #488: bridge_fit() centres each trait at the mean of its observed cells and
+# then fits the masked Gaussian likelihood, so alpha is not estimated jointly
+# with the covariance. gllvmTMB(engine = "julia") already refuses this case
+# before it gets here; direct gllvm_julia_fit() calls are refused by this check.
+.gllvm_julia_check_gaussian_mask <- function(fam, mask) {
+  if (is.null(mask) || length(fam) != 1L || fam != "gaussian") {
+    return(invisible(FALSE))
+  }
+  n_masked <- sum(!mask, na.rm = TRUE)
+  if (n_masked > 0L) {
+    cli::cli_abort(c(
+      "[GJL-GATE-GAUSSIAN-MASK] engine = 'julia' does not fit Gaussian responses with masked cells ({n_masked} {.code FALSE} cell{?s} in {.arg mask}).",
+      "i" = "The Julia bridge fixes each trait intercept (alpha) at the mean of its observed cells instead of estimating alpha jointly with the covariance, so the result is not the maximum-likelihood fit.",
+      ">" = "Put the data in long format with {.code NA} for the masked responses and use {.code gllvmTMB(value ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE), data = df_long, trait = \"trait\", unit = \"unit\", family = gaussian(), engine = \"tmb\")}, with {.arg d} set to your {.arg num.lv}."
+    ), class = c("gllvmTMB_julia_gaussian_mask", "gllvmTMB_julia_gate"))
+  }
+  invisible(FALSE)
+}
+
 # #1562: with no latent block (d = 0) GLLVModels.jl returns loglik = -Inf and
 # converged = FALSE for every non-Gaussian family except NB2. Gaussian already
 # refuses loudly inside Julia, so only the silent cases are gated here.
@@ -2731,7 +2750,10 @@ gllvm_julia_capabilities <- function() {
 #'   as `y`; `TRUE` cells contribute to the likelihood and `FALSE` cells are
 #'   ignored. Currently routed for one-part no-X non-Gaussian point fits, with
 #'   masked no-X CI payloads for Poisson, Bernoulli binomial, NB2, NB1, Beta,
-#'   and Gamma.
+#'   and Gamma. A Gaussian fit with any `FALSE` cell is refused, because the
+#'   bridge does not yet estimate the trait intercepts jointly with the
+#'   covariance; use [gllvmTMB()] with `engine = "tmb"`. An all-`TRUE` mask is
+#'   accepted.
 #' @param sources Optional structured-source payload forwarded to the Julia
 #'   bridge. This is used by the internal `engine = "julia"` routing layer;
 #'   direct users should normally leave it as `NULL`.
@@ -2991,6 +3013,7 @@ gllvm_julia_fit <- function(
       call. = FALSE
     )
   }
+  .gllvm_julia_check_gaussian_mask(fam, mask)
   if (
     any(
       fam %in%

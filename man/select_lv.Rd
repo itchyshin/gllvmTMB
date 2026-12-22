@@ -117,7 +117,8 @@ With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \item{table}{A \code{data.frame} with one row per attempted \code{d}: \code{d},
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
 convergence flag), \code{pd_hessian}, \code{seconds}, and \code{error} (the error
-message when a fit failed, else \code{NA}). With \code{criterion = "bic_sites"},
+message when a fit failed, else \code{NA}). The legacy rank sweep also reports
+\code{logLik_gain} over the best smaller rank and a \code{rank_saturated} flag. With \code{criterion = "bic_sites"},
 the table also includes \code{n_sites} and \code{bic_sites}. Eligible fits must
 agree on the observed unit count.}
 \item{selected_d}{The chosen rank under \code{criterion}.}

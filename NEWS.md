@@ -1,5 +1,8 @@
 # gllvmTMB development
 
+* The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Saved
+  results created before this diagnostic can still be printed.
+
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
   Direct integration checked the profiles on three simulated panels.

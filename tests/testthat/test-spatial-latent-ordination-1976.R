@@ -1,6 +1,7 @@
-## #1976: spatial_latent()-only fits expose projected LV scores for ordination helpers.
+## #1976: spatial_latent()-only fits have no unit scores. The ordination
+## helpers used to return NULL; they stop and point to the spatial route.
 
-test_that("getLV and extract_ordination return spatial_latent scores when rr_B is absent (#1976)", {
+test_that("ordination helpers refuse a spatial_latent()-only fit and name the spatial route (#1976)", {
   skip_on_cran()
   if (!requireNamespace("fmesher", quietly = TRUE)) {
     skip("fmesher required")
@@ -34,22 +35,49 @@ test_that("getLV and extract_ordination return spatial_latent scores when rr_B i
   df$trait <- factor(df$trait, levels = c("t1", "t2", "t3"))
   df$unit <- factor(df$unit, levels = levels(df$site))
   mesh <- gllvmTMB::make_mesh(df, c("lon", "lat"), cutoff = 0.11, extend = 0.1)
-  fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
-    value ~ 0 + trait + spatial_latent(0 + trait | unit, mesh = mesh, d = 1),
-    data = df,
-    unit = "site",
-    family = stats::gaussian(),
-    silent = TRUE,
-    control = gllvmTMB::gllvmTMBcontrol(se = FALSE)
+  fit_spatial <- function(formula) {
+    suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
+      formula, data = df, unit = "site", mesh = mesh,
+      family = stats::gaussian(), silent = TRUE,
+      control = gllvmTMB::gllvmTMBcontrol(se = FALSE)
+    )))
+  }
+  fit <- fit_spatial(value ~ 0 + trait + spatial_latent(0 + trait | unit, d = 1))
+  expect_true(isTRUE(fit$use$spatial_latent))
+
+  refused <- "gllvmTMB_ordination_spatial_latent_only"
+  err <- expect_error(extract_ordination(fit, level = "unit"), class = refused)
+  expect_match(conditionMessage(err), "spatial_latent()", fixed = TRUE)
+  expect_match(
+    conditionMessage(err), "extract_Sigma(fit, level = \"spatial\")", fixed = TRUE
+  )
+  expect_match(conditionMessage(err), "fit$report$Lambda_spde", fixed = TRUE)
+  expect_error(extract_ordination(fit, level = "unit_obs"), class = refused)
+  expect_error(getLV(fit), class = refused)
+  expect_error(getLV(fit, se = TRUE), class = refused)
+  expect_error(ordiplot(fit), class = refused)
+  expect_error(ordiplot(fit, axes = 1L, biplot = FALSE), class = refused)
+
+  ## The route named in the message works.
+  expect_equal(dim(extract_Sigma(fit, level = "spatial")$Sigma), c(3L, 3L))
+  expect_equal(dim(fit$report$Lambda_spde), c(3L, 1L))
+
+  ## An ordinary latent() term still gives unit scores next to a spatial one.
+  both <- fit_spatial(
+    value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE) +
+      spatial_latent(0 + trait | unit, d = 1)
+  )
+  expect_equal(dim(getLV(both)), c(n, 1L))
+  ## Spatial fits without shared axes keep the NULL for "no such tier".
+  expect_null(getLV(fit_spatial(
+    value ~ 0 + trait + spatial_indep(0 + trait | unit)
+  )))
+  expect_null(getLV(fit_spatial(
+    value ~ 0 + trait + spatial_dep(0 + trait | unit)
   )))
 
-  expect_true(isTRUE(fit$use$spatial_latent))
-  expect_false(is.null(getLV(fit)))
-  ord <- extract_ordination(fit, level = "unit")
-  expect_false(is.null(ord))
-  expect_equal(nrow(ord$scores), n)
-  expect_equal(ncol(ord$scores), 1L)
-  expect_equal(nrow(ord$loadings), 3L)
-  expect_equal(ncol(ord$loadings), 1L)
-  expect_no_error(gllvmTMB::ordiplot(fit, axes = 1L, biplot = FALSE))
+  slope <- fit
+  slope$use$spatial_latent <- FALSE
+  slope$use$spde_latent_slope <- TRUE
+  expect_error(getLV(slope), "spde_slope", class = refused)
 })

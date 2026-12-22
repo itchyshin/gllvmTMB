@@ -16,11 +16,12 @@ this set failed for the same reason. `gapclose-next-steps` failed because one
 new refusal had no next step; that was fixed in the patch and the file then
 passed. That second run was read in the session and not saved.
 
-`applied-patch.csv`: all 863 files, run on 22 December with the patch applied to
-the branch. 859 passed (37,233 checks passed in all, 932 skipped by the tests'
+`applied-patch.csv`: all 863 files, run on 22 December with the patch and the
+`starts_agree` field in place (package code at b09a45a24). 859 passed (37,252 checks passed in all, 932 skipped by the tests'
 own conditions). The same four files failed for want of git history and passed in
 the real worktree (`applied-patch-four.txt`). `R CMD check --no-tests
---ignore-vignettes --no-manual` on that code: 0 errors, 0 warnings, 1 note
+--ignore-vignettes --no-manual` on the code just before
+`starts_agree`: 0 errors, 0 warnings, 1 note
 already on main.
 
 Not run: other operating systems.

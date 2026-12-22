@@ -1636,7 +1636,11 @@
   if (sites < 2L) {
     stop("Observe every response trait and at least two units.", call. = FALSE)
   }
-  crossed_terms <- gaussian && length(unique(.gllvmTMB_kernel_bare_groups(formula)$group)) > 1L
+  crossed_terms <- (gaussian || poisson || nbinom1 || nbinom2 || beta_binomial) &&
+    length(unique(.gllvmTMB_kernel_bare_groups(formula)$group)) > 1L
+  if (crossed_terms && beta_binomial && !all(measured)) {
+    stop("Crossed Beta-binomial rank selection requires complete responses.", call. = FALSE)
+  }
   if (crossed_terms && criterion == "bic_sites") {
     stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
          call. = FALSE)
@@ -1828,12 +1832,14 @@
         as.character(term$matched$unit)
       } else NA_character_
     }, character(1L))
-    if (length(terms) != 2L || anyNA(columns) || anyDuplicated(columns)) {
-      stop("Crossed Gaussian rank selection uses two named kernel sources on separate grouping columns.",
+    if ((!(poisson || nbinom2) && length(terms) != 2L) || length(terms) < 2L ||
+        anyNA(columns) || anyDuplicated(columns)) {
+      stop("Crossed rank selection needs separately named kernel sources on distinct grouping columns.",
            call. = FALSE)
     }
     sites <- NA_integer_
-    crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns)
+    crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns,
+                                          poisson = poisson || nbinom1 || nbinom2 || beta_binomial)
   }
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots, occurrence = hurdle_occurrence, original = hurdle_y) {
@@ -1864,6 +1870,23 @@
         family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments))
     }
     fit <- fit_model(fit_args)
+    if (beta_binomial && crossed_terms &&
+        identical(fit$opt$convergence, 1L) &&
+        grepl("singular convergence", fit$opt$message %||% "", fixed = TRUE) &&
+        !isTRUE(settings$optimizer_explicit) && !length(settings$optArgs) &&
+        is.null(settings$start_from)) {
+      retry <- fit_args
+      retry$control <- fit_args$control %||% gllvmTMBcontrol()
+      retry$control$start_from <- fit
+      retry$control$optimizer <- "optim"
+      retry$control$optArgs <- list(method = "BFGS", control = list(reltol = 1e-12, maxit = 300L))
+      restarted <- tryCatch(fit_model(retry), error = function(err) NULL)
+      if (!is.null(restarted) && isTRUE(restarted$opt$convergence == 0L) &&
+          isTRUE(stats::logLik(restarted) >= stats::logLik(fit) - 1e-7) &&
+          (!beta_binomial || is.null(.lv_native_laplace_rank_diagnostic(restarted, label)))) {
+        fit <- restarted
+      }
+    }
     if (tweedie && identical(fit$opt$convergence, 1L) &&
         grepl("singular convergence", fit$opt$message %||% "", fixed = TRUE) &&
         !isTRUE(settings$optimizer_explicit) && !length(settings$optArgs) &&
@@ -1947,6 +1970,9 @@
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       fitted_log <- fit$opt$par[names(fit$opt$par) == "log_phi_nbinom1"]
       diagnostic <- .lv_nb1_rank_diagnostic(fit$report$phi_nbinom1, fitted_log, fitted_traits)
+      if (!is.null(crossed) && is.null(diagnostic) && isTRUE(fit$opt$convergence == 0L)) {
+        diagnostic <- .lv_native_laplace_rank_diagnostic(fit, "Crossed NB1")
+      }
     } else if (nbinom2) {
       fitted_traits <- levels(fit$data[[fit$trait_col]])
       sizes <- fit$report$phi_nbinom2
@@ -1957,7 +1983,7 @@
         .lv_nb2_rank_diagnostic(sizes, fitted_traits)
       }
     } else if (beta_binomial) {
-      if (binomial_cv) {
+      if (binomial_cv && is.null(crossed)) {
         tmb <- fit$tmb_data
         units <- levels(fit$data[[fit$unit_col]])[tmb$site_id + 1L]
         groups <- levels(fit$data[[fit$species_col]])[tmb$species_id + 1L]
@@ -2079,10 +2105,12 @@
     }
     result <- list(loglik = as.numeric(ll), npar = attr(ll, "df"), nobs = stats::nobs(fit),
                    converged = converged, diagnostic = diagnostic, fit = fit)
-    if (!is.null(crossed) && criterion != "blocked_cv" && converged) {
+    if (!is.null(crossed) && criterion != "blocked_cv" && converged && is.null(diagnostic)) {
       training <- as.character(data[[unit]]) %in% as.character(fit_data[[unit]])
-      .lv_named_blocked_distribution(result, as.matrix(data[responses]), training,
-                                               crossed$kernels, dots$known_sigma_eps, crossed)
+      values <- if (beta_binomial) responses else as.matrix(data[responses])
+      .lv_named_blocked_distribution(result, values, training,
+                                     crossed$kernels, dots$known_sigma_eps, crossed,
+                                     nbinom1 = nbinom1, nbinom2 = nbinom2, trials = if (beta_binomial) trials)
     }
     result
   }
@@ -2093,13 +2121,18 @@
     has_named_kernel <- any(vapply(terms, function(term) {
       identical(term$matched[[1L]], quote(kernel_latent))
     }, logical(1L)))
-    named_count_cv <- has_named_kernel && (nbinom1_cv || nbinom2_cv || repeated_poisson_cv)
-    if (has_named_kernel && (gaussian || poisson_cv) && !named_count_cv) {
+    crossed_nb1_cv <- nbinom1_cv && !is.null(crossed)
+    crossed_nb2_cv <- nbinom2_cv && !is.null(crossed)
+    crossed_beta_binomial_cv <- beta_binomial && binomial_cv && !is.null(crossed)
+    named_count_cv <- has_named_kernel && ((nbinom1_cv && !crossed_nb1_cv) || (nbinom2_cv && !crossed_nb2_cv) || repeated_poisson_cv)
+    if (has_named_kernel && (gaussian || poisson_cv || crossed_nb1_cv || crossed_nb2_cv || crossed_beta_binomial_cv) &&
+        !named_count_cv) {
+
       kernels <- if (is.null(crossed)) {
         .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv,
                                   grouped_gaussian = grouped_gaussian_cv)
       } else crossed$kernels
-      values <- as.matrix(data[responses])
+      values <- if (crossed_beta_binomial_cv) responses else as.matrix(data[responses])
       if (gaussian && (!is.numeric(values) || any(!is.finite(values[measured])))) {
         stop("Gaussian blocked CV requires finite numeric measured responses.", call. = FALSE)
       }
@@ -2110,27 +2143,40 @@
       sigma <- dots$known_sigma_eps
       distribution_for <- function(result, training) {
         .lv_named_blocked_distribution(result, values, training, kernels, sigma, crossed,
-                                         groups = if (grouped_gaussian_cv) groups)
+                                         groups = if (grouped_gaussian_cv) groups, nbinom1 = crossed_nb1_cv, nbinom2 = crossed_nb2_cv,
+                                         trials = if (crossed_beta_binomial_cv) trials)
       }
       score <- function(configuration, training) {
         if (!is.null(crossed)) {
-          companion <- crossed$groups[[3L - blocked]]
           observed_units <- rowSums(measured) > 0L
-          if (!all(companion[!training & observed_units] %in% companion[training & observed_units])) {
+          covered <- vapply(crossed$groups[-blocked], function(companion) {
+            all(companion[!training & observed_units] %in% companion[training & observed_units])
+          }, logical(1L))
+          if (!all(covered)) {
             stop("Each held companion-source group must have measured responses in training.", call. = FALSE)
           }
         }
         train_data <- droplevels(data[training, , drop = FALSE])
-        result <- if (poisson_cv) {
+        result <- if (crossed_beta_binomial_cv) {
+          fit_expected <- .lv_binomial_rank_data(formula, train_data, NULL, dots$missing,
+                                                 trial_family, blocked = TRUE, training_fold = TRUE)
+          index <- cbind(which(training)[fit_expected$source_rows],
+                         match(fit_expected$trait[fit_expected$observed], expected$traits))
+          if (!identical(responses[index], fit_expected$values) ||
+              !identical(trials[index], fit_expected$trials)) {
+            stop("Beta-binomial successes or trial counts changed in training.", call. = FALSE)
+          }
+          fit_candidate(configuration, train_data, fit_expected)
+        } else if (poisson_cv || crossed_nb1_cv || crossed_nb2_cv) {
           if (sum(rowSums(measured[training, , drop = FALSE]) > 0L) < 2L ||
               any(colSums(train_data[responses], na.rm = TRUE) == 0)) {
-            stop(paste("Each named-kernel Poisson training fold requires at least two units",
-                       "and a positive count for every trait."), call. = FALSE)
+            stop("Each named-kernel ", count_label,
+                 " training fold requires at least two units and a positive count for every trait.", call. = FALSE)
           }
           rewrite <- rewrite_traits_lhs(formula, train_data, missing = dots$missing %||% miss_control())
           y <- rewrite$data_long$.y_wide_
           fit_expected <- .lv_rank_cells(rewrite, !is.na(y), y)
-          fit_expected$family_id <- 2L
+          fit_expected$family_id <- if (crossed_nb1_cv) 15L else if (crossed_nb2_cv) 5L else 2L
           fit_candidate(configuration, train_data, fit_expected)
         } else {
           fit_candidate(configuration, train_data)
@@ -2138,12 +2184,28 @@
         if (!isTRUE(result$converged)) {
           stop("Training fit did not converge. ", result$fit$opt$message, call. = FALSE)
         }
+        if (!is.null(result$diagnostic)) stop(result$diagnostic, call. = FALSE)
         distribution <- distribution_for(result, training)
-        if (poisson_cv) {
-          joint_ll <- .lv_poisson_laplace(distribution$y, distribution$mean, distribution$covariance)
+        if (crossed_beta_binomial_cv) {
+          joint <- .lv_betabinomial_laplace(distribution$y, distribution$trials, distribution$mean,
+                                            distribution$covariance, distribution$precision)
+          held <- joint - distribution$train_loglik
+          if (!is.finite(held) || held > 0) {
+            stop("Named-kernel Beta-binomial held-group log probability is nonfinite or positive.", call. = FALSE)
+          }
+          return(held)
+        }
+        if (poisson_cv || crossed_nb1_cv || crossed_nb2_cv) {
+          joint_ll <- if (crossed_nb1_cv) {
+            .lv_nb1_laplace(distribution$y, distribution$mean, distribution$covariance,
+                            distribution$dispersion)
+          } else {
+            .lv_count_laplace(distribution$y, distribution$mean, distribution$covariance,
+                              size = distribution$sizes)
+          }
           held <- joint_ll - distribution$train_loglik
           if (!is.finite(held) || held > 0) {
-            stop("Named-kernel Poisson held-group log probability is nonfinite or positive.", call. = FALSE)
+            stop("Named-kernel ", count_label, " held-group log probability is nonfinite or positive.", call. = FALSE)
           }
           return(held)
         }
@@ -2157,7 +2219,7 @@
       }
       refit <- function(configuration) {
         full <- fit_candidate(configuration)
-        if (isTRUE(full$converged)) {
+        if (isTRUE(full$converged) && is.null(full$diagnostic)) {
           distribution_for(full, rep(TRUE, nrow(data)))
         }
         full
@@ -2573,7 +2635,7 @@
   }, numeric(1L))
 }
 
-.lv_crossed_gaussian_layout <- function(formula, terms, grid, data, unit, dots, columns) {
+.lv_crossed_gaussian_layout <- function(formula, terms, grid, data, unit, dots, columns, poisson = FALSE) {
   if (!all(columns %in% names(data))) {
     stop("Crossed Gaussian rank selection needs both kernel grouping columns in data.", call. = FALSE)
   }
@@ -2583,8 +2645,12 @@
     stop("Crossed Gaussian rank selection needs complete factor or character groupings, unique units, and one row per source-group pair.",
          call. = FALSE)
   }
-  if (any(vapply(pair, anyDuplicated, integer(1L)) == 0L)) {
-    stop("The two kernel groupings must cross in the supplied data.", call. = FALSE)
+  crossing <- utils::combn(seq_along(pair), 2L, function(columns) {
+    jointly <- unique(pair[columns])
+    all(vapply(jointly, anyDuplicated, integer(1L)) > 0L)
+  })
+  if (!all(crossing)) {
+    stop("Each pair of kernel groupings must cross in the supplied data.", call. = FALSE)
   }
   groups <- stats::setNames(lapply(pair, as.character), names(columns))
   for (i in names(terms)) {
@@ -2598,7 +2664,7 @@
            call. = FALSE)
     }
   }
-  kernels <- .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, columns)
+  kernels <- .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, columns, poisson = poisson)
   list(kernels = kernels, groups = groups, columns = columns)
 }
 
@@ -2628,6 +2694,11 @@
                  "at the same unit grouping, trait intercepts, and ranks zero or one",
                  "with trait-specific variances."), call. = FALSE)
     }
+    if (poisson && !is.null(crossed_columns)) {
+      stop(paste("Crossed count rank selection requires distinct fixed named kernels, trait intercepts,",
+                 "and ranks zero or one with trait-specific variances.",
+                 "Omit cluster and supply a separate unit column."), call. = FALSE)
+    }
     if (poisson) {
       stop(paste("Named-kernel Poisson blocked CV requires exactly two fixed kernel_latent() terms",
                  "at the same unit grouping, one row per unit, trait intercepts,",
@@ -2652,7 +2723,8 @@
     (grouped_gaussian && is.null(sigma)) ||
       (is.numeric(sigma) && length(sigma) == 1L && is.null(dim(sigma)) && is.finite(sigma) && sigma > 0)
   }
-  if (length(terms) != 2L || (!grouped && anyDuplicated(data[[unit]])) || !grouping_ok || !sigma_ok ||
+  if ((length(terms) != 2L && !(poisson && !is.null(crossed_columns) && length(terms) >= 2L)) ||
+      (!grouped && anyDuplicated(data[[unit]])) || !grouping_ok || !sigma_ok ||
       !all(names(dots) %in% c("cluster", "known_sigma_eps", "control", "missing", "silent"))) reject()
   rhs <- list()
   .lv_map_terms(formula[[3L]], function(term) {
@@ -2704,7 +2776,7 @@
 }
 
 .lv_named_blocked_distribution <- function(result, responses, training, kernels, sigma,
-                                           crossed = NULL, groups = NULL) {
+                                           crossed = NULL, groups = NULL, nbinom1 = FALSE, nbinom2 = FALSE, trials = NULL) {
   if (!is.null(groups)) {
     fit <- result$fit
     fitted_sd <- as.numeric(fit$report$sigma_eps)
@@ -2724,7 +2796,8 @@
     }
     return(list(covariance = distribution$covariance, centered = centered, train_cells = train))
   }
-  poisson <- is.null(sigma)
+  is_non_gaussian <- is.null(sigma)
+  beta_binomial <- !is.null(trials)
   fit <- result$fit
   cells <- which(!is.na(responses), arr.ind = TRUE)
   unit <- cells[, 1L]
@@ -2748,11 +2821,16 @@
     stop("Training response mask did not match the intended fold.", call. = FALSE)
   }
   if (!setequal(names(fit$kernel_matrices), names(kernels)) ||
-      (!poisson && !isTRUE(all.equal(as.numeric(fit$report$sigma_eps), sigma, tolerance = 1e-12)))) {
+      (!is_non_gaussian && !isTRUE(all.equal(as.numeric(fit$report$sigma_eps), sigma, tolerance = 1e-12)))) {
     stop("Training fit did not use the expected named kernels and observation SD.", call. = FALSE)
   }
-  if (poisson && "log_sigma_eps" %in% names(fit$opt$par)) {
-    stop("Named-kernel Poisson scores do not use an observation SD.", call. = FALSE)
+  count_family_id <- if (beta_binomial) 8L else if (nbinom1) 15L else if (nbinom2) 5L else 2L
+  if (is_non_gaussian && (any(tmb$family_id_vec != count_family_id | tmb$link_id_vec != 0L) ||
+      "log_sigma_eps" %in% names(fit$opt$par))) {
+    stop("Named-kernel count scores require the expected likelihood and no observation SD.", call. = FALSE)
+  }
+  if (beta_binomial && !identical(as.numeric(tmb$n_trials[observed]), as.numeric(trials[fitted_cells]))) {
+    stop("Training trial counts did not match the intended fold.", call. = FALSE)
   }
   means <- .lv_blocked_trait_means(fit, observed, fitted_cells[, 2L], length(trait_names))
   covariance <- diag((sigma %||% 0)^2, length(unit))
@@ -2784,26 +2862,35 @@
     if (!identical(as.numeric(fitted_K), as.numeric(K[native_order, native_order]))) {
       stop("Training kernel did not match the supplied kernel for ", name, ".", call. = FALSE)
     }
-    # Poisson link-scale reporting variance is outside the latent covariance.
+    # Count link-scale reporting variance is outside the latent covariance.
     B <- extract_Sigma(fit, level = name, part = "total",
-                       link_residual = if (poisson) "none" else "auto")$Sigma[trait_names, trait_names]
+                       link_residual = if (is_non_gaussian) "none" else "auto")$Sigma[trait_names, trait_names]
     covariance <- covariance + K[unit, unit] * B[trait, trait]
   }
   y <- responses[cells]
   mean <- means[trait]
   centered <- y - mean
   train_cov <- covariance[train, train, drop = FALSE]
-  train_ll <- if (poisson) {
-    .lv_poisson_laplace(y[train], mean[train], train_cov)
+  sizes <- if (nbinom2) fit$report$phi_nbinom2[match(trait_names, fitted_traits)][trait] else NULL
+  dispersion <- if (nbinom1) fit$report$phi_nbinom1[match(trait_names, fitted_traits)][trait] else NULL
+  cell_trials <- if (beta_binomial) trials[cells] else NULL
+  precision <- if (beta_binomial) fit$report$phi_betabinom[match(trait_names, fitted_traits)][trait] else NULL
+  train_ll <- if (beta_binomial) {
+    .lv_betabinomial_laplace(y[train], cell_trials[train], mean[train], train_cov, precision[train])
+  } else if (nbinom1) {
+    .lv_nb1_laplace(y[train], mean[train], train_cov, dispersion[train])
+  } else if (is_non_gaussian) {
+    .lv_count_laplace(y[train], mean[train], train_cov, size = sizes[train])
   } else {
     .lv_blocked_log_density(train_cov, centered[train])
   }
   if (!is.finite(result$loglik) || !is.finite(train_ll) || abs(train_ll - result$loglik) > 1e-6) {
-    family <- if (poisson) "Poisson" else "Gaussian"
+    family <- if (beta_binomial) "Beta-binomial" else if (nbinom1) "NB1" else if (nbinom2) "NB2" else if (is_non_gaussian) "Poisson" else "Gaussian"
     stop("Training fit and joint predictive model have different ", family, " likelihoods.", call. = FALSE)
   }
   list(covariance = covariance, centered = centered, train_cells = train,
-       y = y, mean = mean, train_loglik = train_ll)
+       y = y, mean = mean, sizes = sizes, train_loglik = train_ll, trials = cell_trials, precision = precision,
+       dispersion = dispersion)
 }
 
 .lv_blocked_log_score <- function(result, responses, training, kernel, sigma) {

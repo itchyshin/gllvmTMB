@@ -2610,7 +2610,7 @@ Type objective_function<Type>::operator()()
   bool kernel_has_source_groups = false;
   vector<int> kernel_levels_by_tier;
   if (n_kernel_tiers > 0) {
-    // The optional counts select the internal crossed Gaussian layout. Each
+    // The optional counts select the internal crossed kernel layout. Each
     // tier uses its leading precision block and its own column of row IDs.
     SEXP source_levels = getListElement(
       TMB_OBJECTIVE_PTR->data, "kernel_levels_by_tier");
@@ -2633,8 +2633,10 @@ Type objective_function<Type>::operator()()
       if (family_id_vec.size() != y.size() || link_id_vec.size() != y.size())
         error("gllvmTMB_multi: invalid crossed kernel response metadata");
       for (int o = 0; o < y.size(); o++) {
-        if (family_id_vec(o) != 0 || link_id_vec(o) != 0)
-          error("gllvmTMB_multi: source-specific kernel groups require Gaussian identity responses");
+        if ((family_id_vec(o) != 0 && family_id_vec(o) != 2 && family_id_vec(o) != 5 &&
+             family_id_vec(o) != 8 && family_id_vec(o) != 15) ||
+            family_id_vec(o) != family_id_vec(0) || link_id_vec(o) != 0)
+          error("gllvmTMB_multi: source-specific kernel groups require a single supported family with its default link");
       }
     } else if (kernel_group_id.size() != y.size()) {
       error("gllvmTMB_multi: kernel_group_id must have length n_obs");

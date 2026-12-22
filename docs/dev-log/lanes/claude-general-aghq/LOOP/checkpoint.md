@@ -73,3 +73,21 @@ count of 9 without marking it explicit, so admission must require
   variances and nothing says so. Planned: re-evaluate with more nodes, warn.
 - Sparse-data comparison: designed (5acd96649), waiting for the engine fixes
   and an outside read of its design. Totoro only, at most 28 cores.
+
+## 21:45: fixes committed, tests and API check running
+
+- Confirmed review findings fixed in commit 6501205d2. The sparse-data design
+  was corrected before any run (76edb52e7). Standard-error prototype: f1dacbdae,
+  not yet run.
+- Totoro queue `~/aghq-general-smoke/queue.sh`: install, AGHQ and profile test
+  files, sparse timing run, restart check with new seeds (replicates 101 to 250,
+  cells 2 to 4). After it: set sparse replicates from the timing, at most 200,
+  at most 28 cores, under 3 hours.
+- Fix check: workflow wf_568b43fb-a0d (two reviewers).
+- Shinichi, 21:40: "Make sure this AGHQ stuff, new stuff is aligned with Laplace
+  and other things", and to discuss the API with the agent team, naming Curie.
+  Workflow wf_a42134fb-573: Boole with Wickham (request), Emmy (fitted object),
+  Pat (first use). Curie follows with tests that AGHQ and Laplace agree where
+  they should, once a slot is free (at most five agents live).
+- Changes outside the approved files (help pages, NEWS, diagnose, methods) are
+  proposals for Shinichi, not edits.

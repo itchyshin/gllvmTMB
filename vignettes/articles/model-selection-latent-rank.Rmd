@@ -2942,7 +2942,7 @@ fold4 <- restart_fold(delta_gamma_restart, 4)
 fold4$attempts$native$loglik
 fold4$chosen_start
 fold3 <- restart_fold(delta_gamma_restart, 3)
-vapply(fold3$attempts, function(a) a$loglik, numeric(1))
+sprintf("%.5f", vapply(fold3$attempts, function(a) a$loglik, numeric(1)))
 fold3$chosen_start
 ```
 

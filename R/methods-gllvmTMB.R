@@ -3701,7 +3701,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #'   prediction-standard-error route.
 #' @param ... Additional arguments are ignored with a warning, except
 #'   `re.form` which is accepted as an alias of `re_form` (lme4 / glmmTMB
-#'   spelling). Near-miss `se_fit` (use `se.fit`) is warned and ignored.
+#'   spelling); supplying both is an error. Near-miss `se_fit` (use `se.fit`) is warned and ignored.
 #'
 #' @return A data frame with the original row identifiers plus an `est`
 #'   column on the requested link or response scale, and (if
@@ -3727,6 +3727,12 @@ predict.gllvmTMB_multi <- function(
   type <- match.arg(type)
   dots <- list(...)
   if ("re.form" %in% names(dots)) {
+    if (!missing(re_form)) {
+      cli::cli_abort(c(
+        "{.arg re_form} and {.arg re.form} were both supplied.",
+        "i" = "{.arg re.form} is an alias of {.arg re_form}; pass only one of them."
+      ), class = "gllvmTMB_predict_re_form_twice")
+    }
     re_form <- dots[["re.form"]]
     dots <- dots[names(dots) != "re.form"]
   }

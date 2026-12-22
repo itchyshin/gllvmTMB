@@ -37,6 +37,11 @@ test_that("#1911 predict() accepts re.form as an alias of re_form; se_fit still 
   expect_no_warning(predict(fit, newdata = nd, re.form = NA))
   w0 <- predict(fit, newdata = nd, re.form = ~0)
   expect_equal(w0$est, pop$est)
+  ## Both spellings at once is ambiguous, so it stops.
+  expect_error(
+    predict(fit, newdata = nd, re_form = ~., re.form = NA),
+    class = "gllvmTMB_predict_re_form_twice"
+  )
   expect_warning(
     predict(fit, se_fit = TRUE),
     regexp = "se.fit",

@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).
+
 * `predict(newdata = )` now keeps the unit and species labels supplied in `newdata` when a level was not in the training data, instead of returning `NA` for them. A message counts the rows with an unseen unit level and says they get population-level predictions (zero unit effect), and the unit tiers are reported as re-added only when at least one row matches a training unit. A column that contains an unseen level is returned as character. The predicted values are unchanged (refs #1946).
 
 * `predict(newdata = )` on a fit with `phylo_latent(..., unique = TRUE)` now adds the shared phylogenetic effect and the per-trait phylogenetic effect one after the other, as the model does, instead of as one pre-summed term. Predictions on the training rows agree with `predict(fit)` to within floating-point rounding, as before; they change only at that level, near 1e-16 (refs #1138).

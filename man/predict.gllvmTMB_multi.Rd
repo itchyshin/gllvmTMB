@@ -100,7 +100,7 @@ prediction-standard-error route.}
 
 \item{...}{Additional arguments are ignored with a warning, except
 \code{re.form} which is accepted as an alias of \code{re_form} (lme4 / glmmTMB
-spelling). Near-miss \code{se_fit} (use \code{se.fit}) is warned and ignored.}
+spelling); supplying both is an error. Near-miss \code{se_fit} (use \code{se.fit}) is warned and ignored.}
 }
 \value{
 A data frame with the original row identifiers plus an \code{est}

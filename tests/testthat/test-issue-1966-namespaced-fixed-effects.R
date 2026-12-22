@@ -33,3 +33,25 @@ test_that("namespaced fixed-effect calls do not crash gllvmTMB() parse (#1966)",
   )
   expect_s3_class(fit, "gllvmTMB")
 })
+
+test_that("namespace-qualified unsupported helpers are still refused (#1966)", {
+  refused <- list(
+    value ~ 0 + trait + mgcv::s(x),
+    value ~ 0 + trait + I(mgcv::s(x)),
+    value ~ 0 + trait + mgcv:::te(x),
+    value ~ 0 + trait + survival::strata(g),
+    value ~ 0 + trait + I(survival::strata(g)),
+    value ~ 0 + trait + survival::cluster(id),
+    value ~ 0 + trait + stats::weights(x)
+  )
+  for (f in refused) {
+    expect_error(
+      gllvmTMB:::parse_multi_formula(f),
+      class = "gllvmTMB_unsupported_formula_helper"
+    )
+  }
+  ## The package name is not the function name.
+  expect_no_error(
+    gllvmTMB:::parse_multi_formula(value ~ 0 + trait + I(cluster::daisy(x)))
+  )
+})

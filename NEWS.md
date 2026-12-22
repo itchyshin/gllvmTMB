@@ -1,5 +1,10 @@
 # gllvmTMB development
 
+* Fixed-effect calls written with a namespace, such as `splines::ns(x, 2)` or
+  `stats::poly(x, 2)`, no longer stop with "the condition has length > 1".
+  Unsupported helpers written that way, such as `mgcv::s()` and
+  `survival::strata()`, are refused by name (refs #1966).
+
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's

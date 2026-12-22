@@ -4,9 +4,14 @@
 
 .gllvmTMB_formula_function_heads <- function(expr) {
   if (!is.call(expr)) return(character())
-  ## A namespace-qualified head (`pkg::fn`) is a call, not a symbol — only
-  ## bare-symbol heads name a formula function (#1966).
-  head <- if (is.name(expr[[1L]])) as.character(expr[[1L]]) else character()
+  ## For a namespace-qualified head (`pkg::fn`) the function name is `fn`, so
+  ## `mgcv::s()` and `survival::strata()` meet the same refusals as `s()` and
+  ## `strata()`, and a package name such as `cluster` is not read as a helper.
+  head <- expr[[1L]]
+  if (is.call(head) && as.character(head[[1L]])[[1L]] %in% c("::", ":::")) {
+    head <- head[[3L]]
+  }
+  head <- as.character(head)
   nested <- unlist(
     lapply(as.list(expr)[-1L], .gllvmTMB_formula_function_heads),
     use.names = FALSE

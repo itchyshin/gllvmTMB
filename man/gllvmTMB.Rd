@@ -41,7 +41,8 @@ gllvmTMB(
   max_candidates = NULL,
   nb1_restarts = FALSE,
   count_restarts = FALSE,
-  gaussian_restarts = FALSE
+  gaussian_restarts = FALSE,
+  site_groups = NULL
 )
 }
 \arguments{
@@ -466,6 +467,8 @@ fold withholds the selected fit.}
 
 
 \item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
+
+\item{site_groups}{Site labels for crossed-kernel rank selection with \code{rank_criterion = "bic_sites"}. Supply one label per input row.}
 
 \item{rank_folds}{Required with \code{rank_criterion = "blocked_cv"}. Supply one
 fold label per input row, with all measurements of a group in one fold.

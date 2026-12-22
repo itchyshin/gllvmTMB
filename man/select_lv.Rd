@@ -17,7 +17,8 @@ select_lv(
   max_candidates = NULL,
   nb1_restarts = FALSE,
   count_restarts = FALSE,
-  gaussian_restarts = FALSE
+  gaussian_restarts = FALSE,
+  site_groups = NULL
 )
 
 \method{print}{gllvmTMB_select_lv}(x, ...)
@@ -60,7 +61,7 @@ with observed responses in the BIC penalty. The sweep minimizes the
 criterion among converged fits with an available score and no
 confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
-cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
+cells), \code{"bic_sites"} (observed units or supplied site groups for crossed kernels), or \code{"blocked_cv"} (joint
 held-out log score for Gaussian, one-part lognormal, Poisson,
 right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
 Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
@@ -101,6 +102,8 @@ fold withholds the selected fit.}
 
 \item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
 favor the lower total rank, then the ranks in model term order.}
+
+\item{site_groups}{For crossed kernels with \code{criterion = "bic_sites"}, one site label per input row. The BIC sample size counts distinct labels among rows with at least one measured response.}
 
 \item{folds}{One fold label per input row for structured
 \code{"blocked_cv"}. Use identical group assignments for all candidates.

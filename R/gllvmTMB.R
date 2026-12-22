@@ -449,6 +449,8 @@
 #'   supply ranks zero or one for both kernel terms.
 #' @param max_candidates Maximum candidate grid size. Automatic structured and
 #'   positional searches default to 100 candidates.
+#' @param site_groups Site labels for crossed-kernel rank selection with
+#'   `rank_criterion = "bic_sites"`. Supply one label per input row.
 #' @param rank_folds Required with `rank_criterion = "blocked_cv"`. Supply one
 #'   fold label per input row, with all measurements of a group in one fold.
 #'   See [select_lv()] for supported models and the held-block score.
@@ -867,7 +869,8 @@ gllvmTMB <- function(
   rank_criterion = NULL,
   rank_folds = NULL,
   max_candidates = NULL,
-  nb1_restarts = FALSE, count_restarts = FALSE, gaussian_restarts = FALSE
+  nb1_restarts = FALSE, count_restarts = FALSE, gaussian_restarts = FALSE,
+  site_groups = NULL
 ) {
   .lv_validate_gaussian_restarts(gaussian_restarts)
   .lv_validate_count_restarts(count_restarts, nb1_restarts)
@@ -1192,6 +1195,9 @@ gllvmTMB <- function(
   if (gaussian_restarts && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
     stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
   }
+  if (!is.null(site_groups) && is.null(rank_candidates)) {
+    stop("site_groups requires structured candidate ranks.", call. = FALSE)
+  }
   # The named selector needs the user's wide formula and response columns.
   if (!is.null(rank_candidates) || !is.null(rank_folds)) {
     if (is.null(rank_candidates) || !is.character(rank_criterion) ||
@@ -1222,11 +1228,11 @@ gllvmTMB <- function(
     forwarded <- setdiff(names(as.list(match.call())[-1L]),
                          c("formula", "data", "unit", "site", "family", "REML", "engine",
                            "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds", "max_candidates",
-                           "nb1_restarts", "count_restarts", "gaussian_restarts"))
+                           "nb1_restarts", "count_restarts", "gaussian_restarts", "site_groups"))
     selector_args <- c(list(formula = formula, data = data, unit = unit, family = family,
                             ranks = rank_candidates, criterion = rank_criterion, folds = rank_folds,
                             nb1_restarts = nb1_restarts, count_restarts = count_restarts,
-                            gaussian_restarts = gaussian_restarts,
+                            gaussian_restarts = gaussian_restarts, site_groups = site_groups,
                             max_candidates = max_candidates %||% if (automatic_structured) 100L),
                        mget(forwarded, envir = environment(), inherits = FALSE))
     selection <- do.call(select_lv, selector_args)

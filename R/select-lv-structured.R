@@ -1178,7 +1178,7 @@
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL,
                                   max_candidates = Inf, gaussian_restarts = FALSE,
-                                  nb1_restarts = FALSE, count_restarts = FALSE) {
+                                  nb1_restarts = FALSE, count_restarts = FALSE, site_groups = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   family <- .gllvmTMB_resolve_family_constructors(family)
   if (gaussian_restarts &&
@@ -1683,9 +1683,22 @@
   if (crossed_terms && beta_binomial && !all(measured)) {
     stop("Crossed Beta-binomial rank selection requires complete responses.", call. = FALSE)
   }
+  if (!is.null(site_groups) && (!crossed_terms || criterion != "bic_sites")) {
+    stop("site_groups requires crossed kernels with criterion = 'bic_sites'.", call. = FALSE)
+  }
   if (crossed_terms && criterion == "bic_sites") {
-    stop("Crossed Gaussian kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
-         call. = FALSE)
+    if (is.null(site_groups)) {
+      stop("Crossed kernels have no shared site count for BIC. Supply site_groups or use 'bic' or 'aic'.",
+           call. = FALSE)
+    }
+    if (!(is.factor(site_groups) || is.character(site_groups) || is.numeric(site_groups)) ||
+        !is.null(dim(site_groups)) || length(site_groups) != nrow(data) ||
+        anyNA(as.character(site_groups)) || any(!nzchar(trimws(as.character(site_groups)))) ||
+        (is.numeric(site_groups) && any(!is.finite(site_groups)))) {
+      stop("site_groups must supply one valid group label per input row.", call. = FALSE)
+    }
+    sites <- length(unique(site_groups[rowSums(measured) > 0L]))
+    if (sites < 2L) stop("site_groups must identify at least two observed groups.", call. = FALSE)
   }
   repeated_poisson_cv <- poisson_cv && anyDuplicated(data[[unit]]) > 0L
   grouped_gaussian_cv <- gaussian && criterion == "blocked_cv" && !crossed_terms &&
@@ -1886,7 +1899,7 @@
       stop("Crossed rank selection needs separately named kernel sources on distinct grouping columns.",
            call. = FALSE)
     }
-    sites <- NA_integer_
+    if (is.null(site_groups)) sites <- NA_integer_
     crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns,
                                           poisson = poisson || nbinom1 || nbinom2 || beta_binomial)
   }

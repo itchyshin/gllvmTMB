@@ -236,7 +236,7 @@
 #'   criterion among converged fits with an available score and no
 #'   confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
-#'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (joint
+#'   cells), `"bic_sites"` (observed units or supplied site groups for crossed kernels), or `"blocked_cv"` (joint
 #'   held-out log score for Gaussian, one-part lognormal, Poisson,
 #'   right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
 #'   Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
@@ -268,6 +268,9 @@
 #'   to 100 candidates.
 #' @param tie_atol Absolute score tolerance for ties with `ranks`. Ties
 #'   favor the lower total rank, then the ranks in model term order.
+#' @param site_groups For crossed kernels with `criterion = "bic_sites"`, one
+#'   site label per input row. The BIC sample size counts distinct labels among
+#'   rows with at least one measured response.
 #' @param folds One fold label per input row for structured
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
 #'   With lognormal, zero-inflated counts, right-censored or
@@ -778,7 +781,10 @@
 select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"),
                       ranks = NULL, tie_atol = 1e-8, folds = NULL,
                       max_candidates = NULL, nb1_restarts = FALSE, count_restarts = FALSE,
-                      gaussian_restarts = FALSE) {
+                      gaussian_restarts = FALSE, site_groups = NULL) {
+  if (!is.null(site_groups) && is.null(ranks)) {
+    stop("site_groups requires structured candidate ranks.", call. = FALSE)
+  }
   .lv_validate_gaussian_restarts(gaussian_restarts)
   if (gaussian_restarts && is.null(ranks)) {
     stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
@@ -814,7 +820,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     result <- do.call(.lv_select_structured, c(list(formula = formula, data = data, ranks = ranks,
                                                 criterion = criterion, tie_atol = tie_atol, folds = folds,
                                                 nb1_restarts = nb1_restarts, count_restarts = count_restarts,
-                                                gaussian_restarts = gaussian_restarts,
+                                                gaussian_restarts = gaussian_restarts, site_groups = site_groups,
                                                 max_candidates = max_candidates %||%
                                                   if (is.null(names(ranks))) 100L else Inf),
                                            dots))

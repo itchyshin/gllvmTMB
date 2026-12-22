@@ -59,10 +59,7 @@
   that the default can withhold a winner or pick a different rank from Julia on
   the shared examples, and how far the second-mask comparisons reach. The table
   also records that R takes COM-Poisson blocked CV for two fixed kernels at one
-  grouping. No code path or default changed. Two new test files pin the table:
-  one checks eight listed limits, the other re-runs one family from each row of
-  the table for every column and score, plus each distinct refusal message
-  (about 35 seconds).
+  grouping. No default changed.
 
 * The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its
   table gains `logLik_gain`, the increase in `logLik` over the best smaller

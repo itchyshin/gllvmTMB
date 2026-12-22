@@ -197,8 +197,9 @@ test_that("table cells: aic, bic and bic_sites take the same route on every cell
     f <- cells$family[i]; st <- cells$structure[i]
     out <- lapply(stats::setNames(info, info), function(s) .bt_run(f, st, s))
     label <- paste(f, st)
-    if (st == "animal") {
-      ## The animal route accepts complete Gaussian BIC only (see the table notes).
+    if (st == "animal" && f == "gaussian") {
+      ## The animal route accepts complete Gaussian BIC only (see the table notes);
+      ## the other animal cells are refused with every score.
       for (s in c("aic", "bic_sites")) {
         expect_identical(out[[s]]$kind, "refused", label = paste(label, s))
         expect_true(grepl("Animal rank selection requires complete Gaussian BIC", out[[s]]$text, fixed = TRUE),

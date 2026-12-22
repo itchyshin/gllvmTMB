@@ -113,6 +113,7 @@ Not changed: `src/`, `NAMESPACE`, `NEWS.md`, vignettes, the validation register.
 | G5 | Change from 11 to 15 nodes (prototype) | MET, 1.2e-4 |
 | G6 | Convergence check and refusals | MET, 93 checks |
 | G7 | Restarts agree, or the fit says they do not | **NOT MET** |
+| G7E | Same, with the engine's own start routine (added after G7) | **NOT MET**, 1 of 1,350 |
 | G8 | All AGHQ test files | MET, 152 tests, 2,388 checks, none skipped |
 | G9 | Binomial against fixed grids and `lme4::glmer` | MET, 5.7e-13 |
 | G11 | No protected file changed | MET before the API patch, which Shinichi approved. The patch edits `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`, `man/gllvmTMBcontrol.Rd` and one refusal message used by `confint()` |
@@ -200,8 +201,13 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   below the fit, and the fit's `multimodal` field said FALSE. No restart did
   better. In a follow-up, 140 restarts ended worse, 139 of them with a unique SD
   at zero; all 140 reached the fit's answer after one move off zero, which the
-  engine already does for its own starts. The field should be renamed or
-  explained.
+  engine already does for its own starts. The field was replaced on
+  22 December by `starts_agree`, which can also say "not known", and
+  `check_gllvmTMB()` shows it. A new name does not meet this gate.
+- **G7E**, added later: the engine's full start routine from random starts on all
+  450 datasets. Not met, by 1 of 1,350 restarts. A unique SD had stopped just above
+  the size at which the engine lifts it off zero. See
+  `dev/aghq-general/pilot/fixed-engine/README.md`.
 - AGHQ does not always help. With two trials and modest variances both
   methods are poor. In four binomial settings with 200 sites, AGHQ had less bias but
   more spread, and its covariance matrix was slightly further from the truth.

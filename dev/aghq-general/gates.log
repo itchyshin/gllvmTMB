@@ -110,3 +110,5 @@ binomial rank 3 panels 20 AGHQ used 20 converged 20 outside 1e-3: 0 largest gap 
 poisson rank 3 panels 20 AGHQ used 20 converged 20 outside 1e-3: 1 largest gap 0.001967287 | of which distance to the optimum 0.0002740083 and integration error 0.001693278 | start at the truth fell short on 3 
 G4B MET
 exit 0
+restarts 1350 worse or failed 1 better 0 of either, labelled 0 
+G7E NOT MET

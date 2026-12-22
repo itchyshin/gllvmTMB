@@ -47,3 +47,13 @@ count of 9 without marking it explicit, so admission must require
   commit 5bc73ffb6; if the review changes the engine, say so beside the results.
 - Review: workflow wf_1a52f346-0b3, four lenses, then refutation.
 - Full AGHQ suite: gate G8, running locally.
+
+## 20:50: load reduced after a request from another session
+
+- Totoro account measured at 164 cores (cap 150), 28 of them this pilot.
+  `throttle.sh` on Totoro now pauses up to 10 of this pilot's own workers.
+  Fits paused this way have inflated `seconds`: take timings only from
+  datasets finished before 20:47.
+- Local AGHQ suite (G8) stopped without a verdict. Run it after the review
+  fixes, once the Mac is quieter. No new Totoro batch until the pilot ends.
+- DRAC is not in the approved limits. Ask Shinichi before using it.

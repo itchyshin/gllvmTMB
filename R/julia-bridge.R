@@ -1595,17 +1595,6 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
   invisible(families)
 }
 
-.gllvm_julia_cov2cor <- function(Sigma, traits) {
-  D <- sqrt(diag(Sigma))
-  R <- if (all(is.finite(D)) && all(D > 0)) {
-    Sigma / outer(D, D)
-  } else {
-    NA_real_ * Sigma
-  }
-  dimnames(R) <- list(traits, traits)
-  R
-}
-
 .gllvm_julia_extract_sigma <- function(
   fit,
   level,
@@ -1631,7 +1620,7 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
       ))
     }
     dimnames(B) <- list(traits, traits)
-    R <- .gllvm_julia_cov2cor(B, traits)
+    R <- .safe_cov2cor(B, traits)
     note <- paste0(
       "engine = 'julia': source ", level,
       " returns B = Lambda Lambda' + Psi; no independent residual variance ",
@@ -1713,7 +1702,7 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
 
   retained_R <- fit$correlation %||% NULL
   if (is.null(retained_R)) {
-    retained_R <- .gllvm_julia_cov2cor(retained_sigma, traits)
+    retained_R <- .safe_cov2cor(retained_sigma, traits)
   } else {
     retained_R <- as.matrix(retained_R)
     storage.mode(retained_R) <- "numeric"
@@ -1723,13 +1712,21 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
       )
     }
     dimnames(retained_R) <- list(traits, traits)
+    ## The engine can return 0, 1 or NaN for a trait with a degenerate variance;
+    ## report NA for that trait's row and column, as .safe_cov2cor() does.
+    if (has_retained_sigma) {
+      retained_var <- diag(retained_sigma)
+      degenerate <- !is.finite(retained_var) | retained_var <= 0
+      retained_R[degenerate, ] <- NA_real_
+      retained_R[, degenerate] <- NA_real_
+    }
   }
   auto_sigma <- retained_sigma
   auto_R <- retained_R
   gaussian_noop <- families %in% c("gaussian", "lognormal")
   if (any(gaussian_noop)) {
     diag(auto_sigma)[gaussian_noop] <- diag(shared)[gaussian_noop]
-    auto_R <- .gllvm_julia_cov2cor(auto_sigma, traits)
+    auto_R <- .safe_cov2cor(auto_sigma, traits)
   }
 
   note <- c(
@@ -1768,7 +1765,7 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
     return(list(Sigma = shared, level = "unit", part = "shared", note = note))
   }
   if (link_residual == "none") {
-    R <- .gllvm_julia_cov2cor(shared, traits)
+    R <- .safe_cov2cor(shared, traits)
     return(list(
       Sigma = shared,
       R = R,

@@ -32,10 +32,16 @@ the change was made because of this case, and seed 1 was already known to work o
 **A wider search**, added after a review and without a rule: ten starts per dataset with
 loadings of SD 1.5 and unique SDs from 0 to 2. It found nothing better than the new fits.
 
-**Reference search at 15 nodes (V5).** The replayed case passes: 20 reference starts fitted
-at 15 nodes found nothing better, and 12 reached the same optimum
-(`results/replay-search15.csv`). The 600 datasets are running on Totoro
-(`search15.jl`, scored by `score15.R`); V5 is open until that is in.
+**Reference search at 15 nodes (V5): met.** Twenty new starts for each of the 600 datasets were
+fitted and compared at 15 nodes (`search15.jl`, `score15.R`). No fit missed a better
+optimum: none of the 587 with `starts_agree = TRUE` and none of the 13 with FALSE. The largest
+gap was 2e-7. All 12,000 starts finished, and there were no timeouts. The replayed case
+passes too (`results/replay-search15.csv`).
+
+The comparison starts from the engine's estimate and refits it at 15 nodes, so that it
+finds other optima and not the effect of the number of nodes. Without that refit, the nine-node
+estimates lie at most 0.00022 below the best 15-node value, and two exceed 0.0001 (`s3-r013`
+and `s6-r086`). In both, all 20 starts led to the same optimum as the engine.
 
 **Other settings** (`other-settings.R`, by an independent checker, 15 random starts at nine
 nodes). In 78 finished fits there was no miss, failure or unconverged fit: 40 sites by

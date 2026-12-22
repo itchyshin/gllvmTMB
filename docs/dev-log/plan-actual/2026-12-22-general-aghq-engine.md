@@ -3,7 +3,7 @@
 | Planned | Actual |
 |---|---|
 | Rank-two Poisson gate first | Done. Rule K2 fired on a coarse reference grid; stopped, corrected, resumed with approval |
-| TMB template trial | Done. Exact gradients, but the value depends on the search start; not used |
+| TMB template trial | Done. Exact gradients, but slower, memory-hungry and tested on one dataset; not used |
 | Family tables for Poisson, binomial, NB2 and Gamma | Tables written for all. Only Poisson and binomial logit were admitted; NB2 and Gamma wait on the dispersion question |
 | Engine for ranks 1 to 3, one new branch | Done. Rank-one Poisson stays on its older solver |
 | Recovery pilot, report only | Done, 500 datasets |

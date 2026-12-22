@@ -47,9 +47,11 @@ standard error about 1 point), so do not count them as clear wins on variance.
 - **Cell 1 is poor for both.** AGHQ overestimates by about as much as Laplace
   underestimates, and its estimates vary more: the root mean square error of
   the variance is 0.34 against 0.25. These data hold too little information.
-- **With 2 trials and 200 sites (cells 1, 2, 9, 15), the whole covariance matrix
-  was not closer to the truth under AGHQ.** Its error was slightly larger (cell
-  2: 0.49 against 0.46), because lower bias came with more spread. At 800 sites
+- **In four binomial settings with 200 sites (cells 1, 2, 3 and 9), the whole
+  covariance matrix was further from the truth under AGHQ,** and cell 15 could
+  not be told apart. Three of those four are among the 11 wins above. The
+  difference was small except in cell 1 (cell 2: 0.49 against 0.46; cell 3: 0.126
+  against 0.119), because lower bias came with more spread. At 800 sites
   AGHQ was clearly closer (0.24 against 0.35). This measure was not in the rule
   and was looked at afterwards.
 - **It costs more.** Processor time was 5 to 118 times that of Laplace, with a
@@ -58,13 +60,17 @@ standard error about 1 point), so do not count them as clear wins on variance.
 ## Checks
 
 - `check/recheck-main.R` rebuilt every error from the saved loadings and unique
-  variances with separate code. The largest gap was 3e-15.
+  variances with separate code. The largest gap was 3e-15 (`check/recheck-main.txt`). The saved fits it reads are on
+  Totoro, not in the repository.
 - Six more nodes moved the log-likelihood by more than 0.01 in at most 1.3% of
   fits in any setting; the limit was 5%.
 
+- Unique variances at zero were common. With 2 trials and 200 sites, 89 to 100% of
+  Laplace fits had at least one, and 54 to 95% of AGHQ fits. The restart check
+  (G7) was run on the pilot settings and not on these.
 - A reviewer refitted 21 Laplace fits (cells 2, 5 and 11) from other starts,
   including the AGHQ estimate. None improved, so the bias belongs to the Laplace
-  approximation and not to its optimiser.
+  approximation and not to its optimiser. The refits were not saved.
 
 ## Limits
 

@@ -78,8 +78,10 @@ register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
 ## 3a. Decisions and Rejected Alternatives
 
 - We chose an R engine over a TMB template. Fixed rules decided it. The template
-  trial gave exact gradients, but its value depends on where the mode search
-  starts, and it would change code that every user compiles. Confidence: high
+  trial gave exact gradients and is workable. Against it: it was 2 to 3 times
+  slower, used up to 3 GB, was tested on one easy dataset, and would change code
+  that every user compiles. Its value also depends on where the site search
+  starts unless that search takes at least four steps. Confidence: high
   for now; the trial is kept in `dev/aghq-general/tmb-spike/`.
 - The new route has no ridge. A penalty would change what is estimated, and
   the comparison with Laplace would no longer be fair. Confidence: medium; it
@@ -112,12 +114,18 @@ register, `R/aghq-poisson-unique.R`, `R/aghq-psi-profile.R`.
 
 - **Full test suite:** all 862 test files pass. On Totoro 858 passed; the other
   four need git history, which that copy lacked, and passed in the real worktree
-  (`dev/aghq-general/suite/`).
+  (`dev/aghq-general/suite/`). The tests' own conditions skipped 932 checks in
+  193 files, none of them AGHQ files.
 - `R CMD check` on Totoro, without the test suite (run separately), vignettes or
   the PDF manual: 0 errors, 0 warnings, 1 note, both with and without the API
   patch. The note, about `tail()` in `.confint_named_kernel_psi_bootstrap`, comes
   from code already on `main`. The proposed help example was not run; it is
   marked `\donttest`.
+- What G4B can and cannot show: it bounds the integration error and the distance
+  to the optimum together. The distance alone was at most 0.0003. On 7 of 80
+  datasets the reference search started at the true values stopped lower than the
+  one started at the engine's answer, so there the engine's answer is confirmed
+  as an optimum but not as the best one by an independent start.
 - `dev/aghq-general/optimum-gate.csv` records the reference's own error for
   every dataset, measured on a finer grid.
 - Reviews: a four-part review with refutation, a check of the fixes, an API
@@ -161,10 +169,11 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   Poisson with three factors on 20 of 20 datasets, because that reference was
   too coarse for large counts. A more precise reference, with the limit
   unchanged, gave 19 of 20. The one outside (0.0020) is a dataset where the
-  reference's own error is about 0.002. The first run is kept in
+  reference's own error is about 0.002; measured on the finer grid, its gap is
+  about 0.0001. The first run is kept in
   `dev/aghq-general/optimum-gate-first-run.csv`.
-- The first engine was very slow at large variances (over 8 minutes on a small
-  panel). The fix made that step up to about 190 times faster.
+- The first engine was very slow at large variances. That was fixed before any
+  comparison ran (commit 4d8343ebf); the timings were not saved.
 - A gate that could not fail (G7) stood until the results looked too good.
 - My first explanation of the poor correlation intervals was wrong in part, and
   a reviewer caught it.
@@ -189,8 +198,9 @@ AGHQ gradient (itchyshin/gllvmTMB#1776). Worth filing: decision 5 above.
   engine already does for its own starts. The field should be renamed or
   explained.
 - AGHQ does not always help. With two trials and modest variances both
-  methods are poor. With two trials and 200 sites, AGHQ had less bias but more
-  spread, and its covariance matrix was no closer to the truth.
+  methods are poor. In four binomial settings with 200 sites, AGHQ had less bias but
+  more spread, and its covariance matrix was slightly further from the truth.
+  Three of those four are among the 11 wins.
 - It is slow: 5 to 118 times the processor time of Laplace. Three factors take
   minutes per fit.
 - Not covered: missing cells, repeated rows, weights, other links, other

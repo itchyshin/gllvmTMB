@@ -24,7 +24,8 @@ with three traits (90.9%) and 4 trials with modest variances (91.4%).
 
 **Variances.** When a trait's unique variance was estimated as zero, its
 interval held the truth 91.3% of the time, against 95.6% for other traits. In
-the settings with rare zeros it was as low as 75%.
+the four settings where zeros were rare (cells 4, 6, 11 and 12) it was 47 of 64,
+or 73%, from too few intervals to say more.
 
 **Correlations: two separate problems.**
 

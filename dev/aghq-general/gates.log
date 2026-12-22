@@ -103,3 +103,10 @@ GOLDEN 3 par_shift = 4.759e-01  (quadrature moved the estimate)
 tests 152 passed 2388 failed 0 errors 0 skipped 0 
 G8 MET
 exit 0
+## G4B again, same rule, more detail printed 05:58:48
+binomial rank 1 panels 20 AGHQ used 20 converged 20 outside 1e-3: 0 largest gap 0.0002614329 | of which distance to the optimum 1.520247e-07 and integration error 0.0002615849 | start at the truth fell short on 0 
+binomial rank 2 panels 20 AGHQ used 20 converged 20 outside 1e-3: 1 largest gap 0.001080591 | of which distance to the optimum 5.088304e-06 and integration error 0.001085679 | start at the truth fell short on 1 
+binomial rank 3 panels 20 AGHQ used 20 converged 20 outside 1e-3: 0 largest gap 0.0002705422 | of which distance to the optimum 1.762205e-07 and integration error 0.0002707185 | start at the truth fell short on 3 
+poisson rank 3 panels 20 AGHQ used 20 converged 20 outside 1e-3: 1 largest gap 0.001967287 | of which distance to the optimum 0.0002740083 and integration error 0.001693278 | start at the truth fell short on 3 
+G4B MET
+exit 0

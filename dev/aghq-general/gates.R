@@ -30,7 +30,9 @@ ok <- switch(id,
           all(table(b$k) == 20L) && all(b$used %in% TRUE) && all(tapply(!(abs(b$gap) <= 1e-3), b$k, sum) <= 2L) },
   G4B = { b <- csv("optimum-gate.csv"); s <- split(b, b$case)
             for (x in s) cat(x$family[1L], "rank", x$d[1L], "panels", nrow(x), "AGHQ used", sum(x$used %in% TRUE), "converged", sum(x$converged %in% TRUE),
-                             "outside 1e-3:", sum(!(abs(x$gap) <= 1e-3)), "largest gap", max(abs(x$gap)), "\n")
+                             "outside 1e-3:", sum(!(abs(x$gap) <= 1e-3)), "largest gap", max(abs(x$gap)),
+                             "| of which distance to the optimum", max(x$short), "and integration error", max(abs(x$gap + x$short)),
+                             "| start at the truth fell short on", sum(x$from_truth > 1e-3), "\n")
             length(s) == 4L && all(table(b$case) == 20L) && all(b$used %in% TRUE) && all(vapply(s, function(x) sum(!(abs(x$gap) <= 1e-3)), 1) <= 2) },
   G5 = { b <- csv("first-run/tiny-fits-results.csv"); m <- max(abs(b$ll11 - b$ll15))
          cat("largest change 11 to 15 nodes", m, "\n"); nrow(b) == 20L && m < 1e-3 },

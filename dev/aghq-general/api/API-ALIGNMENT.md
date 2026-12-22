@@ -39,9 +39,15 @@ fits before and after and found the numbers identical.
 | The missing-standard-errors warning repeats at every fit | Once per session, and it says the estimates can be used |
 | The Laplace restart number is reported as the AGHQ start | It is empty, and the AGHQ start is shown |
 | Refusals have a Poisson-only class | A general class comes first; the old one is kept |
+| A refusal can read `predict(se.fit = TRUE)()` | `predict(se.fit = TRUE)` |
+| Nothing says that three factors are slow | The help says 2 to 7 minutes on panels of 25 to 80 sites |
 
 Two existing test files had to change: one pinned the old label, the other
 compared a diagnostic table that now differs by design.
+
+**Without the patch, a first-time user of the new route is told that a good fit
+"did NOT converge" by `gllvmTMB_diagnose()`, because one unique SD at zero is
+common. The patch should go in before anyone else uses the route.**
 
 ## Choices left for Shinichi
 
@@ -56,4 +62,6 @@ compared a diagnostic table that now differs by design.
 
 ## Not checked
 
-Rank three in the agreement tests; the help example as run by `R CMD check`.
+Rank three in the agreement tests; the help example as run by `R CMD check`; how weakly a model with very few sites (fewer
+than its parameters) is identified. The engine, like Laplace, fits those
+without a warning.

@@ -416,11 +416,20 @@ index d8f87c7..ba644bd 100644
  
  ## `fallback` is the AGHQ route's stored conditional modes (d x n): that tape
 diff --git a/R/fit-multi.R b/R/fit-multi.R
-index 4a1f048..d1e4db1 100644
+index 4a1f048..94a35ce 100644
 --- a/R/fit-multi.R
 +++ b/R/fit-multi.R
-@@ -766,7 +766,8 @@
-       "{.fn {caller}} is unavailable for nested {route} AGHQ point fits.",
+@@ -760,13 +760,15 @@
+ 
+ .gllvmTMB_refuse_nested_inference <- function(object, caller) {
+   if (isTRUE(object$aghq$nested_poisson)) {
+-    caller <- sub("()", "", caller, fixed = TRUE)
++    ## Callers such as "predict(se.fit = TRUE)" already carry their brackets.
++    if (!grepl("(", caller, fixed = TRUE)) caller <- paste0(caller, "()")
+     route <- if (startsWith(object$aghq$kernel %||% "poisson", "poisson")) "Poisson" else "binomial"
+     cli::cli_abort(c(
+-      "{.fn {caller}} is unavailable for nested {route} AGHQ point fits.",
++      "{.code {caller}} is unavailable for nested {route} AGHQ point fits.",
        "i" = "This route has no standard errors yet. Its estimates, covariances, correlations and predictions can still be used.",
        ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based inference."
 -    ), class = "gllvmTMB_nested_poisson_inference_unsupported")
@@ -429,7 +438,7 @@ index 4a1f048..d1e4db1 100644
    }
    invisible(TRUE)
  }
-@@ -9376,7 +9377,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -9376,7 +9378,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
    ## Gradients are exact because the quadrature lives in the template and the
    ## adaptation points enter as DATA_.
    aghq_info <- list(
@@ -438,7 +447,7 @@ index 4a1f048..d1e4db1 100644
      ## The LAPLACE path can now be penalised too (the ridge was unbundled at
      ## 4dc351ed), so `ridge_tau`/`penalised` are recorded on BOTH engines and
      ## every reporting surface reads the same two fields regardless of route.
-@@ -9410,8 +9411,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -9410,8 +9412,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
        all(names(opt$par) %in% c("b_fix", "theta_rr_B", "theta_diag_B"))
      ## Every other nested case with free unique variances (R/aghq-nested.R).
      ## The rank-one Poisson route above keeps its own solver.
@@ -449,7 +458,7 @@ index 4a1f048..d1e4db1 100644
        tmb_data, tmb_map, names(opt$par), random,
        structure_ok = isTRUE(use_rr_B) && isTRUE(use_diag_B) &&
          !isTRUE(use_lv_B) && !isTRUE(use_mi_predictor) && !isTRUE(REML) &&
-@@ -9419,6 +9420,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -9419,6 +9421,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
          is.null(obj$residual_sd_prior),
        ridge = isTRUE(control$aghq_ridge_explicit) &&
          !identical(as.numeric(control$aghq_ridge), Inf))
@@ -458,7 +467,7 @@ index 4a1f048..d1e4db1 100644
      ineligible <- if (nested_poisson || !is.null(nested_general$kernel)) {
        NULL
      } else if (!is.null(nested_general$reason) && is.numeric(control$aghq)) {
-@@ -9498,8 +9501,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -9498,8 +9502,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
          ## irrelevant or actively misleading -- reproduced verbatim on a
          ## fit that ALREADY used `unique = FALSE` and still got told to use
          ## it. Pick the action line from the actual reason instead.
@@ -474,7 +483,7 @@ index 4a1f048..d1e4db1 100644
          } else if (grepl("^Stage 1a requires z_B", ineligible)) {
            "Ordinary {.fn latent} carries a per-trait Psi by default, which puts {.code s_B} in the random vector; AGHQ Stage 1a is loadings-only. Use {.code latent(..., unique = FALSE)} to make the model eligible, or drop {.arg aghq}."
          } else if (grepl("^(multinomial rows|zero-inflated rows|mi\\(\\) predictors|predictor-informed latent scores)", ineligible)) {
-@@ -9511,8 +9521,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -9511,8 +9522,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
            "{.arg aghq} was requested but AGHQ did not run; this is a plain Laplace fit.",
            "i" = "Reason: {ineligible}.",
            ">" = aghq_action
@@ -487,7 +496,7 @@ index 4a1f048..d1e4db1 100644
        }
      } else if (nested_poisson) {
        nested <- .aghq_poisson_unique_fit(tmb_data, opt, aghq_k_req, control)
-@@ -10185,7 +10197,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -10185,7 +10198,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
          aghq_stop = aghq_stop, aghq_err = aghq_err, aghq_passes = aghq_passes,
          aghq_mode_shift = aghq_mode_shift, aghq_trace = aghq_trace,
          g_cur = g_cur, g_rel_cur = g_rel_cur,
@@ -497,7 +506,7 @@ index 4a1f048..d1e4db1 100644
        )
        }
        ## SELECT ON THE FINAL OBJECTIVE. Penalised when a ridge is in force, because
-@@ -10258,6 +10271,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -10258,6 +10272,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
          aghq_info <- list(
            used = TRUE,
            k = as.integer(aghq_k_req),
@@ -507,7 +516,7 @@ index 4a1f048..d1e4db1 100644
            blocks = "z_B",
            ## Conditional modes of the unit scores z_B (d_B x n_sites, the
            ## layout of the z_B parameter block) at the final fixed parameters.
-@@ -10504,7 +10520,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -10504,7 +10521,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
      } else {
        "Standard errors are unavailable for nested Poisson AGHQ."
      }
@@ -523,7 +532,7 @@ index 4a1f048..d1e4db1 100644
      NULL
    } else if (isFALSE(control$se)) {
      sdreport_error <- "standard-error calculation skipped by gllvmTMBcontrol(se = FALSE)"
-@@ -10671,7 +10694,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+@@ -10671,7 +10695,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
        random       = random,
        ## AGHQ provenance (Stage 1a). `used = FALSE` means the fit is the
        ## ordinary Laplace fit and `reason` says why.
@@ -533,10 +542,10 @@ index 4a1f048..d1e4db1 100644
        unit_col     = site,
        unit_obs_col = unit_obs,
 diff --git a/R/gllvmTMB.R b/R/gllvmTMB.R
-index e857aed..71b4561 100644
+index e857aed..484d270 100644
 --- a/R/gllvmTMB.R
 +++ b/R/gllvmTMB.R
-@@ -3102,13 +3102,29 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
+@@ -3102,13 +3102,31 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
  #'   random part must be a single ordinary `latent()` block on the unit tier.
  #'   Check `fit$aghq$used` and `fit$aghq$converged`; a non-converged AGHQ fit
  #'   warns that its estimates may be unreliable.
@@ -570,10 +579,12 @@ index e857aed..71b4561 100644
 +#'   routes, predictions, scores and [getLV()] are conditional modes at the
 +#'   AGHQ estimates (the joint mode of the scores and unique effects), not
 +#'   posterior means.
++#'   The nested route is slow: rank three took 2 to 7 minutes on panels of 25
++#'   to 80 sites.
  #' @param aghq_iter_cap Optimiser iteration budget for the first adaptation
  #'   pass. Default `1L`. Later passes escalate when continuation is enabled.
  #' @param aghq_n_adapt Maximum number of adaptation passes. Default `400L`.
-@@ -3116,8 +3132,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
+@@ -3116,8 +3134,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
  #'   `Inf` disables it. Default `2`. Naming a numeric value explicitly also
  #'   makes the `Laplace + ridge` control reachable without quadrature.
  #'   The default does not penalise an ordinary Laplace fit unless the caller
@@ -587,7 +598,7 @@ index e857aed..71b4561 100644
  #'   `"auto"` is an **opt-in experimental** route for pure single-trial
  #'   Bernoulli models with one ordinary unit-tier `latent()` block. It uses an
  #'   unpenalised 9-node multi-start AGHQ pilot, then
-@@ -3397,6 +3416,17 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
+@@ -3397,6 +3418,17 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
  #' # The same fixed loading MAP penalty, named independently of integration.
  #' gllvmTMBcontrol(loading_ridge = 2)
  #'
@@ -770,10 +781,10 @@ index f320a66..84cc223 100644
    if (offer_route) {
      no_se_msg <- c(
 diff --git a/man/gllvmTMBcontrol.Rd b/man/gllvmTMBcontrol.Rd
-index af4c474..bcb5afc 100644
+index af4c474..c5f281a 100644
 --- a/man/gllvmTMBcontrol.Rd
 +++ b/man/gllvmTMBcontrol.Rd
-@@ -267,13 +267,29 @@ claim is made for quadrature-fitted models, and eligibility is narrow — the
+@@ -267,13 +267,31 @@ claim is made for quadrature-fitted models, and eligibility is narrow — the
  random part must be a single ordinary \code{latent()} block on the unit tier.
  Check \code{fit$aghq$used} and \code{fit$aghq$converged}; a non-converged AGHQ fit
  warns that its estimates may be unreliable.
@@ -806,11 +817,13 @@ index af4c474..bcb5afc 100644
 +ridge and returns the Laplace fit with a warning. On both free-variance
 +routes, predictions, scores and \code{\link[=getLV]{getLV()}} are conditional modes at the
 +AGHQ estimates (the joint mode of the scores and unique effects), not
-+posterior means.}
++posterior means.
++The nested route is slow: rank three took 2 to 7 minutes on panels of 25
++to 80 sites.}
  
  \item{aghq_iter_cap}{Optimiser iteration budget for the first adaptation
  pass. Default \code{1L}. Later passes escalate when continuation is enabled.}
-@@ -284,8 +300,11 @@ pass. Default \code{1L}. Later passes escalate when continuation is enabled.}
+@@ -284,8 +302,11 @@ pass. Default \code{1L}. Later passes escalate when continuation is enabled.}
  \code{Inf} disables it. Default \code{2}. Naming a numeric value explicitly also
  makes the \code{Laplace + ridge} control reachable without quadrature.
  The default does not penalise an ordinary Laplace fit unless the caller
@@ -824,7 +837,7 @@ index af4c474..bcb5afc 100644
  \code{"auto"} is an \strong{opt-in experimental} route for pure single-trial
  Bernoulli models with one ordinary unit-tier \code{latent()} block. It uses an
  unpenalised 9-node multi-start AGHQ pilot, then
-@@ -609,6 +628,17 @@ gllvmTMBcontrol(aghq_ridge = "auto")
+@@ -609,6 +630,17 @@ gllvmTMBcontrol(aghq_ridge = "auto")
  # The same fixed loading MAP penalty, named independently of integration.
  gllvmTMBcontrol(loading_ridge = 2)
  
@@ -844,10 +857,10 @@ index af4c474..bcb5afc 100644
  psi_prior <- data.frame(kernel = "tip", trait = "leaf", scale = 0.5)
 diff --git a/tests/testthat/test-aghq-alignment.R b/tests/testthat/test-aghq-alignment.R
 new file mode 100644
-index 0000000..28ea878
+index 0000000..11de158
 --- /dev/null
 +++ b/tests/testthat/test-aghq-alignment.R
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,273 @@
 +## The nested AGHQ engine lines up with Laplace and the other AGHQ routes.
 +## One test per agreed change; fits are shared and built once.
 +
@@ -1112,6 +1125,14 @@ index 0000000..28ea878
 +  hints <- paste(gllvmTMB_diagnose(fit, verbose = FALSE)$hints, collapse = " ")
 +  expect_match(hints, "boundary estimate, not a failed fit")
 +  expect_no_match(hints, "stronger starts|near_zero_sd_B")
++})
++
++test_that("a refusal names the call once, with or without arguments", {
++  fit <- list(aghq = list(nested_poisson = TRUE, kernel = "binomial_logit"))
++  expect_error(.gllvmTMB_refuse_nested_inference(fit, "predict(se.fit = TRUE)"),
++               "`predict(se.fit = TRUE)` is unavailable", fixed = TRUE)
++  expect_error(.gllvmTMB_refuse_nested_inference(fit, "confint"),
++               "`confint()` is unavailable", fixed = TRUE)
 +})
 diff --git a/tests/testthat/test-aghq-conditional-prediction.R b/tests/testthat/test-aghq-conditional-prediction.R
 index 1fca728..f36810a 100644

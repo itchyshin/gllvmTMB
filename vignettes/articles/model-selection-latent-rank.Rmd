@@ -3396,7 +3396,7 @@ Read the table with these limits.
   dataset can change whether a winner is returned, not which route is
   taken.
 - Part of the table is checked by a test in each package, and part is
-  not. Each test reruns the same 47 small datasets and checks one family
+  not. Each test reruns the same 34 small datasets and checks one family
   from each row (Gaussian with estimated SD, Gaussian with fixed SD,
   Poisson, NB2, NB1, beta-binomial, Gamma, zero-inflated Poisson, hurdle
   Poisson, a Gaussian and Poisson mixture, delta Gamma, Tweedie,

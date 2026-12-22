@@ -1,5 +1,5 @@
 ## Cell-by-cell pin of the table in the rank-selection article ("Which
-## combinations the named-source selector accepts"). The same 47 small datasets
+## combinations the named-source selector accepts"). The same 34 small datasets
 ## and the same calls were used for the one-time comparison with GLLVModels.jl.
 ##
 ## What is pinned here:

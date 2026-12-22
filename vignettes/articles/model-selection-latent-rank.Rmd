@@ -931,8 +931,8 @@ cv$folds[c("left", "right", "fold", "n_train", "n_held", "log_score", "message")
 
 This fixture has 98 measured cells. Cell BIC and blocked CV both
 choose `left = 0, right = 0`, retaining separate trait variances for
-each source. AIC chooses `left = 1, right = 1`. Group BIC is unavailable
-because the sources define different groups.
+each source. AIC chooses `left = 1, right = 1`. For site-based BIC with crossed sources, pass the labels that define sites using
+`site_groups`.
 
 The fold table shows all 20 comparisons. A held left group contributes
 19 or 20 measured cells. Every right group has measured responses in the
@@ -1162,6 +1162,14 @@ nb1_fit <- gllvmTMB(
 stopifnot(identical(nb1_retry$table, nb1_fit$select_lv$table),
           identical(nb1_retry$folds, nb1_fit$select_lv$folds))
 ```
+
+To check sensitivity to the observation mask, omit the third measured
+trait-two count in each fold. On that 392-count fixture, the R opt-in
+and Julia opt-in with the extra BFGS start both select `(1, 1)` and
+return all 16 held scores. The largest paired held-score difference is
+0.05944. The default fits select different ranks on this fixture.
+Inspect the fold scores and the restart diagnostics when comparing
+the selected ranks across packages.
 
 ## Compare COM-Poisson ranks across clades
 
@@ -3276,6 +3284,24 @@ fixture. The R default optimizer left one fold incomplete here.
 The explicit BFGS setting completed all ten folds. If any fold fails,
 read the `message` column of `cv$folds`. The selector withholds a
 winner for the incomplete grid.
+
+### Use explicit sites for BIC
+
+With site-based BIC, supply the right-group labels for the penalty.
+The left-group labels above still define the blocked-CV folds. On
+this fixture, site BIC selects `(0, 0, 0)` from the two candidates.
+
+```{r crossed-poisson-site-bic, eval=FALSE}
+site_control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+site_bic <- select_lv(model, data, unit = "measurement", family = poisson(),
+                      ranks = candidates, criterion = "bic_sites",
+                      site_groups = data$right, control = site_control)
+site_fit <- gllvmTMB(model, data, unit = "measurement", family = poisson(),
+                    rank_candidates = candidates, rank_criterion = "bic_sites",
+                    site_groups = data$right, control = site_control)
+stopifnot(site_bic$complete, identical(site_bic$table, site_fit$select_lv$table))
+site_bic$table
+```
 
 The wide call above selects the ranks. With long-format data, you can
 refit those same ranks explicitly. This example takes the blocked-CV

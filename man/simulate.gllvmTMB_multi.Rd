@@ -71,6 +71,11 @@ Gaussian-on-link-scale substitute, and never silent. The \code{newdata}
 path uses the same family-aware draw when each row's family and link
 can be resolved. Otherwise it falls back to a Gaussian-on-link-scale
 draw with a warning on the first fallback in the session.
+
+Rows whose response was missing and masked under
+\code{missing = miss_control(response = "include")} are \code{NA} in every draw,
+as in \code{\link[=residuals.gllvmTMB_multi]{residuals.gllvmTMB_multi()}}. Use \code{\link[=predict.gllvmTMB_multi]{predict.gllvmTMB_multi()}} for
+fitted values on those rows.
 }
 \description{
 Draws \code{nsim} new response vectors from a fitted model. By default

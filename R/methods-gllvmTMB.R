@@ -1954,6 +1954,11 @@ tidy.gllvmTMB_multi <- function(
 #'   path uses the same family-aware draw when each row's family and link
 #'   can be resolved. Otherwise it falls back to a Gaussian-on-link-scale
 #'   draw with a warning on the first fallback in the session.
+#'
+#'   Rows whose response was missing and masked under
+#'   `missing = miss_control(response = "include")` are `NA` in every draw,
+#'   as in [residuals.gllvmTMB_multi()]. Use [predict.gllvmTMB_multi()] for
+#'   fitted values on those rows.
 #' @importFrom stats simulate
 #' @export
 simulate.gllvmTMB_multi <- function(

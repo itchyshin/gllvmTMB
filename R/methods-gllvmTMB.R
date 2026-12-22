@@ -3953,14 +3953,23 @@ predict.gllvmTMB_multi <- function(
         NA_integer_
       }
       unit_ok <- !is.na(st_id) & st_id >= 0L & st_id < object$n_sites & !is.na(tr_id)
-      if (!is.null(unit_lbl) && nzchar(unit_lbl) &&
-            unit_lbl %in% names(observation_data) &&
-            (isTRUE(object$use$rr_B) || isTRUE(object$use$diag_B))) {
+      ## The augmented unit-level tiers also need their slope covariate; without
+      ## it they stay in the omitted-tier warning below.
+      unit_index_tiers <- c(
+        unit_tiers,
+        if (isTRUE(object$use$rr_B_slope) &&
+              isTRUE(object$use$rr_B_slope_col %in% names(nd))) "rr_B_slope",
+        if (isTRUE(object$use$diag_B_slope) &&
+              isTRUE(object$use$diag_B_slope_col %in% names(nd))) "diag_B_slope"
+      )
+      if (length(unit_index_tiers) && !is.null(unit_lbl) && nzchar(unit_lbl) &&
+            unit_lbl %in% names(observation_data)) {
         raw_unit <- as.character(observation_data[[unit_lbl]])
         unit_unseen <- !is.na(raw_unit) & is.na(st_id)
         if (any(unit_unseen)) {
+          n_unseen <- sum(unit_unseen)
           cli::cli_inform(c(
-            "i" = "Row{?s} with unseen {.field {unit_lbl}} level{?s} use population-level (zero unit effect) predictions."
+            "i" = "{n_unseen} row{?s} {?has/have} an unseen {.field {unit_lbl}} level and {cli::qty(n_unseen)}{?gets/get} population-level (zero unit effect) predictions."
           ))
         }
       }
@@ -4339,12 +4348,12 @@ predict.gllvmTMB_multi <- function(
         eta <- eta + spde_latent_slope_contrib
         added <- c(added, "spde_latent_slope")
       }
-      handled <- c(added)
-      if (length(unit_tiers) && !any(unit_ok) &&
+      handled <- added
+      if (length(unit_index_tiers) && !any(unit_ok) &&
             !is.null(unit_lbl) && unit_lbl %in% names(nd)) {
         ## Every row had an unseen unit level: tiers were intentionally skipped,
         ## not omitted for lack of newdata support (#1946).
-        handled <- c(handled, unit_tiers)
+        handled <- c(handled, unit_index_tiers)
       }
       if (isTRUE(object$use$lv_B) &&
             (isTRUE(object$use$rr_B) || "rr_B" %in% handled)) {

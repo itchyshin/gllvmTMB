@@ -1,5 +1,10 @@
 # gllvmTMB development
 
+* The message for unavailable Wald intervals on a total covariance from
+  `confint()` now names `dep()` or `latent()` according to that tier's own term,
+  and suggests `profile_ci_total_variance()` only when the tier has a
+  unique-variance part (refs #2014).
+
 * Printing a column subset of an `anova()` table now shows the columns that were
   kept instead of failing, and says when the row notes on its p-values were
   dropped (refs #2012).

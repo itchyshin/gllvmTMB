@@ -1,5 +1,9 @@
 # gllvmTMB development
 
+* Right-censored `censored_poisson()` rows stay finite when the linear predictor is very negative. The log probability used to underflow there, and the objective and its gradient became `NaN`. Results at ordinary means and for uncensored rows are unchanged (refs #1748).
+
+* `censored_poisson()` now stops when a right-censoring limit is not a finite whole number. A fractional limit such as 2.5 was accepted before, although it is not a possible count. Use the next whole number up instead (refs #1748).
+
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
@@ -76,11 +80,7 @@
 
 * `phylo_*()` bar markers with an omitted `cluster`, as in `phylo_latent(0 + trait | taxon, tree = tree)` or `phylo_unique(1 + x | taxon, tree = tree)`, now group by the column on the right of the bar when it is in `data`, matching an explicit `cluster = "taxon"`. Previously the fit used a placeholder `species` column and checked the tree against that. A bar column missing from `data`, or `phylo_*()` terms that name different columns with `cluster` omitted, stop with a message naming the column or asking for one `cluster`. An explicit `cluster` is unchanged, and `kernel_*()` and `animal_*()` bar forms keep their existing behaviour (refs #1766).
 
-<<<<<<< HEAD
-* A right-censored `censored_poisson()` row stays finite when the linear predictor is very negative. `log(pgamma(mean, C, 1))` underflowed once `C` times that predictor was large and negative, and the objective and its gradient became NaN. The same probability is now accumulated in log space. At ordinary means it matches `log(pgamma())`. An uncensored row is unchanged (refs #1748).
-=======
 * `simulate()` now stops when the stored per-row binomial trial-count vector length does not match the model rows, and `engine = "julia"` fits refuse a `N` matrix that is not traits x units. Correctly sized trial counts are unchanged (refs #1865).
->>>>>>> origin/main
 * `known_sigma_eps = 0` is now admitted for a narrowly defined native TMB Gaussian model with exactly two named `kernel_latent(..., unique = TRUE)` tiers, one observation per unit-trait cell, trait-specific intercepts, unit weights, and unpenalized ML with Laplace integration. The likelihood uses the supplied kernels without a diagonal floor and omits the observation-error covariance exactly. One-kernel, Julia, non-Gaussian, predictor, offset, prior, penalty, and non-unit-weight variants remain unsupported. Initial fixed-seed fits show substantial component-recovery error, so this route is experimental; interval calibration and broad recovery are not established.
 
 * `.eva_load_dll(rebuild = TRUE)` reuses an already-loaded EVA prototype DLL instead of unloading it while a live `MakeADFun` object still holds external pointers. Unloading had removed those pointers and could segfault the next evaluation (refs #1815).

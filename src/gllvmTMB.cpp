@@ -95,39 +95,29 @@ Type gll_one_minus_exp_neg(Type x)
 // log P(Y >= C) for an integer censoring limit C >= 1 and mean exp(log_mu).
 // Equals log(pgamma(mu, C, 1)) on the Poisson-gamma identity. pgamma itself
 // underflows once C * log_mu is very negative and log() of that underflow is
-// NaN on the tape (#1748). Both CondExp inputs are finite for every log_mu:
-// the complement is clamped off the region where 1 - F rounds to 0, and the
-// upper tail is accumulated in log space from the C * log_mu term.
+// NaN on the tape (#1748), so it is used only for mu >= C + 1. Below that the
+// upper tail is P(Y = C), on the log scale, times the positive series
+//   1 + mu/(C+1) + mu^2/((C+1)(C+2)) + ...
+// CppAD evaluates both CondExp branches, so each gets a mean clamped to its
+// own side of the switch and stays finite. The switch is not at C because the
+// Hessian of pgamma(mu, 1, 1) is NaN at mu = 1 (eta = 0, a common start).
+// The number of terms must come from C alone: a bound that reads mu is frozen
+// at the value mu had when the tape was built. Near the switch, where the
+// series is slowest, the first omitted term is below exp(-45).
 template <class Type>
-Type gll_log_pois_survival(Type log_mu, int C)
+Type gll_log_pois_survival(Type log_mu, Type C)
 {
   Type mu = exp(log_mu);
-  Type log_cdf = -mu;
-  for (int k = 1; k < C; ++k) {
-    log_cdf = logspace_add(log_cdf,
-      Type(k) * log_mu - mu - lgamma(Type(k + 1)));
-  }
-  Type cut = Type(-1e-4);
-  Type log_cdf_comp = CppAD::CondExpLt(log_cdf, cut, log_cdf, cut);
-  Type log_sf_comp = log(Type(1.0) - exp(log_cdf_comp));
-  Type log_sf = Type(C) * log_mu - mu - lgamma(Type(C + 1));
-  // Upper-tail path must stay accurate when mu is near C (both CondExp
-  // branches are evaluated on the CppAD tape). A fixed 40-term cap truncates
-  // too early at large C (#1748 review).
-  const int hard_cap = 50000;
-  const Type rel_tol = Type(1e-14);
-  double mu_d = asDouble(mu);
-  int j_max = 40 + static_cast<int>(std::ceil(10.0 * std::sqrt(std::max(1.0, mu_d))));
-  if (j_max > hard_cap) j_max = hard_cap;
-  if (j_max < 40) j_max = 40;
-  for (int j = 1; j < j_max; ++j) {
-    Type log_term = Type(C + j) * log_mu - mu - lgamma(Type(C + j + 1));
-    Type log_sf_next = logspace_add(log_sf, log_term);
-    // Fixed loop length; negligible terms are skipped on the tape via CondExp.
-    Type thresh = log_sf + log(rel_tol);
-    log_sf = CppAD::CondExpGt(log_term, thresh, log_sf_next, log_sf);
-  }
-  return CppAD::CondExpLt(log_cdf, cut, log_sf_comp, log_sf);
+  Type cut = C + Type(1.0);
+  Type mu_lo = CppAD::CondExpLt(mu, cut, mu, cut);
+  Type mu_hi = CppAD::CondExpLt(mu, cut, cut, mu);
+  int j_max = 40 + static_cast<int>(std::ceil(10.0 * std::sqrt(asDouble(C))));
+  Type series = Type(1.0);
+  for (int j = j_max; j >= 1; --j)
+    series = Type(1.0) + series * mu_lo / (C + Type(j));
+  Type lower = C * log_mu - mu_lo - lgamma(C + Type(1.0)) + log(series);
+  Type upper = log(pgamma(mu_hi, C, Type(1.0)));
+  return CppAD::CondExpLt(mu, cut, lower, upper);
 }
 
 // Gamma log-density in the mean-shape parametrisation (E(y) = mu = exp(eta),
@@ -4187,7 +4177,7 @@ Type objective_function<Type>::operator()()
       Type mu = exp(eta_o);
       Type C  = cens_limit(o);
       if (C > Type(0.0)) {
-        ll += gll_log_pois_survival(eta_o, CppAD::Integer(C));
+        ll += gll_log_pois_survival(eta_o, C);
       } else {
         // Uncensored row: dpois(y, mu, log=T) on the eta scale (#1603).
         ll += y(o) * eta_o - mu - lgamma(y(o) + Type(1.0));

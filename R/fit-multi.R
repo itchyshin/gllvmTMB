@@ -9197,7 +9197,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     n_jitter, length(obj$par), control$init_jitter
   )
   jitter_i <- 0L
-  check_spatial_start <- is_spatial_indep && length(spde_idx) == 1L &&
+  check_spatial_start <- is_spatial_marginal && length(spde_idx) == 1L &&
     identical(random, "omega_spde") && identical(estimator, "ml") &&
     !weighted_objective && !use_mi_predictor && !isTRUE(isdm_internal) &&
     all(family_id_vec == 0L & link_id_vec == 0L)

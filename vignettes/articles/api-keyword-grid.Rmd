@@ -301,6 +301,13 @@ If those estimates stay at their starting values and the likelihood is
 nearly identical to the fixed-effects-only Gaussian likelihood at the
 fitted residual variance, the fit can be on the no-field plateau. The
 fit diagnostics flag that outcome even if `fit$opt$convergence` is zero.
+The check covers unweighted maximum-likelihood fits in which the spatial
+field is the only random effect, with or without `common = TRUE`.
+
+The check has a limit. With a badly scaled response, the spatial scales can
+move and still end at a poor fit that reports convergence. Rescale the
+response to a standard deviation near 1, refit, and compare the
+log-likelihoods after allowing for the change of scale.
 
 ## Dense kernels (the fifth grid row)
 

@@ -1,5 +1,14 @@
 # gllvmTMB development
 
+* A Gaussian `spatial_indep()` fit whose range and field scales never left their
+  starting values, with a likelihood equal to the model without a spatial field,
+  now reports `convergence_status = "not_converged"`. `check_gllvmTMB()` adds a
+  failing `spatial_no_field_plateau` row. Estimates and the log-likelihood do not
+  change. The check covers unweighted ML fits with an identity link in which the
+  spatial field, with separate or shared (`common = TRUE`) trait variances, is
+  the only random effect. It does not detect a poor fit whose spatial scales did
+  move.
+
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
   Direct integration checked the profiles on three simulated panels.

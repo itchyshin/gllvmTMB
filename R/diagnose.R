@@ -2148,7 +2148,7 @@ check_gllvmTMB <- function(
       "spatial_no_field_plateau",
       "FAIL",
       message = "The spatial scales stayed near their optimizer starts and the likelihood matches the fixed-effects-only reference.",
-      action = "Rescale the Gaussian response or try a different spatial start before interpreting the range and field scales."
+      action = "Rescale the Gaussian response to a standard deviation near 1 and refit before interpreting the range and field scales. If the result does not change, the data may contain no detectable spatial field."
     )))
   }
 

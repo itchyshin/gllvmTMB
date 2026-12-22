@@ -28,6 +28,34 @@ test_that("Gaussian spatial fit health flags a no-field plateau", {
   expect_identical(checks$status[checks$component == "spatial_no_field_plateau"], "FAIL")
 })
 
+test_that("the plateau check covers a shared variance and the default restarts", {
+  skip_on_cran()
+  dat <- read.csv(test_path("fixtures", "spatial-plateau.csv"))
+  dat$site <- factor(dat$site)
+  dat$trait <- factor(dat$trait)
+  mesh <- make_mesh(dat, c("x", "y"), cutoff = 0.1)
+  scaled <- transform(dat, value = value * 10000)
+  separate <- value ~ 0 + trait + spatial_indep(0 + trait | coords)
+  shared <- value ~ 0 + trait + spatial_indep(0 + trait | coords, common = TRUE)
+  fit_model <- function(form, data, ...) {
+    gllvmTMB(form, data = data, unit = "site", mesh = mesh, family = gaussian(),
+             control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, ...))
+  }
+
+  expect_identical(fit_model(shared, dat, n_init = 1L)$convergence_status, "converged")
+  tied <- fit_model(shared, scaled, n_init = 1L)
+  expect_length(tied$spatial_scale_start, 2L)
+  expect_identical(tied$convergence_status, "not_converged")
+  expect_true(tied$fit_health$spatial_no_field_plateau)
+
+  # The default control uses jittered restarts. The check must use the start of
+  # the selected restart, not the template's original start.
+  set.seed(1)
+  restarted <- fit_model(separate, scaled)
+  expect_identical(restarted$convergence_status, "not_converged")
+  expect_true(restarted$fit_health$spatial_no_field_plateau)
+})
+
 test_that("the plateau guard needs unchanged coordinates and a matching likelihood", {
   start <- c(log_kappa_spde = 0, log_tau_spde = 0)
   nll <- -dnorm(2, mean = 2, sd = 1, log = TRUE)

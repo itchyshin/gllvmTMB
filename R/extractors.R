@@ -37,8 +37,11 @@ extract_Sigma_B <- function(fit) {
   .extract_Sigma_legacy_payload(fit, level = "unit")
 }
 
-.extract_Sigma_legacy_payload <- function(fit, level) {
-  out <- extract_Sigma(fit, level = level, part = "total", link_residual = "auto")
+## `link_residual = "none"` keeps extract_Sigma_B() / extract_Sigma_W(),
+## summary() and tidy()'s sd_global / sd_local on the latent scale.
+## getResidualCov() / getResidualCor() ask for "auto" (#1980).
+.extract_Sigma_legacy_payload <- function(fit, level, link_residual = "none") {
+  out <- extract_Sigma(fit, level = level, part = "total", link_residual = link_residual)
   if (is.null(out)) {
     return(NULL)
   }

@@ -418,8 +418,10 @@ getLV <- function(
 #' Returns the implied trait covariance at `level = "unit"` or
 #' `level = "unit_obs"`. For a reduced-rank plus unique tier this is
 #' \eqn{\Sigma_X = \Lambda_X \Lambda_X^\top + \Psi_X}. `getResidualCor()`
-#' returns the corresponding correlation matrix, using the same
-#' per-trait link-residual convention as [extract_correlations()] (`link_residual = "auto"`).
+#' returns the corresponding correlation matrix. For non-Gaussian traits
+#' both include the per-trait link residual on the diagonal, as
+#' `extract_Sigma(link_residual = "auto")` and [extract_correlations()] do;
+#' use `extract_Sigma(link_residual = "none")` for the latent-scale matrix.
 #' The canonical snake_case
 #' spellings in this package are [extract_residual_cov()] and
 #' [extract_residual_cor()], which forward here.
@@ -441,7 +443,8 @@ getResidualCov <- function(fit, level = "unit") {
   level <- .normalise_level(level, arg_name = "level")
   out <- .extract_Sigma_legacy_payload(
     fit,
-    level = if (level == "B") "unit" else "unit_obs"
+    level = if (level == "B") "unit" else "unit_obs",
+    link_residual = "auto"
   )
   if (is.null(out)) {
     return(NULL)
@@ -457,7 +460,8 @@ getResidualCor <- function(fit, level = "unit") {
   level <- .normalise_level(level, arg_name = "level")
   out <- .extract_Sigma_legacy_payload(
     fit,
-    level = if (level == "B") "unit" else "unit_obs"
+    level = if (level == "B") "unit" else "unit_obs",
+    link_residual = "auto"
   )
   if (is.null(out)) {
     return(NULL)

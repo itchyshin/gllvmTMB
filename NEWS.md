@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* **Changed estimate:** for non-Gaussian traits, `getResidualCov()`, `getResidualCor()`, `extract_residual_cov()` and `extract_residual_cor()` now include the per-trait link residual on the diagonal (for example pi^2/3 for a binomial logit trait), as `extract_Sigma()` and `extract_correlations()` do by default. A binomial `latent(d = 1)` fit used to give a correlation matrix of all ones from these functions. Use `extract_Sigma(link_residual = "none")` for the latent-scale matrix. Gaussian fits are unchanged, and so are `extract_Sigma_B()`, `extract_Sigma_W()`, `summary()` and the `sd_global` and `sd_local` rows of `tidy()`, which stay on the latent scale (refs #1980).
+
 * **Changed estimate:** for `ordinal_probit()` and `ordinal_logit()` traits, `predict(type = "response")` and `fitted()` now return the expected category on the 1 to K scale, computed from the fitted cutpoints, with or without `newdata`. They used to return `pnorm(eta)` or `plogis(eta)`, a number between 0 and 1 that is not a category quantity once K > 2. With `se.fit = TRUE` the standard error is the delta-method standard error of the expected category. `type = "link"` and `predict_missing()` are unchanged (refs #1949).
 
 * `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).

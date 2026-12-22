@@ -1,0 +1,30 @@
+# Checkpoint, 21 Dec 2026, about 19:15
+
+**D1: kill rule K2 fired on the first gate run. The package build is stopped
+pending Shinichi's decision.**
+
+First run, 20 rank-two Poisson panels (40 sites, 5 traits, 9 nodes):
+
+| Rule | Limit | Result |
+|---|---|---|
+| K1 central-difference gradient above 1e-3 | 2 of 20 | 0 of 20 |
+| K2 log-likelihood gap above 1e-3 | 2 of 20 | **8 of 20, fired** |
+| K5 median fit time, 200 sites by 5 traits | 5 min | about 75 s |
+| K7 a unique SD on the boundary (report only) | none | 19 of 20 |
+
+Diagnosis (`dev/aghq-general/gate-diagnosis.csv`): at the fitted optima the
+nested rule at 25 nodes and the reference on a 241 by 401 grid agree to 2e-7
+on all 20 panels. The reference grid used in the gate (71 by 101) was wrong
+by up to 0.66. The nested rule at 9 nodes was off by at most 3.5e-4. The
+pilot had checked the reference grid only at a start value with all unique
+SDs at 0.4, which is why the coarse grid was not caught.
+
+A repeat of K2 with a 201 by 301 reference grid and unchanged thresholds is
+running (`gate-rerun.R`). It informs the decision; it does not lift the stop.
+
+Limit breached: `gate-diagnosis.R` ran without `OMP_NUM_THREADS=1` and used
+about 250 Totoro cores for 3.5 minutes. The approved limit was 30 and the
+host cap is 150. Later scripts refuse to start unless both are set.
+
+Built but not committed: `R/aghq-nested.R` and its tests, drafted while the
+gate ran. Not wired into any fitting path. Nothing from S5 on has started.

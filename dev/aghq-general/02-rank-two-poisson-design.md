@@ -175,3 +175,37 @@ objective to rank `d`, plus one branch in the eligibility chain of
 
 Implementation is therefore not started. It is a change to fitting
 behaviour and waits for a go-ahead.
+
+## Added 21 December 2026 (evening): policies the first version left open
+
+**Loading ridge.** The new route is unpenalised, whatever `aghq_ridge` says,
+and the fit object says so. The existing ridge is added in R outside the
+compiled objective, which made gradient checks read a different function
+(issue #1092). If a ridge is added later it goes inside the one objective that
+the optimiser, the certificate and `logLik()` all read.
+
+**Several starts.** Every fit uses more than one start and keeps the best
+objective. The spread across starts is stored, because a rank-two fit can have
+more than one local optimum. Starts are compared at the same node count that
+is reported, and never below nine nodes, because a coarse rule can be
+exploited by the optimiser.
+
+**Convergence.** The cheap moment gradient drives the optimiser. It never
+certifies the answer. The certificate is a central-difference gradient of the
+same re-adapted objective at the stopped point. A unique standard deviation at
+zero has zero derivative by symmetry, so it is checked by a one-sided change
+in the objective.
+
+**Counting floor for identification.** With `p` traits and one row per cell,
+the covariance has `p(p + 1)/2` free entries and the model has
+`p(d + 1) - d(d - 1)/2` parameters. The smallest usable `p` is therefore:
+
+| Shared rank `d` | Smallest `p` by counting |
+|---:|---:|
+| 1 | 3 |
+| 2 | 5 |
+| 3 | 6 |
+
+Counting is necessary and not sufficient. At rank two with five traits, and at
+rank three with six, there is little or no slack, so flat directions and
+boundary estimates are expected there.

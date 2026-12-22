@@ -52,7 +52,7 @@ its own scalar integral conditional on the shared scores.
 
 | Family, link | Rank | Independent check of the integral | Recovery | Intervals |
 |---|---|---|---|---|
-| Bernoulli logit | 1 | Brute-force integral at fixed values (`test-aghq-golden.R`) | July studies, all Bernoulli: flat Laplace bias near 21% removed at 3,200 sites; unpenalised AGHQ worse than Laplace at 100 to 200 sites; ridge 2 reported better than shipped Laplace across 954 fits | None found |
+| Bernoulli logit | 1 | Brute-force integral at fixed values (`test-aghq-golden.R`) | No citable number. The July comparisons (the 3,200-site table and the 954-fit ridge table) were retracted in `docs/dev-log/decisions.md`: they came from an R prototype that did not reproduce the shipped AGHQ fit | None found |
 | Bernoulli logit | 2 | Nested brute-force integral at fixed values; analytic gradient tested against differences (`test-aghq-sods.R`) | As above, plus the v0.9.3 replication (1,000 datasets): mean slope error +0.39 at 100 sites | Partial. Fully adapted Wald intervals covered 241 of 250 at 250 sites; package-reported intervals were missing in 222 of 1,000 attempts |
 | Bernoulli probit | 1 | Three fits compared with direct quadrature under coefficient priors; one did not converge | None found | None |
 | Poisson log | 1, 2 | Null control only: a nine-node fit agrees with Laplace | Ten seeds at 200 sites, 6 traits, rank 2: no gain over Laplace | None found |
@@ -111,3 +111,10 @@ and the Poisson test in full; `dev/aghq-scope/01`, `02`, `04`;
 December receipts under `docs/dev-log/check-log.d/`. The other
 `dev/aghq-evidence/` studies were taken from the summaries in `CLAUDE.md` and
 the source comments, not re-read.
+
+## Correction, 21 December 2026 (evening)
+
+An earlier version of this map quoted two July results as evidence. Both were
+withdrawn in the project's own decision log and are now struck. The one-node
+agreement of 1.4e-9 from the July spike is also not quadrature evidence,
+because one node is the Laplace rule.

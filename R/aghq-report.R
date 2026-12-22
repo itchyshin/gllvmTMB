@@ -173,8 +173,8 @@
 .aghq_conditional_training_eta <- function(object) {
   eta <- as.numeric(object$report$eta)
   if (!isTRUE(object$aghq$used) || isTRUE(object$aghq$nested_poisson)) return(eta)
-  if (isTRUE(object$aghq$report_eta_includes_z_B %||% FALSE)) return(eta)
   mode <- .aghq_conditional_modes(object)
+  if (isTRUE(object$aghq$report_eta_includes_z_B)) return(eta)
   site <- object$tmb_data$site_id + 1L
   trait <- object$tmb_data$trait_id + 1L
   loadings <- object$report$Lambda_B
@@ -191,10 +191,27 @@
 
 ## Align stored `report$eta` with the training-row conditional predictor that
 ## `predict()` and `.aghq_conditional_training_eta()` use (#1925). Idempotent.
+## A report taken from the tape again, for example at perturbed parameters, is
+## base-only: reset `aghq$report_eta_includes_z_B` when storing one. The nested
+## Poisson route already reports the full predictor. Invalid modes must not
+## lose a finished fit, so they leave the base-only predictor with a warning.
 .aghq_sync_report_training_eta <- function(fit) {
-  if (!isTRUE(fit$aghq$used)) return(fit)
-  if (isTRUE(fit$aghq$report_eta_includes_z_B %||% FALSE)) return(fit)
-  fit$report$eta <- .aghq_conditional_training_eta(fit)
+  if (!isTRUE(fit$aghq$used) || isTRUE(fit$aghq$nested_poisson) ||
+      isTRUE(fit$aghq$report_eta_includes_z_B)) {
+    return(fit)
+  }
+  eta <- tryCatch(
+    .aghq_conditional_training_eta(fit),
+    gllvmTMB_aghq_modes_unavailable = function(e) NULL
+  )
+  if (is.null(eta)) {
+    cli::cli_warn(c(
+      "This AGHQ fit has no valid latent modes, so {.code fit$report$eta} omits the between-unit latent contribution.",
+      ">" = "Refit the model, or use {.code predict(fit, re_form = ~0)} for fixed-effects-only predictions."
+    ), class = "gllvmTMB_aghq_report_eta_base_only")
+    return(fit)
+  }
+  fit$report$eta <- eta
   fit$aghq$report_eta_includes_z_B <- TRUE
   fit
 }

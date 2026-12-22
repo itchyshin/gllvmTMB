@@ -365,7 +365,8 @@ test_that("the starts are four fixed and three random ones, and repeatable", {
   expect_length(starts, 7L)
   extra <- starts[5:7]
   # Seed 1 was fixed before the retest. A new seed or spread needs a new retest.
-  expected <- withr::with_seed(1, lapply(1:3, function(i) c(warm[1:5], rnorm(9, 0, 0.6), runif(5, 0.1, 0.8))))
+  expected <- withr::with_seed(1, lapply(1:3, function(i) c(warm[1:5], rnorm(9, 0, 0.6), runif(5, 0.1, 0.8))),
+    .rng_kind = "Mersenne-Twister", .rng_normal_kind = "Inversion")
   expect_equal(extra, expected, tolerance = 1e-14)
   expect_length(unique(lapply(extra, function(s) s[problem$loading])), 3L)
   for (s in extra) {

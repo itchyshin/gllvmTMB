@@ -4053,6 +4053,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "{.fn censored_poisson} rows: a right-censored row (censored = 1) needs a censoring limit {.code y >= 1}.",
           ">" = "A limit of 0 is uninformative ({.code P(Y >= 0) = 1}); drop the row or set {.code censored = 0}."
         ))
+      cens_y <- y_cens[!is.na(y_cens) & cens_flag %in% 1]
+      if (any(!is.finite(cens_y) | cens_y != round(cens_y)))
+        cli::cli_abort(c(
+          "{.fn censored_poisson} rows: a censoring limit {.code y} must be a finite whole number.",
+          ">" = "A right-censored count means {.code Y >= y}; for a fractional limit use the next whole number up, {.code ceiling(y)}."
+        ))
       cens_limit[cens_rows] <- ifelse(!is.na(cens_flag) & cens_flag == 1, y_cens, 0)
     }
     ## Masked rows (response = "include") carry NA in both columns; they are

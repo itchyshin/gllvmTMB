@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `gllvmTMB()` now stops when the `unit` factor has levels with no rows in `data`, names them, and suggests `droplevels()`. Before, each such level counted as a unit and appeared in `getLV()` and `ordiplot()` with a score of zero. A unit that has rows but whose responses are all `NA` is still accepted, and fits with `engine = "julia"` are unchanged (refs #1952).
+
 * `gllvmTMBcontrol(opt = ...)` now stops with an error that names `optArgs` and `optimizer`, instead of "argument 1 matches multiple formal arguments". Calls that worked before are unchanged (refs #1954).
 
 * `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).

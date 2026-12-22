@@ -1308,6 +1308,41 @@ test_that("interior unused factor level in the unit level is refused (BUG-1, #19
   expect_match(conditionMessage(err), "droplevels()", fixed = TRUE)
 })
 
+test_that("a unit emptied by dropping NA responses re-factors (BUG-1)", {
+  skip_if_not_heavy()
+  ## Same interior gap as above, but made by response = "drop": the middle site
+  ## has rows in the data and every one of its responses is NA. The drop happens
+  ## inside gllvmTMB(), so this is not an unused level (#1952).
+  g <- .make_mi_interior_gap()
+  dat <- .inject_missing_x(.make_mi_uni())$data
+  dat$value[as.integer(dat$site) == g$gap_site] <- NA_real_
+
+  ## BEFORE the fix this OOBs / crashes inside the TMB engine; AFTER it fits.
+  fit <- .fit_mi_uni(dat, se = TRUE)
+
+  ## (1) Correct unit count: the latent level is re-factored to PRESENT levels
+  ## only (the dropped middle level is gone), NOT max(code) + 1.
+  par <- fit$tmb_obj$env$parList(fit$opt$par)
+  expect_identical(stats::nobs(fit), nrow(g$data))
+  ## One x_mis per missing UNIT (the 4 missing sites survive the gap drop).
+  expect_length(par$x_mis, length(g$missing_site_orig))
+  ## (2) Finite estimates everywhere (no OOB-poisoned values).
+  expect_true(all(is.finite(par$b_fix)))
+  expect_true(all(is.finite(par$beta_mi)))
+  expect_true(is.finite(par$log_sigma_mi[[1]]))
+  expect_lt(max(abs(fit$tmb_obj$gr(fit$opt$par))), 1e-2)
+  ## (3) The registry model_row maps the missing units to their RE-FACTORED
+  ## positions (contiguous 0..K-1 after dropping the interior gap), and the
+  ## imputed() frame agrees.
+  reg <- fit$missing_data$predictors$x
+  expect_identical(reg$model_row, g$missing_site_refactored)
+  expect_identical(reg$counts$missing, length(g$missing_site_orig))
+  out <- imputed(fit)
+  expect_identical(out$model_row, g$missing_site_refactored)
+  expect_true(all(is.finite(out$estimate)))
+  expect_true(all(is.finite(out$std_error)))
+})
+
 # ---- GAP-1: reject the unsafe (1|group) + mi_group() composition -----------
 #
 # A grouped covariate random intercept (1 | group) combined with an explicit

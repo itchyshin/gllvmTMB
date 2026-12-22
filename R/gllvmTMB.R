@@ -1307,6 +1307,15 @@ gllvmTMB <- function(
       rewrite$data_long,
       ".gllvmTMB_traits_source_row"
     ) <- rewrite$source_row
+    ## Units that have a row in the wide data but no stacked cell (#1952).
+    wide_unit <- unit %||% site %||% "site"
+    all_na_units <- setdiff(
+      .empty_factor_levels(rewrite$data_long[[wide_unit]]),
+      .empty_factor_levels(data[[wide_unit]])
+    )
+    if (length(all_na_units)) {
+      attr(rewrite$data_long, "gllvmTMB_all_na_units") <- all_na_units
+    }
     recurse_args <- list(
       formula = rewrite$formula_long,
       data = rewrite$data_long,
@@ -2042,6 +2051,10 @@ gllvmTMB <- function(
       call           = match.call()
     ))
   }
+  ## Refuse unit levels that were already empty in the supplied data (#1952).
+  ## Any level still empty here lost its rows because every response is NA.
+  .abort_empty_unit_levels(data_original, site)
+  attr(data, "gllvmTMB_all_na_units") <- .empty_factor_levels(data[[site]])
   fit_once <- function(.control) gllvmTMB_multi_fit(
     parsed,
     data,

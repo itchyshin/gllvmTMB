@@ -1471,16 +1471,28 @@
 
 ## Issue #1952: a unit (between-row) factor with declared levels that have no
 ## rows is counted by nlevels(), which allocates latent scores / RE tiers for
-## phantom units (getLV() / ordiplot list zero scores). Abort and name the
+## phantom units (getLV() / ordiplot() list zero scores). Abort and name the
 ## empty level(s) rather than silently keeping them.
-.abort_empty_unit_levels <- function(data, unit) {
-  x <- data[[unit]]
-  if (!is.factor(x)) return(invisible(NULL))
+##
+## A unit whose rows were removed only because every response is NA is a
+## different case: the user's data do contain it. The code that drops those rows
+## lists such units in the data attribute `gllvmTMB_all_na_units`. The attribute
+## stays on `fit$data`, so a refit on that data is not refused either.
+.empty_factor_levels <- function(x) {
+  if (!is.factor(x)) return(NULL)
   empty <- setdiff(levels(x), as.character(unique(x[!is.na(x)])))
+  if (length(empty)) empty else NULL
+}
+
+.abort_empty_unit_levels <- function(data, unit) {
+  empty <- setdiff(
+    .empty_factor_levels(data[[unit]]),
+    attr(data, "gllvmTMB_all_na_units", exact = TRUE)
+  )
   if (length(empty)) {
     cli::cli_abort(c(
       "Unit column {.field {unit}} has {length(empty)} level{?s} with no rows in {.arg data}: {.val {empty}}.",
-      "i" = "Every declared level counts as a unit, so an empty level adds latent dimensions and random-effect slots that no data inform.",
+      "i" = "Every declared level counts as a unit, so an empty level adds a unit with a latent score of zero that no data inform.",
       ">" = "Call {.code droplevels()} on the {.field {unit}} column before fitting, so its levels match the units actually observed."
     ), class = "gllvmTMB_empty_unit_level")
   }
@@ -2357,7 +2369,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## phylo_unique d = n_traits resolution below (which used to be the only
   ## consumer of trait-count-aware rank values).
   .abort_empty_trait_levels(data, trait)
-  .abort_empty_unit_levels(data, site)
   .n_traits_for_dep <- nlevels(if (is.factor(data[[trait]])) data[[trait]]
                                else factor(data[[trait]]))
   for (i in seq_along(parsed$covstructs)) {
@@ -3809,7 +3820,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (!is.factor(data[[ss_name]])) data[[ss_name]] <- factor(data[[ss_name]])
 
   .abort_empty_trait_levels(data, trait)
-  .abort_empty_unit_levels(data, site)
   n_traits        <- nlevels(data[[trait]])
   n_sites         <- nlevels(data[[site]])
   n_site_species  <- nlevels(data[[ss_name]])

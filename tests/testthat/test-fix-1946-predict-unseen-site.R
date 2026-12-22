@@ -77,6 +77,19 @@ test_that("a mix of seen and unseen sites keeps labels and counts the unseen row
     fixed = TRUE
   )
 
+  with_na <- newdata
+  with_na$site[3] <- NA
+  expect_match(
+    msg_of(with_na),
+    "2 rows have an unseen or missing site level and get population-level",
+    fixed = TRUE
+  )
+  expect_match(
+    msg_of(with_na[c(1, 3), ]),
+    "1 row has a missing site level and gets population-level",
+    fixed = TRUE
+  )
+
   pred <- suppressMessages(predict(fit, newdata = newdata, type = "link"))
   pred_fx <- predict(fit, newdata = newdata, type = "link", re_form = ~0)
   expect_equal(as.character(pred$site), newdata$site)
@@ -108,6 +121,19 @@ test_that("unseen units on a random-slope fit are not reported as an omitted tie
   )
   expect_match(paste(msgs, collapse = " "), "unseen", fixed = TRUE)
   expect_equal(pred$est, predict(fit, newdata = newdata, re_form = ~0)$est)
+  ## Missing unit values are reported too, not skipped in silence.
+  newdata_na <- data.frame(site = NA_character_, trait = c("t1", "t2"), x = 0.5)
+  expect_no_warning(
+    msgs_na <- capture_messages(pred_na <- predict(fit, newdata = newdata_na))
+  )
+  expect_match(
+    gsub("\\s+", " ", paste(msgs_na, collapse = " ")),
+    "2 rows have a missing site level and get population-level",
+    fixed = TRUE
+  )
+  expect_equal(
+    pred_na$est, predict(fit, newdata = newdata_na, re_form = ~0)$est
+  )
   ## Without the slope covariate the tiers are still named as omitted.
   expect_warning(
     suppressMessages(predict(fit, newdata = newdata[c("site", "trait")])),

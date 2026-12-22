@@ -3978,11 +3978,19 @@ predict.gllvmTMB_multi <- function(
       if (length(unit_index_tiers) && !is.null(unit_lbl) && nzchar(unit_lbl) &&
             unit_lbl %in% names(observation_data)) {
         raw_unit <- as.character(observation_data[[unit_lbl]])
-        unit_unseen <- !is.na(raw_unit) & is.na(st_id)
+        unit_unseen <- is.na(st_id)
         if (any(unit_unseen)) {
           n_unseen <- sum(unit_unseen)
+          unit_missing <- is.na(raw_unit[unit_unseen])
+          what <- if (all(unit_missing)) {
+            "a missing"
+          } else if (any(unit_missing)) {
+            "an unseen or missing"
+          } else {
+            "an unseen"
+          }
           cli::cli_inform(c(
-            "i" = "{n_unseen} row{?s} {?has/have} an unseen {.field {unit_lbl}} level and {cli::qty(n_unseen)}{?gets/get} population-level (zero unit effect) predictions."
+            "i" = "{n_unseen} row{?s} {?has/have} {what} {.field {unit_lbl}} level and {cli::qty(n_unseen)}{?gets/get} population-level (zero unit effect) predictions."
           ))
         }
       }
@@ -4365,7 +4373,7 @@ predict.gllvmTMB_multi <- function(
       handled <- added
       if (length(unit_index_tiers) && !any(unit_ok) &&
             !is.null(unit_lbl) && unit_lbl %in% names(nd)) {
-        ## Every row had an unseen unit level: tiers were intentionally skipped,
+        ## Every row had an unseen or missing unit level: tiers were intentionally skipped,
         ## not omitted for lack of newdata support (#1946).
         handled <- c(handled, unit_index_tiers)
       }

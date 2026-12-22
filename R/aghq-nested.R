@@ -1,0 +1,435 @@
+## Nested adaptive Gauss-Hermite quadrature for one site-level latent() block
+## with free unique variances, d = 1 to 3 shared scores, one row per site and
+## trait.
+##
+##   L_i = integral phi_d(z) prod_j g(a_ij + lambda_j' z; y_ij, sigma_j) dz
+##   g(eta; y, sigma) = integral f(y | eta + sigma u) phi(u) du
+##
+## Given z the unique effects are independent, so each cell needs a scalar
+## rule and each site a d-dimensional rule: n * k^d * p * k evaluations.
+## Both rules are centred and scaled at the integrand's mode at every call, so
+## the objective depends on the parameters only, never on the call history.
+##
+## A family enters through its cell kernel alone. `base` holds the terms of
+## log f that do not involve eta; `core`, `d1` and `d2` are the rest of log f
+## and its first two derivatives in eta. Every kernel here is log-concave in
+## eta. That makes g log-concave and gives each site one mode.
+.aghq_nested_kernels <- list(
+  poisson_log = list(
+    family_id = 2L, link_id = 0L, min_size = 1,
+    base = function(y, size) -lgamma(y + 1),
+    core = function(y, eta, size) y * eta - exp(eta),
+    d1 = function(y, eta, size) y - exp(eta),
+    d2 = function(y, eta, size) -exp(eta)
+  ),
+  ## One trial per cell does not identify a cell-level variance: min_size = 2.
+  binomial_logit = list(
+    family_id = 1L, link_id = 0L, min_size = 2,
+    base = function(y, size) lchoose(size, y),
+    core = function(y, eta, size) y * eta - size * (pmax(eta, 0) + log1p(exp(-abs(eta)))),
+    d1 = function(y, eta, size) y - size * stats::plogis(eta),
+    d2 = function(y, eta, size) -size * stats::plogis(eta) * stats::plogis(-eta)
+  )
+)
+
+.aghq_nested_kernel_for <- function(family_id, link_id) {
+  for (name in names(.aghq_nested_kernels)) {
+    kernel <- .aghq_nested_kernels[[name]]
+    if (all(family_id == kernel$family_id & link_id == kernel$link_id)) {
+      return(c(kernel, list(name = name)))
+    }
+  }
+  NULL
+}
+
+## Decides whether a request belongs to this engine. Returns NULL when the
+## model has another shape, a list with `kernel` when it is admitted, and a
+## list with `reason` when only one of this engine's own limits stands in the
+## way. `explicit` is FALSE for the automatic Laplace refit, which passes a
+## numeric node count the user never asked for.
+.aghq_nested_admission <- function(k, explicit, d, data, map, par_names, random,
+                                   structure_ok) {
+  if (!structure_ok || !identical(sort(random), c("s_B", "z_B")) || k < 2L) return(NULL)
+  p <- data$n_traits
+  n <- data$n_sites
+  complete <- all(data$is_y_observed == 1L & data$weights_i == 1) &&
+    all(data$diag_B_skip == 0L) && length(data$y) == n * p &&
+    !anyDuplicated(data$site_id + n * data$trait_id)
+  n_loading <- p * d - d * (d - 1L) / 2L
+  free <- is.null(map[["b_fix"]]) && is.null(map[["theta_rr_B"]]) &&
+    is.null(map[["theta_diag_B"]]) &&
+    sum(par_names == "b_fix") == ncol(data$X_fix) &&
+    sum(par_names == "theta_rr_B") == n_loading &&
+    sum(par_names == "theta_diag_B") == p &&
+    all(par_names %in% c("b_fix", "theta_rr_B", "theta_diag_B"))
+  kernel <- .aghq_nested_kernel_for(data$family_id_vec, data$link_id_vec)
+  if (!complete || !free || is.null(kernel)) return(NULL)
+  ## Fewest traits for which p(p + 1)/2 covariances cover the parameters.
+  fewest <- c(3L, 5L, 6L)
+  reason <- if (!explicit) {
+    "nested quadrature runs only when `aghq` is given as a number"
+  } else if (d > 3L) {
+    "nested quadrature with free unique variances covers ranks 1 to 3"
+  } else if (p < fewest[d]) {
+    sprintf("rank %d with free unique variances needs at least %d traits", d, fewest[d])
+  } else if (min(data$n_trials) < kernel$min_size) {
+    "free unique variances need at least two trials in every cell"
+  } else if (k < 9L) {
+    "nested quadrature with free unique variances needs `aghq` of at least 9"
+  }
+  if (is.null(reason)) list(kernel = kernel) else list(reason = reason)
+}
+
+.aghq_nested_log_sum <- function(M) {
+  top <- M[cbind(seq_len(nrow(M)), max.col(M, ties.method = "first"))]
+  top + log(rowSums(exp(M - top)))
+}
+
+## Scalar rule, one per element of `eta`. Returns log g and, on request, the
+## posterior moments that give its derivatives:
+##   d log g / d eta = E[d1],  d2 log g / d eta2 = E[d2] + Var[d1],
+##   d log g / d sigma = E[u d1].
+.aghq_nested_cell <- function(y, eta, size, sigma, kernel, nodes, logw,
+                              moments = FALSE) {
+  ## The mode solves sigma * d1(eta + sigma u) = u. The left side minus u
+  ## falls with slope at most -1, so the root lies between 0 and its value at
+  ## 0. Newton steps that leave the bracket, or that are not at least halving,
+  ## are replaced by bisection (large counts otherwise creep in from above).
+  u <- numeric(length(eta))
+  h <- sigma * kernel$d1(y, eta, size)
+  lo <- pmin(h, 0)
+  hi <- pmax(h, 0)
+  last <- rep(Inf, length(eta))
+  for (it in seq_len(200L)) {
+    curvature <- 1 - sigma^2 * kernel$d2(y, eta + sigma * u, size)
+    new <- u + h / curvature
+    out <- !is.finite(new) | new < lo | new > hi | abs(new - u) > last / 2
+    if (any(out)) new[out] <- (lo[out] + hi[out]) / 2
+    done <- last < 1e-10
+    new[done] <- u[done]
+    last <- abs(new - u)
+    moved <- max(last)
+    u <- new
+    if (!is.finite(moved)) return(NULL)
+    if (moved < 1e-10) break
+    h <- sigma * kernel$d1(y, eta + sigma * u, size) - u
+    up <- h > 0
+    lo[up] <- u[up]
+    hi[!up] <- u[!up]
+  }
+  if (moved >= 1e-6) return(NULL)
+  scale <- 1 / sqrt(1 - sigma^2 * kernel$d2(y, eta + sigma * u, size))
+  k <- length(nodes)
+  U <- u + outer(scale, nodes)
+  E <- eta + sigma * U
+  M <- kernel$core(y, E, size) - U^2 / 2 + rep(logw, each = length(eta))
+  dim(M) <- dim(U)
+  top <- M[cbind(seq_along(eta), max.col(M, ties.method = "first"))]
+  P <- exp(M - top)
+  total <- rowSums(P)
+  log_g <- top + log(total) + log(scale) - log(2 * pi) / 2 + kernel$base(y, size)
+  if (!moments) return(list(log_g = log_g))
+  P <- P / total
+  D1 <- kernel$d1(y, E, size)
+  D2 <- kernel$d2(y, E, size)
+  dim(D1) <- dim(D2) <- dim(U)
+  first <- rowSums(P * D1)
+  list(log_g = log_g, d1 = first,
+       weight = -(rowSums(P * D2) + rowSums(P * D1^2) - first^2),
+       d_sigma = rowSums(P * D1 * U))
+}
+
+## Integral for a chunk of sites. Y, A (linear predictor without latent terms)
+## and N (binomial size) are sites by traits; Lam is traits by d.
+.aghq_nested_sites <- function(Y, A, N, Lam, sd, kernel, rule, grid, gradient) {
+  n <- nrow(Y)
+  p <- ncol(Y)
+  d <- ncol(Lam)
+  K <- nrow(grid$nodes)
+  nodes <- drop(rule$nodes)
+  y <- as.vector(Y)
+  size <- as.vector(N)
+  sigma <- rep(sd, each = n)
+  at <- function(Z) {
+    cell <- .aghq_nested_cell(y, as.vector(A + tcrossprod(Z, Lam)), size, sigma,
+                              kernel, nodes, rule$logw, moments = TRUE)
+    if (is.null(cell)) return(NULL)
+    list(f = rowSums(matrix(cell$log_g, n, p)) - rowSums(Z^2) / 2,
+         d1 = matrix(cell$d1, n, p),
+         ## Nonnegative in exact arithmetic by log-concavity of g.
+         w = pmax(matrix(cell$weight, n, p), 0))
+  }
+  hessian <- function(w) diag(d) + crossprod(Lam, w * Lam)
+  Z <- matrix(0, n, d)
+  now <- at(Z)
+  if (is.null(now) || any(!is.finite(now$f))) return(NULL)
+  for (it in seq_len(100L)) {
+    G <- now$d1 %*% Lam - Z
+    step <- G
+    for (i in seq_len(n)) step[i, ] <- solve(hessian(now$w[i, ]), G[i, ])
+    slope <- rowSums(step * G)
+    fraction <- rep(1, n)
+    for (half in seq_len(30L)) {
+      trial <- at(Z + fraction * step)
+      short <- if (is.null(trial)) rep(TRUE, n) else
+        !(trial$f >= now$f + 1e-4 * fraction * slope - 1e-12)
+      if (!any(short)) break
+      fraction[short] <- fraction[short] / 2
+    }
+    ## The rule's value and its moment gradient differ by the quadrature error,
+    ## so a site can stop a little short of G = 0. The mode only centres nodes.
+    fraction[short] <- 0
+    move <- fraction * step
+    if (max(abs(move)) < 1e-9) break
+    Z <- Z + move
+    now <- at(Z)
+    if (is.null(now)) return(NULL)
+  }
+  mode_residual <- max(abs(now$d1 %*% Lam - Z))
+  points <- array(0, c(n, K, d))
+  log_det <- numeric(n)
+  for (i in seq_len(n)) {
+    R <- chol(hessian(now$w[i, ]))
+    log_det[i] <- -sum(log(diag(R)))
+    points[i, , ] <- rep(Z[i, ], each = K) + tcrossprod(grid$nodes, backsolve(R, diag(d)))
+  }
+  dim(points) <- c(n * K, d)
+  row <- rep(seq_len(n), K)
+  eta <- A[row, , drop = FALSE] + tcrossprod(points, Lam)
+  cell <- .aghq_nested_cell(as.vector(Y[row, , drop = FALSE]), as.vector(eta),
+                            as.vector(N[row, , drop = FALSE]), rep(sd, each = n * K),
+                            kernel, nodes, rule$logw, moments = gradient)
+  if (is.null(cell)) return(NULL)
+  M <- matrix(rowSums(matrix(cell$log_g, n * K, p)) - rowSums(points^2) / 2, n, K) -
+    d * log(2 * pi) / 2 + rep(grid$logw, each = n)
+  log_site <- .aghq_nested_log_sum(M)
+  out <- list(site = log_site + log_det, mode_residual = mode_residual)
+  if (gradient) {
+    ## Posterior mean of the complete-data score. It is the derivative of the
+    ## integral, not of the finite rule (whose nodes move), so it drives the
+    ## optimiser and never certifies the optimum.
+    post <- as.vector(exp(M - log_site))
+    D1 <- matrix(cell$d1, n * K, p) * post
+    out$eta <- rowsum(D1, row, reorder = TRUE)
+    out$loading <- crossprod(D1, points)
+    out$sd <- colSums(matrix(cell$d_sigma, n * K, p) * post)
+  }
+  out
+}
+
+## Objective for a TMB data list and a parameter vector named b_fix,
+## theta_rr_B, theta_diag_B. The diagonal is on the SD scale here; the fit
+## object stores log SDs.
+.aghq_nested_problem <- function(data, par_names, d, k, kernel) {
+  n <- data$n_sites
+  p <- data$n_traits
+  cell <- 1L + data$site_id + n * data$trait_id
+  as_panel <- function(x) { out <- matrix(0, n, p); out[cell] <- x; out }
+  Y <- as_panel(data$y)
+  N <- as_panel(data$n_trials)
+  offset <- data$offset_vec
+  X <- as.matrix(data$X_fix)
+  fixed <- which(par_names == "b_fix")
+  loading <- which(par_names == "theta_rr_B")
+  diagonal <- which(par_names == "theta_diag_B")
+  ## Same packing as gll_unpack_rr_loadings(): the diagonal, then the
+  ## subdiagonal column by column.
+  slot <- rbind(cbind(seq_len(d), seq_len(d)),
+                which(row(diag(1, p, d)) > col(diag(1, p, d)), arr.ind = TRUE))
+  rule <- .gllvmTMB_aghq_grid(1L, k)
+  grid <- .gllvmTMB_aghq_grid(d, k)
+  ## About 2 million kernel values are held at once.
+  per_chunk <- max(1L, floor(2e6 / (nrow(grid$nodes) * p * k)))
+  chunks <- split(seq_len(n), (seq_len(n) - 1L) %/% per_chunk)
+  evaluate <- function(par, gradient = FALSE) {
+    bad <- list(value = Inf, gradient = NULL, mode_residual = Inf)
+    if (any(!is.finite(par))) return(bad)
+    A <- as_panel(drop(X %*% par[fixed]) + offset)
+    Lam <- matrix(0, p, d)
+    Lam[slot] <- par[loading]
+    ## The likelihood is even in each unique SD.
+    sd <- abs(par[diagonal])
+    parts <- lapply(chunks, function(i) .aghq_nested_sites(
+      Y[i, , drop = FALSE], A[i, , drop = FALSE], N[i, , drop = FALSE],
+      Lam, sd, kernel, rule, grid, gradient))
+    if (any(vapply(parts, is.null, logical(1L)))) return(bad)
+    value <- -sum(vapply(parts, function(x) sum(x$site), numeric(1L)))
+    if (!is.finite(value)) return(bad)
+    out <- list(value = value,
+                mode_residual = max(vapply(parts, `[[`, numeric(1L), "mode_residual")))
+    if (gradient) {
+      g <- numeric(length(par))
+      by_eta <- do.call(rbind, lapply(parts, `[[`, "eta"))
+      g[fixed] <- -drop(crossprod(X, by_eta[cell]))
+      g[loading] <- -Reduce(`+`, lapply(parts, `[[`, "loading"))[slot]
+      g[diagonal] <- -Reduce(`+`, lapply(parts, `[[`, "sd")) *
+        ifelse(par[diagonal] < 0, -1, 1)
+      out$gradient <- g
+    }
+    out
+  }
+  list(evaluate = evaluate, fixed = fixed, loading = loading,
+       diagonal = diagonal, slot = slot, n_traits = p, d = d)
+}
+
+## Central differences of the reported objective, which re-solves every mode.
+.aghq_nested_central <- function(problem, par, h = 1e-4) {
+  vapply(seq_along(par), function(i) {
+    up <- down <- par
+    up[i] <- par[i] + h
+    down[i] <- par[i] - h
+    (problem$evaluate(up)$value - problem$evaluate(down)$value) / (2 * h)
+  }, numeric(1L))
+}
+
+## The certificate. A unique SD at zero has zero slope by symmetry whether or
+## not zero is optimal, so those are judged by moving each one off zero.
+.aghq_nested_certify <- function(problem, par, floor_sd, edge = 1e-4) {
+  gradient <- .aghq_nested_central(problem, par)
+  at_zero <- problem$diagonal[par[problem$diagonal] < edge]
+  free <- setdiff(seq_along(par), at_zero)
+  here <- problem$evaluate(par)
+  drop <- 0
+  for (i in at_zero) for (sd in c(0.02, 0.1)) {
+    moved <- par
+    moved[i] <- sd
+    drop <- max(drop, here$value - problem$evaluate(moved)$value)
+  }
+  list(gradient = gradient, grad_max = max(abs(gradient[free])),
+       boundary_drop = drop, n_boundary = length(at_zero),
+       mode_residual = here$mode_residual)
+}
+
+.aghq_nested_optimise <- function(problem, start, floor_sd, shift = 0,
+                                  factr = 1e4, maxit = 500L) {
+  last <- new.env(parent = emptyenv())
+  both <- function(par) {
+    if (!identical(par, last$par)) {
+      last$par <- par
+      last$ans <- problem$evaluate(par, gradient = TRUE)
+    }
+    last$ans
+  }
+  lower <- rep(-Inf, length(start))
+  lower[problem$diagonal] <- floor_sd
+  tryCatch(stats::optim(
+    start,
+    function(par) { v <- both(par)$value; if (is.finite(v)) v else 1e100 },
+    function(par) {
+      g <- both(par)$gradient
+      if (is.null(g) || any(!is.finite(g))) numeric(length(par)) else g + shift
+    },
+    method = "L-BFGS-B", lower = lower,
+    control = list(factr = factr, pgtol = 0, maxit = maxit)
+  ), error = function(e) NULL)
+}
+
+.aghq_nested_starts <- function(problem, warm, multistart) {
+  p <- problem$n_traits
+  d <- problem$d
+  first <- warm
+  first[problem$diagonal] <- pmax(first[problem$diagonal], 0.1)
+  if (!multistart) return(list(first))
+  ## Deterministic alternatives: a sign-patterned loading block, a damped warm
+  ## block with larger unique SDs, and an inflated one with small unique SDs.
+  signs <- cbind(rep(1, p), outer(seq_len(p), 0:1, function(j, a)
+    ifelse(((j - 1L) %/% 2^a) %% 2 == 1, -1, 1)))
+  second <- third <- fourth <- first
+  second[problem$loading] <- 0.4 * signs[problem$slot]
+  second[problem$diagonal] <- 0.4
+  third[problem$loading] <- 0.6 * first[problem$loading]
+  third[problem$diagonal] <- pmax(first[problem$diagonal], 0.5)
+  fourth[problem$loading] <- 1.2 * first[problem$loading] + 0.1 * signs[problem$slot]
+  fourth[problem$diagonal] <- 0.15
+  list(first, second, third, fourth)
+}
+
+.aghq_nested_fit <- function(data, opt, d, k, kernel, control, tol = 1e-3) {
+  start <- opt$par
+  problem <- .aghq_nested_problem(data, names(start), d, k, kernel)
+  diagonal <- problem$diagonal
+  floor_sd <- 1e-6
+  warm <- start
+  warm[diagonal] <- exp(warm[diagonal])
+  one <- function(init) {
+    fit <- .aghq_nested_optimise(problem, init, floor_sd)
+    if (is.null(fit) || fit$value >= 1e100) return(NULL)
+    ## An SD that reaches zero cannot leave by its own slope: lift it once.
+    if (any(fit$par[diagonal] < 1e-4)) {
+      lifted <- fit$par
+      lifted[diagonal] <- pmax(lifted[diagonal], 0.15)
+      again <- .aghq_nested_optimise(problem, lifted, floor_sd)
+      if (!is.null(again) && again$value < fit$value) fit <- again
+    }
+    fit
+  }
+  starts <- .aghq_nested_starts(problem, warm,
+                                !identical(control$aghq_multistart, FALSE))
+  fits <- lapply(starts, one)
+  values <- vapply(fits, function(x) if (is.null(x)) Inf else x$value, numeric(1L))
+  if (all(!is.finite(values))) return(NULL)
+  best <- which.min(values)
+  par <- fits[[best]]$par
+  value <- values[best]
+  counts <- fits[[best]]$counts
+  check <- .aghq_nested_certify(problem, par, floor_sd)
+  ## The moment gradient differs from the objective's own by a nearly constant
+  ## amount near the optimum. Adding that difference removes the bias.
+  corrections <- 0L
+  while ((check$grad_max > tol || check$boundary_drop > 1e-6) && corrections < 6L) {
+    corrections <- corrections + 1L
+    init <- par
+    if (check$boundary_drop > 1e-6) {
+      init[diagonal] <- pmax(init[diagonal], 0.1)
+    }
+    moment <- problem$evaluate(par, gradient = TRUE)$gradient
+    shift <- check$gradient - moment
+    shift[diagonal[par[diagonal] < 1e-4]] <- 0
+    again <- .aghq_nested_optimise(problem, init, floor_sd, shift, factr = 10)
+    if (is.null(again) || again$value > value + 1e-7) break
+    if (max(abs(again$par - par)) == 0) break
+    par <- again$par
+    value <- again$value
+    check <- .aghq_nested_certify(problem, par, floor_sd)
+  }
+  converged <- check$grad_max <= tol && check$boundary_drop <= 1e-6
+  stop_reason <- if (converged) {
+    "converged: central-difference gradient within tolerance"
+  } else {
+    sprintf("not converged: central-difference gradient %.2g, boundary drop %.2g",
+            check$grad_max, check$boundary_drop)
+  }
+  stored <- par
+  stored[diagonal] <- log(pmax(par[diagonal], floor_sd))
+  names(stored) <- names(start)
+  fn <- function(par) {
+    par[diagonal] <- exp(par[diagonal])
+    problem$evaluate(par)$value
+  }
+  opt$par <- stored
+  opt$objective <- fn(stored)
+  opt$convergence <- if (converged) 0L else 1L
+  opt$message <- stop_reason
+  opt$evaluations <- counts
+  opt$iterations <- NULL
+  opt$optimizer_used <- "L-BFGS-B"
+  opt$pass_history <- NULL
+  opt$passes_requested <- NULL
+  opt$passes_accepted <- NULL
+  finite <- values[is.finite(values)]
+  list(opt = opt, fn = fn, info = list(
+    used = TRUE, k = as.integer(k), blocks = c("z_B", "s_B"),
+    ## Marks every nested route for the methods that read it. `ridge_tau` is
+    ## NA, not Inf, so aghq_psi_profile() (rank-one Poisson only) refuses.
+    nested_poisson = TRUE, nested_general = TRUE, kernel = kernel$name, d = d,
+    ridge_tau = NA_real_, penalised = FALSE,
+    optimizer = "L-BFGS-B", converged = converged, stop_reason = stop_reason,
+    grad_max = check$grad_max, grad_tol = tol,
+    boundary_drop = check$boundary_drop, n_boundary = check$n_boundary,
+    mode_residual = check$mode_residual, corrections = corrections,
+    n_starts = length(starts), start_used = best,
+    start_objectives = values,
+    multimodal = length(finite) > 1L && diff(range(finite)) > 1e-4,
+    par_shift = max(abs(stored - start)),
+    reason = sprintf("nested quadrature: %s, d = %d, k = %d", kernel$name, d, k)))
+}

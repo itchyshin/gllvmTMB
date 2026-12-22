@@ -28,3 +28,13 @@ host cap is 150. Later scripts refuse to start unless both are set.
 
 Built but not committed: `R/aghq-nested.R` and its tests, drafted while the
 gate ran. Not wired into any fitting path. Nothing from S5 on has started.
+
+## 20:05: corrected gate passed, build resumed
+
+K1 0 of 20, K2 0 of 20 (largest gap 3.4e-4, reference grid 201 by 301,
+thresholds unchanged). Shinichi, 21 Dec: "resume if it passes and keep going
+till 6 am". 19 of 20 panels still have a unique SD at zero.
+
+Found while preparing admission: the automatic refit passes a numeric node
+count of 9 without marking it explicit, so admission must require
+`control$aghq_explicit`.

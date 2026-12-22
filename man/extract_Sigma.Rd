@@ -138,8 +138,9 @@ note records the marginal-scale conversion.
 Intercept-only \code{spatial_indep(0 + trait | coords)} at the default
 \code{rho = 1} fits independent per-trait SPDE fields without a cross-trait
 \code{Sigma} matrix; \code{extract_Sigma(level = "spatial")} refuses and names the
-fitted \code{spatial_indep()} term, pointing to \code{fit$report$log_tau_spde} and
-\code{fit$report$kappa} for field scales. The same term with a spatial source
+fitted \code{spatial_indep()} term, pointing to \code{fit$report$log_tau_spde} for
+field scales and \code{fit$report$kappa} for the inverse range (practical range
+is \code{sqrt(8) / kappa}). The same term with a spatial source
 strength (fixed \code{rho < 1} or estimated \code{rho = NULL}) does return a
 diagonal \code{Sigma} at \code{level = "spatial"}, with \code{source_strength}.
 

@@ -1043,8 +1043,8 @@ R and Julia agree on seven of the eight held scores and on the selected
 ranks. They differ on the second fold for ranks `(0, 1)`: R scores
 -81.675 and the Julia default scores -82.352. On that training fold the
 Julia default stops at a log-likelihood 0.016 below the one R reaches,
-and still reports convergence. In Julia, `optimizer = BFGS()` from Optim
-gives the R score on this fold. When a rank choice is close, refit with
+and still reports convergence. In Julia, run `using Optim`
+and pass `optimizer = Optim.BFGS()` to get the R score on this fold. When a rank choice is close, refit with
 another optimizer and compare the results.
 
 ```{r crossed-beta-binomial-right-groups, eval=FALSE}

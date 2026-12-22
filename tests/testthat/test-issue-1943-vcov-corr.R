@@ -25,3 +25,24 @@ test_that("#1943 vcov(..., corr = TRUE) returns a correlation matrix", {
   expect_equal(unname(diag(C)[free]), rep(1, sum(free)), tolerance = 1e-6)
   expect_equal(C, stats::cov2cor(V), tolerance = 1e-8, ignore_attr = TRUE)
 })
+
+test_that("#1943 vcov(..., corr = TRUE) keeps pinned coefficients NA without a warning", {
+  skip_on_cran()
+  set.seed(1943)
+  df <- expand.grid(trait = factor(c("a", "b")), site = factor(seq_len(40L)))
+  df$x <- rep(stats::rnorm(40L), each = 2L)
+  df$value <- stats::rnorm(nrow(df), 0.3 * df$x)
+  pinned <- "traita:x"
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + trait:x,
+    data = df, unit = "site", family = stats::gaussian(),
+    Xcoef_fixed = stats::setNames(0, pinned)
+  )))
+  V <- vcov(fit)
+  expect_no_warning(C <- vcov(fit, corr = TRUE))
+  free <- setdiff(rownames(V), pinned)
+  expect_length(free, 3L)
+  expect_true(all(is.na(C[pinned, ])) && all(is.na(C[, pinned])))
+  expect_equal(C[free, free], stats::cov2cor(V[free, free]), tolerance = 1e-8)
+  expect_identical(dimnames(C), dimnames(V))
+})

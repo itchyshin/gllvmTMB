@@ -27,6 +27,8 @@
 
 * `indep(..., common = TRUE)` and `scalar()` on the `cluster` and `cluster2` slots now estimate one shared trait variance at that grouping. They were previously accepted and then fitted as one variance per trait, so existing fits of this form will give different estimates, a different log-likelihood and fewer degrees of freedom. `extract_Sigma()` returns the shared value on every diagonal entry. Default `indep()` at those slots still estimates a separate variance per trait, and multinomial traits still refuse `common = TRUE` there. For these pooled fits, `confint()` on `Sigma_cluster` or `Sigma_cluster2` returns `NA` for the Wald and profile bounds, because one parameter does not line up with the per-trait diagonal (refs #2083).
 
+* `vcov(fit, corr = TRUE)` returns the correlation matrix of the fixed-effect estimates. The argument was previously ignored and the covariance matrix came back. The default is unchanged, and coefficients held fixed through `Xcoef_fixed` stay `NA`. Variational fits (`integration = "va"`) do not support `corr` and still return the covariance matrix (refs #1943).
+
 # gllvmTMB 0.9.3
 
 * `select_lv()` previews rank comparison across named covariance sources.

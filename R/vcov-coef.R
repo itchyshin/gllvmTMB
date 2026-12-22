@@ -28,6 +28,7 @@
 #' `vcov()`: a square numeric matrix with those same names on both margins.
 #' Rows and columns for coefficients held fixed via `Xcoef_fixed` are `NA` --
 #' a fixed parameter was not estimated, so it has no sampling covariance.
+#' With `corr = TRUE` the entries are correlations and those rows stay `NA`.
 #'
 #' @section Point estimates need no standard errors:
 #' `coef()` works on any fit, including one made with
@@ -153,13 +154,10 @@ vcov.gllvmTMB_multi <- function(object, corr = FALSE, ...) {
     out[] <- cv[keep, keep, drop = FALSE]
   }
   if (isTRUE(corr)) {
-    dn <- dimnames(out)
-    inf_status <- attr(out, "inference_status")
-    out <- stats::cov2cor(out)
-    dimnames(out) <- dn
-    if (!is.null(inf_status)) {
-      attr(out, "inference_status") <- inf_status
-    }
+    ## Coefficients without a finite variance (held fixed via `Xcoef_fixed`)
+    ## stay NA. Assigning in place keeps the names and `inference_status`.
+    ok <- is.finite(diag(out))
+    out[ok, ok] <- stats::cov2cor(out[ok, ok, drop = FALSE])
   }
   out
 }

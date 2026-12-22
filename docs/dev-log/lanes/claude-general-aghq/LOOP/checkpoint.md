@@ -38,3 +38,12 @@ till 6 am". 19 of 20 panels still have a unique SD at zero.
 Found while preparing admission: the automatic refit passes a numeric node
 count of 9 without marking it explicit, so admission must require
 `control$aghq_explicit`.
+
+## 20:20: engine committed, pilot and review running
+
+- Engine and admission: commit 5bc73ffb6. New test file: 55 assertions pass.
+- Pilot: Totoro, PID 3161825, 28 cores, 100 replicates by 5 cells, report only.
+  Output `~/aghq-general-smoke/pkg/dev/aghq-general/pilot/`. It runs the code of
+  commit 5bc73ffb6; if the review changes the engine, say so beside the results.
+- Review: workflow wf_1a52f346-0b3, four lenses, then refutation.
+- Full AGHQ suite: gate G8, running locally.

@@ -768,12 +768,13 @@ link_residual_per_trait <- function(fit) {
 #'   These SPDE matrices are on the fitted field-covariance scale; the returned
 #'   note records the marginal-scale conversion.
 #'
-#'   Intercept-only `spatial_indep(0 + trait | coords)` fits independent
-#'   per-trait SPDE fields without a cross-trait `Sigma` matrix;
-#'   `extract_Sigma(level = "spatial")` refuses and names the fitted
-#'   `spatial_indep()` term, pointing to `fit$report$log_tau_spde` and
-#'   `fit$report$kappa` for field scales (and `level = "spde_indep_slope"` for
-#'   augmented `spatial_indep(1 + x | coords)` slopes).
+#'   Intercept-only `spatial_indep(0 + trait | coords)` at the default
+#'   `rho = 1` fits independent per-trait SPDE fields without a cross-trait
+#'   `Sigma` matrix; `extract_Sigma(level = "spatial")` refuses and names the
+#'   fitted `spatial_indep()` term, pointing to `fit$report$log_tau_spde` and
+#'   `fit$report$kappa` for field scales. The same term with a spatial source
+#'   strength (fixed `rho < 1` or estimated `rho = NULL`) does return a
+#'   diagonal `Sigma` at `level = "spatial"`, with `source_strength`.
 #'
 #'   For an ordinary individual-level random-regression fit with
 #'   `latent(1 + x | unit, d = K)`, `indep(1 + x | unit)`, or their long-form
@@ -1745,14 +1746,14 @@ extract_Sigma <- function(
       isTRUE(fit$tmb_data$spde_lv_k==0L)
     if (spde_indep_intercept && !rho_indep) {
       cli::cli_abort(c(
-        "Fit has {.fn spatial_indep} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}.",
+        "Fit has intercept-only {.fn spatial_indep} at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}.",
         "i" = paste0(
-          "{.fn extract_Sigma} at {.code level = \"spatial\"} reports shared ",
-          "low-rank spatial trait covariance from {.fn spatial_latent} only. ",
-          "For intercept-only {.fn spatial_indep}, read per-trait field scales ",
-          "from {.code fit$report$log_tau_spde} and range from {.code fit$report$kappa}; ",
-          "for {.code spatial_indep(1 + x | coords)} slopes use ",
-          "{.code extract_Sigma(fit, level = \"spde_indep_slope\")}."
+          "For this term, read per-trait field scales ",
+          "from {.code fit$report$log_tau_spde} and range from {.code fit$report$kappa}."
+        ),
+        "i" = paste0(
+          "For a {.code spatial_indep(1 + x | coords)} slope fit, ",
+          "{.code extract_Sigma(fit, level = \"spatial\")} returns the slope covariance."
         )
       ))
     }

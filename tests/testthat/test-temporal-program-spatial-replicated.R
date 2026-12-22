@@ -90,6 +90,10 @@ test_that("extract_Sigma(level = spatial) refuses spatial_indep and names the re
   expect_match(msg, "spatial_latent")
   expect_match(msg, "log_tau_spde")
   expect_match(msg, fixed = TRUE, "fit$report$kappa")
+  ## The slope route is level = "spatial"; "spde_indep_slope" is only the
+  ## returned label and is not an accepted `level`.
+  expect_match(gsub("\\s+", " ", msg), fixed = TRUE, "extract_Sigma(fit, level = \"spatial\")")
+  expect_no_match(msg, "spde_indep_slope", fixed = TRUE)
 })
 
 test_that("replicated temporal-spatial likelihood and gradient equal a dense additive oracle", {

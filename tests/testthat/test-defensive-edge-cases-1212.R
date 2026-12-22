@@ -54,3 +54,9 @@ test_that("compare_loadings() refuses non-finite and zero-column loadings clearl
   out <- compare_loadings(L, L)
   expect_lt(out$frobenius, 1e-12)
 })
+
+test_that("compare_loadings() still takes logical loading matrices", {
+  L <- matrix(c(TRUE, TRUE, FALSE, FALSE, FALSE, TRUE), 3, 2)
+  expect_equal(compare_loadings(L, L * 0.5), compare_loadings(L + 0, L * 0.5))
+  expect_lt(compare_loadings(L, L)$frobenius, 1e-12)
+})

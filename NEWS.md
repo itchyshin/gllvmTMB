@@ -1,5 +1,9 @@
 # gllvmTMB development
 
+* `compare_loadings()` and the internal communality interval helpers now
+  report `NA`, infinite or zero-column inputs with their own messages.
+  Logical loading matrices are still accepted (refs #2099).
+
 * The message for unavailable Wald intervals on a total covariance from
   `confint()` now names `dep()` or `latent()` according to that tier's own term,
   and suggests `profile_ci_total_variance()` only when the tier has a

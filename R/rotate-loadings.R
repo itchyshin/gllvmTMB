@@ -490,7 +490,9 @@ compare_loadings <- function(Lambda_a, Lambda_b) {
       ">" = "Pass loading matrices with one column per latent factor."
     ))
   }
-  if (!is.numeric(Lambda_a) || !is.numeric(Lambda_b) ||
+  ## Logical matrices (loading patterns) are computed on as 0/1, so keep them.
+  if (!(is.numeric(Lambda_a) || is.logical(Lambda_a)) ||
+      !(is.numeric(Lambda_b) || is.logical(Lambda_b)) ||
       any(!is.finite(Lambda_a)) || any(!is.finite(Lambda_b))) {
     cli::cli_abort(c(
       "Lambda_a and Lambda_b must be numeric with finite entries (no NA, NaN or Inf).",

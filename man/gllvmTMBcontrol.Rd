@@ -44,7 +44,8 @@ gllvmTMBcontrol(
   va_polish = TRUE,
   priors = NULL,
   julia_bridge = FALSE,
-  ...
+  ...,
+  opt
 )
 }
 \arguments{
@@ -509,6 +510,8 @@ experimental point fits without confidence intervals. The default \code{FALSE}
 refuses them. Ignored when \code{engine = "tmb"}.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning.}
+
+\item{opt}{Not a setting. Supplying it is an error that points to \code{optArgs}.}
 }
 \value{
 A \code{gllvmTMBcontrol} list.

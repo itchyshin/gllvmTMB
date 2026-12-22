@@ -3354,6 +3354,7 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   experimental point fits without confidence intervals. The default `FALSE`
 #'   refuses them. Ignored when `engine = "tmb"`.
 #' @param ... Reserved for future use. Currently ignored with a warning.
+#' @param opt Not a setting. Supplying it is an error that points to `optArgs`.
 #'
 #' @return A `gllvmTMBcontrol` list.
 #'
@@ -3515,22 +3516,7 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' gllvmTMBcontrol(integration = "va", va_H = 61, va_eval_method = "gh")
 #'
 #' @export
-gllvmTMBcontrol <- function(...) {
-  call <- match.call(expand.dots = TRUE)
-  if ("opt" %in% names(call[-1L])) {
-    cli::cli_abort(c(
-      "{.arg opt} is not an argument of {.fn gllvmTMBcontrol}.",
-      "i" = "Pass native optimiser settings through {.arg optArgs}
-            (for example {.code list(control = list(iter.max = 200, eval.max = 250))}).",
-      "i" = "Choose the solver with {.arg optimizer} ({.val nlminb} or {.val optim}).",
-      ">" = "Example: {.code gllvmTMBcontrol(optArgs = list(control = list(iter.max = 200, eval.max = 250)))}."
-    ), class = "gllvmTMB_control_opt_typo")
-  }
-  call[[1L]] <- quote(.gllvmTMBcontrol)
-  eval(call, parent.frame())
-}
-
-.gllvmTMBcontrol <- function(
+gllvmTMBcontrol <- function(
   d_B = NULL,
   d_W = NULL,
   spde_mode = c("per_trait", "shared"),
@@ -3633,8 +3619,19 @@ gllvmTMBcontrol <- function(...) {
   ## Appended after every pre-existing argument so that adding it does not
   ## shift the position of any argument a caller may pass positionally.
   julia_bridge = FALSE,
-  ...
+  ...,
+  ## Not a setting. R matches `opt =` to several arguments and stops before
+  ## the body runs, so the misspelling of `optArgs` gets its own name after
+  ## the dots, where it can be refused with a useful message (#1954).
+  opt
 ) {
+  if (!missing(opt)) {
+    cli::cli_abort(c(
+      "{.arg opt} is not a setting of {.fn gllvmTMBcontrol}.",
+      "i" = "Pass native optimiser settings through {.arg optArgs}, and choose the solver with {.arg optimizer} ({.val nlminb} or {.val optim}).",
+      ">" = "For example: {.code gllvmTMBcontrol(optArgs = list(control = list(iter.max = 200, eval.max = 250)))}."
+    ), class = "gllvmTMB_control_opt_typo")
+  }
   ## Did the CALLER name `aghq_ridge`, or is this the package default? The
   ## distinction is load-bearing and must be captured before any other
   ## statement can touch the promise.
@@ -3921,8 +3918,6 @@ gllvmTMBcontrol <- function(...) {
     ">" = "Move any positional terms after the formula onto the right-hand side of {.arg formula}."
   ), class = "gllvmTMB_misplaced_covstruct")
 }
-
-formals(gllvmTMBcontrol) <- formals(.gllvmTMBcontrol)
 
 ## #1196 staged-rollout resolver for `unit` (2026-09-02 full-suite
 ## follow-up). `unit` has no default -- every caller must name the column

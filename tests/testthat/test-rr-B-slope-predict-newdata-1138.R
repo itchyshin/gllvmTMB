@@ -119,7 +119,7 @@ test_that("#1138: rr_B_slope without its slope covariate is reported, not droppe
   expect_match(w, "rr_B_slope", fixed = TRUE)
 })
 
-test_that("#1138: a default (unique = TRUE) fit no longer reports rr_B_slope as omitted", {
+test_that("#1138: a default (unique = TRUE) fit re-adds both slope tiers", {
   skip_on_cran()
   skip_if_not_installed("TMB")
   df <- make_rr_B_slope_1138_data()
@@ -129,14 +129,14 @@ test_that("#1138: a default (unique = TRUE) fit no longer reports rr_B_slope as 
   )
   expect_identical(as.integer(fit$tmb_data$use_rr_B_slope), 1L)
   expect_identical(as.integer(fit$tmb_data$use_diag_B_slope), 1L)
-  w <- NULL
-  withCallingHandlers(
-    suppressMessages(predict(fit, newdata = df)),
-    gllvmTMB_predict_newdata_re_dropped = function(cnd) {
-      w <<- conditionMessage(cnd)
-      invokeRestart("muffleWarning")
-    }
+  expect_no_warning(p_nd <- suppressMessages(predict(fit, newdata = df)))
+  expect_equal(max(abs(p_nd$est - as.numeric(fit$report$eta))), 0, tolerance = 1e-10)
+
+  ## Each tier is named when its covariate is missing.
+  nd <- df[, setdiff(names(df), "temperature"), drop = FALSE]
+  expect_warning(
+    suppressMessages(predict(fit, newdata = nd)),
+    "diag_B_slope.*rr_B_slope",
+    class = "gllvmTMB_predict_newdata_re_dropped"
   )
-  expect_match(w, "diag_B_slope", fixed = TRUE)
-  expect_no_match(w, "rr_B_slope", fixed = TRUE)
 })

@@ -1,5 +1,5 @@
 ## #1138: predict(newdata =) re-adds the augmented unit-level diagonal random
-## regression tier diag_B_slope, exactly.
+## regression tier diag_B_slope, to within rounding.
 ##
 ## Symbolic alignment:
 ## | Symbol | Covstruct keyword | Template term | Reconstruction | Check |

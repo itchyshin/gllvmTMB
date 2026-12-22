@@ -4012,12 +4012,12 @@ predict.gllvmTMB_multi <- function(
         added <- c(added, "diag_B")
       }
       ## diag_B_slope: augmented unit-level diagonal random regression.
-      ## src/gllvmTMB.cpp:1536-1539 -- s_B_slope is 2T x n_sites with rows
+      ## src/gllvmTMB.cpp:1586-1592 -- s_B_slope is 2T x n_sites with rows
       ## interleaved by trait (intercept.t1, slope.t1, intercept.t2, ...);
-      ## :3452-3457 adds eta(o) += sum_j Z_B_diag(o, j) * s_B_slope(j, s),
+      ## :3574-3580 adds eta(o) += sum_j Z_B_diag(o, j) * s_B_slope(j, s),
       ## where row o of Z_B_diag is 1 at 2t and x(o) at 2t + 1
-      ## (R/fit-multi.R:6120-6127). It is added after diag_B, in the same
-      ## order as the template, so training rows agree exactly. Rows whose
+      ## (R/fit-multi.R:6484-6490). It is added after diag_B, in the same
+      ## order as the template, so training rows agree to rounding. Rows whose
       ## slope covariate is missing get no contribution.
       xd_col <- object$use$diag_B_slope_col
       if (isTRUE(object$use$diag_B_slope) && !is.null(xd_col) &&

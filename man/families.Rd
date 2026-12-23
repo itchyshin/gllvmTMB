@@ -4,6 +4,7 @@
 \alias{Families}
 \alias{Beta}
 \alias{lognormal}
+\alias{exponential}
 \alias{gengamma}
 \alias{gamma_mix}
 \alias{lognormal_mix}
@@ -35,6 +36,8 @@
 Beta(link = "logit")
 
 lognormal(link = "log")
+
+exponential()
 
 gengamma(link = "log")
 
@@ -128,6 +131,8 @@ parameterisation.}
 A \code{family} object. One-part descriptors contain \code{family}, \code{link}, \code{linkfun},
 and \code{linkinv}, plus constructor-specific metadata where applicable. Delta
 descriptors contain their two component families and \code{delta = TRUE}.
+
+\code{exponential()} returns a family object for \code{\link[=gllvmTMB]{gllvmTMB()}}.
 }
 \description{
 Build family descriptors for likelihoods that are not supplied directly by
@@ -218,6 +223,11 @@ Poisson-link constructors use \code{"log"}. The older
 \code{delta_poisson_link_gamma()} and \code{delta_poisson_link_lognormal()} names remain
 as deprecated wrappers.
 }
+
+\code{exponential()} uses a log mean and requires finite positive measured
+responses. In native TMB maximum likelihood with Laplace integration,
+it uses the Gamma likelihood with the shape fixed at one. The fitted
+family object inherits from \code{family}.
 
 \code{gengamma()} uses the Prentice parameterisation. Its fitted \code{gengamma_Q}
 value controls shape; the limiting case at zero is lognormal.
@@ -339,6 +349,7 @@ fit_isdm <- gllvmTMB(
   unit   = "cell_id"
 )
 lognormal(link = "log")
+exponential()
 gamma_mix(link = "log")
 lognormal_mix(link = "log")
 nbinom2_mix(link = "log")

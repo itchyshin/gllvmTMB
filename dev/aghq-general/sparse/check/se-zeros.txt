@@ -1,0 +1,32 @@
+by zero SDs in the pair
+ n0   x.n x.coverage
+  0 29293       94.3
+  1  6124       96.3
+  2   883       17.1
+with rank
+ n0 rank   x.n x.coverage
+  0    1 22719     94.023
+  1    1  4453     96.250
+  2    1   728      0.137
+  0    2  6574     95.406
+  1    2  1671     96.409
+  2    2   155     96.774
+cells 1 and 5
+ n0 cell  x.n x.coverage
+  0    1  879     81.911
+  1    1 1067     95.970
+  2    1  304      0.329
+  0    5  928     86.315
+  1    5 1054     97.723
+  2    5  268      0.000
+by estimated size
+        size   x.n x.coverage
+      to 0.5  9630      87.65
+      to 0.8 21765      97.45
+     to 0.99  4106      96.37
+ beyond 0.99   799       9.01
+by estimated size, no zero SD
+    size   x.n x.coverage
+  to 0.5  8175       86.8
+  to 0.8 19132       97.4
+ to 0.99  1986       96.1

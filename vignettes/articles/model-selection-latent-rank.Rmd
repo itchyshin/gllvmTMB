@@ -25,6 +25,8 @@ knitr::opts_chunk$set(
 )
 ```
 
+The [Julia rank-selection tutorial](https://itchyshin.github.io/GLLVModels.jl/dev/rank-selection.html) shows the companion GLLVModels.jl workflow.
+
 Before interpreting a latent variable (LV), choose the rank you are
 willing to defend. This article asks a practical question: when the same
 multi-trait data can be fitted with one, two, or more latent variables
@@ -468,6 +470,2631 @@ intervals are nominal, first-order approximations whose empirical
 coverage is not yet calibrated for these models, so treat them as
 indicative rather than a calibrated decision rule.
 
+## Compare two covariance ranks
+
+Named-rank selection is experimental. For the shared model below, the
+candidate scores compare different ranks on the same observations. The
+examples verify parts of the selection workflow for Gaussian and grouped
+binomial responses. Recovery of a generating rank and interval coverage
+after selection remain unverified. The Gaussian blocked selection
+workflow uses one row per unit, trait intercepts, a fixed phylogenetic
+kernel, an ordinary latent term, and a fixed observation SD.
+`select_lv()` also documents the replicated Lognormal and whole-unit
+Poisson routes. The Poisson score approximates the joint held-block
+log density at the training estimates.
+
+For NB2 counts with repeated measurements, use `family = nbinom2()`
+and `criterion = "blocked_cv"`. Use the same group column for `unit`
+and `cluster`, and give all rows in a group the same fold. The selector
+estimates one size per trait in each training fit and approximates the joint
+log density of the held observations at those estimates. Inspect `grid$folds`
+for fold scores and messages. If any required fold fails, the grid has no
+winner.
+
+For NB1 counts, use `family = nbinom1()` and
+`criterion = "blocked_cv"`. Use the grouping column for both `unit`
+and `cluster`, and assign each group to one fold. Each training set
+needs at least two groups and a positive count for each trait.
+The joint held score uses the trait-specific dispersions from that
+training fit. Inspect `grid$folds` for the score and diagnostic for
+each rank pair and fold.
+
+For both NB1 and NB2, mark unmeasured cells with `NA` and retain
+observed zeros. Keep the same folds for all candidates. Each held
+fold needs at least one measured count. The fold table gives the
+numbers of training and held cells alongside the scores.
+
+For Beta logit responses, use `family = Beta()` and
+`criterion = "blocked_cv"`. Mark missing cells with `NA` and keep measured
+responses within the supported Beta interval. Set `unit` and `cluster` to
+the grouping column and give each group one fold. Retain at least two
+observed training groups and measurements for every response.
+The held score uses the response-specific precisions from the training fit.
+Inspect `grid$folds` for measured counts, scores and messages.
+
+For positive Gamma responses, use `family = Gamma(link = "log")` and
+`criterion = "blocked_cv"`. Mark missing cells with `NA`. Assign each
+unit to one fold and retain at least two observed training units and
+measured values for every response. Each training fit estimates a
+shape per response. The joint held score uses those shapes and the
+fitted covariance. Inspect `grid$folds` for measured counts and
+failed folds, and `grid$refit_message` for the final fit diagnostic.
+
+For zero-truncated Poisson responses, use
+`family = truncated_poisson()` and `criterion = "blocked_cv"`. Set
+`unit` and `cluster` to the grouping column and give all rows in a
+group the same fold. Use `NA` for missing values and keep measured
+counts of one. Every training set needs a measured count above one
+for each trait. The score compares joint held masses conditional
+on positive counts.
+
+Use `family = truncated_nbinom2()` to estimate a separate NB2 size for
+each trait while conditioning on positive counts. The same whole-group
+folds and training count requirements apply. At each pair of ranks, the
+held score uses the sizes estimated from that fold's training groups.
+Use `grid$folds` to inspect scores and any failed diagnostics.
+
+For beta-binomial logit responses, use `family = betabinomial()`
+and `criterion = "blocked_cv"`. Write each trait as
+`cbind(successes, failures)` in `traits()` and give each group one fold.
+Each measured cell needs at least two trials. A missing success or failure
+omits both counts for that cell. Each training set needs at least two
+observed groups and both successes and failures per trait. The held score
+uses the measured held denominators and the training estimates of precision.
+Inspect `grid$folds` for counts, scores and messages.
+
+For Bernoulli logit responses, supply each trait as a plain 0/1 column
+in `traits()`. Both outcomes must occur among the observed cells
+of each trait. The selector keeps the scores of fits flagged by
+the prevalence and loading diagnostic so you can inspect them.
+
+For blocked CV, use complete 0/1 columns and assign all observations of
+each unit to the same fold. Each trait needs both outcomes in every
+training fold. Check `grid$folds` for failed fits and `grid$refit_message`
+if the comparison finishes but the selected fit is unavailable.
+
+When traits can covary at both a phylogenetic and a nonphylogenetic level,
+the two ranks answer different questions. This synthetic example has five
+traits measured on 24 units. We use a fixed phylogenetic kernel and an
+observation SD of 0.1. The phylogenetic rank-zero candidate retains each
+trait's phylogenetic variance, with zero covariance between traits.
+
+```{r structured-gaussian-ranks}
+rank_data <- function(name) {
+  read.csv(system.file("extdata", "examples", name, package = "gllvmTMB"))
+}
+y <- rank_data("structured-rank-gaussian.csv")
+units <- paste0("u", seq_len(nrow(y)))
+dat <- data.frame(unit = factor(units, levels = units), y)
+K <- 0.82 ^ abs(outer(seq_along(units), seq_along(units), "-"))
+dimnames(K) <- list(units, units)
+f <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+
+grid <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                  ranks = list(phy = 0:1, tip = 1:2), criterion = "bic",
+                  known_sigma_eps = 0.1, control = gllvmTMBcontrol(se = FALSE))
+grid$selected_ranks
+grid$table[c("phy", "tip", "nobs", "status", "bic")]
+```
+
+The grid compares all four combinations on 120 observed cells. To vary
+one rank while holding the other fixed, give the fixed source an
+explicit `d` in the formula and omit its name from `ranks`. Check the
+score differences and candidate statuses before interpreting the chosen
+covariance. For `ranks`, only rows with `status == "ok"` are eligible.
+A row can report a finite information criterion after the optimiser or
+a family diagnostic fails. The structured selector considers those
+checks and likelihood comparability. Assess the fit's Hessian separately
+before using standard errors.
+
+```{r structured-rank-diagnostics}
+eligible <- subset(grid$table, status == "ok")
+transform(eligible[c("phy", "tip", "bic")],
+          delta_bic = bic - min(eligible$bic))
+
+short <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                   ranks = list(phy = 0:1, tip = 1:2), criterion = "bic",
+                   known_sigma_eps = 0.1,
+                   control = gllvmTMBcontrol(se = FALSE, optimizer = "nlminb",
+                     optArgs = list(control = list(iter.max = 1L, eval.max = 5L))))
+subset(short$table, status != "ok", select = c(phy, tip, status, message))
+short$selected_ranks
+```
+
+The short run deliberately limits optimisation to show failed or
+nonconverged candidates. An eligible winner from an incomplete
+information-criterion grid is provisional. If every candidate fails,
+the selected ranks and fit are empty. Intervals from `grid$selected_fit`
+are conditional on the selected ranks. The grid uses `se = FALSE`.
+To obtain intervals, refit the selected numeric-rank formula with
+`gllvmTMBcontrol(se = TRUE)` and check that standard errors are
+available. Use `phylo_indep()` for a selected phylogenetic rank of zero.
+
+### Return the selected fit directly
+
+Pass the same rank grid and criterion to `gllvmTMB()` to receive the
+selected fit. Its `select_lv` field holds the comparison.
+
+```{r structured-rank-shortcut}
+fit <- gllvmTMB(f, data = dat, unit = "unit", cluster = "unit",
+               rank_candidates = list(phy = 0:1, tip = 1:2), rank_criterion = "bic",
+               known_sigma_eps = 0.1, control = gllvmTMBcontrol(se = FALSE))
+fit$select_lv$selected_ranks
+```
+
+If that grid has no eligible fit, the error contains a `rank_selection`
+field with the candidate table. Use `select_lv(..., criterion = "blocked_cv",
+folds = ...)` to inspect every fold score from predictive selection.
+To return the selected full-data fit, pass `rank_criterion = "blocked_cv"`
+and the same labels as `rank_folds` to `gllvmTMB()`. The comparison in
+`fit$select_lv$folds` records the scores and messages for each fold.
+For a single ordinary latent term, `latent(d = "auto")` searches positive
+ranks using site-based BIC and also stores the comparison in `fit$select_lv`.
+
+## A fixed animal relatedness matrix
+
+Use `animal_latent()` when relatedness comes from a supplied matrix. This
+example uses four Gaussian traits, one complete row per site, and a known
+observation SD of 0.38. Both covariance terms use the same site grouping.
+The package includes the example responses, site labels, and relatedness
+matrix under `extdata`. The code below finds them in your installed copy.
+The row and column names of `A` identify the sites. With `unique = TRUE`,
+rank zero leaves the trait-specific variances in place.
+
+```{r animal-fixed-a-rank}
+library(gllvmTMB)
+animal_file <- function(name) {
+  system.file("extdata", paste0("animal-fixed-a-", name), package = "gllvmTMB")
+}
+animal_data <- read.csv(animal_file("Y-sites.csv"), header = FALSE)
+names(animal_data) <- letters[1:4]
+animal_data$site <- readLines(animal_file("labels.txt"))
+A <- as.matrix(read.csv(animal_file("A-ordered.csv"), header = FALSE))
+dimnames(A) <- list(animal_data$site, animal_data$site)
+
+animal_formula <- traits(a, b, c, d) ~ 1 +
+  animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+animal_control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+animal_fit <- gllvmTMB(animal_formula, data = animal_data, known_sigma_eps = 0.38,
+                      control = animal_control, silent = TRUE)
+animal_fit$select_lv$table[, c("animal", "tip", "status", "bic")]
+```
+
+The automatic search uses BIC with the number of measured responses
+as its sample size. To inspect the same grid through the selector,
+pass `ranks = list(animal = 0:1, tip = 0:1)` and `criterion = "bic"`
+to `select_lv()`. To search one term, mark it with `d = "auto"`
+and set the other to a fixed rank. Use `d = 1` to keep one factor or
+`d = 0, unique = TRUE` to keep only that term's trait variances. The
+candidate table then shows ranks for the searched term.
+
+BIC eligibility requires a comparable finite likelihood and optimizer
+convergence. Check the Hessian and uncertainty separately. This animal
+rank search uses complete Gaussian responses and trait intercepts. Supply
+a known positive observation SD for one row per group, or estimate it
+with repeated observations. The fixed, positive-definite matrix
+`A` must differ from a scaled identity matrix after the package aligns
+its labels to the fitted sites. The mixed-family examples below cover
+Gaussian–NB2 and Gaussian–Gamma–NB2 with replicated observations. For
+other animal models, set the supported numeric ranks in the fitting formula.
+
+### Estimate observation variance from repeat measurements
+
+With replicated data, keep the grouping values repeated. Relatedness
+still has one row and column per group, while the data have one row per
+observation. Here the two observations in each group share its animal
+and ordinary effects. Their within-group differences let the fit
+estimate a separate common observation SD when `known_sigma_eps` is
+omitted.
+
+```{r animal-replicated-rank}
+rep_file <- function(name) {
+  system.file("extdata", paste0("animal-replicated-", name), package = "gllvmTMB")
+}
+rep_data <- read.csv(rep_file("Y-observations.csv"), header = FALSE,
+                     col.names = letters[1:4])
+rep_data$site <- readLines(rep_file("observation-groups.txt"))
+rep_labels <- readLines(rep_file("labels.txt"))
+rep_A <- as.matrix(read.csv(rep_file("A-ordered.csv"), header = FALSE))
+dimnames(rep_A) <- list(rep_labels, rep_labels)
+rep_formula <- traits(a, b, c, d) ~ 1 +
+  animal_latent(0 + trait | site, A = rep_A, d = "auto", unique = TRUE) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+rep_fit <- gllvmTMB(rep_formula, data = rep_data, control = animal_control, silent = TRUE)
+rep_fit$select_lv$table[, c("animal", "tip", "nobs", "npar", "bic")]
+```
+
+This example has 16 groups and 32 observations of each trait. The BIC
+sample size is 128 measured trait cells. Each candidate estimates one
+additional parameter for the common observation SD. With only one row
+per group, supply `known_sigma_eps` instead.
+
+### Choose the ordinary rank with a full animal trait covariance
+
+Use the same dataset and labelled matrix. Replace `animal_latent()` with
+`animal_dep()` to estimate a full animal trait covariance while choosing
+the ordinary latent rank. The one-entry rank list follows the automatic
+term in the formula.
+
+```{r animal-fixed-animal-dep}
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_dep(0 + trait | site, A = A) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+result <- select_lv(formula, data = animal_data, ranks = list(0:1),
+                    criterion = "bic", known_sigma_eps = 0.38,
+                    control = animal_control, silent = TRUE)
+result$table[, c("tip", "status", "bic")]
+```
+
+The example chooses rank zero for the ordinary term, which retains
+trait-specific variances with `unique = TRUE`. Set its `d` to an integer
+to fit that rank directly.
+
+## Compare Gaussian ranks with missing responses
+
+Hold out blocks of six units from the same Gaussian example. This
+version has one missing response. Each fit uses the observed training
+cells, and each score uses the joint conditional density of the observed
+held cells. A required fold without a score leaves the comparison
+without a winner.
+
+```{r masked-gaussian-ranks}
+masked_gaussian <- dat
+masked_gaussian$t4[8L] <- NA_real_
+gaussian_folds <- rep(1:4, each = 6L)
+gaussian_cv <- select_lv(f, data = masked_gaussian, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 1:2), criterion = "blocked_cv",
+                        folds = gaussian_folds, known_sigma_eps = 0.1,
+                        missing = miss_control(response = "include"),
+                        control = gllvmTMBcontrol(se = FALSE))
+gaussian_cv$table
+subset(gaussian_cv$folds, phy == 1 & tip == 2,
+       select = c(fold, n_train, n_held, log_score, message))
+```
+
+Each candidate uses the same 119 observed cells. The second fold
+holds out 29 observations and the other three hold out 30 each.
+Lower `blocked_cv` means higher total held log density.
+
+
+## Compare Gaussian ranks for two fixed kernels
+
+Use two named `kernel_latent()` terms when each kernel describes a
+different relationship among the same groups. Here each group has
+one row, the Gaussian observation SD is fixed at 0.25, and each
+source has its own trait-specific diagonal variances.
+
+```{r measured-two-named-kernels-ranks, eval=FALSE}
+library(gllvmTMB)
+
+kernel_file <- function(suffix) {
+  system.file("extdata", paste0("structured-rank-two-kernel-", suffix, ".csv"),
+              package = "gllvmTMB")
+}
+kernel_data <- read.csv(kernel_file("responses"))
+kernel_units <- kernel_data$group
+kernel_data$group <- factor(kernel_data$group, levels = kernel_units)
+read_kernel <- function(suffix) {
+  K <- as.matrix(read.csv(kernel_file(suffix), header = FALSE))
+  dimnames(K) <- list(kernel_units, kernel_units)
+  K
+}
+left <- read_kernel("left")
+right <- read_kernel("right")
+kernel_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = left, name = "left", unique = TRUE) +
+  kernel_latent(group, K = right, name = "right", unique = TRUE)
+
+set.seed(3215)
+kernel_cv <- select_lv(kernel_model, kernel_data, unit = "group", cluster = "group",
+                       ranks = list(left = 1:2, right = 1:2),
+                       criterion = "blocked_cv", folds = kernel_data$fold,
+                       known_sigma_eps = 0.25, missing = miss_control(response = "include"),
+                       control = gllvmTMBcontrol(se = FALSE))
+kernel_cv$table
+kernel_cv$folds[is.na(kernel_cv$folds$log_score), ]
+kernel_cv$selected_ranks
+```
+
+The synthetic fixture has 98 measured cells across 20 groups. Each
+fold fits 15 groups and scores the other five. Both kernels contribute
+covariance between training and held groups. The candidate scores use
+parameters fitted to the training groups, so the held responses do not
+influence those estimates. All 16 fold scores are available and the
+example selects (1,1). A failed required fold leaves the grid undecided.
+
+To include diagonal-only trait covariances for either source, use
+`ranks = list(left = 0:1, right = 0:1)`. This four-candidate grid selects (0,0) on the same
+measured fixture. Each source retains one trait variance per trait
+and has no shared latent loadings at rank zero.
+
+## Compare Gaussian ranks for crossed groups
+
+The example has one measurement row for each pairing of a left and
+right group. Use a named kernel for each grouping column and a row
+identifier for `unit`. The observation SD is fixed at 0.25 for this
+example. To predict a new left group with known right groups,
+hold out all rows of each left group together.
+
+```{r crossed-rank-selection, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("rank-crossed-gaussian.csv"))
+K_left <- as.matrix(read.csv(asset("rank-crossed-left.csv"), header = FALSE))
+K_right <- as.matrix(read.csv(asset("rank-crossed-right.csv"), header = FALSE))
+dimnames(K_left) <- rep(list(as.character(seq_len(nrow(K_left)))), 2)
+dimnames(K_right) <- rep(list(as.character(seq_len(nrow(K_right)))), 2)
+data$left <- factor(data$left)
+data$right <- factor(data$right)
+
+formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(left, K = K_left, name = "left", d = 1, unique = TRUE) +
+  kernel_latent(right, K = K_right, name = "right", d = 1, unique = TRUE)
+ranks <- list(left = 0:1, right = 0:1)
+ctrl <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+ic <- select_lv(formula, data, ranks = ranks, criterion = "bic",
+                unit = "measurement", known_sigma_eps = 0.25,
+                control = ctrl, missing = missing)
+cv <- select_lv(formula, data, ranks = ranks, criterion = "blocked_cv",
+                unit = "measurement", known_sigma_eps = 0.25,
+                folds = data$left, control = ctrl, missing = missing)
+
+ic$table[c("left", "right", "aic", "bic", "status")]
+cv$table
+cv$folds[c("left", "right", "fold", "n_train", "n_held", "log_score", "message")]
+```
+
+This fixture has 98 measured cells. Cell BIC and blocked CV both
+choose `left = 0, right = 0`, retaining separate trait variances for
+each source. AIC chooses `left = 1, right = 1`. Group BIC is unavailable
+because the sources define different groups.
+
+The fold table shows all 20 comparisons. A held left group contributes
+19 or 20 measured cells. Every right group has measured responses in the
+corresponding training data. A missing required fold score leaves the
+blocked comparison without a winner. Intervals from a selected fit are
+conditional on its chosen ranks.
+
+## Compare NB2 ranks for two crossed groups
+
+The five count responses follow a negative binomial model with a
+quadratic mean–variance relationship (NB2). The two kernels describe
+different groupings of the same twenty measurements. Keep the left
+rank at zero and compare zero and one for the right source. Rank zero
+keeps trait-specific variances because both sources include them.
+
+The package includes the counts and both labelled kernels.
+
+```{r crossed-nb2-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(file) system.file("extdata", file, package = "gllvmTMB")
+data <- read.csv(asset("rank-crossed-nb2.csv"))
+data$left <- factor(data$left)
+data$right <- factor(data$right)
+read_kernel <- function(file, groups) {
+  K <- as.matrix(read.csv(asset(file), header = FALSE))
+  dimnames(K) <- list(levels(groups), levels(groups))
+  K
+}
+K_left <- read_kernel("rank-crossed-left.csv", data$left)
+K_right <- read_kernel("rank-crossed-right.csv", data$right)
+
+model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(left, K = K_left, name = "left", d = "auto", unique = TRUE) +
+  kernel_latent(right, K = K_right, name = "right", d = "auto", unique = TRUE)
+candidates <- list(left = 0L, right = 0:1)
+folds <- as.integer(data$left)
+control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+
+bic <- select_lv(model, data, unit = "measurement", family = nbinom2(),
+                 ranks = candidates, criterion = "bic", control = control)
+cv <- select_lv(model, data, unit = "measurement", family = nbinom2(),
+                ranks = candidates, criterion = "blocked_cv", folds = folds,
+                control = control)
+fit <- gllvmTMB(model, data, unit = "measurement", family = nbinom2(),
+                rank_candidates = candidates, rank_criterion = "blocked_cv",
+                rank_folds = folds, control = control)
+bic$selected_ranks
+cv$selected_ranks
+cv$folds
+stopifnot(bic$complete, cv$complete,
+          identical(as.integer(unlist(bic$selected_ranks)), c(0L, 0L)),
+          identical(as.integer(unlist(cv$selected_ranks)), c(0L, 0L)),
+          identical(cv$table, fit$select_lv$table),
+          identical(cv$folds, fit$select_lv$folds))
+```
+
+The two candidate grids are complete on this fixture. Both measured-cell
+BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
+left group, and there are five folds per candidate. If a fold fails,
+inspect its message. The selector withholds a CV winner when a required
+fold fails.
+
+## Compare NB1 ranks for two crossed groups
+
+The five count responses follow a negative binomial model with a
+variance proportional to the mean (NB1). The two kernels describe
+different groupings of the same twenty measurements. Keep the left
+rank at zero and compare zero and one for the right source. Rank zero
+keeps trait-specific variances because both sources include them.
+
+The package includes the counts and both labelled kernels.
+
+```{r crossed-nb1-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(file) system.file("extdata", file, package = "gllvmTMB")
+data <- read.csv(asset("rank-crossed-nb1.csv"))
+data$left <- factor(data$left)
+data$right <- factor(data$right)
+read_kernel <- function(file, groups) {
+  K <- as.matrix(read.csv(asset(file), header = FALSE))
+  dimnames(K) <- list(levels(groups), levels(groups))
+  K
+}
+K_left <- read_kernel("rank-crossed-left.csv", data$left)
+K_right <- read_kernel("rank-crossed-right.csv", data$right)
+
+model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(left, K = K_left, name = "left", d = "auto", unique = TRUE) +
+  kernel_latent(right, K = K_right, name = "right", d = "auto", unique = TRUE)
+candidates <- list(left = 0L, right = 0:1)
+folds <- as.integer(data$left)
+control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+
+bic <- select_lv(model, data, unit = "measurement", family = nbinom1(),
+                 ranks = candidates, criterion = "bic", control = control)
+cv <- select_lv(model, data, unit = "measurement", family = nbinom1(),
+                ranks = candidates, criterion = "blocked_cv", folds = folds,
+                control = control)
+fit <- gllvmTMB(model, data, unit = "measurement", family = nbinom1(),
+                rank_candidates = candidates, rank_criterion = "blocked_cv",
+                rank_folds = folds, control = control)
+bic$selected_ranks
+cv$selected_ranks
+cv$folds
+stopifnot(bic$complete, cv$complete,
+          identical(as.integer(unlist(bic$selected_ranks)), c(0L, 0L)),
+          identical(as.integer(unlist(cv$selected_ranks)), c(0L, 1L)),
+          identical(cv$table, fit$select_lv$table),
+          identical(cv$folds, fit$select_lv$folds))
+```
+
+The two candidate grids are complete on this fixture. Measured-cell BIC selects `(0, 0)`, and blocked CV selects `(0, 1)`. Each CV fold holds out one complete
+left group, and there are five folds per candidate. If a fold fails,
+inspect its message. The selector withholds a CV winner when a required
+fold fails. For example, a lower-dispersion fit can reach the Poisson limit.
+
+## Compare beta-binomial ranks for two crossed groups
+
+Each of the five traits records successes out of 24 trials at each
+measurement. The beta-binomial model allows extra variation in the
+success probability. Keep the left rank at zero and compare ranks zero
+and one for the right source. Rank zero retains the trait-specific
+variances specified by each source.
+
+The package includes the counts and both labelled kernels.
+
+```{r crossed-betabinomial-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(file) system.file("extdata", file, package = "gllvmTMB")
+data <- read.csv(asset("rank-crossed-betabinomial.csv"))
+data$left <- factor(data$left)
+data$right <- factor(data$right)
+read_kernel <- function(file, groups) {
+  K <- as.matrix(read.csv(asset(file), header = FALSE))
+  dimnames(K) <- list(levels(groups), levels(groups))
+  K
+}
+K_left <- read_kernel("rank-crossed-left.csv", data$left)
+K_right <- read_kernel("rank-crossed-right.csv", data$right)
+
+model <- traits(t1 = cbind(t1, 24L - t1), t2 = cbind(t2, 24L - t2),
+                t3 = cbind(t3, 24L - t3), t4 = cbind(t4, 24L - t4),
+                t5 = cbind(t5, 24L - t5)) ~ 1 +
+  kernel_latent(left, K = K_left, name = "left", d = "auto", unique = TRUE) +
+  kernel_latent(right, K = K_right, name = "right", d = "auto", unique = TRUE)
+candidates <- list(left = 0L, right = 0:1)
+folds <- as.integer(data$left)
+control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+
+bic <- select_lv(model, data, unit = "measurement", family = betabinomial(),
+                 ranks = candidates, criterion = "bic", control = control)
+cv <- select_lv(model, data, unit = "measurement", family = betabinomial(),
+                ranks = candidates, criterion = "blocked_cv", folds = folds,
+                control = control)
+fit <- gllvmTMB(model, data, unit = "measurement", family = betabinomial(),
+                rank_candidates = candidates, rank_criterion = "blocked_cv",
+                rank_folds = folds, control = control)
+bic$selected_ranks
+cv$selected_ranks
+cv$folds
+stopifnot(bic$complete, cv$complete,
+          identical(as.integer(unlist(bic$selected_ranks)), c(0L, 0L)),
+          identical(as.integer(unlist(cv$selected_ranks)), c(0L, 0L)),
+          identical(cv$table, fit$select_lv$table),
+          identical(cv$folds, fit$select_lv$folds),
+          nrow(cv$folds) == 10L, all(is.finite(cv$folds$log_score)))
+```
+
+The two candidate grids are complete on this fixture. Both measured-cell
+BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
+left group, and there are five folds per candidate. If a fold fails,
+inspect its message. The selector withholds a CV winner when a required
+fold fails. Different trial counts or data can produce different fit diagnostics.
+
+Holding out right groups tests a different prediction task. Both
+packages score all eight right-group folds on this fixture and select
+`(0, 0)`. If a crossed beta-binomial fit stops with singular convergence
+under the default optimizer, R retries it once with BFGS on the same
+data. The retry applies to BIC candidates, training folds and the final
+refit. Explicit R optimizer settings turn it off. Inspect every fold when
+changing the grouping.
+
+R and Julia agree on seven of the eight held scores and on the selected
+ranks. They differ on the second fold for ranks `(0, 1)`: R scores
+-81.675 and the Julia default scores -82.352. On that training fold the
+Julia default stops at a log-likelihood 0.016 below the one R reaches,
+and still reports convergence. In Julia, run `using Optim`
+and pass `optimizer = Optim.BFGS()` to get the R score on this fold. When a rank choice is close, refit with
+another optimizer and compare the results.
+
+```{r crossed-beta-binomial-right-groups, eval=FALSE}
+right_folds <- as.integer(data$right)
+right_cv <- select_lv(model, data, unit = "measurement", family = betabinomial(),
+                      ranks = candidates, criterion = "blocked_cv", folds = right_folds,
+                      control = control)
+right_fit <- gllvmTMB(model, data, unit = "measurement", family = betabinomial(),
+                      rank_candidates = candidates, rank_criterion = "blocked_cv",
+                      rank_folds = right_folds, control = control)
+stopifnot(right_cv$complete, nrow(right_cv$folds) == 8L,
+          identical(right_cv$selected_ranks, list(left = 0L, right = 0L)),
+          identical(right_cv$folds, right_fit$select_lv$folds))
+right_cv$folds
+```
+
+## Compare Poisson ranks for three crossed groups
+
+The package includes the counts and two fixed kernels for this
+example. There are five traits and twenty measurements. The code
+derives the third grouping from the first two.
+
+Keep the left and right ranks at zero to retain trait-specific
+variances without shared trait loadings. Compare zero and one for the
+third source. The unnamed list follows the order of the latent terms
+in the formula. Hold out one complete left group per fold.
+
+```{r crossed-poisson-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(file) system.file("extdata", file, package = "gllvmTMB")
+data <- read.csv(asset("rank-crossed-poisson.csv"))
+data$third <- factor((data$left + data$right - 2L) %% 5L + 1L)
+data$left <- factor(data$left)
+data$right <- factor(data$right)
+read_kernel <- function(file, groups) {
+  K <- as.matrix(read.csv(asset(file), header = FALSE))
+  dimnames(K) <- list(levels(groups), levels(groups))
+  K
+}
+K_left <- read_kernel("rank-crossed-left.csv", data$left)
+K_right <- read_kernel("rank-crossed-right.csv", data$right)
+K_third <- 0.4 ^ abs(outer(1:5, 1:5, "-"))
+dimnames(K_third) <- list(levels(data$third), levels(data$third))
+
+model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(left, K = K_left, name = "left", d = "auto", unique = TRUE) +
+  kernel_latent(right, K = K_right, name = "right", d = "auto", unique = TRUE) +
+  kernel_latent(third, K = K_third, name = "third", d = "auto", unique = TRUE)
+candidates <- list(0L, 0L, 0:1)
+folds <- as.integer(data$left)
+control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L,
+                           optimizer = "optim", optArgs = list(method = "BFGS"))
+
+bic <- select_lv(model, data, unit = "measurement", family = poisson(),
+                 ranks = candidates, criterion = "bic", control = control)
+cv <- select_lv(model, data, unit = "measurement", family = poisson(),
+                ranks = candidates, criterion = "blocked_cv", folds = folds,
+                control = control)
+fit <- gllvmTMB(model, data, unit = "measurement", family = poisson(),
+                rank_candidates = candidates, rank_criterion = "blocked_cv",
+                rank_folds = folds, control = control)
+bic$selected_ranks
+cv$selected_ranks
+cv$folds
+stopifnot(cv$complete, identical(cv$table, fit$select_lv$table),
+          identical(cv$folds, fit$select_lv$folds))
+```
+
+BIC selects `(0, 0, 0)` and blocked CV selects `(0, 0, 1)` on this
+fixture. The R default optimizer left one fold incomplete here.
+The explicit BFGS setting completed all ten folds. If any fold fails,
+read the `message` column of `cv$folds`. The selector withholds a
+winner for the incomplete grid.
+
+The wide call above selects the ranks. With long-format data, you can
+refit those same ranks explicitly. This example takes the blocked-CV
+choice and uses `kernel_indep()` for the two rank-zero sources.
+
+```{r crossed-poisson-long-refit, eval=FALSE}
+long <- reshape(data, varying = paste0("t", 1:5), v.names = "value",
+                timevar = "trait", times = paste0("t", 1:5),
+                idvar = "measurement", direction = "long")
+long$trait <- factor(long$trait, levels = paste0("t", 1:5))
+long_model <- value ~ 0 + trait +
+  kernel_indep(left, K = K_left, name = "left") +
+  kernel_indep(right, K = K_right, name = "right") +
+  kernel_latent(third, K = K_third, name = "third", d = 1, unique = TRUE)
+long_fit <- gllvmTMB(long_model, long, trait = "trait",
+                    unit = "measurement", family = poisson(), control = control)
+```
+
+## Compare Poisson ranks for two named kernels
+
+Here both kernels act on the same 20 groups. There is one row per
+group, with five count responses and two unmeasured cells. Rank zero
+keeps a separate variance for each trait in that source. Each
+training fold needs a positive measured count for every trait.
+
+```{r named-poisson-rank-selection, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-named-poisson.csv"))
+labels <- data$group
+data$group <- factor(labels, levels = labels)
+
+kernel <- function(side) {
+  K <- as.matrix(read.csv(asset(paste0("structured-rank-named-poisson-", side, ".csv")),
+                          header = FALSE))
+  dimnames(K) <- list(labels, labels)
+  K
+}
+K_left <- kernel("left")
+K_right <- kernel("right")
+
+formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = K_left, name = "left", unique = TRUE) +
+  kernel_latent(group, K = K_right, name = "right", unique = TRUE)
+ranks <- list(left = 0:1, right = 0:1)
+control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(4315)
+ic <- select_lv(formula, data, ranks = ranks, criterion = "bic",
+                family = poisson(), unit = "group", cluster = "group",
+                missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+cv <- select_lv(formula, data, ranks = ranks, criterion = "blocked_cv",
+                family = poisson(), unit = "group", cluster = "group",
+                folds = data$fold, missing = miss_control(response = "include"),
+                control = control)
+
+print(ic$table[c("left", "right", "aic", "bic", "bic_sites", "status")])
+print(cv$table)
+print(cv$folds[c("left", "right", "fold", "n_train", "n_held", "log_score", "message")])
+```
+
+Cell BIC uses the 98 measured counts and selects (0,0). Group BIC
+uses the 20 groups and selects (1,1), as do AIC and blocked CV.
+Each fold holds out five groups and scores 24 or 25 measured counts.
+The fitted scores can differ across packages. In this example, the first
+fold for ranks (0,1) differs by about 4.5 log units and reverses the
+order of (0,0) and (0,1) under blocked CV.
+Read the fold messages when scores are missing. A missing required
+fold withholds the selection. Intervals from the selected model
+are conditional on its ranks.
+
+## Compare NB2 ranks with repeated counts
+
+Both kernels act on the same 40 groups. Each group has two rows
+with five negative-binomial responses per row. Four counts are missing.
+Give both rows in a group the same fold label. The two observations
+share the same group-level latent effects, and the model estimates
+one NB2 size per trait.
+
+```{r named-nb2-rank-selection, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-named-nb2.csv"))
+labels <- unique(data$group)
+data$group <- factor(data$group, levels = labels)
+
+kernel <- function(side) {
+  K <- as.matrix(read.csv(asset(paste0("structured-rank-named-nb2-", side, ".csv")),
+                          header = FALSE))
+  dimnames(K) <- list(labels, labels)
+  K
+}
+K_left <- kernel("left")
+K_right <- kernel("right")
+
+formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = K_left, name = "left", unique = TRUE) +
+  kernel_latent(group, K = K_right, name = "right", unique = TRUE)
+ranks <- list(left = 0:1, right = 0:1)
+control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(4315)
+ic <- select_lv(formula, data, ranks = ranks, criterion = "bic",
+                family = nbinom2(), unit = "group", cluster = "group",
+                missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+cv <- select_lv(formula, data, ranks = ranks, criterion = "blocked_cv",
+                family = nbinom2(), unit = "group", cluster = "group",
+                folds = data$fold, missing = miss_control(response = "include"),
+                control = control)
+
+print(ic$table[c("left", "right", "aic", "bic", "bic_sites", "status")])
+print(cv$table)
+print(cv$folds[c("left", "right", "fold", "groups_held", "n_held", "log_score", "message")])
+```
+
+Cell BIC uses 396 measured counts and group BIC uses 40 groups.
+Both favor ranks (0,0) here. The AIC scores favor (0,1). In blocked
+CV each fold holds out ten groups, with 98 or 100 measured counts.
+It chooses (0,0). A failed required fold withholds the selection.
+The training and joint likelihoods use the same training estimates,
+including each trait's fitted size. Any intervals from the final fit
+are conditional on the selected ranks.
+
+### Use the same repeated-group design for Poisson counts
+
+The Poisson example uses the same group order, kernels and row layout
+as the NB2 example. Load the Poisson counts and reuse the formula,
+candidate ranks and fold assignments.
+
+```{r repeated-poisson-rank-selection, eval=FALSE}
+poisson_data <- read.csv(asset("structured-rank-repeated-poisson.csv"))
+stopifnot(identical(poisson_data$group, as.character(data$group)))
+poisson_data$group <- factor(poisson_data$group, levels = labels)
+
+set.seed(4315)
+poisson_ic <- select_lv(formula, poisson_data, ranks = ranks, criterion = "bic",
+                        family = poisson(), unit = "group", cluster = "group",
+                        missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+poisson_cv <- select_lv(formula, poisson_data, ranks = ranks, criterion = "blocked_cv",
+                        family = poisson(), unit = "group", cluster = "group",
+                        folds = poisson_data$fold,
+                        missing = miss_control(response = "include"), control = control)
+
+print(poisson_ic$table)
+print(poisson_cv$table)
+```
+
+This Poisson example also has 396 measured counts from 40 groups.
+On these counts AIC, cell BIC, group BIC and blocked CV all favor
+ranks (0,1). The selected ranks depend on both the responses and the
+criterion. Check held cell counts, finite scores and any fold messages
+before interpreting the selected fit.
+
+### Compare ranks for repeated NB1 counts
+
+Reuse the formula and both group kernels from the NB2 example. NB1 models
+conditional variance proportional to the mean. Each trait has a dispersion
+parameter, estimated using only the training groups in each fold.
+
+```{r repeated-nb1-rank-selection, eval=FALSE}
+nb1_data <- read.csv(asset("structured-rank-repeated-nb1.csv"))
+stopifnot(identical(nb1_data$group, as.character(data$group)),
+          identical(nb1_data$fold, data$fold))
+nb1_data$group <- factor(nb1_data$group, levels = labels)
+
+set.seed(4315)
+nb1_ic <- select_lv(formula, nb1_data, ranks = ranks, criterion = "bic",
+                     family = nbinom1(), unit = "group", cluster = "group",
+                     missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+nb1_cv <- select_lv(formula, nb1_data, ranks = ranks, criterion = "blocked_cv",
+                     family = nbinom1(), unit = "group", cluster = "group",
+                     folds = nb1_data$fold,
+                     missing = miss_control(response = "include"), control = control)
+
+print(nb1_ic$table)
+print(nb1_cv$table)
+print(subset(nb1_cv$folds, left == 1 & right == 1))
+```
+
+On this example, AIC and both BIC conventions choose (0,0) in R and
+Julia. Blocked CV chooses (1,1) in R and (0,0) in Julia. The same
+training estimates produce the same held scores in both packages.
+The optimizers found different estimates for (1,1), especially in fold
+three. Inspect the fold scores and messages alongside the selected ranks.
+
+## Compare COM-Poisson ranks across clades
+
+Does allowing a shared axis across traits improve prediction for new
+clades? These simulated data contain three count traits measured six
+times in each of 64 groups. The COM-Poisson model uses a log-rate
+predictor and estimates one dispersion exponent shared across traits.
+The `phy` kernel links groups within clades. The `tip` kernel is the
+identity matrix, so its group effects are independent across groups.
+Rank zero keeps the trait-specific variance parameters for that
+kernel. Rank one adds a shared axis.
+
+Each of the four supplied folds holds out whole clades. The model
+estimates its parameters on the training groups and integrates over
+the held groups' effects at those estimates to score the measured
+counts. Run this optional example in R. The grid and final refit took
+about four minutes on one machine.
+
+```{r named-compoisson-rank-selection, eval=FALSE}
+cmp_data <- read.csv(system.file(
+  "extdata", "structured-rank-compoisson-responses.csv", package = "gllvmTMB"
+))
+cmp_phy <- unname(as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-compoisson-kernel.csv", package = "gllvmTMB"
+), header = FALSE)))
+cmp_tip <- diag(nrow(cmp_phy))
+cmp_groups <- as.character(sort(unique(cmp_data$group)))
+dimnames(cmp_phy) <- dimnames(cmp_tip) <- list(cmp_groups, cmp_groups)
+
+cmp_model <- traits(y1, y2, y3) ~ 1 +
+  kernel_latent(group, K = cmp_phy, name = "phy", d = 1, unique = TRUE) +
+  kernel_latent(group, K = cmp_tip, name = "tip", d = 1, unique = TRUE)
+
+cmp_cv <- select_lv(cmp_model, data = cmp_data, unit = "group",
+                    family = COMPoisson(), ranks = list(phy = 0:1, tip = 0:1),
+                    criterion = "blocked_cv", folds = cmp_data$fold)
+```
+
+Read the candidate scores and check the fold and refit messages before
+using the full-data refit. Lower blocked CV loss indicates better
+prediction on these folds. The score uses an approximate likelihood.
+Information criteria for this workflow are still unverified.
+
+```{r named-compoisson-rank-results, eval=FALSE}
+cmp_cv$table
+subset(cmp_cv$folds, !is.na(message))
+cmp_cv$selected_ranks
+cmp_cv$refit_message
+if (!is.null(cmp_cv$selected_fit)) {
+  print(nobs(cmp_cv$selected_fit))
+  print(coef(cmp_cv$selected_fit))  # Trait-specific log-rate intercepts
+}
+```
+
+On these data, each split scores 286 held counts after training on 858.
+The losses below come from a saved run of this example. The selected
+pair `(0,0)` keeps the trait-specific variances for both kernels and
+uses all 1,144 measured counts in the refit. Any subsequent intervals
+for that model would condition on the chosen ranks.
+
+| `phy` rank | `tip` rank | Blocked CV loss |
+|---:|---:|---:|
+| 0 | 0 | 1709.580 |
+| 0 | 1 | 1710.132 |
+| 1 | 0 | 1711.337 |
+| 1 | 1 | 1711.496 |
+
+## Compare Gaussian ranks with repeated measurements
+
+Reuse the two named kernels and grouping column from the NB2 example.
+The repeated rows share their latent group effects. Two measurements
+of the same trait within a group differ because of observation error.
+The model can estimate a common observation SD when the measured
+cells separate both group covariance patterns and the observation variance.
+
+```{r repeated-gaussian-rank-selection, eval=FALSE}
+gaussian_data <- read.csv(asset("structured-rank-repeated-gaussian.csv"))
+stopifnot(identical(gaussian_data$group, as.character(data$group)),
+          identical(gaussian_data$fold, data$fold))
+gaussian_data$group <- factor(gaussian_data$group, levels = labels)
+
+set.seed(4315)
+gaussian_ic <- select_lv(formula, gaussian_data, ranks = ranks, criterion = "bic",
+                          family = gaussian(), unit = "group", cluster = "group",
+                          missing = miss_control(response = "include"), control = control)
+set.seed(4315)
+gaussian_cv <- select_lv(formula, gaussian_data, ranks = ranks, criterion = "blocked_cv",
+                          family = gaussian(), unit = "group", cluster = "group",
+                          folds = gaussian_data$fold,
+                          missing = miss_control(response = "include"), control = control)
+
+print(gaussian_ic$table)
+print(gaussian_cv$table[order(gaussian_cv$table$blocked_cv), ])
+```
+
+Each fold holds out all rows of ten groups. The conditional Gaussian
+score uses that fold's training estimates, including its observation
+SD. AIC chooses (0,1), and cell BIC, group BIC and blocked CV choose
+(0,0) in both packages on this example. The two lowest blocked-CV
+losses differ by about 0.26. Inspect individual fold scores before
+interpreting a close comparison.
+
+## Compare Lognormal ranks with missing measurements
+
+This synthetic example measures three positive traits twice in each of
+16 groups. Four responses are missing. Give both measurements from a
+group the same fold label. Each training fold needs two observed groups
+and a measured response from every trait. The fit estimates the log-scale
+residual SD. The held score conditions the measured log responses
+jointly and includes the change of variables to the original scale.
+
+```{r masked-lognormal-ranks}
+positive <- rank_data("structured-rank-lognormal.csv")
+group_ids <- paste0("g", seq_len(16L))
+group <- rep(group_ids, each = 2L)
+positive_data <- data.frame(group = factor(group, levels = group_ids), positive)
+positive_folds <- rep(1:4, each = 8L)
+positive_K <- 0.6 ^ abs(outer(seq_along(group_ids), seq_along(group_ids), "-"))
+dimnames(positive_K) <- list(group_ids, group_ids)
+positive_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = positive_K, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+
+positive_cv <- select_lv(positive_model, positive_data, unit = "group", cluster = "group",
+                         family = lognormal(link = "log"),
+                         ranks = list(phy = 0:1, tip = 0L), criterion = "blocked_cv",
+                         folds = positive_folds, missing = miss_control(response = "include"),
+                         control = gllvmTMBcontrol(se = FALSE))
+positive_cv$table
+positive_cv$folds
+```
+
+Each fold uses 69 measured responses from 12 training groups and 23
+measured responses from four held groups. Examine the fold scores
+before interpreting a close comparison. Separate optimizers can reach
+different estimates on the same training data.
+
+## Compare Poisson ranks with missing counts
+
+Use `NA` for missing counts. The selector keeps observed zeros and
+evaluates each candidate on the same measured cells. This example
+holds out ten units at a time. The score uses the observed training
+and held counts at the training fit's parameter estimates.
+
+```{r structured-masked-poisson-ranks}
+poisson_data <- rank_data("structured-rank-poisson.csv")
+poisson_units <- sprintf("u%d", seq_len(nrow(poisson_data)))
+poisson_data$unit <- factor(poisson_units, levels = poisson_units)
+poisson_kernel <- 0.65 ^ abs(outer(seq_along(poisson_units), seq_along(poisson_units), "-"))
+dimnames(poisson_kernel) <- list(poisson_units, poisson_units)
+missing_unit <- c(3L, 13L, 24L, 35L, 38L)
+for (trait in seq_along(missing_unit)) {
+  poisson_data[missing_unit[trait], trait] <- NA_integer_
+}
+poisson_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = poisson_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+poisson_folds <- rep(1:4, each = 10)
+poisson_cv <- select_lv(poisson_model, poisson_data, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                        folds = poisson_folds, family = poisson(),
+                        control = gllvmTMBcontrol(se = FALSE))
+poisson_cv$table
+poisson_cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+poisson_cv$selected_ranks
+```
+
+Each training fold needs a positive count for every trait. Inspect
+the fold counts and messages if a full comparison is unavailable.
+For observed-cell BIC, use `criterion = "bic"` and omit `folds`.
+
+## Compare right-censored Poisson ranks with missing counts
+
+This example compares four rank pairs on the same five-response, 40-group
+fixture used in the Julia tutorial. Two measurements from each group stay
+together in one of four folds. The phylogenetic rank-zero candidate
+retains a phylogenetic variance for each response.
+
+In the long-format model, `cbind(y, censored)` records an exact count
+when `censored = FALSE`. When `censored = TRUE`, `y` is the smallest
+possible count. A missing count or indicator omits the whole cell.
+Each training fold needs two observed groups, an exact count and a
+positive count or censoring limit for each response. The two covariance
+kernels must stay distinct on each response's observed training groups.
+
+```{r censored-poisson-rank-grid, eval=FALSE}
+library(gllvmTMB)
+
+counts <- read.csv(system.file(
+  "extdata", "examples", "structured-rank-censored-poisson.csv", package = "gllvmTMB"
+))
+responses <- paste0("t", seq_len(5L))
+labels <- paste0("u", seq_len(40L))
+as_cells <- function(prefix) {
+  as.vector(t(as.matrix(counts[paste0(prefix, seq_along(responses))])))
+}
+dat <- data.frame(
+  species = factor(rep(labels[counts$group], each = length(responses)), levels = labels),
+  trait = factor(rep(responses, times = nrow(counts)), levels = responses),
+  y = as_cells("count"),
+  censored = as_cells("limit") > 0
+)
+dat$y[as_cells("measured") == 0L] <- NA_integer_
+folds <- rep(counts$fold, each = length(responses))
+index <- seq_along(labels)
+K <- 0.65^abs(outer(index, index, "-"))
+dimnames(K) <- list(labels, labels)
+
+model <- cbind(y, censored) ~ 0 + trait +
+  phylo_latent(0 + trait | species, vcv = K, unique = TRUE) +
+  latent(0 + trait | species, unique = TRUE)
+ranks <- list(phy = 0:1, tip = 1:2)
+control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121402L)
+grid <- select_lv(model, dat, unit = "species", cluster = "species",
+                  family = censored_poisson(), control = control,
+                  ranks = ranks, criterion = "blocked_cv", folds = folds)
+grid$selected_ranks
+grid$table[, c("phy", "tip", "blocked_cv", "status")]
+grid$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+```
+
+The recorded run selected `phy = 1` and `tip = 1`. All 16 fold
+scores used 294 measured training cells and 98 measured held cells
+per fit. The held score uses exact count probabilities and the
+probability of observing at least each recorded limit. A failed required
+fold leaves a message in the table and withholds the winner.
+
+Use `grid$selected_fit` to work with the full-data refit. You can also
+request that refit directly with the same ranks and folds.
+The example disables standard errors. To compute intervals, refit the
+selected numeric ranks with `gllvmTMBcontrol(se = TRUE)` and inspect the
+fit diagnostics. Those intervals are conditional on the selected ranks.
+
+```{r censored-poisson-rank-shortcut, eval=FALSE}
+set.seed(121402L)
+fit <- gllvmTMB(model, dat, unit = "species", cluster = "species",
+                family = censored_poisson(), control = control,
+                rank_candidates = ranks, rank_criterion = "blocked_cv", rank_folds = folds)
+```
+
+## Compare ranks for grouped binomial responses
+
+Here each trait is a success count from 12 to 15 trials per unit.
+The formula supplies both successes and failures. BIC uses the number
+of measured groups of trials, one per observed trait and unit.
+
+```{r structured-binomial-ranks}
+success <- rank_data("structured-rank-binomial.csv")
+counts <- as.matrix(success)
+size <- 12L + (row(counts) + col(counts)) %% 4L
+failure <- size - counts
+colnames(failure) <- paste0("f", seq_len(ncol(failure)))
+units <- paste0("u", seq_len(nrow(success)))
+dat <- data.frame(unit = factor(units, levels = units), success, failure)
+K <- 0.65 ^ abs(outer(seq_along(units), seq_along(units), "-"))
+dimnames(K) <- list(units, units)
+f <- traits(cbind(t1, f1), cbind(t2, f2), cbind(t3, f3),
+            cbind(t4, f4), cbind(t5, f5)) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+
+grid <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                  ranks = list(phy = 0:2, tip = 1:2), criterion = "bic",
+                  family = binomial(), control = gllvmTMBcontrol(se = FALSE))
+grid$table[c("phy", "tip", "nobs", "status", "bic")]
+grid$selected_ranks
+```
+
+To compare predictive scores, use one fold assignment for every
+candidate. Here we hold out ten units at a time. Keep all measurements
+from a unit in one fold. The score approximates the joint log density
+of the held counts at the training estimates. Lower `blocked_cv` values
+indicate higher total log density. If a required fold fails, inspect
+its message in `blocked$folds`.
+
+```{r structured-binomial-blocked-ranks}
+folds <- rep(1:4, each = nrow(dat) %/% 4L)
+set.seed(18101L)
+blocked <- select_lv(f, data = dat, unit = "unit", cluster = "unit",
+                     ranks = list(phy = 0:1, tip = 1:2), criterion = "blocked_cv",
+                     folds = folds, family = binomial(), control = gllvmTMBcontrol(se = FALSE))
+blocked$table
+blocked$folds
+```
+
+### Keep trial totals with observed binomial counts
+
+For logit models, a missing success or failure count removes its
+whole cell. An observed zero success count still contributes its
+group of trials. Here five cells are missing, including cases where
+only the success or the failure count is unavailable. Use the same
+fold assignments across ranks.
+
+```{r structured-masked-binomial-ranks}
+masked_counts <- dat
+missing_unit <- c(3L, 13L, 24L, 35L, 38L)
+missing_column <- c("t1", "f2", "t3", "f4", "t5")
+for (i in seq_along(missing_unit)) {
+  masked_counts[missing_unit[i], missing_column[i]] <- NA_integer_
+}
+masked_binomial <- select_lv(f, masked_counts, unit = "unit", cluster = "unit",
+                             ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                             folds = folds, family = binomial(),
+                             control = gllvmTMBcontrol(se = FALSE))
+masked_binomial$table
+masked_binomial$folds[c("phy", "tip", "fold", "n_held", "trials_held", "log_score", "message")]
+masked_binomial$selected_ranks
+```
+
+Each grouped training trait needs observed successes and failures.
+Compare observed-cell BIC with `criterion = "bic"` and omit `folds`.
+Each measured success/failure pair contributes one cell to that
+BIC penalty.
+
+## Compare binomial ranks with a complementary log-log link
+
+Keep the link fixed across the rank grid. The example loads grouped
+success and trial counts for 24 units, with six measurements per unit.
+The data setup creates success and failure columns and assigns all
+measurements from a unit to the same held fold.
+
+```{r structured-binomial-cloglog-ranks, eval=FALSE}
+binomial_success_data <- read.csv(system.file("extdata", "structured-rank-cloglog.csv",
+                                              package = "gllvmTMB"))
+binomial_trial_data <- read.csv(system.file("extdata", "structured-rank-cloglog-trials.csv",
+                                            package = "gllvmTMB"))
+stopifnot(identical(binomial_success_data$group, binomial_trial_data$group))
+binomial_groups <- binomial_success_data$group
+binomial_units <- seq_len(24L)
+K_binomial <- 0.58 ^ abs(outer(binomial_units, binomial_units, "-"))
+dimnames(K_binomial) <- rep(list(as.character(binomial_units)), 2L)
+binomial_success <- binomial_success_data[paste0("t", 1:3)]
+binomial_failure <- binomial_trial_data[paste0("t", 1:3)] - binomial_success
+binomial_data <- data.frame(unit = factor(binomial_groups, levels = binomial_units),
+                           setNames(binomial_success, paste0("s", 1:3)),
+                           setNames(binomial_failure, paste0("f", 1:3)))
+binomial_fold <- (binomial_groups - 1L) %/% 6L + 1L
+binomial_model <- traits(t1 = cbind(s1, f1), t2 = cbind(s2, f2),
+                         t3 = cbind(s3, f3)) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_binomial, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+binomial_grid <- select_lv(binomial_model, data = binomial_data,
+                           unit = "unit", cluster = "unit",
+                           ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                           family = binomial(link = "cloglog"),
+                           control = gllvmTMBcontrol(se = FALSE))
+binomial_grid$table[c("phy", "tip", "nobs", "status", "message", "bic")]
+binomial_grid$selected_ranks
+```
+
+Use `binomial(link = "probit")` for probit. Cell BIC counts
+each measured successes-and-trials pair once. Both links also
+support blocked CV in this model. Give every row from a unit
+the same fold label in `binomial_fold`.
+
+```{r structured-binomial-cloglog-blocked-ranks, eval=FALSE}
+binomial_cv <- select_lv(binomial_model, data = binomial_data,
+                         unit = "unit", cluster = "unit",
+                         ranks = list(phy = 0:1, tip = 0:1),
+                         criterion = "blocked_cv", folds = binomial_fold,
+                         family = binomial(link = "cloglog"),
+                         control = gllvmTMBcontrol(se = FALSE))
+binomial_cv$folds
+binomial_cv$selected_ranks
+```
+
+The selector fits on the training units in each fold. It
+uses the held trial totals in the approximate joint log
+probability of the held units. If a fold cannot be fitted
+or scored, its row carries a message and selection returns
+without a winner.
+
+### Missing pairs in the binomial comparison
+
+Use `NA` for an unmeasured success or failure count. The selector
+omits that whole pair and keeps measured zeros. To compare a common
+mask in every candidate, apply it before calling `select_lv()`.
+This example omits the first trait at the first row and the third
+trait at the second row in each fold. Each fold needs at least two
+rows to construct this example mask.
+
+```{r structured-measured-binomial-cloglog, eval=FALSE}
+binomial_measured <- binomial_data
+for (fold in unique(binomial_fold)) {
+  rows <- which(binomial_fold == fold)
+  binomial_measured$s1[rows[1L]] <- NA_integer_
+  binomial_measured$f3[rows[2L]] <- NA_integer_
+}
+binomial_measured_cv <- select_lv(
+  binomial_model, data = binomial_measured, unit = "unit", cluster = "unit",
+  ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+  folds = binomial_fold, family = binomial(link = "cloglog"),
+  control = gllvmTMBcontrol(se = FALSE)
+)
+binomial_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held",
+                               "trials_train", "trials_held", "log_score", "message")]
+binomial_measured_cv$selected_ranks
+```
+
+For single-trial responses, use zero/one columns and mark an
+unmeasured value with `NA`.
+
+## Compare ranks for zero-inflated counts
+
+Use `zi_poisson()` when the model has structural zeros in addition
+to zeros that occur in the Poisson count process. Each trait has
+its own probability of a structural zero. The two covariance
+ranks act on the count predictor. Use `NA` for unmeasured cells
+and retain observed zeros and positive counts for every response.
+
+```{r structured-zip-ranks, eval=FALSE}
+zip_data <- read.csv(system.file("extdata", "examples",
+                                "structured-rank-zip.csv", package = "gllvmTMB"))
+units <- sort(unique(zip_data$group))
+zip_data$group <- factor(zip_data$group, levels = units)
+K_zip <- signif(0.48^abs(outer(units, units, "-")), 15)
+dimnames(K_zip) <- list(as.character(units), as.character(units))
+zip_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_zip, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+zip_grid <- select_lv(zip_model, zip_data, unit = "group", cluster = "group",
+                      ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                      family = zi_poisson(), control = gllvmTMBcontrol(se = FALSE))
+zip_grid$table[c("phy", "tip", "status", "message", "aic", "bic")]
+zip_grid$selected_ranks
+```
+
+The simulated example has six measurements per group. To compare
+held-group prediction, assign all six rows of each group to the same
+fold. Here each fold holds out six groups.
+
+```{r structured-zip-blocked-ranks, eval=FALSE}
+zip_folds <- (match(zip_data$group, units) - 1L) %/% 6L + 1L
+zip_cv <- select_lv(zip_model, zip_data, unit = "group", cluster = "group",
+                    ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                    folds = zip_folds, family = zi_poisson(),
+                    control = gllvmTMBcontrol(se = FALSE))
+zip_cv$folds
+zip_cv$selected_ranks
+```
+
+Each training fit estimates the count predictor and the structural-zero
+probabilities using measured training responses. Each response needs
+observed zeros and positive counts in every training fold. When the
+data have missing counts, the fold table reports measured cell and
+group counts. Inspect the fold messages and compare close scores
+before interpreting the selected model. Any required fold failure
+leaves the grid without a winner.
+
+### Missing zero-inflated Poisson counts
+
+Omit two measured counts in each fold of the same simulated dataset.
+The blocked comparison holds out the same groups as the complete-data
+example.
+
+```{r structured-measured-zip-ranks, eval=FALSE}
+zip_measured <- zip_data
+zip_measured$t1[36L * (0:3) + 1L] <- NA_integer_
+zip_measured$t3[36L * (0:3) + 2L] <- NA_integer_
+zip_ranks <- list(phy = 0:1, tip = 0:1)
+zip_control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121479)
+zip_measured_bic <- select_lv(
+  zip_model, zip_measured, unit = "group", cluster = "group",
+  ranks = zip_ranks, criterion = "bic", family = zi_poisson(),
+  control = zip_control
+)
+zip_measured_bic$table[c("phy", "tip", "nobs", "bic", "status", "message")]
+
+set.seed(121479)
+zip_measured_cv <- select_lv(
+  zip_model, zip_measured, unit = "group", cluster = "group",
+  ranks = zip_ranks, criterion = "blocked_cv", folds = zip_folds,
+  family = zi_poisson(), control = zip_control
+)
+zip_measured_cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+zip_measured_cv$selected_ranks
+```
+
+In the checked Linux run, BIC compared all four rank pairs on 424
+measured cells and selected `(phy = 0, tip = 0)`. The default blocked
+grid scored 15 of 16 folds. Fold four at `(phy = 1, tip = 1)` failed to
+converge, so the selector withheld the winner. The fold table keeps
+that row and its diagnostic. Every fold has 318 measured training
+cells and 106 measured held cells.
+
+## Compare ranks for zero-inflated NB2 counts
+
+Use `zi_nbinom2()` for a mixture with structural zeros and an
+NB2 count component. The count variance depends on the fitted
+mean and a trait-specific NB2 size. Each trait also has its own
+structural-zero probability. Use `NA` for unmeasured counts and retain
+measured zeros and positive observations in every trait.
+
+```{r structured-zinb2-ranks, eval=FALSE}
+zinb2_data <- read.csv(system.file("extdata", "examples",
+                                  "structured-rank-zinb2.csv", package = "gllvmTMB"))
+units <- sort(unique(zinb2_data$group))
+zinb2_data$group <- factor(zinb2_data$group, levels = units)
+K_zinb2 <- signif(0.48^abs(outer(units, units, "-")), 15)
+dimnames(K_zinb2) <- list(as.character(units), as.character(units))
+zinb2_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_zinb2, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+zinb2_grid <- select_lv(zinb2_model, zinb2_data, unit = "group", cluster = "group",
+                        ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                        family = zi_nbinom2(), control = gllvmTMBcontrol(se = FALSE))
+zinb2_grid$table[c("phy", "tip", "npar", "status", "message", "bic")]
+zinb2_grid$selected_ranks
+```
+
+Read the candidate messages alongside the scores. Each rank pair
+re-estimates the structural-zero probabilities and NB2 sizes.
+
+To compare held-group prediction on the same data, assign all
+measurements from a group to one fold.
+
+```{r structured-zinb2-blocked, eval=FALSE}
+zinb2_folds <- (match(zinb2_data$group, units) - 1L) %/% 6L + 1L
+set.seed(121479)
+zinb2_cv <- select_lv(zinb2_model, zinb2_data, unit = "group", cluster = "group",
+                     ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                     folds = zinb2_folds, family = zi_nbinom2(),
+                     control = gllvmTMBcontrol(se = FALSE))
+zinb2_cv$table
+zinb2_cv$folds[is.na(zinb2_cv$folds$log_score), ]
+zinb2_cv$selected_ranks
+```
+
+Each training trait needs zeros and positive counts. The held score
+uses that fold's training estimates of the count mean, NB2 size,
+structural-zero probability and covariance. It is the difference
+between the joint and training Laplace log likelihoods at those
+estimates. A required fold failure leaves the comparison without a
+winner. Intervals from the full-data refit are conditional on the
+selected ranks.
+
+On this example, the native R fitter can warn about unscaled
+curvature for `(phy = 0, tip = 1)` in fold four. In the checked
+run the prior-scaled precision remained positive and the held
+score agreed with Julia at the same fitted parameters. Check
+warnings alongside the fold table on your own data.
+
+For a measured-cell comparison on this fixture, omit two counts
+in each held fold and keep the same group assignments.
+
+```{r structured-measured-zinb2-blocked, eval=FALSE}
+zinb2_measured <- zinb2_data
+zinb2_measured$t1[36L * (0:3) + 1L] <- NA_integer_
+zinb2_measured$t3[36L * (0:3) + 2L] <- NA_integer_
+zinb2_ranks <- list(phy = 0:1, tip = 0:1)
+zinb2_control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121479)
+zinb2_measured_bic <- select_lv(
+  zinb2_model, zinb2_measured, unit = "group", cluster = "group",
+  ranks = zinb2_ranks, criterion = "bic", family = zi_nbinom2(),
+  control = zinb2_control
+)
+zinb2_measured_bic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status")]
+
+set.seed(121479)
+zinb2_measured_cv <- select_lv(
+  zinb2_model, zinb2_measured, unit = "group", cluster = "group",
+  ranks = zinb2_ranks, criterion = "blocked_cv",
+  folds = zinb2_folds, family = zi_nbinom2(),
+  control = zinb2_control
+)
+zinb2_measured_cv$table
+zinb2_measured_cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+```
+
+The masked comparison has 318 measured training cells and 106
+measured held cells in each fold. If a training response loses
+all of its measured zeros or positive counts, the fold table
+records the support failure. Check `zinb2_measured_cv$selected_fit`
+for an eligible full-data refit.
+
+In the checked local run, cell BIC chose `(phy = 0, tip = 0)`
+and group BIC chose `(phy = 0, tip = 1)` in both packages. The
+R blocked grid chose `(phy = 1, tip = 0)`. Julia chose
+`(phy = 1, tip = 1)`. Both scorers agreed when given the same
+fitted training parameters. One training fold reached a different
+optimizer solution and accounted for most of the held-score difference.
+
+## Compare ranks for zero-inflated binomial counts
+
+Use `zi_binomial()` when each cell counts successes from a known
+number of trials and a structural-zero component is part of the
+model. Supply measured zeros and positive counts for each trait.
+Each trait needs at least one measured cell with two or
+more trials. The rank acts on the binomial success predictor.
+Each trait also has a structural-zero intercept.
+
+```{r structured-zib-ranks, eval=FALSE}
+zib_data <- read.csv(system.file("extdata", "examples",
+                                "structured-rank-zib.csv", package = "gllvmTMB"))
+units <- sort(unique(zib_data$group))
+zib_data$group <- factor(zib_data$group, levels = units)
+K_zib <- signif(0.48^abs(outer(units, units, "-")), 15)
+dimnames(K_zib) <- list(as.character(units), as.character(units))
+zib_model <- traits(t1 = cbind(t1, t1_trials - t1),
+                    t2 = cbind(t2, t2_trials - t2),
+                    t3 = cbind(t3, t3_trials - t3)) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_zib, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+set.seed(121479)
+zib_grid <- select_lv(zib_model, zib_data, unit = "group", cluster = "group",
+                      ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                      family = zi_binomial(), control = gllvmTMBcontrol(se = FALSE))
+zib_grid$table[c("phy", "tip", "status", "message", "aic", "bic", "bic_sites")]
+zib_grid$selected_ranks
+```
+
+The paired columns hold successes and failures. BIC counts the
+observed trait cells, and `bic_sites` counts groups. Read the
+diagnostics alongside the scores before using the selected fit.
+Intervals from that fit are conditional on the selected ranks.
+
+For whole-group prediction, assign all rows of a group to the same
+fold. Every training trait needs zeros, positive counts and at least
+one cell with two or more trials.
+
+```{r structured-zib-blocked, eval=FALSE}
+zib_folds <- (match(zib_data$group, units) - 1L) %/% 6L + 1L
+set.seed(121479)
+zib_cv <- select_lv(zib_model, zib_data, unit = "group", cluster = "group",
+                     ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                     folds = zib_folds, family = zi_binomial(),
+                     control = gllvmTMBcontrol(se = FALSE))
+zib_cv$table
+zib_cv$folds[is.na(zib_cv$folds$log_score), ]
+zib_cv$selected_ranks
+```
+
+The held score subtracts the training Laplace log likelihood from
+the joint Laplace log likelihood at that fold's training estimates.
+Both calculations use the successes and trial counts for their own
+cells. A failed required fold leaves the comparison without a winner.
+
+In this example R can warn about unscaled curvature for the
+`(phy = 1, tip = 1)` candidate in fold four. For that fit, the
+prior-standardized precision remained positive and Julia
+reproduced the held score at the same fitted parameters.
+Inspect warnings and the fold table on your own data.
+
+### Missing successes and denominators
+
+Use `NA` for an unmeasured success count or denominator. Either
+missing value omits the whole cell. The trial counts of the
+remaining cells still enter the likelihood individually.
+
+```{r structured-measured-zib-ranks, eval=FALSE}
+zib_measured <- zib_data
+zib_measured$t1[36L * (0:3) + 1L] <- NA_integer_
+zib_measured$t3_trials[36L * (0:3) + 2L] <- NA_integer_
+zib_ranks <- list(phy = 0:1, tip = 0:1)
+zib_control <- gllvmTMBcontrol(se = FALSE)
+set.seed(121479)
+zib_measured_bic <- select_lv(
+  zib_model, zib_measured, unit = "group", cluster = "group",
+  ranks = zib_ranks, criterion = "bic", family = zi_binomial(),
+  control = zib_control
+)
+zib_measured_bic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status", "message")]
+zib_measured_bic$selected_ranks
+
+set.seed(121479)
+zib_measured_cv <- select_lv(
+  zib_model, zib_measured, unit = "group", cluster = "group",
+  ranks = zib_ranks, criterion = "blocked_cv", folds = zib_folds,
+  family = zi_binomial(), control = zib_control
+)
+zib_measured_cv$folds[c("phy", "tip", "fold", "n_train", "n_held",
+                        "trials_train", "trials_held", "log_score", "message")]
+zib_measured_cv$selected_ranks
+```
+
+The comparison uses 424 measured cells. Each fold has 318 training
+cells with 4,293 trials and 106 held cells with 1,431 trials.
+In the checked local runs, both packages compared all four BIC
+candidates and scored all 16 held folds. Cell BIC and blocked CV
+selected `(phy = 0, tip = 0)`.
+Inspect failed fold messages before using `zib_measured_cv$selected_fit`.
+
+## Compare Gaussian measurements and Gamma amounts
+
+Use Gaussian identity for responses measured on the real line and
+Gamma log for strictly positive amounts. The Gaussian traits share
+one residual SD. Each Gamma trait estimates its own shape. Repeat
+Gaussian measurements within groups to identify the residual SD
+separately from the group effects.
+
+```{r measured-gaussian-gamma-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-mixed-gaussian-gamma.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-poisson-gamma-kernel.csv"),
+                        header = FALSE))
+groups <- as.character(seq_len(nrow(K)))
+dimnames(K) <- list(groups, groups)
+data$group <- factor(data$group, levels = groups)
+families <- list(t1 = gaussian(), t2 = Gamma(link = "log"), t3 = gaussian(),
+                 t4 = Gamma(link = "log"), t5 = Gamma(link = "log"))
+model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+ranks <- list(phy = 0:1, tip = 0:1)
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+set.seed(4115)
+ic <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "bic", control = control, missing = missing)
+set.seed(4115)
+cv <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "blocked_cv", folds = data$fold,
+                control = control, missing = missing)
+ic$table
+cv$table
+cv$folds
+```
+
+The example compares four rank pairs on 392 measured cells from
+40 groups. Cell BIC uses the 392 cells and group BIC uses 40 groups.
+Each blocked fit uses 294 observed training cells and scores 98 held
+cells. Both parts of a held log score use the Gaussian SD and Gamma
+shapes estimated in that fold's training set. Here AIC, both BICs and
+blocked CV select (1,1). The fold table records any missing score and
+its message. A missing required score withholds the CV winner.
+Intervals from the selected fit are conditional on its chosen ranks.
+
+## Compare ranks across Gaussian, Poisson and Gamma traits
+
+Use a family list named by response column when a model combines Gaussian
+measurements, counts and positive amounts. Here `t1` and `t3` share a
+Gaussian residual SD, `t4` has a Poisson log rate, and `t2` and `t5` each
+estimate a Gamma shape. The 40 groups have two rows each. Repeated
+Gaussian observations let the model estimate the residual SD separately
+from the two group effects.
+
+```{r measured-gaussian-poisson-gamma-ranks, eval=FALSE}
+library(gllvmTMB)
+
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-mixed-gaussian-poisson-gamma.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-poisson-gamma-kernel.csv"),
+                        header = FALSE))
+groups <- as.character(seq_len(nrow(K)))
+dimnames(K) <- list(groups, groups)
+data$group <- factor(data$group, levels = groups)
+families <- list(t1 = gaussian(), t2 = Gamma(link = "log"), t3 = gaussian(),
+                 t4 = poisson(link = "log"), t5 = Gamma(link = "log"))
+model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+ranks <- list(phy = 0:1, tip = 0:1)
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+set.seed(4115)
+ic <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "bic", control = control, missing = missing)
+set.seed(4115)
+cv <- select_lv(model, data, unit = "group", cluster = "group", family = families,
+                ranks = ranks, criterion = "blocked_cv", folds = data$fold,
+                control = control, missing = missing)
+ic$table[c("phy", "tip", "nobs", "bic", "bic_sites", "status")]
+cv$table
+cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+
+set.seed(4115)
+fit <- gllvmTMB(model, data, unit = "group", cluster = "group", family = families,
+                control = control, missing = missing, rank_candidates = ranks,
+                rank_criterion = "blocked_cv", rank_folds = data$fold)
+fit$select_lv$selected_ranks
+```
+
+![Blocked cross-validation loss by phylogenetic and nonphylogenetic rank. The pair (1,1) has the lowest loss.](figures/structured-rank-mixed-gaussian-poisson-gamma-cv.png)
+
+The cell BIC uses 392 measured responses and the group BIC uses 40
+groups. Each of the four whole-group folds fits on 294 measured
+responses and scores the other 98 jointly. Both BIC comparisons and
+blocked CV choose rank one for each source here. The information
+criteria use nominal parameter counts, even where a fitted source
+variance approaches zero. A missing required fold score withholds the
+CV winner. Check the fold table's `message` column to see which fit
+failed before using the selected model.
+Intervals from the selected fit are conditional on the chosen ranks.
+
+## Compare Gaussian measurements and NB2 counts
+
+Compare ranks for one Gaussian measurement and two overdispersed count
+traits. The simulated data have four observations per group. These
+repeats separate the Gaussian residual SD from the group effects. Each
+count trait estimates its own NB2 size. Keep measured zeros and omit
+unmeasured cells. Assign every row from a group to the same fold.
+
+```{r measured-gaussian-nb2-ranks, eval=FALSE}
+library(gllvmTMB)
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+data <- read.csv(asset("structured-rank-mixed-gaussian-nb2.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-gaussian-nb2-kernel.csv"),
+                        header = FALSE))
+groups <- seq_len(nrow(K))
+dimnames(K) <- list(groups, groups)
+data$group <- factor(data$group, levels = groups)
+model <- traits(measurement, count_a, count_b) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE, d = "auto") +
+  latent(0 + trait | group, unique = TRUE, d = "auto")
+family <- list(measurement = gaussian(), count_a = nbinom2(), count_b = nbinom2())
+ranks <- list(0:1, 0:1) # Formula order: phylogenetic, then nonphylogenetic
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+
+set.seed(5062)
+automatic <- gllvmTMB(model, data, family = family, control = control, missing = missing)
+automatic$select_lv$table
+
+set.seed(5062)
+ic <- select_lv(model, data, family = family,
+                ranks = ranks, criterion = "bic", control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, data, family = family,
+                ranks = ranks, criterion = "blocked_cv", folds = data$fold,
+                control = control, missing = missing)
+ic$terms
+stopifnot(identical(ic$table, automatic$select_lv$table))
+cv$table
+cv$folds[c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+
+set.seed(5062)
+fit <- gllvmTMB(model, data, unit = "group", cluster = "group", family = family,
+                control = control, missing = missing, rank_candidates = ranks,
+                rank_criterion = "blocked_cv", rank_folds = data$fold)
+fit$select_lv$selected_ranks
+```
+
+![Blocked cross-validation loss above the minimum for each rank pair. Both pairs with tip rank one score within 0.04 loss units on the R fit.](figures/structured-rank-mixed-gaussian-nb2-cv.png)
+
+Cell BIC uses 468 observed responses. Each blocked fold trains on 30
+groups (351 observed responses) and scores 10 groups (117 observed
+responses). Both the Gaussian SD and NB2 sizes used for scoring come from
+that fold's training fit. Both packages select `(phy = 0, tip = 1)` by
+BIC and `(phy = 1, tip = 1)` by blocked CV on these data. In each package
+the two candidates with tip rank one are within 0.04 loss units of
+each other. Inspect the candidate and fold messages before
+using the selected fit. The selector withholds the CV winner if a required
+fold fails. Intervals from the selected fit are conditional on the chosen ranks.
+
+### Use a fixed animal relatedness matrix
+
+For BIC, the same Gaussian–NB2 data can be fitted with a labelled animal
+relatedness matrix. Keep the raw zero counts, and use
+`miss_control(response = "include")` so the likelihood skips only the
+12 unmeasured cells. Both terms group by `group`, and both retain their
+trait-specific variances when the rank is zero. Within-group Gaussian
+replicates identify the fitted common Gaussian observation SD.
+
+```{r animal-mixed-gaussian-nb2}
+library(gllvmTMB)
+animal_nb2_asset <- function(suffix) {
+  system.file("extdata", paste0("structured-rank-mixed-gaussian-nb2", suffix),
+              package = "gllvmTMB")
+}
+animal_nb2_data <- read.csv(animal_nb2_asset(".csv"))
+animal_nb2_A <- as.matrix(read.csv(animal_nb2_asset("-kernel.csv"), header = FALSE))
+animal_nb2_groups <- seq_len(nrow(animal_nb2_A))
+dimnames(animal_nb2_A) <- list(animal_nb2_groups, animal_nb2_groups)
+animal_nb2_data$group <- factor(animal_nb2_data$group, levels = animal_nb2_groups)
+animal_nb2_formula <- traits(measurement, count_a, count_b) ~ 1 +
+  animal_latent(0 + trait | group, A = animal_nb2_A, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto", unique = TRUE)
+animal_nb2_family <- list(measurement = gaussian(), count_a = nbinom2(), count_b = nbinom2())
+set.seed(5062)
+animal_nb2_fit <- gllvmTMB(animal_nb2_formula, data = animal_nb2_data,
+  family = animal_nb2_family, control = gllvmTMBcontrol(se = FALSE),
+  missing = miss_control(response = "include"), silent = TRUE)
+animal_nb2_fit$select_lv$table[, c("animal", "tip", "status", "nobs", "bic")]
+```
+
+The BIC sample size is 468 measured trait cells. The selected ranks are
+`animal = 0` and `tip = 1`. The matching explicit search uses
+`select_lv()` with `ranks = list(animal = 0:1, tip = 0:1)` and
+`criterion = "bic"`. This fixed-A workflow covers Gaussian and NB2
+traits together.
+
+Use the original data and its supplied folds to predict held-out
+groups. A required fold that fails leaves the comparison without a winner.
+
+```{r animal-mixed-gaussian-nb2-cv}
+set.seed(5062)
+animal_nb2_cv <- gllvmTMB(animal_nb2_formula, data = animal_nb2_data,
+  family = animal_nb2_family, control = gllvmTMBcontrol(se = FALSE),
+  missing = miss_control(response = "include"), silent = TRUE,
+  rank_criterion = "blocked_cv", rank_folds = animal_nb2_data$fold)
+animal_nb2_cv$select_lv$table[, c("animal", "tip", "blocked_cv", "status")]
+```
+
+Blocked CV chooses `(animal = 1, tip = 1)` here. Its loss is about 0.036
+lower than the loss at the BIC-selected ranks.
+
+### Add a Poisson count trait
+
+Use the same kernel and whole-group folds to compare the Gaussian
+measurement, NB2 counts in `count_a`, and Poisson counts in `count_b`.
+Use the matching response table, which has simulated Poisson observations
+in `count_b`. Run this after the example above.
+
+```{r measured-gaussian-poisson-nb2-ranks, eval=FALSE}
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-poisson-nb2.csv"))
+mixed$group <- factor(mixed$group, levels = groups)
+family$count_b <- poisson()
+set.seed(5062)
+fit <- gllvmTMB(model, mixed, family = family, control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, mixed, family = family, ranks = ranks,
+                criterion = "blocked_cv", folds = mixed$fold,
+                control = control, missing = missing)
+fit$select_lv$table
+cv$folds
+```
+
+### Combine Gaussian measurements, Gamma amounts and NB2 counts
+
+Use the same kernel and groups with a measured Gaussian trait, an NB2 count,
+and a positive Gamma amount. The model estimates one Gaussian residual SD,
+one NB2 size, and one Gamma shape. Run this after the Gaussian–NB2 example
+to reuse its kernel and fitting options.
+
+```{r measured-gaussian-gamma-nb2-ranks, eval=FALSE}
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-gamma-nb2.csv"))
+mixed$group <- factor(mixed$group, levels = groups)
+model <- traits(measurement, count_a, amount) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE, d = "auto") +
+  latent(0 + trait | group, unique = TRUE, d = "auto")
+family <- list(measurement = gaussian(), count_a = nbinom2(),
+               amount = Gamma(link = "log"))
+set.seed(5062)
+fit <- gllvmTMB(model, mixed, family = family, control = control, missing = missing)
+set.seed(5062)
+ic <- select_lv(model, mixed, family = family, ranks = ranks, criterion = "bic",
+                control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, mixed, family = family, ranks = ranks,
+                criterion = "blocked_cv", folds = mixed$fold,
+                control = control, missing = missing)
+stopifnot(identical(fit$select_lv$table, ic$table))
+ic$table
+cv$folds
+```
+
+### Use an animal matrix with Gamma and NB2
+
+Compare ranks for the same mixed data using a fixed, labelled animal
+relatedness matrix. The Gaussian measurement has repeated observations
+within groups, the Gamma trait uses a log link and has its own shape,
+and the NB2 trait has its own size. The likelihood preserves the 468
+measured trait cells, including observed zeros in the count trait.
+
+```{r animal-mixed-gaussian-gamma-nb2}
+library(gllvmTMB)
+animal_gamma_data <- read.csv(system.file("extdata",
+  "structured-rank-mixed-gaussian-gamma-nb2.csv", package = "gllvmTMB"))
+animal_gamma_A <- as.matrix(read.csv(system.file("extdata",
+  "structured-rank-mixed-gaussian-nb2-kernel.csv", package = "gllvmTMB"),
+  header = FALSE))
+animal_gamma_groups <- seq_len(nrow(animal_gamma_A))
+dimnames(animal_gamma_A) <- list(animal_gamma_groups, animal_gamma_groups)
+animal_gamma_data$group <- factor(animal_gamma_data$group, levels = animal_gamma_groups)
+animal_gamma_formula <- traits(measurement, count_a, amount) ~ 1 +
+  animal_latent(0 + trait | group, A = animal_gamma_A, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto", unique = TRUE)
+animal_gamma_family <- list(measurement = gaussian(), count_a = nbinom2(),
+                            amount = Gamma(link = "log"))
+set.seed(5062)
+animal_gamma_fit <- gllvmTMB(animal_gamma_formula, data = animal_gamma_data,
+  family = animal_gamma_family, control = gllvmTMBcontrol(se = FALSE),
+  missing = miss_control(response = "include"), silent = TRUE)
+animal_gamma_fit$select_lv$table[, c("animal", "tip", "status", "nobs", "bic")]
+```
+
+Measured-cell BIC selects `animal = 0` and `tip = 1`. The equivalent
+explicit call uses `select_lv()` with the same formula, data, family and
+fit settings, plus `ranks = list(animal = 0:1, tip = 0:1)` and
+`criterion = "bic"`. A zero rank retains the animal trait variances.
+On this example, the automatic and explicit tables agree within each
+package, and R and Julia choose the same ranks. Some nonwinning
+candidates had different fitted likelihoods across packages. Optimizer
+settings and starting values can affect these scores.
+
+Use the supplied folds to hold out whole groups. Each training
+fold needs repeated observed Gaussian measurements and a positive
+count for the NB2 trait.
+
+```{r animal-mixed-gaussian-gamma-nb2-cv}
+set.seed(5062)
+animal_gamma_cv <- gllvmTMB(animal_gamma_formula, data = animal_gamma_data,
+  family = animal_gamma_family, control = gllvmTMBcontrol(se = FALSE),
+  missing = miss_control(response = "include"), silent = TRUE,
+  rank_criterion = "blocked_cv", rank_folds = animal_gamma_data$fold)
+animal_gamma_cv$select_lv$table[, c("animal", "tip", "blocked_cv", "status")]
+```
+
+Blocked CV selects `(1, 1)` here. Its loss is about 3.94 lower than the
+loss at the BIC-selected ranks.
+
+### Add a binary trait
+
+Add a binary response using the same groups and covariance sources. Each
+training fold needs both binary outcomes. If a required fold cannot be
+scored, the selector withholds the blocked-CV winner.
+
+```{r measured-gaussian-gamma-nb2-bernoulli-ranks, eval=FALSE}
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-gamma-nb2-bernoulli.csv"))
+mixed$group <- factor(mixed$group, levels = groups)
+model <- traits(measurement, count_a, amount, binary) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, unique = TRUE, d = "auto") +
+  latent(0 + trait | group, unique = TRUE, d = "auto")
+family$binary <- binomial()
+set.seed(5062)
+fit <- gllvmTMB(model, mixed, family = family, control = control, missing = missing)
+set.seed(5062)
+cv <- select_lv(model, mixed, family = family, ranks = ranks,
+                criterion = "blocked_cv", folds = mixed$fold,
+                control = control, missing = missing)
+fit$select_lv$table
+cv$folds
+```
+
+## Compare ranks for Poisson counts and Gamma amounts
+
+Use a family list named by trait to compare ranks for counts and
+positive amounts in the same model. The Poisson traits use a log rate.
+The Gamma traits use a log mean and each estimates its own shape.
+The example loads the two CSV files bundled with gllvmTMB.
+
+```{r measured-poisson-gamma-ranks, eval=FALSE}
+library(gllvmTMB)
+
+pg_data <- read.csv(system.file("extdata", "structured-rank-mixed-poisson-gamma.csv",
+                                package = "gllvmTMB"))
+pg_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-poisson-gamma-kernel.csv", package = "gllvmTMB"
+), header = FALSE))
+units <- seq_len(nrow(pg_kernel))
+dimnames(pg_kernel) <- rep(list(as.character(units)), 2L)
+pg_data$group <- factor(pg_data$group, levels = units)
+pg_families <- list(t1 = Gamma(link = "log"), t2 = Gamma(link = "log"),
+                    t3 = poisson(), t4 = poisson(), t5 = poisson())
+pg_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = pg_kernel, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+pg_ranks <- list(phy = 0:1, tip = 1:2)
+pg_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(3615)
+pg_bic <- select_lv(pg_model, pg_data, unit = "group", cluster = "group",
+                    family = pg_families, ranks = pg_ranks, criterion = "bic",
+                    control = pg_control, missing = miss_control(response = "include"))
+set.seed(3615)
+pg_cv <- select_lv(pg_model, pg_data, unit = "group", cluster = "group",
+                   family = pg_families, ranks = pg_ranks, criterion = "blocked_cv",
+                   folds = pg_data$fold, control = pg_control,
+                   missing = miss_control(response = "include"))
+pg_bic$table
+pg_cv$table
+pg_cv$folds
+pg_bic$selected_ranks
+pg_cv$selected_ranks
+```
+
+The fixture has 392 measured outcomes across 40 groups. There are
+two Gamma traits and three Poisson traits. Each fold estimates the
+model on 30 groups (294 measured outcomes) and scores the other ten
+groups (98 outcomes). Cell BIC uses the 392 measured outcomes and
+group BIC uses the 40 groups. Blocked CV loss is the negative sum
+of the held log scores. Use smaller values for each comparison.
+Set `criterion="bic_sites"` to select by group BIC.
+
+| Phylogenetic rank | Nonphylogenetic rank | AIC | Cell BIC | Group BIC | Blocked CV loss |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 1686.56 | 1773.93 | 1723.72 | 849.84 |
+| 0 | 2 | 1657.11 | 1760.37 | 1701.02 | 820.38 |
+| 1 | 1 | 1651.29 | 1758.51 | 1696.89 | 814.00 |
+| 1 | 2 | 1658.37 | 1781.48 | 1710.73 | 817.33 |
+
+All four criteria choose (1,1) on this fixture. For a missing held
+score, read the message in the fold table. One missing required
+score withholds the CV winner. Intervals from the selected fit
+are conditional on its chosen ranks.
+
+## Compare ranks for hurdle Poisson counts
+
+Use `hurdle_poisson()` when you want occurrence and positive counts
+to have separate predictors. The occurrence component estimates one
+logit intercept per trait. The zero-truncated Poisson component
+uses the two covariance sources on its log mean. Measured zeros
+inform occurrence and count toward cell BIC. Positive counts
+inform both components. `read.csv()` reads unmeasured cells as `NA`,
+which leaves them out of both likelihood components.
+
+```{r measured-hurdle-poisson-ranks, eval=FALSE}
+library(gllvmTMB)
+
+hurdle_data <- read.csv(system.file("extdata", "structured-rank-hurdle-poisson.csv",
+                                    package = "gllvmTMB"))
+hurdle_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-exponential-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(nrow(hurdle_kernel))
+dimnames(hurdle_kernel) <- rep(list(as.character(units)), 2L)
+hurdle_data$unit <- factor(hurdle_data$unit, levels = units)
+hurdle_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = hurdle_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+hurdle_ranks <- list(phy = 0:1, tip = 1:2)
+hurdle_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(2915)
+hurdle_bic <- select_lv(hurdle_model, hurdle_data, unit = "unit", cluster = "unit",
+                        family = hurdle_poisson(), ranks = hurdle_ranks,
+                        criterion = "bic", control = hurdle_control)
+set.seed(2915)
+hurdle_cv <- select_lv(hurdle_model, hurdle_data, unit = "unit", cluster = "unit",
+                       family = hurdle_poisson(), ranks = hurdle_ranks,
+                       criterion = "blocked_cv", folds = hurdle_data$fold,
+                       control = hurdle_control)
+hurdle_bic$table
+hurdle_cv$folds[is.na(hurdle_cv$folds$log_score), ]
+hurdle_cv$selected_ranks
+```
+
+The table contains 392 measured outcomes, of which 219 are positive.
+Keep all measurements of the same group in one fold. Each fold trains
+on 30 groups (294 measured outcomes) and scores the other 10 groups
+(98 measured outcomes).
+Cell BIC selects (0,1) and blocked CV selects (0,2) on this R fixture.
+The selected fit stores the occurrence estimates and the native
+positive-count fit in `count_fit`. If a required fold has no score,
+inspect its message in `hurdle_cv$folds`.
+
+## Compare ranks for hurdle negative binomial counts
+
+Use `hurdle_nbinom2()` when the positive counts need an estimated
+negative binomial size. Each trait has its own size and occurrence
+intercept. The two covariance ranks act on the positive-count mean.
+Each measured zero contributes to occurrence and the cell BIC sample
+size. An unmeasured cell contributes to neither likelihood component.
+
+```{r measured-hurdle-nbinom2-ranks, eval=FALSE}
+library(gllvmTMB)
+
+nb2_data <- read.csv(system.file("extdata", "structured-rank-hurdle-nbinom2.csv",
+                                package = "gllvmTMB"))
+nb2_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-exponential-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(nrow(nb2_kernel))
+dimnames(nb2_kernel) <- rep(list(as.character(units)), 2L)
+nb2_data$unit <- factor(nb2_data$unit, levels = units)
+nb2_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = nb2_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+nb2_ranks <- list(phy = 0:1, tip = 1:2)
+nb2_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(2915)
+nb2_bic <- select_lv(nb2_model, nb2_data, unit = "unit", cluster = "unit",
+                     family = hurdle_nbinom2(), ranks = nb2_ranks,
+                     criterion = "bic", control = nb2_control)
+set.seed(2915)
+nb2_cv <- select_lv(nb2_model, nb2_data, unit = "unit", cluster = "unit",
+                    family = hurdle_nbinom2(), ranks = nb2_ranks,
+                    criterion = "blocked_cv", folds = nb2_data$fold,
+                    control = nb2_control)
+nb2_bic$table[, c("phy", "tip", "bic", "status", "message")]
+nb2_cv$folds[is.na(nb2_cv$folds$log_score), ]
+nb2_cv$selected_ranks
+```
+
+The example pairs each measured positive count with a zero in the
+same group. The 784 measured outcomes include 392 positives. Keep each
+group together. Each fold trains on 30 groups (588 measured outcomes)
+and scores the other 10 groups (196 measured outcomes). Cell BIC
+selects (0,1). All 16 held scores are finite, and blocked CV selects
+(0,2). The selected fit stores the positive-count model in `count_fit`.
+
+A size near the Poisson limit can make a candidate ineligible. Inspect
+`nb2_bic$table` and `nb2_cv$folds` for the reason before using the
+selected fit. Inference from the selected fit is conditional on its ranks.
+
+## Compare ranks for hurdle Beta responses
+
+Use `delta_beta()` to fit a trait-specific logit intercept for occurrence
+and a Beta model for the positive proportions. Each trait has its own Beta
+precision. The two covariance ranks act on the logit mean of the positive
+part. Use zeros and proportions between `1e-12` and `1 - 1e-12`, inclusive.
+Missing measurements enter neither part of the likelihood.
+
+```{r measured-hurdle-beta-ranks, eval=FALSE}
+library(gllvmTMB)
+
+beta_data <- read.csv(system.file("extdata", "structured-rank-hurdle-beta.csv",
+                                  package = "gllvmTMB"))
+beta_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-hurdle-beta-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(nrow(beta_kernel))
+dimnames(beta_kernel) <- rep(list(as.character(units)), 2L)
+beta_data$unit <- factor(beta_data$unit, levels = units)
+beta_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = beta_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+beta_ranks <- list(phy = 0:1, tip = 1:2)
+beta_control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(121402)
+beta_bic <- select_lv(beta_model, beta_data, unit = "unit", cluster = "unit",
+                      family = delta_beta(), ranks = beta_ranks,
+                      criterion = "bic", control = beta_control)
+set.seed(121402)
+beta_cv <- select_lv(beta_model, beta_data, unit = "unit", cluster = "unit",
+                     family = delta_beta(), ranks = beta_ranks,
+                     criterion = "blocked_cv", folds = beta_data$fold,
+                     control = beta_control)
+beta_bic$table
+beta_cv$folds[is.na(beta_cv$folds$log_score), ]
+beta_cv$selected_ranks
+```
+
+The table pairs 392 measured interior proportions with 392 measured
+zeros. Cell BIC counts all 784 measured outcomes. Keep each group in a
+single fold. Each fit trains on 30 groups (588 measured outcomes) and
+scores 10 held groups (196 outcomes). Each training trait needs measured
+zeros and positive proportions. A held block with zeros alone contributes
+occurrence mass. The Beta contribution is a density, so a held log score
+can be positive.
+
+Cell BIC and blocked CV both select (0,2) on this fixture. A missing
+required fold score leaves the CV winner undecided. The selected fit
+stores the Beta model in `positive_fit` and uses both components for
+`logLik()`. Inference is conditional on the selected ranks.
+
+## Compare ranks for delta responses
+
+Use a standard delta model for nonnegative measurements with genuine
+zeros and continuous positive amounts. A shared predictor gives the
+log odds of occurrence and the location of the positive amounts. For
+delta lognormal it is the mean of `log(y)` among positive amounts. For
+delta Gamma its exponential is the mean of the positive amounts.
+
+```{r delta-rank-grid, eval=FALSE}
+delta_data <- read.csv(system.file("extdata", "structured-rank-delta.csv",
+                                  package = "gllvmTMB"))
+delta_kernel_file <- system.file("extdata", "structured-rank-delta-kernel.csv", package = "gllvmTMB")
+K_delta <- as.matrix(read.csv(delta_kernel_file, row.names = 1, check.names = FALSE))
+delta_formula <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_delta, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+delta_grid <- select_lv(delta_formula, delta_data, unit = "group", cluster = "group",
+                        family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
+                        criterion = "bic", control = gllvmTMBcontrol(se = FALSE))
+delta_grid$table[, c("phy", "tip", "status", "message", "aic", "bic", "bic_sites")]
+delta_grid$selected_ranks
+```
+
+Use `delta_gamma()` for positive amounts with a Gamma distribution.
+The information-criterion comparison uses repeated measurements,
+zeros and at least two distinct positive amounts per trait. Use
+`NA` for unmeasured amounts.
+Both sources retain a diagonal variance term per trait at rank zero.
+BIC counts zeros as observed cells, and `bic_sites` counts groups.
+Inspect each candidate's status and score before using the selected
+fit. Intervals from the selected model condition on its ranks.
+
+For prediction on held groups, assign all measurements in each
+group to one fold. Each training trait needs zeros and at least
+two distinct positive amounts.
+
+```{r delta-blocked-rank-grid, eval=FALSE}
+delta_cv <- select_lv(delta_formula, delta_data, unit = "group", cluster = "group",
+                      family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
+                      criterion = "blocked_cv", folds = delta_data$fold,
+                      control = gllvmTMBcontrol(se = FALSE))
+delta_cv$table
+delta_cv$folds[is.na(delta_cv$folds$log_score), ]
+delta_cv$selected_ranks
+```
+
+The held score subtracts the training Laplace log likelihood
+from the joint Laplace log likelihood at the training estimates.
+A positive amount contributes a density, so its log density can
+be positive. A missing required fold score withholds the winner.
+
+### Missing amounts in the delta model
+
+Omit two measurements in each fold of the same example. Observed
+zeros still inform the occurrence part of the model.
+
+```{r measured-delta-ranks, eval=FALSE}
+delta_measured <- delta_data
+for (fold in sort(unique(delta_data$fold))) {
+  rows <- which(delta_data$fold == fold)
+  delta_measured$t1[rows[1L]] <- NA_real_
+  delta_measured$t3[rows[2L]] <- NA_real_
+}
+delta_measured_bic <- select_lv(
+  delta_formula, delta_measured, unit = "group", cluster = "group",
+  family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "bic_sites", control = gllvmTMBcontrol(se = FALSE)
+)
+delta_measured_bic$table[, c("phy", "tip", "status", "nobs", "bic_sites", "message")]
+delta_measured_bic$selected_ranks
+delta_measured_cv <- select_lv(
+  delta_formula, delta_measured, unit = "group", cluster = "group",
+  family = delta_lognormal(), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "blocked_cv", folds = delta_data$fold,
+  control = gllvmTMBcontrol(se = FALSE)
+)
+delta_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+delta_measured_cv$selected_ranks
+```
+
+Site BIC uses groups with measurements. Each fold uses 318 measured
+training and 106 measured held cells. In the checked run, one rank
+pair failed to fit in fold 4. The fold table retained the message,
+and `selected_ranks` returned `NULL`.
+
+### Missing amounts with a Gamma positive component
+
+Use the Gamma fixture with the same groups, kernel and omission
+positions. Its positive amounts follow a Gamma distribution.
+
+```{r measured-delta-gamma-ranks, eval=FALSE}
+delta_gamma_measured <- read.csv(system.file(
+  "extdata", "structured-rank-delta-gamma.csv", package = "gllvmTMB"
+))
+stopifnot(identical(delta_gamma_measured$group, delta_data$group),
+          identical(delta_gamma_measured$fold, delta_data$fold))
+for (fold in sort(unique(delta_gamma_measured$fold))) {
+  rows <- which(delta_gamma_measured$fold == fold)
+  delta_gamma_measured$t1[rows[1L]] <- NA_real_
+  delta_gamma_measured$t3[rows[2L]] <- NA_real_
+}
+delta_gamma_cv <- select_lv(
+  delta_formula, delta_gamma_measured, unit = "group", cluster = "group",
+  family = delta_gamma(), ranks = list(phy = 0:1, tip = 0:1),
+  criterion = "blocked_cv", folds = delta_gamma_measured$fold,
+  control = gllvmTMBcontrol(se = FALSE)
+)
+delta_gamma_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+delta_gamma_cv$selected_ranks
+```
+
+All 16 held comparisons scored in the Linux check. R selected
+`phy = 1` and `tip = 0` by blocked CV on this fixture.
+
+## Compare ranks for Tweedie measurements
+
+Use a Tweedie log-link model for nonnegative measurements with a
+point mass at zero and a continuous distribution above zero. Hold
+the power fixed across all rank candidates, or estimate one power
+per trait in every candidate. Both comparisons estimate one
+dispersion per trait.
+
+```{r tweedie-rank-grid, eval=FALSE}
+tweedie_data <- read.csv(system.file("extdata", "structured-rank-tweedie.csv",
+                                    package = "gllvmTMB"))
+tweedie_kernel_file <- system.file("extdata", "structured-rank-tweedie-kernel.csv",
+                                   package = "gllvmTMB")
+K_tweedie <- as.matrix(read.csv(tweedie_kernel_file, row.names = 1, check.names = FALSE))
+tweedie_formula <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K_tweedie, unique = TRUE) +
+  latent(0 + trait | group, unique = TRUE)
+tweedie_grid <- function(family, criterion = "bic", folds = NULL, data = tweedie_data) {
+  select_lv(tweedie_formula, data, unit = "group", cluster = "group",
+            family = family, ranks = list(phy = 0:1, tip = 0:1), criterion = criterion, folds = folds,
+            control = gllvmTMBcontrol(se = FALSE))
+}
+tweedie_fixed <- tweedie_grid(tweedie(p = 1.5))
+tweedie_estimated <- tweedie_grid(tweedie())
+tweedie_fixed$table[, c("phy", "tip", "status", "message", "npar", "aic", "bic", "bic_sites")]
+tweedie_estimated$table[, c("phy", "tip", "status", "message", "npar", "aic", "bic", "bic_sites")]
+```
+
+Estimating the power adds one free parameter per trait. Measured
+zeros count toward BIC, and `bic_sites` counts groups. Read the
+status and message alongside the scores, especially if estimated
+powers approach a likelihood boundary. Intervals from a selected fit
+condition on its ranks.
+
+Assign all measurements of a group to one fold to compare predictive
+scores. Each training trait needs at least two distinct positive amounts.
+
+```{r tweedie-blocked-rank-grid, eval=FALSE}
+tweedie_cv <- tweedie_grid(tweedie(p = 1.5), "blocked_cv", tweedie_data$fold)
+tweedie_cv_free <- tweedie_grid(tweedie(), "blocked_cv", tweedie_data$fold)
+tweedie_cv$table
+tweedie_cv_free$table
+tweedie_cv_free$folds[is.na(tweedie_cv_free$folds$log_score), ]
+```
+
+Each score subtracts the training Laplace log likelihood from the
+joint Laplace log likelihood at the training estimates. If the power
+is estimated, each fold learns it from the training groups. A positive
+amount contributes a density, so its log density can be positive.
+A missing required fold score withholds the winner.
+
+### Missing amounts in the Tweedie model
+
+Set unmeasured amounts to `NA`. Measured zeros still contribute
+their probability mass to the score. The measured fold table counts
+both the observed cells and the zeros among them.
+
+```{r measured-tweedie-ranks, eval=FALSE}
+tweedie_measured <- tweedie_data
+for (fold in sort(unique(tweedie_data$fold))) {
+  rows <- which(tweedie_data$fold == fold)
+  tweedie_measured$t1[rows[1L]] <- NA_real_
+  tweedie_measured$t3[rows[2L]] <- NA_real_
+}
+tweedie_measured_cv <- tweedie_grid(
+  tweedie(p = 1.5), "blocked_cv", tweedie_measured$fold, data = tweedie_measured
+)
+tweedie_measured_cv_free <- tweedie_grid(
+  tweedie(), "blocked_cv", tweedie_measured$fold, data = tweedie_measured
+)
+fold_columns <- c("phy", "tip", "fold", "n_train", "n_held",
+                  "zeros_train", "zeros_held", "log_score", "message")
+tweedie_measured_cv$folds[, fold_columns]
+tweedie_measured_cv_free$folds[, fold_columns]
+list(fixed = tweedie_measured_cv$selected_ranks,
+     estimated = tweedie_measured_cv_free$selected_ranks)
+```
+
+The example has 424 measured cells. Each fold uses 318 for training
+and 106 for scoring. Both checked power comparisons select
+`phy = 0` and `tip = 1` by blocked CV. The checked fixed-power
+grid and its fitting shortcut emitted intermediate
+`NA/NaN function evaluation` warnings. All 16 held scores were
+available. Read the warnings alongside the fold and candidate tables.
+
+## Compare ranks for Exponential measurements
+
+Use `exponential()` for positive measurements when the conditional
+standard deviation equals the conditional mean. The model uses a log
+mean and fixes the Gamma shape at one. That shape adds no free
+parameters to either BIC penalty.
+
+```{r structured-exponential-measured-ranks, eval=FALSE}
+exponential_data <- read.csv(system.file("extdata", "structured-rank-exponential-responses.csv",
+                                         package = "gllvmTMB"))
+omit <- cbind(c(1L, 2L, 22L, 25L, 43L, 44L, 65L, 67L),
+              c(1L, 4L,   3L,   2L,   1L,   5L,   2L,   4L))
+measured_amounts <- as.matrix(exponential_data)
+measured_amounts[omit] <- NA_real_
+exponential_data <- as.data.frame(measured_amounts)
+exponential_units <- seq_len(40L)
+K_exponential <- 0.65^abs(outer(exponential_units, exponential_units, "-"))
+dimnames(K_exponential) <- rep(list(as.character(exponential_units)), 2L)
+exponential_data$unit <- factor(rep(exponential_units, each = 2L), levels = exponential_units)
+exponential_folds <- rep(1:4, each = 20L)
+exponential_model <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_exponential, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+exponential_ranks <- list(phy = 0:1, tip = 1:2)
+set.seed(121402)
+exponential_bic <- select_lv(exponential_model, exponential_data, unit = "unit", cluster = "unit",
+                             ranks = exponential_ranks, criterion = "bic", family = exponential(),
+                             control = gllvmTMBcontrol(se = FALSE))
+set.seed(121402)
+exponential_cv <- select_lv(exponential_model, exponential_data, unit = "unit", cluster = "unit",
+                            ranks = exponential_ranks, criterion = "blocked_cv", family = exponential(),
+                            folds = exponential_folds, control = gllvmTMBcontrol(se = FALSE))
+exponential_bic$table
+exponential_cv$table
+exponential_cv$folds[is.na(exponential_cv$folds$log_score), ]
+exponential_cv$selected_ranks
+```
+
+The checked fixture retains 392 measurements. Each fold trains
+on 294 observations and scores 98 observations from ten held
+units. Cell BIC selects (0, 1) and blocked CV selects (1, 1).
+The CV loss at (1, 2) is about 1.35 log units higher than at (1, 1).
+
+```{r structured-exponential-measured-scores, eval=FALSE}
+scored <- subset(exponential_cv$table, status == "ok")
+if (nrow(scored) > 0L) {
+  dotchart(scored$blocked_cv - min(scored$blocked_cv),
+           labels = paste(scored$phy, scored$tip, sep = ", "),
+           xlab = "CV loss above the lowest scored candidate",
+           ylab = "Phylogenetic, ordinary rank")
+}
+```
+
+The held score uses separate observed-curvature Laplace calculations
+for the training measurements and the joint measurements. Inspect
+any failed fold before interpreting the comparison. Intervals from
+the selected fit condition on its ranks.
+
+## Compare ranks across three response families
+
+Use a named family for each trait to compare ranks for two Gaussian
+traits, one count and two positive measurements. The Gaussian traits
+share an estimated residual SD. The Poisson and Exponential means
+use log links, and the Exponential shape is fixed at one.
+
+```{r mixed-exponential-measured-ranks, eval=FALSE}
+library(gllvmTMB)
+
+mixed_data <- read.csv(system.file("extdata", "structured-rank-mixed-exponential-responses.csv",
+                                   package = "gllvmTMB"))
+mixed_kernel <- as.matrix(read.csv(system.file(
+  "extdata", "structured-rank-mixed-exponential-kernel.csv", package = "gllvmTMB"
+)))
+units <- seq_len(40L)
+dimnames(mixed_kernel) <- rep(list(as.character(units)), 2L)
+omit <- cbind(c(1L, 2L, 22L, 25L, 43L, 44L, 65L, 67L),
+              c(1L, 4L,  3L,  2L,  1L,  5L,  2L,  4L))
+responses <- as.matrix(mixed_data)
+responses[omit] <- NA_real_
+mixed_data <- as.data.frame(responses)
+mixed_data$unit <- factor(rep(units, each = 2L), levels = units)
+folds <- rep(1:4, each = 20L)
+mixed_family <- list(gaussian1 = gaussian(), gaussian2 = gaussian(), count = poisson(),
+                     positive1 = exponential(), positive2 = exponential())
+mixed_model <- traits(gaussian1, gaussian2, count, positive1, positive2) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = mixed_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+mixed_ranks <- list(phy = 0:1, tip = 1:2)
+control <- gllvmTMBcontrol(se = FALSE)
+
+set.seed(121401)
+mixed_bic <- select_lv(mixed_model, mixed_data, unit = "unit", cluster = "unit",
+                       family = mixed_family, ranks = mixed_ranks,
+                       criterion = "bic", control = control)
+set.seed(121401)
+mixed_cv <- select_lv(mixed_model, mixed_data, unit = "unit", cluster = "unit",
+                      family = mixed_family, ranks = mixed_ranks,
+                      criterion = "blocked_cv", folds = folds, control = control)
+mixed_bic$table
+mixed_cv$table
+mixed_cv$folds[is.na(mixed_cv$folds$log_score), ]
+mixed_cv$selected_ranks
+```
+
+The 392 measured cells count toward BIC. Each fold uses 294 cells
+from 30 training units and 98 cells from ten held units. Cell BIC
+chooses (0, 2), and blocked CV chooses (1, 1). A required fold
+without a score withholds the CV winner. Intervals from the
+selected model condition on the selected ranks.
+
+The held-block score subtracts the training Laplace log likelihood
+from the joint Laplace log likelihood at the training estimates.
+Use the fold messages and the selected fit's diagnostics when
+interpreting close scores.
+
+```{r mixed-exponential-measured-scores, eval=FALSE}
+scored <- subset(mixed_cv$table, status == "ok")
+if (nrow(scored) > 0L) {
+  dotchart(scored$blocked_cv - min(scored$blocked_cv),
+           labels = paste(scored$phy, scored$tip, sep = ", "),
+           xlab = "CV loss above the lowest scored candidate",
+           ylab = "Phylogenetic, ordinary rank")
+}
+```
+
+### Add a binary response
+
+Use the same kernel, omission indices and folds to replace the last
+positive measure with a binary response. On a scalar column of zeros
+and ones, `binomial(link = "logit")` uses one trial per measured cell.
+Each training split needs both outcomes for this trait.
+
+```{r mixed-bernoulli-measured-ranks, eval=FALSE}
+binary_data <- read.csv(system.file("extdata", "structured-rank-mixed-bernoulli-responses.csv",
+                                    package = "gllvmTMB"))
+binary_responses <- as.matrix(binary_data)
+binary_responses[omit] <- NA_real_
+binary_data <- as.data.frame(binary_responses)
+binary_data$unit <- mixed_data$unit
+binary_family <- list(gaussian1 = gaussian(), gaussian2 = gaussian(), count = poisson(),
+                      positive1 = exponential(), binary = binomial(link = "logit"))
+binary_model <- traits(gaussian1, gaussian2, count, positive1, binary) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = mixed_kernel, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+set.seed(121401)
+binary_bic <- select_lv(binary_model, binary_data, unit = "unit", cluster = "unit",
+                        family = binary_family, ranks = mixed_ranks,
+                        criterion = "bic", control = control)
+set.seed(121401)
+binary_cv <- select_lv(binary_model, binary_data, unit = "unit", cluster = "unit",
+                       family = binary_family, ranks = mixed_ranks,
+                       criterion = "blocked_cv", folds = folds, control = control)
+binary_bic$table
+binary_cv$table
+binary_cv$folds[is.na(binary_cv$folds$log_score), ]
+binary_cv$selected_ranks
+```
+
+Look at the fold messages before interpreting the CV table.
+A binary training trait with only one measured outcome leaves
+the required fold without a score and withholds the winner.
+
+You can also compare ranks for mixtures of Poisson counts,
+Exponential amounts and Bernoulli outcomes. Name a family for every
+response and use at least two of those families in the list.
+With the same two covariance sources, the trait-specific diagonals
+remain at rank zero. There is no Gaussian residual SD in these models.
+
+## Compare ranks for Student-t measurements
+
+Use complete numeric trait columns and the same two covariance
+sources as in the Gaussian example. Put every measurement from a
+unit in the same fold. In this example, `f` is the two-source
+`traits()` formula for your `measurements` data and `fold_id`
+has one entry per row.
+
+```{r structured-student-blocked-ranks, eval=FALSE}
+cv <- select_lv(f, data = measurements, unit = "unit", cluster = "unit",
+                ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                folds = fold_id, family = student(df = 7),
+                control = gllvmTMBcontrol(se = FALSE))
+cv$table
+cv$folds[is.na(cv$folds$log_score), ]
+cv$selected_ranks
+```
+
+Use `student()` to estimate degrees of freedom for each trait. Either
+way, each fold estimates scales from its training units. The score
+approximates the joint log density of the held measurements using
+separate signed-curvature Laplace calculations for the training and
+full datasets. A probe that finds a higher conditional log joint
+invalidates the fold. Other modes can go undetected. Inspect failed
+folds before using the selected ranks.
+Intervals from the selected fit are conditional on those ranks.
+
+### Missing Student-t measurements
+
+This fixture has three traits and repeated measurements in 24 units.
+Use `NA` for a missing measurement and keep all rows from the same
+unit in one fold. Both the fit and the fold score use only measured
+cells.
+
+```{r structured-student-measured-ranks, eval=FALSE}
+student_data <- read.csv(system.file("extdata", "structured-rank-student-responses.csv",
+                                     package = "gllvmTMB"))
+student_kernel <- system.file("extdata", "structured-rank-student-kernel.csv", package = "gllvmTMB")
+K_student <- as.matrix(read.csv(student_kernel, check.names = FALSE))
+student_units <- unique(student_data$group)
+dimnames(K_student) <- rep(list(as.character(student_units)), 2L)
+student_data$unit <- factor(student_data$group, levels = student_units)
+student_folds <- (student_data$group - 1L) %/% 6L + 1L
+for (fold in unique(student_folds)) {
+  held_rows <- which(student_folds == fold)
+  student_data$t1[held_rows[1L]] <- student_data$t3[held_rows[2L]] <- NA_real_
+}
+student_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_student, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+set.seed(121412)
+student_cv <- select_lv(student_model, data = student_data, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+                        folds = student_folds, family = student(),
+                        control = gllvmTMBcontrol(se = FALSE))
+student_cv$table
+student_cv$folds[is.na(student_cv$folds$log_score), ]
+student_cv$table[student_cv$ties, ]
+student_cv$selected_ranks
+```
+
+The example retains 568 measurements. Each fold uses 426 for
+training and 142 for scoring. Use `student(df = 7)` to fit the same
+grid at fixed degrees of freedom. Inspect the failed-fold messages before
+interpreting the candidate table. When a required fold fails, the
+selector withholds the winner.
+
+```{r structured-student-measured-scores, eval=FALSE}
+plot_scores <- subset(student_cv$table, is.finite(blocked_cv))
+if (nrow(plot_scores) > 0L) {
+  dotchart(plot_scores$blocked_cv, labels = paste(plot_scores$phy, plot_scores$tip, sep = ", "),
+           xlab = "Negative held log density (lower is better)", ylab = "Phylogenetic, ordinary rank")
+}
+```
+
+## Compare ranks for ordinal responses
+
+The example has three responses with replicated measurements in 24
+units. Each response uses consecutive category codes starting at one.
+Ordered factors also work. Each declared category needs at least one
+measured observation. Use `NA` for unmeasured cells.
+
+```{r structured-ordinal-ranks, eval=FALSE}
+ordinal_data <- read.csv(system.file("extdata", "structured-rank-ordinal-responses.csv",
+                                     package = "gllvmTMB"))
+ordinal_kernel <- system.file("extdata", "structured-rank-ordinal-kernel.csv", package = "gllvmTMB")
+K_ordinal <- as.matrix(read.csv(ordinal_kernel, check.names = FALSE))
+ordinal_units <- sort(unique(ordinal_data$group))
+dimnames(K_ordinal) <- rep(list(as.character(ordinal_units)), 2L)
+ordinal_data$unit <- factor(ordinal_data$group, levels = ordinal_units)
+ordinal_folds <- (ordinal_data$group - 1L) %/% 6L + 1L
+ordinal_model <- traits(t1, t2, t3) ~ 1 +
+  phylo_latent(0 + trait | unit, vcv = K_ordinal, unique = TRUE) +
+  latent(0 + trait | unit, unique = TRUE)
+ordinal_grid <- select_lv(ordinal_model, data = ordinal_data, unit = "unit", cluster = "unit",
+                          ranks = list(phy = 0:1, tip = 0:1), criterion = "bic",
+                          family = ordinal_logit(),
+                          control = gllvmTMBcontrol(se = FALSE))
+ordinal_grid$table[c("phy", "tip", "status", "message", "npar", "bic")]
+ordinal_grid$table[ordinal_grid$ties, ]
+ordinal_grid$selected_ranks
+```
+
+Use `ordinal_probit()` for cumulative probit. Keep the link fixed
+across candidates. Each trait has a fitted intercept and its first
+finite cutpoint fixed at zero. Rank zero retains trait-specific
+variances. Repeated measurements help estimate these variances,
+and the two group kernels must allow the sources to be separated.
+
+For predictive selection, give all measurements from each unit
+the same fold label. `ordinal_folds` has one entry per row of
+`ordinal_data`. Each training fit estimates its own thresholds and
+covariances. A category outside the training map leaves that fold
+without a score.
+
+```{r structured-ordinal-blocked-ranks, eval=FALSE}
+ordinal_cv <- select_lv(ordinal_model, data = ordinal_data, unit = "unit", cluster = "unit",
+                        ranks = list(phy = 0:1, tip = 0:1),
+                        criterion = "blocked_cv", folds = ordinal_folds,
+                        family = ordinal_logit(), control = gllvmTMBcontrol(se = FALSE))
+ordinal_cv$table
+ordinal_cv$folds[is.na(ordinal_cv$folds$log_score), ]
+ordinal_cv$selected_ranks
+```
+
+The fold score approximates the joint log probability of all
+held categories using the training fit. An incomplete fold table
+withholds the selected ranks. Intervals from the selected fit
+are conditional on those ranks.
+
+### Missing ordinal measurements
+
+Omit the first response in the first row and the third response in the
+second row of each fold. The same omitted cells apply to every rank.
+The measured fold table reports observations and groups.
+
+```{r structured-measured-ordinal-ranks, eval=FALSE}
+ordinal_measured <- ordinal_data
+for (fold in unique(ordinal_folds)) {
+  rows <- which(ordinal_folds == fold)
+  ordinal_measured$t1[rows[1L]] <- NA_integer_
+  ordinal_measured$t3[rows[2L]] <- NA_integer_
+}
+ordinal_measured_cv <- select_lv(
+  ordinal_model, data = ordinal_measured, unit = "unit", cluster = "unit",
+  ranks = list(phy = 0:1, tip = 0:1), criterion = "blocked_cv",
+  folds = ordinal_folds, family = ordinal_logit(),
+  control = gllvmTMBcontrol(se = FALSE)
+)
+ordinal_measured_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score", "message")]
+ordinal_measured_cv$selected_ranks
+```
+
+Each fold uses 426 measured training and 142 measured held categories.
+
+## Compare ranks for Gaussian and Poisson traits together
+
+Pass a family list named by all response columns in `traits()`. Give the
+continuous traits `gaussian()` and the count traits `poisson()`. Use trait
+intercepts, a fixed phylogenetic kernel, and an ordinary latent term at
+the same grouping column. Set `unit` and `cluster` to that column.
+Repeated Gaussian measurements within units distinguish the observation
+SD from the unit covariance. The Gaussian traits share that SD.
+
+For an information criterion, use `"aic"`, `"bic"`, or `"bic_sites"`.
+The row count for cell BIC counts measured responses across both families.
+Use `criterion = "blocked_cv"` and give all rows of a unit the same
+fold label. Mark missing cells with `NA`. Each training set needs a
+repeated measured Gaussian response within a unit and a positive count
+for each Poisson response. The held-block score uses the Gaussian
+residual SD from that training fit. Use `rank_criterion` and `rank_folds`
+with `gllvmTMB()` to return the selected fit directly. Inspect the
+measured cell counts and messages in `grid$folds`.
+
 ## What To Report
 
 Report the candidate set and the checks that constrained it.
@@ -481,7 +3108,7 @@ Report the candidate set and the checks that constrained it.
 | Rotation-invariant summaries | `Sigma`, correlations, and communalities are safer than raw loading labels. |
 | Biological interpretation | A rank is useful only if the resulting summaries answer the study question. |
 
-This article covers a model-selection workflow for Gaussian
+The ordinary-latent example covers a model-selection workflow for Gaussian
 ordinary `latent()` candidate ranks using base `AIC()` / `BIC()`,
 `logLik()`, and `check_gllvmTMB()` fit-health rows, then shows a
 Gaussian-only `REML = TRUE` refit for the chosen rank.

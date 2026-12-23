@@ -1389,6 +1389,11 @@ test_that("Julia bridge exposes Gaussian predictor-informed LV payloads", {
     )
   )
   expect_equal(trait_effects$estimate, as.numeric(fit$lv_effects))
+  sm <- summary(fit)
+  expect_equal(sm$lv_effects$trait_intercept, c(0.1, -0.2, 0.1, -0.2))
+  expect_equal(sm$lv_effects$estimate, trait_effects$estimate)
+  expect_match(paste(capture.output(print(sm)), collapse = "\n"), "trait_intercept")
+  expect_identical(extract_lv_effects(fit, type = "trait_effect"), trait_effects)
   expect_true(all(is.na(trait_effects$std.error)))
   expect_equal(
     unique(trait_effects$uncertainty_status),

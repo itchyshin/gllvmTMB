@@ -1,23 +1,26 @@
 ## S3 methods specific to gllvmTMB_multi objects.
 
-#' Refit a temporal latent model
+#' Refit a temporal latent model or prior-table fit
 #'
 #' Replays the public long- or wide-format call saved for a
 #' [temporal_latent()] fit. Private pair identifiers are rebuilt from the
 #' supplied data and are never reused as public input.
-#' Ordinary (non-temporal) fits do not store a public call, so
+#' Ordinary fits without a prior table do not store a public call, so
 #' `update()` refuses them rather than forwarding to
-#' [stats::update.default()].
+#' [stats::update.default()]. A prior-table fit retains its original control
+#' object and replays the exact prior rows when updated.
 #'
-#' @param object A fitted `gllvmTMB_multi` temporal model.
+#' @param object A fitted `gllvmTMB_multi` temporal model or a prior-table fit.
 #' @param ... Named arguments to replace in the saved public call.
 #' @param evaluate Whether to evaluate the reconstructed call.
 #' @return The refitted model, or the reconstructed call if `evaluate = FALSE`.
 #' @export
 update.gllvmTMB_multi <- function(object, ..., evaluate = TRUE) {
-  if (!isTRUE(object$temporal$active)) {
+  is_temporal <- isTRUE(object$temporal$active)
+  is_prior_table <- !is.null(object$prior_table)
+  if (!is_temporal && !is_prior_table) {
     cli::cli_abort(c(
-      "{.fn update} is only supported for temporal latent fits.",
+      "{.fn update} is supported for temporal latent and prior-table fits.",
       ">" = "Refit from the original formula and data."
     ))
   }
@@ -33,6 +36,38 @@ update.gllvmTMB_multi <- function(object, ..., evaluate = TRUE) {
     for (nm in names(dots)) {
       call[[nm]] <- dots[[nm]]
     }
+  }
+  if (is_prior_table) {
+    replay_control <- if ("control" %in% names(dots)) {
+      dots$control
+    } else {
+      object$prior_table_replay_control
+    }
+    if (!is.list(replay_control)) {
+      cli::cli_abort(c(
+        "This prior-table fit does not retain the original fitting controls.",
+        ">" = "Refit the model once with the current version before using {.fn update}."
+      ))
+    }
+    replay_control$prior_table <- object$prior_table
+    classes <- vapply(object$prior_table_resolved %||% list(),
+      `[[`, character(1), "class")
+    if ("fixef" %in% classes) replay_control$fixed_effect_priors <- NULL
+    if ("loading" %in% classes) {
+      replay_control$loading_ridge <- NULL
+      replay_control$loading_ridge_explicit <- FALSE
+      replay_control$aghq_ridge <- 2
+      replay_control$aghq_ridge_explicit <- FALSE
+    }
+    if ("unique_variance" %in% classes) {
+      replay_control$kernel_psi_sd_prior <- NULL
+    }
+    if ("residual_sd" %in% classes) replay_control$residual_sd_prior <- NULL
+    replay_control$prior_table_resolved <- NULL
+    replay_control$prior_table_adapted_from <- NULL
+    ## Store the control list as a call constant. This also keeps calls
+    ## returned by evaluate = FALSE executable after this method returns.
+    call$control <- replay_control
   }
   if (!isTRUE(evaluate)) {
     return(call)
@@ -119,6 +154,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
       "14" = "probit", # ordinal_probit
       "15" = "log", # nbinom1
       "20" = "logit", # ordinal_logit
+      "22" = "logit", # tab
+      "23" = "logit", # zitab
       NA_character_
     )
   }
@@ -518,7 +555,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 }
 
 .apply_linkinv_per_row <- function(eta, family_id, link_id, sigma_eps = NULL,
-                                   zi = NULL) {
+                                   zi = NULL, tab_delta = NULL,
+                                   tab_phi = NULL) {
   n <- length(eta)
   out <- eta
   sigma_eps <- as.numeric(sigma_eps %||% 0)
@@ -549,6 +587,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
       } else {
         stats::plogis(e)           # logit (default)
       }
+    } else if (fid %in% c(22L, 23L)) {
+      out[i] <- .tab_recorded_mean(e, tab_phi[i], tab_delta[i])
+      if (fid == 23L) out[i] <- (1 - zi_row[i]) * out[i]
     } else if (fid == 14L) {
       ## ordinal_probit carries no single-row response mean; keep the latent
       ## (probit) scale rather than fabricate one.
@@ -650,6 +691,12 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 ## function can currently answer. Kept separate from the SE computation
 ## itself so the guard runs (and fails fast) before any prediction work.
 .gllvmTMB_predict_se_guard <- function(object, newdata) {
+  if (!is.null(object$tmb_data$tab_delta)) {
+    cli::cli_abort(c(
+      "Prediction standard errors are currently unavailable for cover fits.",
+      ">" = "Use {.code se.fit = FALSE} to obtain point predictions."
+    ))
+  }
   .gllvmTMB_mspl_assert_inference(object, "predict(se.fit = TRUE)")
   .gllvmTMB_require_unweighted_inference(object, "predict(se.fit = TRUE)")
   if (!is.null(newdata)) {
@@ -955,7 +1002,8 @@ print.gllvmTMB_multi <- function(x, ...) {
     } else {
       weighted <- isTRUE(x$likelihood_weights$active)
       penalised <- !is.null(x$fixed_effect_priors) ||
-        !is.null(x$kernel_psi_sd_prior) || isTRUE(x$aghq$penalised)
+        !is.null(x$kernel_psi_sd_prior) ||
+        !is.null(x$residual_sd_prior) || isTRUE(x$aghq$penalised)
       objective_label <- if (weighted) {
         "Weighted objective (-value)"
       } else if (penalised) {
@@ -974,7 +1022,8 @@ print.gllvmTMB_multi <- function(x, ...) {
         cat("  Note: ordinary Wald and likelihood-based inference is not validated for non-unit likelihood weights.\n")
       } else if (penalised) {
         cat("  Note: parameters are a penalised MAP point; ordinary AIC, BIC, and likelihood-ratio interpretations do not apply.\n")
-        if (!is.null(x$fixed_effect_priors) || !is.null(x$kernel_psi_sd_prior)) cat("  Covariance: local approximate posterior curvature, not calibrated sampling uncertainty.\n")
+        if (!is.null(x$fixed_effect_priors) || !is.null(x$kernel_psi_sd_prior) ||
+            !is.null(x$residual_sd_prior)) cat("  Covariance: local approximate posterior curvature, not calibrated sampling uncertainty.\n")
       }
     }
   }
@@ -1054,6 +1103,7 @@ summary.gllvmTMB_multi <- function(object, ...) {
       object$mspl$unpenalized_loglik_at_estimate
     } else if ((!is.null(object$fixed_effect_priors) ||
                 !is.null(object$kernel_psi_sd_prior) ||
+                !is.null(object$residual_sd_prior) ||
                 isTRUE(object$aghq$penalised)) &&
                !isTRUE(object$likelihood_weights$active)) {
       tryCatch(
@@ -1067,6 +1117,7 @@ summary.gllvmTMB_multi <- function(object, ...) {
       "Weighted objective (-value)"
     } else if (!is.null(object$fixed_effect_priors) ||
                !is.null(object$kernel_psi_sd_prior) ||
+               !is.null(object$residual_sd_prior) ||
                isTRUE(object$aghq$penalised)) {
       "Unpenalised log L at MAP point"
     } else {
@@ -1074,7 +1125,8 @@ summary.gllvmTMB_multi <- function(object, ...) {
     },
     weighted_objective = isTRUE(object$likelihood_weights$active),
     penalised = !is.null(object$fixed_effect_priors) ||
-      !is.null(object$kernel_psi_sd_prior) || isTRUE(object$aghq$penalised),
+      !is.null(object$kernel_psi_sd_prior) ||
+      !is.null(object$residual_sd_prior) || isTRUE(object$aghq$penalised),
     fixed_effect_prior = !is.null(object$fixed_effect_priors),
     kernel_psi_sd_prior = !is.null(object$kernel_psi_sd_prior),
     convergence = object$opt$convergence,
@@ -1082,6 +1134,9 @@ summary.gllvmTMB_multi <- function(object, ...) {
     mspl = .gllvmTMB_is_mspl(object),
     objective = if (.gllvmTMB_is_mspl(object)) object$mspl$objective else "likelihood"
   )
+  if (!is.null(object$residual_sd_prior)) {
+    out$header$residual_sd_prior <- TRUE
+  }
   if (.gllvmTMB_is_mspl(object)) {
     out$estimation <- object$mspl[c(
       "objective", "penalized_nll", "unpenalized_nll_at_estimate",
@@ -1119,6 +1174,14 @@ summary.gllvmTMB_multi <- function(object, ...) {
         axis_effect = extract_lv_effects(object, type = "axis_effect"),
         trait_effect = extract_lv_effects(object, type = "trait_effect")
       )
+      # The admitted fixed-effect design is constant within each trait.
+      # Evaluate that design to accommodate both indicator and contrast coding.
+      traits <- unique(out$lv_effects$trait_effect$trait)
+      rows <- match(traits, object$data[[object$trait_col]])
+      if (nrow(df) > 0L && !is.null(object$X_fix) && !anyNA(rows)) {
+        baseline <- object$X_fix[rows, , drop = FALSE] %*% df$Estimate
+        out$lv_effects$trait_intercept <- setNames(as.numeric(baseline), traits)
+      }
     }
   }
   ## These five extractors call extract_Sigma() on the same tiers, so a
@@ -1186,6 +1249,11 @@ summary.gllvmTMB_multi <- function(object, ...) {
   } else {
     list(available = TRUE, reason = NULL)
   }
+  ## Where standard_errors() would refuse, the summary must not point to it.
+  if (isFALSE(out$se_status$available)) {
+    out$se_status$refused <- .gllvmTMB_standard_errors_refused(object)
+    out$se_status$advice <- .gllvmTMB_no_standard_errors_advice(object)
+  }
 
   if (!is.null(object$source_strength)) out$source_strength <- .structured_rho_metadata(object)
   class(out) <- "summary.gllvmTMB_multi"
@@ -1223,13 +1291,9 @@ print.summary.gllvmTMB_multi <- function(x, digits = 3, ...) {
         convergence
       ))
     } else {
-      objective_label <- if (weighted_objective) {
-        "Weighted objective (-value)"
-      } else if (penalised) {
-        paste(estimator, "log L at MAP point")
-      } else {
-        paste(estimator, "log L")
-      }
+      ## Match print.gllvmTMB_multi(): penalised MAP fits report the
+      ## unpenalised likelihood at the ridge optimum, not "ML log L".
+      objective_label <- x$header$objective_label
       cat(sprintf(
         "  %s = %.3f   convergence = %d   engine = %s\n",
         objective_label,
@@ -1280,7 +1344,14 @@ print.summary.gllvmTMB_multi <- function(x, digits = 3, ...) {
         sep = ""
       )
     } else if (isFALSE(x$se_status$available)) {
-      if (isTRUE(x$se_status$non_finite)) {
+      if (isTRUE(x$se_status$refused)) {
+        cat(
+          "\n  Std.Err is empty: ", sub("[.]$", "", x$se_status$reason), ".",
+          "\n  Standard errors cannot be computed for this fit; the estimates remain usable.",
+          if (nzchar(x$se_status$advice)) paste0("\n ", x$se_status$advice), "\n",
+          sep = ""
+        )
+      } else if (isTRUE(x$se_status$non_finite)) {
         cat(
           "\n  Std.Err is empty: ", x$se_status$reason, ".",
           "\n  This is a property of the fit, not a missing step -- ",
@@ -1314,7 +1385,15 @@ print.summary.gllvmTMB_multi <- function(x, digits = 3, ...) {
       cat("  Raw-axis coefficients (axis scale and rotation dependent):\n")
       print_lv_table(x$lv_effects$axis_effect, c("axis", "predictor"))
       cat("\n  Induced trait effects (loading times score coefficient; response link scale):\n")
-      print_lv_table(x$lv_effects$trait_effect, c("trait", "predictor"))
+      trait_effect <- x$lv_effects$trait_effect
+      labels <- c("trait", "predictor")
+      if (!is.null(x$lv_effects$trait_intercept)) {
+        trait_effect$trait_intercept <- round(
+          unname(x$lv_effects$trait_intercept[trait_effect$trait]), digits
+        )
+        labels <- c("trait", "trait_intercept", "predictor")
+      }
+      print_lv_table(trait_effect, labels)
       posterior <- any(grepl("loading_ridge_posterior_sd", x$lv_effects$axis_effect$uncertainty_status,
                              fixed = TRUE))
       if (posterior) {
@@ -1403,7 +1482,8 @@ logLik.gllvmTMB_multi <- function(object, ...) {
   }
   ridge_tau <- object$aghq$ridge_tau %||% Inf
   pen <- !is.null(object$fixed_effect_priors) ||
-    !is.null(object$kernel_psi_sd_prior) || isTRUE(object$aghq$penalised) ||
+    !is.null(object$kernel_psi_sd_prior) ||
+    !is.null(object$residual_sd_prior) || isTRUE(object$aghq$penalised) ||
     (is.numeric(ridge_tau) && length(ridge_tau) == 1L &&
        is.finite(ridge_tau) && ridge_tau > 0)
   likelihood_nll <- object$objective_components$likelihood_nll %||% NA_real_
@@ -1412,6 +1492,7 @@ logLik.gllvmTMB_multi <- function(object, ...) {
       likelihood_nll <- tryCatch(
         as.numeric((object$tmb_obj$fixed_effect_priors$likelihood_fn %||%
           object$tmb_obj$kernel_psi_sd_prior$likelihood_fn %||%
+          object$tmb_obj$residual_sd_prior$likelihood_fn %||%
           object$tmb_obj$fn)(object$opt$par)),
         error = function(e) NA_real_
       )
@@ -1435,7 +1516,7 @@ logLik.gllvmTMB_multi <- function(object, ...) {
   attr(ll, "at_maximum") <- TRUE
   ## Which integration engine produced this value (Arc 0 AGHQ). "Laplace" on
   ## a fit that predates AGHQ (fit$aghq is NULL) or explicitly used it
-  ## (fit$aghq$used == FALSE); "AGHQ (k = ..., N nodes)" otherwise. AIC()/
+  ## (fit$aghq$used == FALSE); the AGHQ node count, route and ridge otherwise. AIC()/
   ## BIC() (R/aghq-report.R) read this indirectly via .aghq_engine_label()
   ## to warn once when a comparison mixes engines.
   attr(ll, "engine") <- .aghq_engine_label(object)
@@ -1465,8 +1546,10 @@ logLik.gllvmTMB_multi <- function(object, ...) {
       "evaluated at a penalised (MAP) optimum, ",
       if (!is.null(object$kernel_psi_sd_prior)) {
         "kernel Psi half-normal prior"
+      } else if (!is.null(object$residual_sd_prior)) {
+        "Gamma prior on natural residual SD"
       } else if (!is.null(object$fixed_effect_priors)) {
-        paste0("fixed-effect normal priors; loading ridge tau = ",
+        paste0("fixed-effect priors; loading ridge tau = ",
                format(ridge_tau, digits = 4))
       } else {
         paste0("loading ridge tau = ", format(ridge_tau, digits = 4))
@@ -1475,8 +1558,8 @@ logLik.gllvmTMB_multi <- function(object, ...) {
     )
     cli::cli_warn(c(
       "{.fn logLik} is the unpenalised likelihood evaluated at a penalised MAP point, not at its maximum.",
-      "i" = "The fit includes a loading ridge and/or coefficient or kernel Psi prior.",
-      ">" = "For ordinary likelihood-based comparison, refit with loading_ridge = Inf, fixed_effect_priors = NULL, and kernel_psi_sd_prior = NULL."
+      "i" = "The fit includes a loading ridge and/or coefficient, residual-SD, or kernel Psi prior.",
+      ">" = "For ordinary likelihood-based comparison, refit without loading ridge or priors."
     ))
   }
   ## nobs = likelihood-contributing rows. Under the default response="drop"
@@ -1587,7 +1670,8 @@ tidy.gllvmTMB_multi <- function(
       out$std.error <- rep(NA_real_, nrow(out))
       out$inference_status <- reason
     } else if (!is.null(x$fixed_effect_priors) ||
-               !is.null(x$kernel_psi_sd_prior)) {
+               !is.null(x$kernel_psi_sd_prior) ||
+               !is.null(x$residual_sd_prior)) {
       out$inference_status <- "local_approximate_posterior_curvature"
     }
     ## Per-trait link column. For single-family fits this is a single
@@ -1826,9 +1910,9 @@ tidy.gllvmTMB_multi <- function(
 #'   unrecognised family) are returned as `NA_real_`, together with a
 #'   warning naming the affected `family_id` values — never a
 #'   Gaussian-on-link-scale substitute, and never silent. The `newdata`
-#'   path (predictions on unseen data) still falls back to a
-#'   Gaussian-on-link-scale draw for every family, with its own warning;
-#'   family-aware `newdata` simulation is not yet implemented.
+#'   path uses the same family-aware draw when each row's family and link
+#'   can be resolved. Otherwise it falls back to a Gaussian-on-link-scale
+#'   draw with a warning on the first fallback in the session.
 #' @importFrom stats simulate
 #' @export
 simulate.gllvmTMB_multi <- function(
@@ -1851,6 +1935,12 @@ simulate.gllvmTMB_multi <- function(
     cli::cli_abort("{.arg nsim} must be a single positive integer.")
   }
   nsim <- as.integer(nsim_value)
+  if (!is.null(newdata) && !is.null(object$tmb_data$tab_delta)) {
+    cli::cli_abort(c(
+      "Cover families support simulation at the fitted rows only.",
+      ">" = "Omit {.arg newdata}."
+    ))
+  }
 
   if (!is.null(newdata) &&
       isTRUE((object$tmb_data$n_kernel_tiers %||% 0L) > 0L)) {
@@ -1907,26 +1997,39 @@ simulate.gllvmTMB_multi <- function(
       eta <- .aghq_conditional_training_eta(object)
       out <- replicate(nsim, .draw_y_per_family(object, eta))
     } else {
-      ## newdata supplied — eta length doesn't necessarily match the
-      ## training data's family_id_vec. Fall back to Gaussian-on-link-
-      ## scale draws and one-shot warn. Family-aware newdata simulation
-      ## is M2/M3 work (needs a per-row family extractor from newdata).
       pp <- predict(object, newdata = newdata)
       eta <- pp$est
-      sigma <- .gllvmTMB_sigma_eps(object)
-      cache_key <- "gllvmTMB.warned_simulate_newdata_gaussian_fallback"
-      if (is.null(getOption(cache_key))) {
-        cli::cli_warn(
-          c(
-            "{.fn simulate} with {.arg newdata} falls back to Gaussian-on-link-scale draws.",
-            "i" = "Family-aware {.arg newdata} simulation needs per-row family lookup from {.arg newdata}; that is not yet implemented.",
-            ">" = "For mixed-family bootstrap-style refits, call {.fn simulate} without {.arg newdata}."
-          ),
-          class = "gllvmTMB_simulate_newdata_gaussian_fallback"
+      row_meta <- .gllvmTMB_newdata_simulate_row_meta(
+        object, newdata, length(eta)
+      )
+      if (!is.null(row_meta)) {
+        out <- replicate(
+          nsim,
+          .draw_y_per_family(
+            object,
+            eta,
+            family_id_vec = row_meta$family_id_vec,
+            link_id_vec = row_meta$link_id_vec,
+            trait_id = row_meta$trait_id,
+            n_trials = row_meta$n_trials
+          )
         )
-        options(stats::setNames(list(TRUE), cache_key))
+      } else {
+        sigma <- .gllvmTMB_sigma_eps(object)
+        cache_key <- "gllvmTMB.warned_simulate_newdata_gaussian_fallback"
+        if (is.null(getOption(cache_key))) {
+          cli::cli_warn(
+            c(
+              "{.fn simulate} with {.arg newdata} falls back to Gaussian-on-link-scale draws.",
+              "i" = "Could not resolve a per-row family for every {.arg newdata} row from the fit (trait and family-selector columns may be required on mixed-family fits).",
+              ">" = "For mixed-family bootstrap-style refits, call {.fn simulate} without {.arg newdata}."
+            ),
+            class = "gllvmTMB_simulate_newdata_gaussian_fallback"
+          )
+          options(stats::setNames(list(TRUE), cache_key))
+        }
+        out <- replicate(nsim, eta + stats::rnorm(length(eta), sd = sigma))
       }
-      out <- replicate(nsim, eta + stats::rnorm(length(eta), sd = sigma))
     }
     if (is.null(dim(out))) {
       out <- as.matrix(out)
@@ -2075,12 +2178,28 @@ simulate.gllvmTMB_multi <- function(
 #'
 #' @keywords internal
 #' @noRd
-.draw_y_per_family <- function(fit, eta) {
-  fids <- fit$tmb_data$family_id_vec
-  lids <- fit$tmb_data$link_id_vec
-  tids <- fit$tmb_data$trait_id # 0-indexed in TMB
+.draw_y_per_family <- function(
+  fit,
+  eta,
+  family_id_vec = NULL,
+  link_id_vec = NULL,
+  trait_id = NULL,
+  n_trials = NULL
+) {
+  fids <- family_id_vec %||% fit$tmb_data$family_id_vec
+  lids <- link_id_vec %||% fit$tmb_data$link_id_vec
+  tids <- trait_id %||% fit$tmb_data$trait_id # 0-indexed in TMB
   n <- length(eta)
-  n_trials <- fit$tmb_data$n_trials # checked for length before draw (#1865)
+  if (length(fids) != n || length(lids) != n || length(tids) != n) {
+    cli::cli_abort(c(
+      "Per-row family vectors do not match the length of {.arg eta}.",
+      "i" = "Expected length {.val {n}} for family, link, and trait indices.",
+      ">" = "Refit using the original data. If this happens only with {.arg newdata}, report a reproducible example with the fitted and new-data trait columns."
+    ), class = "gllvmTMB_simulate_row_meta_length")
+  }
+  if (is.null(n_trials)) {
+    n_trials <- fit$tmb_data$n_trials # checked for length before draw (#1865)
+  }
   if (!is.null(n_trials) && length(n_trials) != n) {
     cli::cli_abort(c(
       "The stored per-row trial-count vector length does not match the model rows.",
@@ -2147,7 +2266,7 @@ simulate.gllvmTMB_multi <- function(
   ## group, not per contrast row); the per-row loop leaves those rows at 0.
   supported <- c(
     0L, 1L, 2L, 3L, 4L, 5L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L, 16L,
-    17L, 18L, 19L, 20L, 21L
+    17L, 18L, 19L, 20L, 21L, 22L, 23L
   )
   unsupp <- setdiff(uniq_fids, supported)
   if (length(unsupp) > 0L) {
@@ -2205,6 +2324,16 @@ simulate.gllvmTMB_multi <- function(
       mu <- exp(eta_i)
       size <- if (is.null(phi_nbinom2)) 1 else phi_nbinom2[tid_1]
       y[i] <- stats::rnbinom(1L, mu = mu, size = size)
+    } else if (fid %in% c(22L, 23L)) {
+      if (fid == 23L && stats::runif(1L) < fit$report$zi[tid_1]) {
+        y[i] <- 0
+        next
+      }
+      delta <- fit$tmb_data$tab_delta[tid_1]
+      phi <- phi_beta[tid_1]
+      draw <- stats::rbeta(1L, stats::plogis(eta_i) * phi,
+                           stats::plogis(-eta_i) * phi)
+      y[i] <- if (draw < delta) 0 else if (draw > 1 - delta) 1 else draw
     } else if (fid == 7L) {
       ## Beta, logit link, mean-precision parametrisation (src/gllvmTMB.cpp
       ## fid == 7): mu = plogis(eta), shape1 = mu*phi, shape2 = (1-mu)*phi.
@@ -2753,14 +2882,32 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   )
   grad_finite <- length(g) > 0L && all(is.finite(g))
   flags$max_gradient <- if (grad_finite) max(abs(g)) else NA_real_
-  flags$converged <- isTRUE(
-    .gllvmTMB_build_fit_health(object)$converged && grad_finite
-  )
+  ## An AGHQ route that measured its own convergence is judged on that record.
+  aghq_record <- if (is_mspl) NULL else .aghq_measured_record(object)
+  flags$converged <- if (is.null(aghq_record)) {
+    isTRUE(.gllvmTMB_build_fit_health(object)$converged && grad_finite)
+  } else {
+    aghq_record$converged
+  }
+  flags$aghq_record <- aghq_record
   cat(sprintf(
     "%-44s %s\n",
-    "Converged (optimiser, objective, gradient):",
+    if (is.null(aghq_record)) {
+      "Converged (optimiser, objective, gradient):"
+    } else {
+      "Converged (AGHQ record):"
+    },
     if (flags$converged) "PASS" else "FAIL"
   ))
+  if (!is.null(aghq_record)) {
+    cat(sprintf("%-44s %s\n", "AGHQ stop reason:", aghq_record$stop_reason))
+    unique_zero <- .aghq_unique_sd_at_zero(object)
+    if (!is.null(unique_zero)) {
+      flags$unique_sd_at_zero <- unique_zero
+      cat(sprintf("%-44s %d of %d\n", "Unique SDs at zero:",
+                  unique_zero[["zero"]], unique_zero[["total"]]))
+    }
+  }
   if (grad_finite) {
     cat(sprintf(
       "%-44s %s (max |gr| = %.3g%s)\n",
@@ -2791,12 +2938,16 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
       object$sd_report$pdHess
   }
   flags$pd_hessian <- pd
+  no_se_route <- !is.null(aghq_record) && !sdreport_ok
+  if (no_se_route) flags$pd_hessian <- NA
   cat(sprintf(
     "%-44s %s\n",
     "Hessian positive-definite:",
-    if (is_mspl) "WITHHELD (MSPL point estimate)" else if (pd) "PASS" else "WARN"
+    if (is_mspl) "WITHHELD (MSPL point estimate)" else if (no_se_route) {
+      "NOT APPLICABLE (no standard errors on this AGHQ route)"
+    } else if (pd) "PASS" else "WARN"
   ))
-  if (!sdreport_ok && !is_mspl) {
+  if (!sdreport_ok && !is_mspl && !no_se_route) {
     cat(sprintf(
       "%-44s WARN (%s)\n",
       "sdreport available:",
@@ -2830,7 +2981,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
     cat(sprintf(
       "%-44s %s (max SE = %.3g)\n",
       sprintf("Max fixed-effect SE < %g:", se_thresh),
-      if (!is.na(flags$max_se) && flags$max_se < se_thresh) "PASS" else "WARN",
+      if (no_se_route) "NOT APPLICABLE" else if (!is.na(flags$max_se) && flags$max_se < se_thresh) "PASS" else "WARN",
       flags$max_se
     ))
   }
@@ -2982,6 +3133,79 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   idx <- match(as.character(nd[[fam_var]]), lvls)
   if (anyNA(idx)) return(NULL)
   list(fid = fid_by[idx], lid = lid_by[idx])
+}
+
+#' Per-row family metadata for `simulate(newdata = )`
+#'
+#' Mirrors the `(family_id, link_id)` resolution on the `predict()` `newdata`
+#' path: family-selector column when present, else a single-family constant,
+#' else the per-trait modal ids. Returns `NULL` when any row cannot be resolved
+#' (mixed-family fits without the selector column and without traits).
+#'
+#' @keywords internal
+#' @noRd
+.gllvmTMB_newdata_simulate_row_meta <- function(object, nd, n) {
+  if (n < 1L) return(NULL)
+  fid_train <- object$tmb_data$family_id_vec
+  lid_train <- object$tmb_data$link_id_vec
+  if (is.null(fid_train) || is.null(lid_train)) return(NULL)
+
+  trait_col <- object$trait_col
+  has_trait <- !is.null(trait_col) && trait_col %in% names(nd)
+  if (has_trait) {
+    fitted_levels <- levels(object$data[[trait_col]])
+    trait_idx <- match(as.character(nd[[trait_col]]), fitted_levels)
+    if (anyNA(trait_idx)) return(NULL)
+  } else if (object$n_traits == 1L) {
+    trait_idx <- rep(1L, n)
+  } else {
+    return(NULL)
+  }
+
+  per_row <- .gllvmTMB_newdata_family_ids(object, nd)
+  if (!is.null(per_row)) {
+    fids <- per_row$fid
+    lids <- per_row$lid
+  } else if (length(unique(fid_train)) == 1L) {
+    fids <- rep(as.integer(fid_train[1L]), n)
+    lids <- rep(as.integer(lid_train[1L]), n)
+  } else if (has_trait) {
+    n_tr <- length(fitted_levels)
+    fid_by_trait <- integer(n_tr)
+    lid_by_trait <- integer(n_tr)
+    tids_train <- object$tmb_data$trait_id
+    for (t in seq_len(n_tr)) {
+      rows_t <- which((tids_train + 1L) == t)
+      if (length(rows_t) == 0L) {
+        fid_by_trait[t] <- fid_train[1L]
+        lid_by_trait[t] <- lid_train[1L]
+      } else {
+        fid_by_trait[t] <- .modal_integer_id(fid_train[rows_t], fid_train[1L])
+        lid_by_trait[t] <- .modal_integer_id(lid_train[rows_t], lid_train[1L])
+      }
+    }
+    fids <- fid_by_trait[trait_idx]
+    lids <- lid_by_trait[trait_idx]
+  } else {
+    return(NULL)
+  }
+
+  n_trials_out <- NULL
+  train_trials <- object$tmb_data$n_trials
+  if ("weights" %in% names(nd)) {
+    n_trials_out <- as.numeric(nd[["weights"]])
+  } else if (!is.null(train_trials) &&
+             length(train_trials) == length(fid_train) &&
+             length(unique(train_trials)) == 1L) {
+    n_trials_out <- rep(as.numeric(train_trials[1L]), n)
+  }
+
+  list(
+    family_id_vec = as.integer(fids),
+    link_id_vec = as.integer(lids),
+    trait_id = trait_idx - 1L,
+    n_trials = n_trials_out
+  )
 }
 
 #' SPDE mesh projector at `newdata` rows
@@ -3499,6 +3723,14 @@ predict.gllvmTMB_multi <- function(
   se.fit = FALSE,
   ...
 ) {
+  if (is.character(newdata) && length(newdata) == 1L &&
+      newdata %in% c("link", "response")) {
+    cli::cli_abort(c(
+      "The second positional argument was interpreted as {.arg newdata}, not {.arg type}.",
+      "i" = "Did you mean {.code predict(fit, type = \"{newdata}\")}?",
+      ">" = "Pass {.arg type} by name: {.code predict(fit, type = \"{newdata}\")}."
+    ), class = "gllvmTMB_predict_type_positional")
+  }
   type <- match.arg(type)
   .gllvmTMB_predict_warn_unused(list(...))
   if (isTRUE(object$temporal$active) && !is.null(newdata)) {
@@ -3741,7 +3973,7 @@ predict.gllvmTMB_multi <- function(
             nrow = object$n_sites,
             ncol = object$d_B
           ))
-        } else if (isTRUE(object$aghq$used)) {
+        } else if (isTRUE(object$aghq$used) && !isTRUE(object$aghq$nested_poisson)) {
           t(.aghq_conditional_modes(object))
         } else {
           matrix(
@@ -4071,7 +4303,9 @@ predict.gllvmTMB_multi <- function(
           fid_vec,
           lid_vec,
           sigma_eps = object$report$sigma_eps,
-          zi = zi_row
+          zi = zi_row,
+          tab_delta = object$tmb_data$tab_delta[tids_row + 1L],
+          tab_phi = object$report$phi_beta[tids_row + 1L]
         )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)
@@ -4105,12 +4339,16 @@ predict.gllvmTMB_multi <- function(
         } else {
           NULL
         }
+        tr_tab <- match(as.character(out[[object$trait_col]]),
+                        levels(object$data[[object$trait_col]]))
         out$est <- .apply_linkinv_per_row(
           out$est,
           per_row$fid,
           per_row$lid,
           sigma_eps = object$report$sigma_eps,
-          zi = zi_row_nd
+          zi = zi_row_nd,
+          tab_delta = object$tmb_data$tab_delta[tr_tab],
+          tab_phi = object$report$phi_beta[tr_tab]
         )
       } else if (!is.null(fid_vec) && !is.null(tids_train) &&
             object$trait_col %in% names(out)) {
@@ -4152,7 +4390,9 @@ predict.gllvmTMB_multi <- function(
           fid_by_trait[tr_out],
           lid_by_trait[tr_out],
           sigma_eps = object$report$sigma_eps,
-          zi = zi_by_trait[tr_out]
+          zi = zi_by_trait[tr_out],
+          tab_delta = object$tmb_data$tab_delta[tr_out],
+          tab_phi = object$report$phi_beta[tr_out]
         )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)
@@ -5361,7 +5601,8 @@ predict_missing <- function(
       "Missing-response uncertainty is not available for AGHQ fits.",
       "i" = "The available uncertainty routes have not been validated for AGHQ fits.",
       ">" = "Use {.code se = FALSE} for point predictions, or refit with Laplace."
-    ), class = "gllvmTMB_aghq_missing_se_unsupported")
+    ), class = c("gllvmTMB_aghq_inference_unsupported",
+                 "gllvmTMB_aghq_missing_se_unsupported"))
   }
 
   md <- object$missing_data

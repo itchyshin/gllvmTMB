@@ -73,8 +73,8 @@ without reverse-engineering ggplot layers.
 Scope: fitted-model predictive plots and residual Q-Q/rootogram helpers
 for \code{gllvmTMB_multi} fits, with exact randomized-quantile residuals for
 Gaussian, binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial,
-Student-t, zero-truncated Poisson, zero-truncated NB2, NB1, and
-ordinal-probit rows, plus a simulation-rank fallback. These are
+Student-t, zero-truncated Poisson, zero-truncated NB2, NB1,
+ordinal-probit, TAB, and ZITAB rows, plus a simulation-rank fallback. These are
 diagnostic displays, not formal uniformity, dispersion,
 interval-calibration, or Bayesian posterior-predictive tests. Exact
 residual support for tweedie, the delta/hurdle families, and multinomial

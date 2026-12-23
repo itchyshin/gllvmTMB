@@ -12,6 +12,205 @@
 ## inference diagnostic rather than part of this point-stationarity flag.
 .gllvmTMB_converged_gtol <- 1e-2
 
+## Relative (unit-free) gradient tolerance behind `fit_health$convergence_status`
+## (adopted converged rule, 18 Nov 2026). The test is
+##   max_i |g_i| * max(|par_i|, 1) / max(|objective|, 1) < tol,
+## so it is unchanged by rescaling a parameter (g_i * par_i is invariant) and is
+## relative to the size of the objective, unlike the absolute 1e-2 gate above
+## (kept only for the warm-restart bookkeeping in R/fit-multi.R). A loading that
+## has run to 500 with a raw gradient of 0.004 scores about 3e-2, far above it.
+.gllvmTMB_converged_rel_gtol <- 1e-4
+
+## Relative gradient described above; NA when it cannot be computed.
+.gllvmTMB_relative_gradient <- function(grad, par, obj_val) {
+  grad <- as.numeric(grad)
+  par <- as.numeric(par)
+  if (length(grad) == 0L || length(grad) != length(par) ||
+      !is.finite(obj_val) || any(!is.finite(grad))) {
+    return(NA_real_)
+  }
+  max(abs(grad) * pmax(abs(par), 1)) / max(abs(obj_val), 1)
+}
+
+## One row per boundary parameter: `name` (the component) and `kind`
+## (sd, loading, runaway_loading, dispersion or other). The existing
+## `boundary_flags` strings are folded in, so a Heywood case (a unique SD
+## collapsed to zero, a Gamma shape at its ceiling, a loading run away) is a kind
+## of boundary and not a separate status. A flag from another source (for
+## example #1397's ordinal-cutpoint flag) lands under kind "other".
+.gllvmTMB_boundary_params <- function(flags, extra = NULL) {
+  flags <- as.character(flags %||% character(0))
+  kind <- rep("other", length(flags))
+  name <- sub("^(near_zero_|boundary_)", "", flags)
+  kind[grepl("^near_zero_(sd|psi)", flags)] <- "sd"
+  kind[grepl("^near_zero_.*_loading$", flags)] <- "loading"
+  kind[grepl("^boundary_(phi|df|sigma)", flags)] <- "dispersion"
+  out <- data.frame(name = name, kind = kind, stringsAsFactors = FALSE)
+  if (!is.null(extra) && nrow(extra) > 0L) {
+    out <- rbind(out, extra)
+  }
+  out[!duplicated(out), , drop = FALSE]
+}
+
+# These coordinates preserve the optimizer's map, including a shared tau.
+.gllvmTMB_spatial_scale_coordinates <- function(par) {
+  par[names(par) %in% c("log_kappa_spde", "log_tau_spde")]
+}
+
+.gllvmTMB_spatial_no_field_plateau <- function(object) {
+  start <- object$spatial_scale_start
+  if (length(start) < 2L || .gllvmTMB_has_penalty(object)) return(FALSE)
+  final <- .gllvmTMB_spatial_scale_coordinates(object$opt$par)
+  if (!identical(names(start), names(final)) ||
+      !isTRUE(all(abs(final - start) <= 1e-4))) return(FALSE)
+
+  data <- object$tmb_data
+  observed <- data$is_y_observed == 1L
+  if (!any(observed)) return(FALSE)
+  mean <- as.vector(data$X_fix %*% .gllvmTMB_b_fix_values(object)) +
+    .gllvmTMB_offset_vec(object)
+  sigma <- object$report$sigma_eps[1L]
+  if (!isTRUE(is.finite(sigma) && sigma > 0)) return(FALSE)
+  iid_loglik <- sum(stats::dnorm(data$y[observed], mean[observed], sigma, log = TRUE))
+  difference <- abs(-object$spatial_scale_objective - iid_loglik)
+  isTRUE(is.finite(difference) && difference <= 1e-3)
+}
+
+## First match wins: not_converged > boundary > degenerate > converged. Boundary
+## is tested before the Hessian so a boundary fit never reads `degenerate`.
+## `se_nonfinite` is TRUE when standard errors exist but some are NA/NaN/Inf;
+## no standard errors at all (`se = FALSE`) is not a failure.
+.gllvmTMB_convergence_status <- function(
+  optimizer_converged, obj_val, premature_termination, relative_gradient,
+  n_boundary, pd_hessian, se_nonfinite
+) {
+  gradient_ok <- isTRUE(relative_gradient < .gllvmTMB_converged_rel_gtol)
+  if (!isTRUE(optimizer_converged) || !is.finite(obj_val) ||
+      isTRUE(premature_termination) || !gradient_ok) {
+    return("not_converged")
+  }
+  if (n_boundary > 0L) {
+    return("boundary")
+  }
+  if (isFALSE(pd_hessian) || isTRUE(se_nonfinite)) {
+    return("degenerate")
+  }
+  "converged"
+}
+
+## A prior-table row is resolved into the existing native prior fields before
+## fitting. Keep detection centralized so convergence and reporting inspect
+## the same penalized objective for fixed, Psi, residual-SD, and loading rows.
+.gllvmTMB_has_penalty <- function(object) {
+  ridge_tau <- object$aghq$ridge_tau %||% Inf
+  !is.null(object$fixed_effect_priors) ||
+    !is.null(object$kernel_psi_sd_prior) ||
+    !is.null(object$residual_sd_prior) ||
+    length(object$prior_table_resolved %||% list()) > 0L ||
+    isTRUE(object$aghq$penalised) ||
+    (is.numeric(ridge_tau) && length(ridge_tau) == 1L &&
+       is.finite(ridge_tau) && ridge_tau > 0)
+}
+
+.gllvmTMB_unpenalised_curvature <- function(
+  obj, par, penalised_pd_hessian, max_parameters = 1000L
+) {
+  prior <- obj$fixed_effect_priors %||% obj$kernel_psi_sd_prior %||%
+    obj$residual_sd_prior
+  fn <- prior$likelihood_fn %||% obj$fn
+  gr <- prior$likelihood_gr %||% obj$gr
+  he <- prior$likelihood_he
+  n <- length(par)
+  unavailable <- function(reason) list(
+    pd_hessian_unpenalised = NA,
+    prior_held_params = NA_character_,
+    available = FALSE,
+    reason = reason
+  )
+  if (!is.function(fn) || !is.function(gr)) {
+    return(unavailable("unpenalised objective or gradient unavailable"))
+  }
+  if (n > max_parameters) {
+    return(unavailable(paste0(
+      "parameter dimension exceeds the curvature limit (", max_parameters, ")"
+    )))
+  }
+  H <- tryCatch(
+    if (is.function(he)) he(par) else stats::optimHess(par, fn = fn, gr = gr),
+    error = function(e) NULL
+  )
+  if (!is.matrix(H) || !identical(dim(H), c(n, n)) || any(!is.finite(H))) {
+    return(unavailable("unpenalised Hessian could not be evaluated"))
+  }
+  eig <- tryCatch(eigen((H + t(H)) / 2, symmetric = TRUE), error = function(e) NULL)
+  if (is.null(eig) || any(!is.finite(eig$values))) {
+    return(unavailable("unpenalised Hessian eigendecomposition failed"))
+  }
+  cutoff <- sqrt(.Machine$double.eps) * max(1, max(abs(eig$values)))
+  weak <- which(eig$values <= cutoff)
+  held <- character()
+  if (length(weak) && isTRUE(penalised_pd_hessian)) {
+    null_basis <- eig$vectors[, weak, drop = FALSE]
+    max_loading <- apply(abs(null_basis), 2L, max)
+    affected <- vapply(seq_len(n), function(i) {
+      any(abs(null_basis[i, ]) >= 0.2 * max_loading)
+    }, logical(1))
+    parameter_names <- names(par)
+    if (is.null(parameter_names)) parameter_names <- paste0("par[", seq_len(n), "]")
+    held <- unique(parameter_names[affected])
+  }
+  list(
+    pd_hessian_unpenalised = !length(weak),
+    prior_held_params = held,
+    available = TRUE,
+    method = if (is.function(he)) "stored_unpenalised_hessian" else
+      "finite_difference_of_unpenalised_gradient",
+    reason = if (length(weak))
+      "unpenalised Hessian has a zero or negative-curvature direction" else NULL
+  )
+}
+
+.gllvmTMB_record_fit_convergence <- function(fit) {
+  penalised <- .gllvmTMB_has_penalty(fit)
+  components <- fit$objective_components %||% list()
+  objective_nll <- components$optimization_nll
+  if (is.null(objective_nll) || length(objective_nll) != 1L ||
+      !is.finite(objective_nll)) {
+    objective_nll <- fit$opt$objective %||% NA_real_
+  }
+  likelihood_nll <- components$likelihood_nll
+  if (is.null(likelihood_nll) || length(likelihood_nll) != 1L ||
+      !is.finite(likelihood_nll)) {
+    likelihood_nll <- if (penalised) NA_real_ else fit$opt$objective %||% NA_real_
+  }
+  prior_parts <- c(components$fixed_effect_prior_nll,
+                   components$kernel_psi_sd_prior_nll,
+                   components$residual_sd_prior_nll,
+                   components$ridge_penalty)
+  decomposed <- length(prior_parts) > 0L &&
+    all(vapply(prior_parts, function(x) length(x) == 1L && is.finite(x), logical(1)))
+  prior_nll <- if (!penalised) 0 else if (decomposed) sum(prior_parts) else NA_real_
+  fit$fit_health <- .gllvmTMB_build_fit_health(fit)
+  fit$convergence_status <- fit$fit_health$convergence_status
+  if (penalised) {
+    fit$penalised <- TRUE
+    fit$objective <- -as.numeric(objective_nll)[1L]
+    fit$logLik <- -as.numeric(likelihood_nll)[1L]
+    fit$log_prior <- -as.numeric(prior_nll)[1L]
+    fit$se_type <- "penalised"
+    fit$fit_health$penalised <- TRUE
+    curvature <- .gllvmTMB_unpenalised_curvature(
+      fit$tmb_obj, fit$opt$par, fit$fit_health$pd_hessian
+    )
+    fit$pd_hessian_unpenalised <- curvature$pd_hessian_unpenalised
+    fit$prior_held_params <- curvature$prior_held_params
+    fit$fit_health$pd_hessian_unpenalised <- curvature$pd_hessian_unpenalised
+    fit$fit_health$prior_held_params <- curvature$prior_held_params
+    fit$unpenalised_curvature_method <- curvature$method %||% NA_character_
+  }
+  fit
+}
+
 .gllvmTMB_build_fit_health <- function(object) {
   if (!inherits(object, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(object)
@@ -46,7 +245,12 @@
     max(se, na.rm = TRUE)
   }
   restart_history <- object$restart_history %||% data.frame()
-  selected_restart <- if (
+  ## `restart_history` records the Laplace warm start. Its restart number is
+  ## not the AGHQ start, which is in `fit$aghq$start_used`.
+  aghq_fit <- isTRUE(object$aghq$used)
+  selected_restart <- if (aghq_fit) {
+    NA_integer_
+  } else if (
     nrow(restart_history) > 0L &&
       "selected" %in% names(restart_history) &&
       any(restart_history$selected)
@@ -62,8 +266,12 @@
   } else {
     max(abs(grad), na.rm = TRUE)
   }
-  obj_val <- object$opt$objective %||% NA_real_
-  scaled_gradient <- if (is.na(max_grad_val) || is.na(obj_val)) {
+  components <- object$objective_components %||% list()
+  obj_val <- components$optimization_nll
+  if (is.null(obj_val) || length(obj_val) != 1L || !is.finite(obj_val)) {
+    obj_val <- object$opt$objective %||% NA_real_
+  }
+  scaled_gradient <- if (!is.finite(max_grad_val) || !is.finite(obj_val)) {
     NA_real_
   } else {
     max_grad_val / (1 + abs(obj_val))
@@ -78,15 +286,52 @@
   ## genuine fit takes <= 2 iterations to an absurd or non-finite objective,
   ## so flag it and refuse to call it converged. Healthy fits are untouched.
   n_iter <- suppressWarnings(as.numeric(object$opt$iterations %||% NA_real_))
+  optimizer_objective <- object$opt$objective %||% obj_val
   premature_termination <- length(n_iter) == 1L && is.finite(n_iter) &&
-    n_iter <= 2 && (!is.finite(obj_val) || abs(obj_val) > 1e12)
-  converged <- isTRUE(
-    optimizer_converged && is.finite(obj_val) && stationary_by_gradient &&
-      !premature_termination
+    n_iter <= 2 && (
+      length(optimizer_objective) != 1L ||
+        !is.numeric(optimizer_objective) ||
+        !is.finite(optimizer_objective) ||
+        abs(optimizer_objective) > 1e12
+    )
+  ## Converged rule (18 Nov 2026): `converged` is TRUE only for an interior
+  ## optimum with usable standard errors; see `convergence_status` below.
+  relative_gradient <- .gllvmTMB_relative_gradient(
+    grad, object$opt$par, obj_val
   )
+  boundary_flags <- .gllvmTMB_boundary_flags(object)
+  runaway <- tryCatch(
+    .gllvmTMB_binomial_prevalence_loading_row(object),
+    error = function(e) NULL
+  )
+  extra <- if (!is.null(runaway) &&
+               identical(as.character(runaway$status), "WARN")) {
+    data.frame(name = "loading", kind = "runaway_loading",
+               stringsAsFactors = FALSE)
+  } else {
+    NULL
+  }
+  boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
+  pd_hessian <- if (
+    !is.null(object$sd_report) && !is.null(object$sd_report$pdHess)
+  ) {
+    isTRUE(object$sd_report$pdHess)
+  } else {
+    NA
+  }
+  spatial_no_field_plateau <- .gllvmTMB_spatial_no_field_plateau(object)
+  convergence_status <- .gllvmTMB_convergence_status(
+    optimizer_converged && !spatial_no_field_plateau, obj_val,
+    premature_termination, relative_gradient,
+    nrow(boundary_params), pd_hessian,
+    !is.null(object$sd_report) && length(se) > 0L && any(!is.finite(se))
+  )
+  converged <- identical(convergence_status, "converged")
 
-  list(
-    optimizer = if (nrow(restart_history) > 0L) {
+  health <- list(
+    optimizer = if (aghq_fit) {
+      object$aghq$optimizer %||% NA_character_
+    } else if (nrow(restart_history) > 0L) {
       restart_history$optimizer[which.max(restart_history$selected)]
     } else {
       NA_character_
@@ -95,30 +340,30 @@
     message = object$opt$message %||% "",
     objective = obj_val,
     max_gradient = max_grad_val,
-    gradient_is_penalised = .gllvmTMB_loading_ridge_applies(
-      ridge_tau, names(object$tmb_obj$par)
-    ),
+    gradient_is_penalised = .gllvmTMB_has_penalty(object),
     scaled_gradient = scaled_gradient,
     stationary_by_scaled_gradient = stationary_by_scaled_gradient,
+    stationary_by_relative_gradient = isTRUE(
+      relative_gradient < .gllvmTMB_converged_rel_gtol
+    ),
     stationary_by_gradient = stationary_by_gradient,
     optimizer_converged = optimizer_converged,
+    relative_gradient = relative_gradient,
     converged = converged,
+    convergence_status = convergence_status,
+    boundary_params = boundary_params,
     premature_termination = premature_termination,
-    pd_hessian = if (
-      !is.null(object$sd_report) &&
-        !is.null(object$sd_report$pdHess)
-    ) {
-      isTRUE(object$sd_report$pdHess)
-    } else {
-      NA
-    },
+    spatial_no_field_plateau = spatial_no_field_plateau,
+    pd_hessian = pd_hessian,
     sdreport_ok = !is.null(object$sd_report),
     sdreport_error = object$sdreport_error %||% NA_character_,
     max_fixed_se = max_se,
-    boundary_flags = .gllvmTMB_boundary_flags(object),
+    boundary_flags = boundary_flags,
     start_provenance = object$start_provenance %||% list(),
     selected_restart = selected_restart
   )
+  if (.gllvmTMB_has_penalty(object)) health$penalised <- TRUE
+  health
 }
 
 ## A variance component can be fully collapsed and still clear an absolute
@@ -682,7 +927,9 @@
   }
   fitted_prob <- rep(NA_real_, n)
   if (length(eta) == n) {
-    fitted_prob <- .apply_linkinv_per_row(eta, family_id, link_id)
+    fitted_prob[binomial_rows] <- .apply_linkinv_per_row(
+      eta[binomial_rows], family_id[binomial_rows], link_id[binomial_rows]
+    )
   }
 
   trait_names <- .gllvmTMB_trait_names(object)
@@ -1491,6 +1738,14 @@
 #' known-DGP simulations will decide when broader interval or
 #' rank-selection claims can move beyond diagnostic status.
 #'
+#' For a Gaussian fit whose only random effect is one
+#' `spatial_indep()` field, the `spatial_no_field_plateau` row
+#' is `"FAIL"` when the range and field scales never left their starting
+#' values and the field did not change the likelihood. The fit then has
+#' `convergence_status = "not_converged"`. Rescale the response to a standard
+#' deviation near 1 and refit before reading those estimates. If the rescaled
+#' fit still reports no field, the data may contain no detectable field.
+#'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
 #' errors or curvature-based inference need more care; it is not by
 #' itself proof that the fitted mean, likelihood, or rotation-invariant
@@ -1769,8 +2024,11 @@ check_gllvmTMB <- function(
   is_mspl <- .gllvmTMB_is_mspl(object)
   health <- object$fit_health %||% .gllvmTMB_build_fit_health(object)
   hessian_rank <- .gllvmTMB_hessian_rank(object)
+  ## An AGHQ route that measured its own convergence is judged on that record;
+  ## the Laplace-style rows below would read the wrong objective.
+  aghq_record <- if (is_mspl) NULL else .aghq_measured_record(object)
   rows <- list(
-    .gllvmTMB_check_row(
+    if (is.null(aghq_record)) .gllvmTMB_check_row(
       "optimizer_convergence",
       if (isTRUE(health$convergence == 0L)) "PASS" else "FAIL",
       health$convergence,
@@ -1781,6 +2039,28 @@ check_gllvmTMB <- function(
         health$message %||% "optimizer did not report clean convergence"
       },
       "try multiple starts, stronger starts, rescaling, or an alternative optimizer"
+    ) else .gllvmTMB_check_row(
+      "optimizer_convergence",
+      if (aghq_record$converged) "PASS" else "FAIL",
+      health$convergence,
+      "0",
+      paste0("AGHQ record: ", aghq_record$stop_reason),
+      "raise aghq, add traits or sites, lower the rank, or refit with gllvmTMBcontrol(aghq = FALSE)"
+    ),
+    if (is.null(aghq_record)) .gllvmTMB_check_row(
+      "convergence_status",
+      if (identical(health$convergence_status, "converged")) "PASS" else "WARN",
+      health$convergence_status %||% NA_character_,
+      "converged",
+      "first match of not_converged, boundary, degenerate; a warning, not an error",
+      "see fit$fit_health$boundary_params and the gradient, Hessian and boundary rows"
+    ) else .gllvmTMB_check_row(
+      "convergence_status",
+      if (aghq_record$converged) "PASS" else "WARN",
+      if (aghq_record$converged) "converged" else "not_converged",
+      "converged",
+      "taken from the AGHQ route's own convergence record",
+      "see fit$aghq$stop_reason"
     ),
     .gllvmTMB_check_row(
       "max_gradient",
@@ -1895,6 +2175,15 @@ check_gllvmTMB <- function(
     )))
   }
 
+  if (isTRUE(health$spatial_no_field_plateau)) {
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      "spatial_no_field_plateau",
+      "FAIL",
+      message = "The spatial scales stayed near their optimizer starts and the likelihood matches the fixed-effects-only reference.",
+      action = "Rescale the Gaussian response to a standard deviation near 1 and refit before interpreting the range and field scales. If the result does not change, the data may contain no detectable spatial field."
+    )))
+  }
+
   ## #1330: recorded for zero-inflated fits only (see
   ## `.gllvmTMB_min_random_curvature()`); absent elsewhere, so no row.
   curv <- health$min_random_curvature %||% NA_real_
@@ -1926,7 +2215,17 @@ check_gllvmTMB <- function(
         "number of optimizer starts recorded on the fit",
         "refit with current gllvmTMB if provenance is missing"
       ),
-      .gllvmTMB_check_row(
+      if (isTRUE(object$aghq$used)) .gllvmTMB_check_row(
+        "aghq_start",
+        if (is.finite(object$aghq$start_used %||% NA_real_) &&
+            isTRUE(object$aghq[["starts_agree"]] %||% TRUE)) "PASS" else "INFO",
+        object$aghq$start_used %||% NA_integer_,
+        "finite start id",
+        paste0(sprintf("AGHQ start with the best final objective, of %s run",
+                       object$aghq$n_starts %||% NA_integer_),
+               .aghq_starts_note(object$aghq)),
+        "restart_history above is the Laplace warm start, not the AGHQ start"
+      ) else .gllvmTMB_check_row(
         "selected_restart",
         if (is.finite(health$selected_restart)) "PASS" else "WARN",
         health$selected_restart,
@@ -1970,7 +2269,11 @@ check_gllvmTMB <- function(
           flag,
           "none",
           "near-boundary loading or variance component detected",
-          "consider lower rank, simpler covariance, or stronger starts"
+          if (is.null(.aghq_measured_record(object))) {
+            "consider lower rank, simpler covariance, or stronger starts"
+          } else {
+            "consider lower rank or simpler covariance"
+          }
         ))
       )
     }
@@ -2207,7 +2510,7 @@ check_gllvmTMB <- function(
   fid_zi <- as.integer(object$tmb_data$family_id_vec %||% integer(0L))
   tid_zi <- as.integer(object$tmb_data$trait_id %||% integer(0L))
   zi_traits <- if (length(fid_zi) && length(tid_zi) == length(fid_zi)) {
-    sort(unique(tid_zi[fid_zi %in% c(17L, 18L, 19L)]))
+    sort(unique(tid_zi[fid_zi %in% c(17L, 18L, 19L, 23L)]))
   } else {
     integer(0L)
   }
@@ -2232,7 +2535,7 @@ check_gllvmTMB <- function(
           if (!is.finite(zi_t)) {
             "zi (structural-zero probability) is not finite"
           } else if (zi_t < 0.01) {
-            "zi has collapsed toward 0: the fit is indistinguishable from the ordinary (non-inflated) count family"
+            "zi has collapsed toward 0: the fit is indistinguishable from the underlying family without the extra-zero component"
           } else if (zi_t > 0.95) {
             "zi has run toward 1: almost every observation is being explained as a structural zero"
           } else {
@@ -2433,6 +2736,36 @@ check_gllvmTMB <- function(
         "refit with gllvmTMBcontrol(aghq = 9) (AGHQ optimises the accurate objective), compare against a logit link or fewer latent dimensions, or check for a quasi-separated item with a very large loading"
       )))
     }
+  }
+
+  ## An AGHQ route with no standard errors: the Hessian rows do not apply.
+  if (!is_mspl && isTRUE(object$aghq$nested_poisson) && is.null(object$sd_report)) {
+    no_se <- c("sdreport", "pd_hessian", "hessian_rank", "max_fixed_se")
+    rows <- lapply(rows, function(row) {
+      if (row$component %in% no_se) {
+        row$status <- "INFO"
+        row$value <- "withheld"
+        row$threshold <- "not applicable"
+        row$message <- "this AGHQ route has no standard errors; the estimates remain usable"
+        row$action <- "refit with gllvmTMBcontrol(aghq = FALSE) for Laplace-based inference"
+      }
+      row
+    })
+  }
+  unique_zero <- if (isTRUE(object$aghq$used)) .aghq_unique_sd_at_zero(object)
+  if (!is.null(unique_zero)) {
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      "aghq_unique_sd_at_zero",
+      "INFO",
+      sprintf("%d of %d", unique_zero[["zero"]], unique_zero[["total"]]),
+      "none",
+      "unique SDs estimated at zero (the shared factors carry all of that trait's variation)",
+      if (unique_zero[["zero"]] > 0L) {
+        "a zero unique SD is a boundary estimate, not a failed fit"
+      } else {
+        "no unique SD is at zero"
+      }
+    )))
   }
 
   out <- do.call(rbind, rows)
@@ -2657,7 +2990,17 @@ gllvmTMB_diagnose <- function(
     hints <- c(hints, paste(binomial_screen$message[[1L]],
                            binomial_screen$action[[1L]]))
   }
-  if (!isTRUE(san$converged)) {
+  aghq_rec <- san$aghq_record
+  if (!is.null(aghq_rec) && !isTRUE(san$converged)) {
+    hints <- c(
+      hints,
+      paste0(
+        "AGHQ did not converge: ", aghq_rec$stop_reason, ". ",
+        "More starts will not help; raise `aghq`, add traits or sites, lower ",
+        "the rank, or refit with `gllvmTMBcontrol(aghq = FALSE)`."
+      )
+    )
+  } else if (is.null(aghq_rec) && !isTRUE(san$converged)) {
     hints <- c(
       hints,
       paste(
@@ -2669,7 +3012,7 @@ gllvmTMB_diagnose <- function(
       )
     )
   }
-  if (!is_mspl && !isTRUE(object$likelihood_weights$active) &&
+  if (!is_mspl && is.null(aghq_rec) && !isTRUE(object$likelihood_weights$active) &&
       isTRUE(object$use$rr_B) && !isTRUE(object$aghq$penalised) &&
       any(object$tmb_data$family_id_vec == 1L) &&
       (!isTRUE(san$converged) || identical(san$pd_hessian, FALSE))) {
@@ -2680,7 +3023,17 @@ gllvmTMB_diagnose <- function(
       "posterior SDs and compare prior scales before interpretation."
     ))
   }
-  if (isTRUE(san$max_gradient >= gradient_thresh)) {
+  if (!is.null(aghq_rec) && !is.null(san$unique_sd_at_zero) &&
+      san$unique_sd_at_zero[["zero"]] > 0L) {
+    hints <- c(
+      hints,
+      sprintf(
+        "%d of %d unique SDs are at zero: the shared factors carry all of those traits' variation. This is a boundary estimate, not a failed fit.",
+        san$unique_sd_at_zero[["zero"]], san$unique_sd_at_zero[["total"]]
+      )
+    )
+  }
+  if (is.null(aghq_rec) && isTRUE(san$max_gradient >= gradient_thresh)) {
     hints <- c(
       hints,
       paste(
@@ -2694,7 +3047,7 @@ gllvmTMB_diagnose <- function(
       )
     )
   }
-  if (!isTRUE(san$pd_hessian)) {
+  if (!isTRUE(san$pd_hessian) && !(!is.null(aghq_rec) && is.na(san$pd_hessian))) {
     hints <- c(
       hints,
       if (is_mspl) {
@@ -2749,6 +3102,12 @@ gllvmTMB_diagnose <- function(
     ,
     drop = FALSE
   ]
+  ## The AGHQ hint above already covers unique SDs at zero.
+  if (!is.null(aghq_rec) && !is.null(san$unique_sd_at_zero) &&
+      san$unique_sd_at_zero[["zero"]] > 0L) {
+    chk_warn <- chk_warn[!(chk_warn$value == "near_zero_sd_B" |
+                             chk_warn$component == "near_zero_psi_unit"), , drop = FALSE]
+  }
   if (nrow(chk_warn) > 0L) {
     for (i in seq_len(nrow(chk_warn))) {
       row <- chk_warn[i, , drop = FALSE]

@@ -629,7 +629,8 @@ meta <- function(value, sampling_var) {
 #'
 #' @param formula `0 + trait | g` style formula (LHS is the response
 #'   factor, typically `0 + trait`; RHS is the grouping factor).
-#' @param d Integer; number of latent factors. The hard guard only requires
+#' @param d Number of latent factors, or `"auto"` to compare ranks for a
+#'   single ordinary `latent()` term. The numeric rank guard only requires
 #'   `d <= n_traits` (the number of traits), but that is not the limit of what
 #'   the data can identify. With the default `unique = TRUE`, each unit-trait
 #'   cell observed once, and \eqn{T} traits, the covariance
@@ -645,6 +646,11 @@ meta <- function(value, sampling_var) {
 #'   flag only the symptoms (boundary \eqn{\psi}, weak axes) after the fit.
 #'   The rule is a necessary count, not a recovery guarantee. Replication
 #'   within a unit, or `unique = FALSE`, changes the count.
+#'   `d = "auto"` uses [select_lv()] with `criterion = "bic_sites"` over
+#'   `1:min(5, p - 1)`, where `p` is the number of traits. It requires at
+#'   least two traits and a formula without additional latent or temporal
+#'   terms. The exploratory comparison is recorded in `fit$select_lv`.
+#'   Intervals from the returned fit are conditional on the selected rank.
 #' @param unique Logical; `TRUE` (default) auto-includes the diagonal
 #'   trait-specific \eqn{\boldsymbol\Psi} companion
 #'   (\eqn{\boldsymbol\Sigma = \boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}).
@@ -2665,6 +2671,21 @@ spatial_dep <- function(formula, coords = NULL, mesh = NULL, rho = 1) {
 ## byte-identical objectives (677.4103) and identical T x d_B Lambda_hat
 ## instead of 2T x d_B. Engine collapsed at fit time without warning.
 ##
+## Fail loud when a bare `indep()` / `dep()` call reaches the sugar rewriter
+## with no `lhs | group` formula (issue #1960): without this, `e[[2L]]` raises
+## an opaque base-R subscript error.
+.assert_covstruct_bar_arg <- function(fn, e, trait_col = "trait") {
+  if (!is.call(e) || length(e) >= 2L) {
+    return(invisible(NULL))
+  }
+  example <- paste0(fn, "(0 + ", trait_col, " | unit)")
+  cli::cli_abort(c(
+    "{.fn {fn}} requires a covariance specification.",
+    "i" = "You wrote {.code {fn}()} with no formula argument.",
+    ">" = "Use {.code {example}} (replace {.code unit} with your grouping column)."
+  ))
+}
+
 ## Contract: `e` is the user's call (e.g. `latent(<bar>, d = 1)`); `fn`
 ## is the keyword name. If the first arg of `e` is an lme4 bar with LHS
 ## anything other than `1` or `0 + trait`, abort with a Stage-3 redirect.
@@ -4921,6 +4942,7 @@ rewrite_canonical_aliases <- function(
       ## the printed label and lets fit-multi.R fire the indep+latent
       ## over-parameterisation guard.
       if (fn == "indep") {
+        .assert_covstruct_bar_arg(fn, e, trait_col)
         ## Stage 2.5: fail-loud against augmented LHS.
         .assert_no_augmented_lhs(fn, e, trait_col)
         extras <- list(.indep = TRUE)
@@ -5163,6 +5185,7 @@ rewrite_canonical_aliases <- function(
       ## marker that triggers the resolution. Mirrors the phylo_unique
       ## d = n_traits resolution pattern.
       if (fn == "dep") {
+        .assert_covstruct_bar_arg(fn, e, trait_col)
         ## Stage 2.5: fail-loud against augmented LHS.
         .assert_no_augmented_lhs(fn, e, trait_col)
         new_call <- as.call(c(

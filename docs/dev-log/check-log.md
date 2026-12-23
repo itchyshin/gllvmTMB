@@ -58640,3 +58640,140 @@ Closeout checks: `python3 /Users/z3437171/shinichi-brain/tools/slop_check.py /Us
 Current-source exact-zero full check, 2026-11-23: `CI=true OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 Rscript --vanilla -e 'devtools::check(args = "--no-manual", quiet = TRUE)'` exited 0 in 1h26m46.3s with 0 errors, 0 check warnings, and 1 NOTE (`TMB:::EvalADFunObject`). The tests stage passed with 31,159 testthat passes, 1,259 skips, and 75 test warnings. The checked helper SHA is `a7192e22930a602e6e98991604858f14c9b9164ad9444696c330ee501496da16`; check-built macOS DLL SHA `e37aa26278a29f1693772c44c333199c2ab848dbe213abe9709b2d0e1d881691`. This supersedes the older full-check receipt for helper SHA `2a041e…`; 3-OS CI and merge remain outstanding. Details: `docs/dev-log/check-log.d/2026-11-23-exact-two-kernel-zero-observation.md`.
 
 Reader-facing example follow-up: `Rscript --vanilla -e 'devtools::document(quiet=TRUE); pkgdown::check_pkgdown(); pkgload::run_example("man/gllvmTMB.Rd", quiet=FALSE)'` exited 0. The primary help topic now demonstrates `known_sigma_eps = 0` with long- and wide-format calls whose simulated data use the two named kernel-tier covariances. Both fits returned logLik `-25.17735`; pkgdown reported no problems. The article code was not changed or rerendered. These are runnable examples, not recovery results. The full article build remains partial.
+
+## 2026-11-26: confint #1959 Wald/vcov + profile NA guard
+
+Branch `cursor/1126fx-1959`. Files: `R/xcoef-fixed.R`, `R/z-confint-gllvmTMB.R`, `R/profile-ci.R`, `tests/testthat/test-confint-binomial-indep-1959.R`, profile-bounds test updates. `rg -n "gllvmTMB_b_fix_profile_which|confint_finalize_matrix" R/ tests/testthat/test-confint-binomial-indep-1959.R`. Local full `devtools::check()` not run (cloud missing fmesher). After-task: `docs/dev-log/after-task/2026-11-26-confint-1959.md`.
+
+## 2026-12-15 Masked Beta structured ranks
+
+The masked likelihood uses the fitted precision for each response and
+checks the training likelihood before scoring the entire held group.
+The four focused Beta tests passed 78 assertions. The replicated
+two-source fixture used 392 measured cells and scored all 16 required
+folds. The explicit selector and the `d = "auto"` shortcut returned the
+same tables, training parameters and (0,2) refit. Changing a held
+response left the training inputs and parameters identical. A fold with
+one observed training group withheld the winner. The grouped reference
+matched all held scores within `2.62e-12`.
+
+## 2026-12-15 Masked beta-binomial structured ranks
+
+The selector checks measured successes and trial counts before fitting
+each training fold and reports measured cells, units, trials and
+successes. The blocked score uses the training response precisions
+and retains signed observed curvature. All 111 focused assertions
+passed. On the replicated two-source fixture, all four models
+qualified on 392 measured cells. AIC and the blocked score chose
+(0,2), and both BIC conventions chose (0,1). All 16 held scores
+matched the grouped reference at the fitted parameters.
+
+## 2026-12-15 Masked zero-truncated count ranks
+
+The selector keeps measured counts of one and checks training support
+after omitting missing cells. Nonpositive held log masses and the
+native conditional diagnostics remain part of eligibility. The
+11 focused blocks passed 141 assertions. The masked Poisson and NB2
+fixtures each qualify all four information-criterion fits and all
+16 blocked folds on 392 measured observations. Both blocked grids
+select (0,2). All held scores agree with the grouped reference at
+their fitted parameters.
+
+## 2026-12-15 Measured zero-inflated Poisson ranks
+
+Named information-criterion and blocked comparisons use measured
+counts with zeros and positive outcomes in every training response.
+The ZIP and adjacent ZINB2 files pass 77 assertions, including measured
+source-diagonal checks with either covariance argument and an additional
+fixed predictor. The generated help section matches the roxygen source.
+All four information-criterion fits qualify on 424 cells. Default
+blocked selection scores 15 folds and both entry points withhold the
+winner. An explicit BFGS trial scores all 16 folds and returns the
+same (0,0) refit through both entry points. The native fitter flags
+two training fits in that trial. The reported support is specific to
+the replicated two-source fixture.
+
+## 2026-12-15 Measured zero-inflated NB2 ranks
+
+The measured NB2 mixture uses at least one zero and one positive
+count per response in each training fold. The existing conditional
+precision and size eligibility checks apply. The NB2 and adjacent
+ZIP files pass 95 assertions. The generated help matches the
+roxygen section. The four measured IC candidates qualify on
+424 cells and BIC selects (0,0). All 16 blocked scores replay at
+the fitted parameters. The selector and fitting shortcut match
+and refit (1,0) with 18 parameters. Both entry points withhold the
+fit after removing all measured zeros for a training response.
+
+## 2026-12-15 Measured zero-inflated binomial ranks
+
+A missing success or failure omits the entire count pair.
+The measured rank grid and fold score retain varying trial
+counts, both source variances and the independent block mass
+checks. The focused file passes 51 assertions, including
+both missing-response policies. The measured information
+criteria qualify all four pairs on 424 cells. Default blocked
+selection scores all 16 folds. Both entry points refit
+(0,0) with 12 parameters. Removing measured multi-trial
+support withholds the selected fit through both entry points.
+
+## 2026-12-14 Package citation page
+
+Validated the package citation with `readCitationFile()` and DESCRIPTION metadata. Ran `pkgdown::check_pkgdown()` and rendered the authors page with `pkgdown:::build_citation_authors(pkgdown:::section_init("."))`. Checked `rg -n '@Manual|@Article' pkgdown-site/authors.html` and searched for `citation("gllvmTMB")` in README, R, man, vignettes, and tests. `git diff --check` passed. Model fits, simulations, and local full package checks were outside the scope of this citation edit.
+
+## 2026-12-15 | Gaussian and Gamma rank comparison
+
+The named rank selector accepts Gaussian identity and Gamma log
+traits in the existing replicated two-source design. Its existing
+Gaussian residual SD and trait-specific Gamma shapes are estimated
+separately. The two kernels retain the trait diagonals at rank zero.
+
+The focused Gaussian–Gamma, Poisson–Gamma and Poisson–NB2 tests
+passed all 14 assertions. The measured Gaussian–Gamma pilot
+qualified four information-criterion rows and all 16 held-group
+scores. The independent conditional calculation reproduced the
+16 training scores within `2.83e-9` log units and the held
+scores within `2.12e-11`.
+
+## 2026-12-15 — Private R named Poisson blocked-rank pilot
+
+Base `e65a34514b9c7b03c9373a282340aee27f0ef368`, selector R blob
+`87fdb8f2fbbe1f6e0d3cc152aa408076a4d275c9`. Mac R 4.6.0 with one
+Accelerate BLAS thread. The ignored DLL copied from identical tracked native
+source has SHA-256 `5806bf1bab6c12bdf9c7d27122fd4fbe1d5b406bb2b47619dcff775d3a49cba3`.
+
+Set `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+VECLIB_MAXIMUM_THREADS=1` and run
+`Rscript --vanilla dev/two-kernel-gaussian/check-named-poisson-blocked.R "$fixture" "$counts" "$receipts" "$mode"`.
+Use coevolution's `docs/dev-log/rank-selection/receipts/two-named-kernels/`
+for kernels and folds and the first 20 rows of
+`scripts/rank-selection/fixture/poisson/poisson-responses.csv` for counts.
+The omitted cells are (2,t1) and (13,t4). The `grid`, `shortcut`,
+`replay`, `failed` and `refusal` modes exited 0 in 20.52, 20.28, 18.51,
+13.56 and 2.97 seconds. At the base, `grid` exited 1 because the Poisson
+selector admitted only the phylogenetic-plus-iid layout.
+
+Coevolution's `probe_named_poisson_fixed_python.py "$fixture" "$counts" "$receipts/r-reference.csv" --cv-points "$receipts/r-points.csv"`
+regenerated the 16 R training and held scores within 5.36e-11. R's
+`fixed_points` mode takes an extra saved point CSV. It replayed 15 Julia
+default, 15 BFGS trial and 16 optimizer retry points within 1.84e-11 in held
+log units in 2.34, 2.21 and 2.36 seconds respectively. The fixed-point
+checks preserved each selector's reported fold eligibility.
+
+The focused regressions ran `test-select-lv-named-kernel-cv.R` and two
+`test-select-lv-structured.R` cases, “Poisson Laplace subtraction agrees with
+fixed-point and whole-block references” and “Poisson blocked CV scores
+whole units and retains failures”. They passed in 35.57 seconds. The
+first check caught an eager read of the Poisson-only training object in
+the Gaussian branch. After restoring the Gaussian fit call, the
+explicit Poisson grid and folds matched the initial output byte-for-byte.
+The crossed Gaussian rank-zero subset of
+`dev/two-kernel-gaussian/check-crossed-selection.R` reproduced all five
+archived fold scores to 4.27e-14 in 14.13 seconds.
+
+`rg -n 'named_(gaussian_)?blocked_(distribution|kernels)' R/select-lv-structured.R`
+confirmed the seven definitions and callers use the shared internal names.
+`git diff --check` passed. Check runners and exit codes are in the
+ignored local `tmp/named-poisson-blocked-r/`. The validation scope was the
+private pilot and focused regressions. Full package checks, a native
+rebuild and public documentation were outside this slice.

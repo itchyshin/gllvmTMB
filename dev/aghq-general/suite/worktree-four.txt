@@ -1,0 +1,4 @@
+interval-calibration-ci09 tests 20 passed 174 failed 0 errors 0 skipped 0 
+bfgs-smoke-contract tests 12 passed 80 failed 0 errors 0 skipped 0 
+gapclose-parity-ledger tests 8 passed 32 failed 0 errors 0 skipped 0 
+g2d-six-species-harness tests 4 passed 30 failed 0 errors 0 skipped 0 

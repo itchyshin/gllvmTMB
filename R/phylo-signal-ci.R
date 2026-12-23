@@ -246,8 +246,15 @@
   zcrit <- stats::qnorm(1 - alpha / 2)
 
   ## Decide branch: simple 2-component (mirror profile_ci_phylo_signal).
+  ## phylo_diag is only populated when phylo_unique is paired with
+  ## phylo_latent (fit-multi.R reroutes a lone phylo_unique to phylo_rr),
+  ## so Sigma_phy also carries Lambda_phy Lambda_phy^T. The 2-component
+  ## lincomb log_sd_phy_diag - theta_diag_species ignores that shared
+  ## block, so it is valid only without phylo_rr; otherwise use the
+  ## numeric-Jacobian path, which uses the full H^2 from the report.
   has_simple_2comp <-
     isTRUE(fit$use$phylo_diag) &&
+    !isTRUE(fit$use$phylo_rr) &&
     isTRUE(fit$use$diag_species) &&
     !isTRUE(fit$use$rr_B) &&
     !isTRUE(fit$use$diag_B)
@@ -418,10 +425,10 @@
 ) {
   .temporal_assert_no_iid_inference(fit, ".phylo_signal_bootstrap_ci")
   .phylo_signal_check_has_phy(fit)
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a scalar in (0, 1); got {level}.")
   }
-  if (!is.numeric(nsim) || nsim < 1L) {
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1L) {
     cli::cli_abort("{.arg nsim} must be a positive integer; got {nsim}.")
   }
   nsim <- as.integer(nsim)

@@ -19,8 +19,8 @@
 #' Scope: fitted-model predictive plots and residual Q-Q/rootogram helpers
 #' for `gllvmTMB_multi` fits, with exact randomized-quantile residuals for
 #' Gaussian, binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial,
-#' Student-t, zero-truncated Poisson, zero-truncated NB2, NB1, and
-#' ordinal-probit rows, plus a simulation-rank fallback. These are
+#' Student-t, zero-truncated Poisson, zero-truncated NB2, NB1,
+#' ordinal-probit, TAB, and ZITAB rows, plus a simulation-rank fallback. These are
 #' diagnostic displays, not formal uniformity, dispersion,
 #' interval-calibration, or Bayesian posterior-predictive tests. Exact
 #' residual support for tweedie, the delta/hurdle families, and multinomial
@@ -163,7 +163,7 @@ predictive_check <- function(
 #' model. `type = "randomized_quantile"` uses exact family CDFs for
 #' Gaussian, binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial,
 #' Student-t, zero-truncated Poisson, zero-truncated NB2, NB1, and
-#' ordinal-probit rows. `type = "simulation_rank"` uses fitted-model
+#' ordinal-probit, TAB, and ZITAB rows. `type = "simulation_rank"` uses fitted-model
 #' simulations and is available as a fallback for checking the same row
 #' contract when exact family-CDF plumbing is not implemented for a family;
 #' its own family coverage (what [simulate.gllvmTMB_multi()] can draw from)
@@ -174,7 +174,7 @@ predictive_check <- function(
 #'
 #' Scope: exact family-CDF randomized-quantile residuals for Gaussian,
 #' binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial, Student-t,
-#' zero-truncated Poisson, zero-truncated NB2, NB1, and ordinal-probit rows,
+#' zero-truncated Poisson, zero-truncated NB2, NB1, ordinal-probit, TAB, and ZITAB rows,
 #' plus simulation-rank residuals from fitted-model draws. Tweedie, the
 #' delta/hurdle families (`delta_lognormal`, `delta_gamma`), and
 #' multinomial are deliberately not implemented: tweedie has no closed-form
@@ -240,7 +240,17 @@ residuals.gllvmTMB_multi <- function(
   ...
 ) {
   .gllvmTMB_validate_diagnostic_fit(object)
-  type <- match.arg(type)
+  allowed_types <- c("randomized_quantile", "simulation_rank")
+  if (length(type) == 1L && is.character(type) && nzchar(type)) {
+    if (is.na(pmatch(type, allowed_types, duplicates.ok = FALSE))) {
+      cli::cli_abort(c(
+        "{.arg type} = {.val {type}} is not supported by {.fn residuals} for a {.cls gllvmTMB_multi} fit.",
+        "i" = "This method does not provide ordinary GLM-style residual types ({.val response}, {.val pearson}, {.val deviance}, and similar).",
+        ">" = "Use {.val randomized_quantile} for exact family-CDF randomized-quantile residuals or {.val simulation_rank} for simulation-rank residuals; see {.fn residuals.gllvmTMB_multi}."
+      ))
+    }
+  }
+  type <- match.arg(type, allowed_types)
   scale <- match.arg(scale)
   if (identical(type, "randomized_quantile")) {
     out <- .gllvmTMB_exact_rq_residuals(
@@ -579,6 +589,26 @@ residuals.gllvmTMB_multi <- function(
         upper[i] <- stats::pnbinom(y_i, size = size, mu = mu)
       }
       u[i] <- stats::runif(1L, min = lower[i], max = upper[i])
+    } else if (fid %in% c(22L, 23L)) {
+      phi <- phi_beta[tid]
+      delta <- object$tmb_data$tab_delta[tid]
+      if (!is.finite(phi) || phi <= 0) {
+        status[i] <- "missing_phi"
+        next
+      }
+      a <- stats::plogis(eta[i]) * phi
+      b <- stats::plogis(-eta[i]) * phi
+      pi <- if (fid == 23L) object$report$zi[tid] else 0
+      if (y_i == 0) {
+        lower[i] <- 0
+        upper[i] <- pi + (1 - pi) * stats::pbeta(delta, a, b)
+      } else if (y_i == 1) {
+        lower[i] <- pi + (1 - pi) * stats::pbeta(1 - delta, a, b)
+        upper[i] <- 1
+      } else {
+        lower[i] <- upper[i] <- pi + (1 - pi) * stats::pbeta(y_i, a, b)
+      }
+      u[i] <- stats::runif(1L, lower[i], upper[i])
     } else if (fid == 7L) {
       ## Beta, mean-precision parametrisation (src/gllvmTMB.cpp fid == 7):
       ## mu = invlogit(eta), shape1 = mu*phi, shape2 = (1 - mu)*phi. The
@@ -1647,7 +1677,9 @@ residuals.gllvmTMB_multi <- function(
     "18" = "zi_nbinom2",
     "19" = "zi_binomial",
     "20" = "ordinal_logit",
-    "21" = "censored_poisson"
+    "21" = "censored_poisson",
+    "22" = "tab",
+    "23" = "zitab"
   )
   out <- unname(labels[as.character(family_id)])
   out[is.na(out)] <- paste0("family_id_", family_id[is.na(out)])

@@ -62,7 +62,9 @@
 #' @return A data.frame of class `profile_loadings` with columns:
 #'   `trait`, `axis`, `i`, `k`, `profile_value`, `objective`
 #'   (the negative log-likelihood evaluated at that value),
-#'   `delta_deviance` (= 2 * (objective - min(objective))),
+#'   `delta_deviance` (= 2 * (objective - reference), where the reference is
+#'   the fitted model's objective, or the lowest grid objective if a refit
+#'   beats it),
 #'   `estimate`, `conf_level`. Pinned entries do not appear in the
 #'   output.
 #'
@@ -241,6 +243,14 @@ loading_profile <- function(fit,
     -as.numeric(stats::logLik(fit_test))    # NEGATIVE logLik (objective)
   }
 
+  ## The fitted model's own objective, on the same scale the worker returns:
+  ## the penalised optimisation NLL for a ridged fit, else -logLik.
+  fit_obj <- tryCatch({
+    v <- if (ridged) fit$objective_components$optimization_nll
+         else -as.numeric(stats::logLik(fit))
+    if (length(v) == 1L && is.finite(v)) as.numeric(v) else NA_real_
+  }, error = function(e) NA_real_)
+
   ## Build curve for each entry
   out_list <- vector("list", nrow(free_idx))
   for (r in seq_len(nrow(free_idx))) {
@@ -262,6 +272,12 @@ loading_profile <- function(fit,
       ))
     }
     obj_min <- if (all(is.na(obj))) NA_real_ else min(obj, na.rm = TRUE)
+    ## Measure the curve from the fitted objective, not from the lowest
+    ## sampled grid point: a grid that skips the estimate (e.g. an even
+    ## n_grid) would otherwise shift every deviance down. If a refit beats
+    ## the fit's own objective, fall back to that lower value so deviances
+    ## stay non-negative.
+    obj_ref <- if (is.finite(fit_obj)) min(fit_obj, obj_min, na.rm = TRUE) else obj_min
     out_list[[r]] <- data.frame(
       trait          = trait_names[i],
       axis           = axis_names[k],
@@ -269,7 +285,7 @@ loading_profile <- function(fit,
       k              = k,
       profile_value  = pv,
       objective      = obj,
-      delta_deviance = 2 * (obj - obj_min),
+      delta_deviance = 2 * (obj - obj_ref),
       estimate       = est,
       conf_level     = conf_level,
       stringsAsFactors = FALSE
@@ -342,7 +358,9 @@ loading_profile <- function(fit,
       if (lo + 1L > length(pv)) NA_real_ else {
         x0 <- pv[lo]; x1 <- pv[lo + 1L]
         y0 <- dv[lo]; y1 <- dv[lo + 1L]
-        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0)
+        ## Interpolate only across a true crossing: the inner point must
+        ## sit at or below the cutoff, else the grid is too coarse here.
+        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0 || y1 > cutoff)
           NA_real_
         else x0 + (cutoff - y0) * (x1 - x0) / (y1 - y0)
       }
@@ -352,7 +370,7 @@ loading_profile <- function(fit,
       if (hi - 1L < 1L) NA_real_ else {
         x0 <- pv[hi - 1L]; x1 <- pv[hi]
         y0 <- dv[hi - 1L]; y1 <- dv[hi]
-        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0)
+        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0 || y0 > cutoff)
           NA_real_
         else x0 + (cutoff - y0) * (x1 - x0) / (y1 - y0)
       }

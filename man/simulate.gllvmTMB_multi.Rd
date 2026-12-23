@@ -68,9 +68,9 @@ tweedie, which has no exact draw implemented; its rows (and any other
 unrecognised family) are returned as \code{NA_real_}, together with a
 warning naming the affected \code{family_id} values — never a
 Gaussian-on-link-scale substitute, and never silent. The \code{newdata}
-path (predictions on unseen data) still falls back to a
-Gaussian-on-link-scale draw for every family, with its own warning;
-family-aware \code{newdata} simulation is not yet implemented.
+path uses the same family-aware draw when each row's family and link
+can be resolved. Otherwise it falls back to a Gaussian-on-link-scale
+draw with a warning on the first fallback in the session.
 }
 \description{
 Draws \code{nsim} new response vectors from a fitted model. By default

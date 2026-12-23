@@ -199,6 +199,10 @@ REGISTER_MAP <- list(
   # ordinal_logit branch (PR #1250, merges first) was found to
   # independently claim both -- now FAM-25 / runtime id 21.
   ROW("censored_poisson", "Response families", "FAM-25"),
+  ROW("tab", "Response families", "FAM-COVER-TAB",
+      note = "R-native recorded cover with explicitly rounded beta tails."),
+  ROW("zitab", "Response families", "FAM-COVER-ZITAB",
+      note = "R-native recorded cover with an additional zero probability per trait."),
   ROW("delta_gamma", "Response families", "FAM-17"),
   ROW("delta_lognormal", "Response families", "FAM-17"),
   # GLLVM.jl's ledger combines all three into ONE row named exactly
@@ -278,7 +282,7 @@ REGISTER_MAP <- list(
   # --- Estimators ---------------------------------------------------------
   ROW("ML default (Gaussian closed-form / non-Gaussian Laplace)", "Estimators", "MIS-13"),
   ROW("REML (Gaussian pilot twin)", "Estimators", "MIS-33"),
-  ROW("AGHQ estimator", "Estimators", c("MIS-35", "MIS-36"),
+  ROW("AGHQ estimator", "Estimators", c("MIS-35", "MIS-36", "AGHQ-BIN-02", "AGHQ-POIS-01"),
       note = "COLLISION (divergence, not a false join): gllvmTMB's `aghq` is publicly configurable and an eligible fit may be automatically refitted after a Laplace accuracy warning (`gllvmTMBcontrol(aghq = FALSE | k | \"auto\")`); GLLVM.jl's own AGHQ-shaped kernel code (src/families/aghq_grid.jl) is internal-only and unreceipted as a public capability -- both `missing` on Julia's ledger. See the parity tool's NOTED_DIVERGENCES table for \"AGHQ shape\"."),
   ROW("Fixed-effect normal priors (native MAP)", "Estimators", "FE-PRIOR-01",
       note = "Partial native R support for ordinary Gaussian and binomial latent/indep models; AGHQ and uncertainty are limited as described in the register. No Julia parity is claimed."),
@@ -368,6 +372,7 @@ names(REGISTER_MAP) <- vapply(REGISTER_MAP, `[[`, character(1), "name")
 # ---------------------------------------------------------------------------
 
 UNMAPPED_BY_DESIGN <- c(
+  "FE-PRIOR-02" = "Shared prior-table support is partial; the frozen Julia comparison ledger predates this table route, so no equivalent ledger row is claimed",
   "SPA-01" = "R-side SPDE mesh construction (make_mesh()); pre-fit geospatial prep, no Julia twin capability (cf. drmTMB's identical make_mesh precedent)",
   "KER-01" = "R-only cross-lineage coevolution kernel builder (make_cross_kernel()); GLLVM.jl's ledger tracks no coevolution row to compare against",
   "KER-03C" = "R-only exact-zero observation-error Gaussian marginal likelihood for two named kernel tiers; no Julia twin capability is currently registered",

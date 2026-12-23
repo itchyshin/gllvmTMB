@@ -15,6 +15,13 @@ test_that("COM-Poisson blocked routing audits unsupported folds through the norm
   ranks <- list(phy = 0L, tip = 0L)
   family <- COMPoisson()
 
+  expect_error(select_lv(form, d, unit = "site", family = family, ranks = ranks,
+                         criterion = "blocked_cv", folds = fold, site_groups = d$site),
+               "site_groups requires crossed kernels", fixed = TRUE)
+  expect_error(gllvmTMB(form, d, unit = "site", family = family, rank_candidates = ranks,
+                        rank_criterion = "blocked_cv", rank_folds = fold, site_groups = d$site),
+               "site_groups requires crossed kernels", fixed = TRUE)
+
   rejected <- select_lv(form, d, unit = "site", family = family, ranks = ranks,
                         criterion = "blocked_cv", folds = fold)
   expect_false(rejected$complete)

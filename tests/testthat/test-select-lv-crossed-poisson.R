@@ -40,4 +40,38 @@ test_that("crossed Poisson ranks score all folds with BFGS", {
   expect_equal(nrow(cv$folds), 10L)
   expect_identical(cv$table, fit$select_lv$table)
   expect_identical(cv$folds, fit$select_lv$folds)
+
+  masked <- data
+  masked[1L, paste0("t", 1:5)] <- NA
+  # A label unique to an entirely unmeasured row must not increase BIC's N.
+  sites <- as.character(masked$right)
+  sites[1L] <- "unmeasured"
+  fixed_grid <- list(0L, 0L, 0L)
+  site_bic <- select_lv(model, masked, unit = "measurement", family = poisson(),
+                        ranks = fixed_grid, criterion = "bic_sites",
+                        site_groups = sites, control = control)
+  site_fit <- gllvmTMB(model, masked, unit = "measurement", family = poisson(),
+                       rank_candidates = fixed_grid, rank_criterion = "bic_sites",
+                       site_groups = sites, control = control)
+  expect_true(site_bic$complete)
+  expect_equal(site_bic$sample_size$observed_groups, length(unique(sites[-1L])))
+  expect_equal(site_bic$table$bic_sites,
+               -2 * site_bic$table$loglik +
+                 log(length(unique(sites[-1L]))) * site_bic$table$npar)
+  expect_identical(site_bic$table, site_fit$select_lv$table)
+  expect_error(select_lv(model, data, unit = "measurement", family = poisson(),
+                         ranks = fixed_grid, criterion = "bic_sites"),
+               "Supply site_groups", fixed = TRUE)
+  expect_error(select_lv(model, data, unit = "measurement", family = poisson(),
+                         ranks = fixed_grid, criterion = "bic_sites", site_groups = sites[-1L]),
+               "one valid group label", fixed = TRUE)
+  missing_level <- sites
+  missing_level[1L] <- NA_character_
+  missing_level <- factor(missing_level, exclude = NULL)
+  expect_error(select_lv(model, data, unit = "measurement", family = poisson(),
+                         ranks = fixed_grid, criterion = "bic_sites", site_groups = missing_level),
+               "one valid group label", fixed = TRUE)
+  expect_error(select_lv(model, data, unit = "measurement", family = poisson(),
+                         ranks = fixed_grid, criterion = "bic", site_groups = sites),
+               "requires crossed kernels with criterion", fixed = TRUE)
 })

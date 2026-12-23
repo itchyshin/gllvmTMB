@@ -271,6 +271,14 @@ or prove the selected latent rank by itself. Target-explicit
 known-DGP simulations will decide when broader interval or
 rank-selection claims can move beyond diagnostic status.
 
+For a Gaussian fit whose only random effect is one
+\code{spatial_indep()} field, the \code{spatial_no_field_plateau} row
+is \code{"FAIL"} when the range and field scales never left their starting
+values and the field did not change the likelihood. The fit then has
+\code{convergence_status = "not_converged"}. Rescale the response to a standard
+deviation near 1 and refit before reading those estimates. If the rescaled
+fit still reports no field, the data may contain no detectable field.
+
 A \code{WARN} row, including \code{pdHess = FALSE}, means that Wald standard
 errors or curvature-based inference need more care; it is not by
 itself proof that the fitted mean, likelihood, or rotation-invariant

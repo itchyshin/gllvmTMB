@@ -211,6 +211,30 @@
   fit
 }
 
+## TMB may report `pdHess = TRUE` while every fixed-effect variance in
+## `cov.fixed` is non-finite (weakly identified / degenerate curvature at an
+## otherwise converged optimum; #1903). Downstream Wald machinery treats that
+## pattern as non-PD (see `.confint_require_sdreport()`); fit health and
+## sanity diagnostics must agree.
+.gllvmTMB_pd_hessian <- function(object) {
+  if (is.null(object$sd_report)) {
+    return(NA)
+  }
+  if (is.null(object$sd_report$pdHess)) {
+    return(NA)
+  }
+  if (!isTRUE(object$sd_report$pdHess)) {
+    return(FALSE)
+  }
+  ## As in `.confint_require_sdreport()`, only a covariance that is present
+  ## and entirely non-finite overrides `pdHess = TRUE`.
+  cv <- tryCatch(object$sd_report$cov.fixed, error = function(e) NULL)
+  if (is.null(cv) || length(cv) == 0L) {
+    return(TRUE)
+  }
+  any(is.finite(diag(as.matrix(cv))))
+}
+
 .gllvmTMB_build_fit_health <- function(object) {
   if (!inherits(object, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(object)
@@ -312,13 +336,7 @@
     NULL
   }
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
-  pd_hessian <- if (
-    !is.null(object$sd_report) && !is.null(object$sd_report$pdHess)
-  ) {
-    isTRUE(object$sd_report$pdHess)
-  } else {
-    NA
-  }
+  pd_hessian <- .gllvmTMB_pd_hessian(object)
   spatial_no_field_plateau <- .gllvmTMB_spatial_no_field_plateau(object)
   convergence_status <- .gllvmTMB_convergence_status(
     optimizer_converged && !spatial_no_field_plateau, obj_val,
@@ -472,7 +490,8 @@
   loading_thresh = 1e-3,
   sd_thresh = 1e-4,
   sd_rel_thresh = 1e-3,
-  phi_gamma_ceiling_thresh = 1e8
+  phi_gamma_ceiling_thresh = 1e8,
+  ordinal_log_increment_floor = log(sd_thresh)
 ) {
   flags <- character(0)
   rep <- object$report
@@ -537,6 +556,34 @@
   ## just like a collapsed variance component, and was previously unflagged.
   if (.gllvmTMB_gamma_shape_at_ceiling(object, phi_gamma_ceiling_thresh)) {
     flags <- c(flags, "boundary_phi_gamma")
+  }
+  ## Collapsed ordinal cutpoint increment (#1397): two adjacent cutpoints
+  ## coincide (an unobserved intermediate category). The Hessian still
+  ## reports PD with a huge SE, so this is a point-estimate rule only (no SE
+  ## criterion, by decision).
+  ##
+  ## Threshold: an increment is delta = exp(eta), the gap between adjacent
+  ## cutpoints on the latent scale, whose residual scale is fixed (1 for
+  ## probit, pi/sqrt(3) for logit). A gap is therefore a latent-scale
+  ## standard-deviation-like quantity, and the collapse cut-off is the same
+  ## `sd_thresh` used for the variance components above: delta < sd_thresh,
+  ## i.e. eta < log(sd_thresh) (about -9.2 at the default 1e-4). The earlier
+  ## fixed -15 (delta ~ 3e-7) had no such derivation and was stricter than
+  ## sd_thresh by two orders of magnitude.
+  ##
+  ## Two parameter blocks hold log-increments: `ordinal_log_increments` (main
+  ## ordinal_probit/ordinal_logit path; every entry is a log-increment) and
+  ## `theta_ord` (mi() cumulative-logit path; entry 1 is the free base
+  ## cutpoint c_1, NOT an increment, so only entries 2.. are screened).
+  par_nm <- names(object$opt$par)
+  ord_inc <- as.numeric(object$opt$par[par_nm == "ordinal_log_increments"])
+  theta_ord <- as.numeric(object$opt$par[par_nm == "theta_ord"])
+  if (length(theta_ord) > 1L) {
+    ord_inc <- c(ord_inc, theta_ord[-1L])
+  }
+  if (length(ord_inc) > 0L &&
+      any(is.finite(ord_inc) & ord_inc < ordinal_log_increment_floor)) {
+    flags <- c(flags, "boundary_ordinal_cutpoint")
   }
   unique(flags)
 }

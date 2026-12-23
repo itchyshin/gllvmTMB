@@ -58,6 +58,12 @@ test_that("explicit indep on single-observation ordinal traits is mapped off", {
   out <- capture_fit(fit_ordinal_indep(dd))
   fit <- out$fit
   expect_match(out$msgs, "not identified", fixed = TRUE)
+  ## #1580: plain words, no internal parameter names.
+  msg <- gsub("\\s+", " ", out$msgs)
+  expect_match(msg, "between-unit variance for the affected traits is not estimated",
+               fixed = TRUE)
+  expect_no_match(msg, "theta_diag_B", fixed = TRUE)
+  expect_no_match(msg, "s_B", fixed = TRUE)
   expect_identical(as.integer(fit$tmb_data$diag_B_skip), c(1L, 1L))
   expect_false(any(grepl("^theta_diag_B", names(fit$opt$par))))
   chk <- check_gllvmTMB(fit)

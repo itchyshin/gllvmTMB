@@ -242,8 +242,11 @@
 #'   positive integer responses (y >= 1). The delta families fit one
 #'   log-dispersion of the *positive* component per trait
 #'   (sigma_lognormal or phi_gamma).
-#' @param weights Optional numeric vector of length `nrow(data)`. Family-
-#'   conditional semantics (lme4 / glmmTMB convention):
+#' @param weights Optional numeric vector of length `nrow(data)`, or an
+#'   expression evaluated in `data` (for example `weights = wt` when `wt` is a
+#'   column). A column of `data` takes precedence over a variable of the same
+#'   name in the calling environment. Family-conditional semantics
+#'   (lme4 / glmmTMB convention):
 #'   * For **non-binomial** families, `weights` is interpreted as per-
 #'     observation likelihood multipliers — each row's log-likelihood
 #'     contribution is multiplied by `weights[i]`. This matches the
@@ -857,6 +860,8 @@ gllvmTMB <- function(
 ) {
   # deprecated alias for `cluster`
 
+  .gllvmTMB_check_top_level_call_slots(data, trait, unit, unit_obs, cluster)
+
   ## ---- Resolve optional slot defaults ------------------------------------
   ## `unit_obs` and `cluster` are OPTIONAL grouping slots: most callers have
   ## no reason to supply them and should not have to invent columns just to
@@ -916,6 +921,8 @@ gllvmTMB <- function(
 
   estimator_missing <- missing(estimator)
   estimator <- match.arg(estimator)
+  if (is.null(missing)) missing <- miss_control()
+  .gllvmTMB_assert_miss_control(missing)
 
   if (!is.logical(REML) || length(REML) != 1L || is.na(REML)) {
     cli::cli_abort(c(
@@ -1146,6 +1153,12 @@ gllvmTMB <- function(
       "{.arg ci_method}, {.arg ci_level}, {.arg ci_nboot}, and {.arg ci_seed} are currently fit-time controls only for {.code engine = \"julia\"}.",
       ">" = "For native {.code engine = \"tmb\"} fits, fit the model first and call {.fn confint} with the desired method."
     ))
+  }
+
+  ## Resolve `weights = column` from `data` before the formal is used (glmmTMB).
+  mc <- match.call(expand.dots = FALSE)
+  if (!is.null(mc$weights)) {
+    weights <- .gllvmTMB_eval_weights_call_arg(mc, data, parent.frame())
   }
 
   automatic_structured <- FALSE
@@ -1729,14 +1742,15 @@ gllvmTMB <- function(
   temporal_capture <- .parse_temporal_latent_formula(formula, data, trait_col = trait)
   temporal_spec <- temporal_capture$spec
   if (isTRUE(temporal_spec$active)) {
+    temporal_fn <- paste0("temporal_", temporal_spec$mode)
     if (!identical(engine, "tmb") || isTRUE(REML) || !identical(estimator, "ml") ||
         !identical(family$family, "gaussian") || !identical(family$link, "identity")) {
-      cli::cli_abort(c("{.fn temporal_latent} currently requires the native Gaussian identity-link ML route.", ">" = "Use the Gaussian identity-link ML temporal workflow."))
+      cli::cli_abort(c("{.fn {temporal_fn}} currently requires the native Gaussian identity-link ML route.", ">" = "Use the Gaussian identity-link ML temporal workflow."))
     }
     if (!identical(control$integration %||% "laplace", "laplace") ||
         !isFALSE(control$aghq %||% FALSE)) {
       cli::cli_abort(c(
-        "{.fn temporal_latent} currently requires native TMB Laplace integration.",
+        "{.fn {temporal_fn}} currently requires native TMB Laplace integration.",
         "i" = "Variational integration and adaptive Gauss-Hermite quadrature have iid latent-score algorithms.",
         ">" = "Use {.code gllvmTMBcontrol(integration = \"laplace\", aghq = FALSE)}."
       ))
@@ -1745,7 +1759,7 @@ gllvmTMB <- function(
         !is.null(phylo_tree) || !is.null(column_coef_spec) ||
         !is.null(structured_rho_capture$spec)) {
       cli::cli_abort(c(
-        "{.fn temporal_latent} cannot be combined with another covariance provider in this version.",
+        "{.fn {temporal_fn}} cannot be combined with another covariance provider in this version.",
         ">" = "Use one temporal intercept block with fixed effects only."
       ))
     }
@@ -1951,7 +1965,8 @@ gllvmTMB <- function(
     fixed_formula = parsed$fixed,
     data = data,
     weights = weights,
-    missing = missing
+    missing = missing,
+    trait_col = trait
   )
   data <- observed_response$data
   weights <- observed_response$weights
@@ -2761,8 +2776,48 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
        expanded = TRUE, K = K, categories = cats, baseline = cats[1L])
 }
 
+## Guess a response-column name for long-format formula hints, never the trait
+## column itself.
+.gllvmTMB_suggest_long_response_col <- function(data, trait_col = "trait") {
+  preferred <- c("value", "y", "response")
+  hit <- setdiff(intersect(preferred, names(data)), c(trait_col, "trait"))
+  if (length(hit) > 0L) return(hit[[1L]])
+  num_cols <- names(data)[vapply(
+    data,
+    function(x) is.numeric(x) || is.integer(x),
+    logical(1L)
+  )]
+  num_cols <- setdiff(num_cols, c(trait_col, "trait"))
+  if (length(num_cols) > 0L) return(num_cols[[1L]])
+  "response"
+}
+
+.gllvmTMB_abort_all_response_rows_missing <- function(
+    fixed_formula, data, trait_col = "trait") {
+  lhs <- if (length(fixed_formula) >= 2L) fixed_formula[[2L]] else NULL
+  if (!is.null(lhs) && .is_zero_plus_trait(lhs, trait_col = trait_col)) {
+    ## Backtick names such as `my value` so the suggested formula parses.
+    as_code <- function(x) deparse(as.name(x), backtick = TRUE)
+    resp_col <- as_code(
+      .gllvmTMB_suggest_long_response_col(data, trait_col = trait_col)
+    )
+    trait_col <- as_code(trait_col)
+    fml_txt <- paste(deparse(fixed_formula), collapse = " ")
+    cli::cli_abort(c(
+      "Long-format {.fn gllvmTMB} formulas need a {.emph response} column on the left of {.code ~}, not {.code 0 + {trait_col}}.",
+      "i" = "You wrote {.code {fml_txt}}. The per-row response lives in a numeric column (often {.field value}); {.code 0 + {trait_col}} belongs on the right-hand side as the per-trait intercept block.",
+      ">" = "Rewrite as {.code {resp_col} ~ 0 + {trait_col} + ...}, with your response column name in place of {.field {resp_col}} if it differs."
+    ), class = "gllvmTMB_reversed_long_formula")
+  }
+  cli::cli_abort(c(
+    "All response rows are missing.",
+    ">" = "Check the response column was read correctly; at least one observed value is required to fit a model."
+  ))
+}
+
 drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
-                                       missing = miss_control()) {
+                                       missing = miss_control(),
+                                       trait_col = "trait") {
   mf <- stats::model.frame(
     fixed_formula,
     data = data,
@@ -2793,10 +2848,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
   ## likelihood is gated by is_y_observed so the row contributes nothing.
   if (identical(missing$response, "include")) {
     if (!any(!response_missing)) {
-      cli::cli_abort(c(
-        "All response rows are missing.",
-        ">" = "Check the response column was read correctly; at least one observed value is required to fit a model."
-      ))
+      .gllvmTMB_abort_all_response_rows_missing(
+        fixed_formula, data, trait_col = trait_col
+      )
     }
     return(list(
       data = data,
@@ -2821,10 +2875,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 
   keep <- !response_missing
   if (!any(keep)) {
-    cli::cli_abort(c(
-      "All response rows are missing.",
-      ">" = "Check the response column was read correctly; at least one observed value is required to fit a model."
-    ))
+    .gllvmTMB_abort_all_response_rows_missing(
+      fixed_formula, data, trait_col = trait_col
+    )
   }
 
   if (!is.null(weights)) {
@@ -3281,6 +3334,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param aghq_shift_tol,aghq_grad_tol,aghq_f_tol Convergence tolerances for the
 #'   adaptation loop: the quadrature-point shift, the gradient at the adaptation
 #'   point, and the change in objective. Defaults `1e-4`, `1e-4`, `1e-9`.
+#'   In the ordinary adaptation loop, `aghq_grad_tol` and `aghq_grad_tol_rel`
+#'   are checked against the gradient with the quadrature points held fixed;
+#'   the gradient of the full AGHQ objective can be larger. Two stops use the
+#'   full objective's gradient instead: recovery after a cap-1 stall, and the
+#'   direct solver (stop reason containing "fully adapted").
 #' @param aghq_grad_tol_rel Relative gradient tolerance, tested as
 #'   `max|grad| / max(1, |objective|)`. Default `1e-6`. The gradient of a
 #'   likelihood summed over many observations grows with the sample, so the
@@ -3849,6 +3907,36 @@ gllvmTMBcontrol <- function(
   site
 }
 
+## Catch covariance keywords or family objects passed as positional arguments
+## after the formula (common tutorial mistake). Without this, a family object
+## lands in {.arg unit_obs} and {.code unit_obs %in% names(data)} coerces a
+## length-12 logical vector (#1906). Names the arguments that are wrong.
+.gllvmTMB_check_top_level_call_slots <- function(data, trait, unit, unit_obs, cluster) {
+  is_name <- function(x) is.character(x) && length(x) == 1L && !is.na(x)
+  bad <- c(
+    trait = !is_name(trait),
+    unit = !is.null(unit) && !is_name(unit),
+    unit_obs = !is.null(unit_obs) && !is_name(unit_obs),
+    cluster = !is.null(cluster) && !is_name(cluster)
+  )
+  bad <- names(bad)[bad]
+  bad_data <- !is.data.frame(data)
+  if (!bad_data && length(bad) == 0L) {
+    return(invisible(NULL))
+  }
+  problems <- c(
+    if (bad_data) "{.arg data} must be a {.cls data.frame}.",
+    sprintf("{.arg %s} must be a single column name.", bad)
+  )
+  cli::cli_abort(c(
+    problems[[1L]],
+    stats::setNames(problems[-1L], rep("x", length(problems) - 1L)),
+    "i" = "Covariance keywords such as {.code indep()}, {.code latent()} and {.code dep()} belong inside {.arg formula}, and {.arg data} and {.arg family} are safest as named arguments.",
+    "i" = "Expected call shape: {.code gllvmTMB(value ~ 0 + trait + latent(0 + trait | unit, d = K), data = df, unit = \"unit\", family = gaussian())}.",
+    ">" = "Move any positional terms after the formula onto the right-hand side of {.arg formula}."
+  ), class = "gllvmTMB_misplaced_covstruct")
+}
+
 ## #1196 staged-rollout resolver for `unit` (2026-09-02 full-suite
 ## follow-up). `unit` has no default -- every caller must name the column
 ## that identifies the sampling unit -- but a hard abort here would break
@@ -3961,6 +4049,23 @@ gllvmTMBcontrol <- function(
     "i" = "{.code aghq = FALSE} uses the Laplace approximation (the current default).",
     "i" = "{.code aghq = \"auto\"} lets the package choose the node count.",
     ">" = "Pass {.code aghq = 9} for a fixed 9-node rule per latent dimension, or omit {.arg aghq} for the default."
+  ))
+}
+
+## Refuse a `missing =` value that is not a list, such as the bare string
+## "include", before `missing$response` fails on it (#1912).
+.gllvmTMB_assert_miss_control <- function(missing) {
+  if (is.list(missing)) {
+    return(invisible(missing))
+  }
+  hint <- if (identical(missing, "drop") || identical(missing, "include")) {
+    "Use {.code missing = miss_control(response = {.val {missing}})} rather than {.code missing = {.val {missing}}}."
+  } else {
+    "For example, {.code missing = miss_control(response = \"include\")}."
+  }
+  cli::cli_abort(c(
+    "{.arg missing} must be the output of {.fn miss_control}.",
+    ">" = hint
   ))
 }
 

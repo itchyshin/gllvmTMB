@@ -45,7 +45,7 @@ refusal).
 | none | `(1 \| group)` | any grouping factor | **admitted** | FAM-20F. **PASSED** the signed s4 gate: 20/20 seeds converged with a PD Hessian, median `sigma_re` ratio 0.947, range [0.60, 1.51] ⊂ [0.5, 2.0]. Baseline-vs-rest semantics (`sigma_re` reference-category-specific); subject to the OLRE guard. |
 | none | `indep()` / standalone `unique()` | `cluster` (the `cluster =` argument) | **admitted** | FAM-20F. **NOT covered by the s4 campaign** (a correction to an earlier draft of this row, which wrongly claimed "same s4 gate" — the s4 summary CSV fit `re_int` exclusively, zero `cluster`/`cluster2` rows). `use_diag_species` engine route, per-contrast independent variances; evidenced only at CONSTRUCTION level (`test-matrix-multinomial-unit.R`: the fit constructs, `extract_Sigma(level = "cluster")` returns a well-formed per-contrast diagonal) against a DGP with no cluster-tier structure to recover against. **The recovery axis is OPEN, `partial`** — see `pass-criteria-s4.md`'s own "Non-degenerate diagonal cell" section. Subject to the OLRE guard. |
 | none | `indep()` / standalone `unique()` | `cluster2` (the `cluster2 =` argument) | **admitted** | FAM-20F. `use_diag_cluster2` — verified LITERALLY IDENTICAL engine math to `use_diag_species` on a second grouping column (maintainer decision, 2026-08-16: co-admission approved on that identity), so the SAME construction-level-only, recovery-axis-open status as the `cluster` row above applies here too. |
-| none | `common = TRUE` (the `scalar()` modifier) | `cluster` / `cluster2` | blocked | No `common`-pooling TMB map exists for `use_diag_species`/`use_diag_cluster2` (unlike the unit/unit_obs `diag_B_common`/`diag_W_common` tricks); admitting it would silently ignore the request rather than pool. |
+| none | `common = TRUE` (the `scalar()` modifier) | `cluster` / `cluster2` | blocked | Non-multinomial families pool this request (`diag_species_common` / `diag_cluster2_common`). Multinomial still refuses one shared level across contrasts. |
 | none | `latent()` / `dep()` | `cluster` / `cluster2` | blocked | No reduced-rank slot exists at these tiers — diagonal-only. |
 | none | any mode | `unit_obs` (`site_species`) | blocked | Out of scope for this arc; see the out-of-scope list below. |
 | none | `meta_V()` / `equalto()` | any | **refused** | Confirmed Gaussian-only known-sampling-covariance route; no established route on a categorical-contrast pseudo-trait (fail-closed by design, not merely untested). |
@@ -237,10 +237,9 @@ DESPITE a PD Hessian — a genuinely null-signal fit still reports a
 railed, confident-looking correlation. A scalar summary sits at the same
 degenerate point as the full-`V` cell's failure mode, with no diagonal
 cell's escape hatch (there is no "smaller-than-what" baseline for one
-pooled number). `common = TRUE` at the cluster/cluster2 tier is refused
-for the separate, purely mechanical reason that no `common`-pooling TMB
-map exists for `use_diag_species`/`use_diag_cluster2` (§1) — admitting it
-would silently ignore the request rather than genuinely pool.
+pooled number). `common = TRUE` at the cluster/cluster2 tier stays
+refused for multinomial (§1). Non-multinomial families pool that request
+through `diag_species_common` / `diag_cluster2_common`.
 
 ## 6. Out of scope for this arc
 
@@ -485,11 +484,10 @@ after this section chronologically.)
   individually-admitted classification -- mirroring how the multi-kernel
   override (Slice 1) sits on top of an individually-admitted kernel cell.
 - **Stays BLOCKED:** `common = TRUE` (the `scalar()` modifier) at the
-  cluster/cluster2 tier -- the generic engine has no common-pooling map for
-  `use_diag_species`/`use_diag_cluster2` (unlike the unit/unit_obs
-  `diag_B_common`/`diag_W_common` map tricks), so admitting it would silently
-  ADMIT the term while silently IGNORING the `common = TRUE` request rather
-  than actually pooling to one shared level -- refused explicitly, matching
+  cluster/cluster2 tier. Non-multinomial families now pool that request
+  (`diag_species_common` / `diag_cluster2_common`, the same TMB map as
+  `diag_B_common` / `diag_W_common`). Multinomial still refuses it: one
+  shared level across contrasts is not admitted, matching
   `phylo_scalar()`/`animal_scalar()`/`kernel_scalar()`. The `unit_obs`
   grouping tier and `latent()`/`dep()` at the cluster/cluster2 tiers also
   stay BLOCKED (no engine slot).

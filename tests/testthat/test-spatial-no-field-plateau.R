@@ -89,3 +89,35 @@ test_that("the plateau guard needs unchanged coordinates and a matching likeliho
   fit$spatial_scale_objective <- nll + 0.01
   expect_false(.gllvmTMB_spatial_no_field_plateau(fit))
 })
+
+test_that("an accepted warm refit records the optimum it started from", {
+  skip_on_cran()
+  # A loose optimizer tolerance stops nlminb with a gradient above 0.01, which
+  # triggers one internal warm refit. The recorded start of the spatial scales
+  # must then be the coordinates of the fit that the refit began from.
+  set.seed(1)
+  n <- 16
+  sites <- data.frame(site = factor(seq_len(n)), x = runif(n, 0, 3), y = runif(n, 0, 3))
+  dat <- merge(sites, data.frame(trait = factor(paste0("t", 1:3))))
+  dat <- dat[order(dat$site, dat$trait), ]
+  dat$value <- 0.8 * (sin(dat$x) + cos(dat$y)) + rnorm(nrow(dat), sd = 0.3)
+  mesh <- make_mesh(dat, c("x", "y"), cutoff = 0.1)
+  fit_model <- function(continue) {
+    control <- gllvmTMBcontrol(aghq = FALSE, n_init = 1L,
+                               optArgs = list(control = list(rel.tol = 1e-2)))
+    control$.internal_continuation <- continue
+    gllvmTMB(value ~ 0 + trait + spatial_indep(0 + trait | coords),
+             data = dat, unit = "site", mesh = mesh, family = gaussian(),
+             control = control)
+  }
+
+  before <- fit_model(FALSE)
+  refit <- fit_model(TRUE)
+  expect_false(before$warm_restart_provenance$warm_restart_attempted)
+  expect_true(refit$warm_restart_provenance$warm_restart_accepted)
+  # The optimizer's own start is all zeros, so a stale record would show zeros.
+  expect_true(all(before$spatial_scale_start == 0))
+  expected <- .gllvmTMB_spatial_scale_coordinates(before$opt$par)
+  expect_true(all(abs(expected) > 0.1))
+  expect_equal(refit$spatial_scale_start, expected, tolerance = 1e-6)
+})

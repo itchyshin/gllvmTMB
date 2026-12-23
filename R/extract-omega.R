@@ -11,12 +11,16 @@
 #' For an additive overdispersion (OLRE) model
 #' \deqn{\eta_{it} = \mathbf{X}\boldsymbol\beta + \ldots + e_{it},
 #'        \quad e_{it} \sim N(0, \sigma^2_e),}
-#' the total latent-scale residual variance for trait \eqn{t} is
+#' the total residual variance for trait \eqn{t} is
 #' \deqn{\sigma^2_{d,t} + \sigma^2_{e,t},}
 #' where \eqn{\sigma^2_d} is the **distribution-specific (theoretical)**
-#' component that depends only on the family/link, and \eqn{\sigma^2_e}
+#' component implied by the family/link, and \eqn{\sigma^2_e}
 #' is the **estimated OLRE variance** -- the per-trait diagonal of the
-#' within-unit residual covariance \eqn{\boldsymbol{\Psi}_W}.
+#' within-unit residual covariance \eqn{\boldsymbol{\Psi}_W}. The total is on
+#' the **liability scale** (de Villemereuil et al. 2016, Eq. 24) only for
+#' binomial, ordinal and multinomial traits. For Poisson, negative binomial,
+#' Gamma, Tweedie and Beta traits \eqn{\sigma^2_d} is a distribution-specific
+#' variance approximation.
 #'
 #' The function detects whether the fit includes a genuine observation-level
 #' random effect: normally a per-row `indep(0 + trait | <obs-level>)` term.
@@ -28,7 +32,8 @@
 #' Nakagawa & Schielzeth (2010) use \eqn{\sigma^2_d} for both components.
 #' Nakagawa, Johnson & Schielzeth (2017) §7 refine the terminology:
 #' \eqn{\sigma^2_d} (distribution-specific) applies only to binomial-type
-#' families whose link function introduces a fixed latent-scale variance;
+#' families whose link function introduces a fixed **liability-scale** link
+#' variance (e.g. \eqn{\pi^2/3} for logit, 1 for probit);
 #' \eqn{\sigma^2_\varepsilon} (observation-level) applies to
 #' overdispersed Poisson / NB / Gamma and is estimated from the data.
 #' **gllvmTMB** keeps the colloquial `sigma2_d` column name for
@@ -107,8 +112,8 @@
 #'   unit_obs = "site_species",
 #'   family   = poisson()
 #' )
-#' ## Per trait: sigma2_d is the variance the Poisson distribution itself
-#' ## implies on the latent scale (from the link), sigma2_e is the
+#' ## Per trait: sigma2_d is the approximate variance the Poisson
+#' ## distribution itself implies on the log scale, sigma2_e is the
 #' ## estimated OLRE variance, and sigma2_total is their sum
 #' extract_residual_split(fit)
 extract_residual_split <- function(fit) {
@@ -326,7 +331,7 @@ extract_Omega <- function(
     ## Per-trait link-implicit residual added once at the Omega level
     ## (NOT inside the per-tier loop -- that would double-count it).
     link_resid_per_trait <- link_residual_per_trait(fit)
-    if (any(link_resid_per_trait != 0, na.rm = TRUE)) {
+    if (.has_link_residual(link_resid_per_trait)) {
       diag(Omega) <- diag(Omega) + link_resid_per_trait
       tbl <- paste0(
         "  - ",
@@ -812,9 +817,9 @@ extract_phylo_signal <- function(
 #'   For a Gaussian or lognormal trait with such a per-row term (including the
 #'   default `latent()` Psi when each unit has one observation per trait), the
 #'   package does not estimate \eqn{\sigma_\varepsilon}: it fixes it at 1/1000
-#'   of the standard deviation of all responses pooled on the raw scale. That
-#'   fixed value is still part of the fitted variance and appears as
-#'   `residual`. It is negligible when the traits share a scale, but not when
+#'   of the standard deviation of all responses pooled on the raw scale, or at
+#'   1e-6 when that is larger. That fixed value is still part of the fitted
+#'   variance and appears as `residual`. It is negligible when the traits share a scale, but not when
 #'   trait scales differ widely or when lognormal responses are large.
 #' @seealso [extract_phylo_signal()] — the PGLLVM-specific shortcut;
 #'   [extract_communality()]; [extract_ICC_site()];

@@ -259,7 +259,8 @@ only): each row is either an ordinary observed count, or is only known
 to satisfy \code{Y >= C} for some censoring limit \code{C} (e.g. a
 detection ceiling). Supply the response as \code{cbind(y, censored) ~
 ...}, where column 1 is the observed count (uncensored rows) or the
-censoring limit \code{C} (censored rows), and column 2 is a strict
+censoring limit \code{C} (censored rows; a whole number of at least 1),
+and column 2 is a strict
 \code{\{0, 1\}} right-censoring indicator per row. A plain \code{y ~
 ...} response is also accepted and treats every row as uncensored
 (identical to \code{\link{poisson}()}). Left-censoring and

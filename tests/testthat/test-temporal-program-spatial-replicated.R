@@ -97,6 +97,35 @@ test_that("extract_Sigma(level = spatial) refuses spatial_indep and names the re
   expect_no_match(msg, "spde_indep_slope", fixed = TRUE)
 })
 
+test_that("extract_Sigma(level = spatial) names the other per-trait spatial terms (#1934)", {
+  skip_if_not_installed("TMB"); skip_if_not_installed("fmesher")
+  fx <- .temporal_spatial_rep_fixture()
+  refusal <- function(form) {
+    fit <- suppressMessages(suppressWarnings(gllvmTMB(
+      form, data = fx$data, unit = "series", family = gaussian(), silent = TRUE,
+      control = gllvmTMBcontrol(se = FALSE)
+    )))
+    err <- expect_error(extract_Sigma(fit, level = "spatial"))
+    msg <- gsub("\\s+", " ", cli::ansi_strip(conditionMessage(err)))
+    expect_match(msg, "exp(-fit$report$log_tau_spde)", fixed = TRUE)
+    expect_match(msg, "fit$report$kappa", fixed = TRUE)
+    expect_no_match(msg, "Fit has no", fixed = TRUE)
+    list(msg = msg, log_tau = fit$report$log_tau_spde)
+  }
+  common <- refusal(value ~ 0 + trait +
+    spatial_indep(0 + trait | coords, common = TRUE, mesh = fx$mesh))
+  expect_match(common$msg, "spatial_indep(common = TRUE)", fixed = TRUE)
+  expect_match(common$msg, "repeats one value", fixed = TRUE)
+  expect_length(unique(common$log_tau), 1L)
+  scalar <- refusal(value ~ 0 + trait +
+    spatial_scalar(0 + trait | coords, mesh = fx$mesh))
+  expect_match(scalar$msg, "spatial_scalar()", fixed = TRUE)
+  unique_term <- refusal(value ~ 0 + trait +
+    spatial_unique(0 + trait | coords, mesh = fx$mesh))
+  expect_match(unique_term$msg, "spatial_unique()", fixed = TRUE)
+  expect_no_match(unique_term$msg, "repeats one value", fixed = TRUE)
+})
+
 test_that("replicated temporal-spatial likelihood and gradient equal a dense additive oracle", {
   skip_if_not_installed("TMB"); skip_if_not_installed("fmesher")
   fx <- .temporal_spatial_rep_fixture(); fit <- .temporal_spatial_rep_fit(fx); fixed <- fit$opt$par

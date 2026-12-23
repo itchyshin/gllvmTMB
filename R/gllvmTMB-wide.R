@@ -234,6 +234,7 @@ gllvmTMB_wide <- function(
   if (drop_na_cells && anyNA(long_df$value)) {
     keep <- !is.na(long_df$value)
     long_df <- long_df[keep, , drop = FALSE]
+    attr(long_df, "gllvmTMB_all_na_units") <- .empty_factor_levels(long_df$site)
   }
 
   ## Build formula
@@ -261,13 +262,16 @@ gllvmTMB_wide <- function(
 
   fmla <- stats::as.formula(paste("value ~", rhs_text))
 
+  ## gllvmTMB() looks the `weights` expression up in `data` first, so use a
+  ## name that a column of `X` will not share.
+  .gllvmTMB_w_long <- w_long
   gllvmTMB(
     fmla,
     data = long_df,
     unit = "site",
     family = family,
     phylo_vcv = phylo_vcv,
-    weights = w_long,
+    weights = .gllvmTMB_w_long,
     REML = REML,
     ...
   )

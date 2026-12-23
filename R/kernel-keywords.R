@@ -275,6 +275,18 @@ kernel_scalar <- function(unit, K, name = "kernel") {
   )
 }
 
+## Phylogenetic, animal and kernel keywords as the user wrote them, in formula
+## order. Argument values such as `tree = phylo` are variables, not keywords.
+.structured_keywords_written <- function(formula) {
+  modes <- c("scalar", "unique", "indep", "latent", "dep", "slope")
+  keywords <- c(
+    outer(c("phylo_", "animal_", "kernel_"), modes, paste0),
+    "phylo", "gr", "propto"
+  )
+  rhs <- formula[[length(formula)]]
+  setdiff(intersect(all.names(rhs, unique = TRUE), keywords), all.vars(rhs))
+}
+
 ## Public keyword behind a harvested kernel mode. A folded
 ## `kernel_latent(..., unique = TRUE)` carries both "latent" and "unique".
 .gllvmTMB_kernel_fn_from_modes <- function(modes) {

@@ -1,3 +1,11 @@
+## Evaluate `weights =` from the call in `data`, matching glmmTMB / lme4 NSE.
+.gllvmTMB_eval_weights_call_arg <- function(mc, data, envir = parent.frame()) {
+  if (is.null(mc$weights)) {
+    return(NULL)
+  }
+  eval(mc$weights, if (is.data.frame(data)) data, envir)
+}
+
 ## Shared weights-shape normalisation for the three public data-entry paths.
 ##
 ## The engine always consumes a long-format per-observation vector. This
@@ -196,7 +204,13 @@ normalise_weights <- function(
   } else {
     !as.vector(t(mask))
   }
-  w_long <- rep(as.numeric(weights), each = n_traits)[observed]
+  w_long <- rep(as.numeric(weights), each = n_traits)
+  if (!is.null(mask) && !drop_masked) {
+    ## A kept NA cell is masked out of the likelihood, so a non-finite weight
+    ## there is not an error; 1 is also a valid binomial trial count (#2051).
+    w_long[as.vector(t(mask)) & !is.finite(w_long)] <- 1
+  }
+  w_long <- w_long[observed]
   if (length(w_long) != n_obs) {
     cli::cli_abort(c(
       "Internal weights normalisation error.",

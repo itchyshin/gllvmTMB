@@ -218,16 +218,27 @@ positive integer responses (y >= 1). The delta families fit one
 log-dispersion of the \emph{positive} component per trait
 (sigma_lognormal or phi_gamma).}
 
-\item{weights}{Optional numeric vector of length \code{nrow(data)}. Family-
-conditional semantics (lme4 / glmmTMB convention):
+\item{weights}{Optional numeric vector of length \code{nrow(data)}, or an
+expression evaluated in \code{data} (for example \code{weights = wt} when \code{wt} is a
+column). A column of \code{data} takes precedence over a variable of the same
+name in the calling environment. Family-conditional semantics
+(glmmTMB convention):
 \itemize{
 \item For \strong{non-binomial} families, \code{weights} is interpreted as per-
 observation likelihood multipliers — each row's log-likelihood
 contribution is multiplied by \code{weights[i]}. This matches the
-\code{weights} argument of \code{lme4::lmer()}, \code{glmmTMB::glmmTMB()} and
-\code{stats::glm()}. Use this for relative-abundance weighting
-(\code{sqrt(p_si)}), inverse-variance weighting (\code{1 / var_i} for
-heteroscedastic Gaussian fits), or to down-weight outliers.
+\code{weights} argument of \code{glmmTMB::glmmTMB()}. Use this for
+relative-abundance weighting (\code{sqrt(p_si)}) or to down-weight
+outliers.
+These are not precision weights: do not pass \code{1 / var_i} to handle
+unequal Gaussian residual variances. For Gaussian rows without
+latent or random terms, \code{sigma_eps^2} is the weighted mean of the
+squared residuals, \code{sum(w * r^2) / sum(w)}, not the residual
+variance of an observation with weight 1.
+With any latent or random term, the overall scale of the weights
+changes the estimated loadings and variances, because the weights
+multiply the data term but not the random-effect term. Scale the
+weights to mean 1.
 Must be non-negative and finite; \code{weights[i] = 0} zeroes that
 row's contribution to the joint NLL.
 Non-unit likelihood weights define a weighted estimating objective,
@@ -324,7 +335,8 @@ map to \code{unit} and \code{unit_obs} respectively. Not supported by
 
 \item{Xcoef_fixed}{Optional named numeric vector of fixed-effect
 coefficient constraints. Names must match the expanded fixed-effect
-design columns (\code{fit$X_fix_names}); values must currently be \code{0},
+design columns (\code{fit$X_fix_names}), and each must match only one column;
+values must currently be \code{0},
 pinning those coefficients exactly at structural zero. Use this when a
 predictor is meaningful for some responses but should be fixed at zero
 for others. Native TMB fits use a parameter map; admitted
@@ -407,7 +419,9 @@ changes the default ML fit.}
 must have the same name as \code{trait} and exactly match the response columns.
 Joined fields are available to fixed effects but cannot be coefficient
 bases, grouping columns, or covariance sources. In wide input, key this
-table by the synthetic column name \code{trait} and omit the \code{trait} argument.}
+table by the synthetic column name \code{trait} and omit the \code{trait} argument.
+A main effect of such a field needs \verb{0 +}, as in
+\code{traits(...) ~ 0 + pathway}, because trait intercepts already contain it.}
 
 \item{known_sigma_eps}{Optional known observation-error standard deviation.
 Supply one finite nonnegative number when the same error standard deviation
@@ -829,8 +843,8 @@ if (requireNamespace("tidyr", quietly = TRUE)) {
 # Exact zero observation error with two named dense kernels.
 # Here the simulated covariance is entirely represented by the two kernel
 # tiers, each with a shared loading and trait-specific Psi variances.
-set.seed(19)
-n_kernel <- 12L
+set.seed(7)
+n_kernel <- 30L
 unit_id <- paste0("u", seq_len(n_kernel))
 K_phy <- 0.65 ^ abs(outer(seq_len(n_kernel), seq_len(n_kernel), "-"))
 K_tip <- diag(n_kernel)

@@ -6,6 +6,37 @@
 ## extractors so the API surface matches the canonical GLLVM
 ## software while keeping our internals long-format.
 
+.gllvmTMB_rotation_hint_id <- function(fit, level) {
+  paste0(
+    "gllvmTMB-rotation-hint:",
+    .gllvmTMB_runaway_signature(fit),
+    ":",
+    level
+  )
+}
+
+.gllvmTMB_rotation_hint_shown <- function(fit, level) {
+  id <- .gllvmTMB_rotation_hint_id(fit, level)
+  isTRUE(get0(id, envir = .gllvmTMB_state$rotation_hints, ifnotfound = FALSE))
+}
+
+.gllvmTMB_mark_rotation_hint_shown <- function(fit, level) {
+  assign(
+    .gllvmTMB_rotation_hint_id(fit, level),
+    TRUE,
+    envir = .gllvmTMB_state$rotation_hints
+  )
+  invisible(NULL)
+}
+
+.gllvmTMB_reset_rotation_hints <- function() {
+  rm(
+    list = ls(envir = .gllvmTMB_state$rotation_hints),
+    envir = .gllvmTMB_state$rotation_hints
+  )
+  invisible(NULL)
+}
+
 #' Extract the loading matrix from a fitted multivariate model
 #'
 #' Returns the trait loading matrix from a fit returned by [gllvmTMB()]. This
@@ -76,8 +107,10 @@ getLoadings <- function(
   ## still identifiable; Lambda alone is not.
   if (rotate == "none") {
     advisory <- isTRUE(fit$needs_rotation_advice[[level]])
-    shown <- isTRUE(attr(fit, ".rotation_hint_shown")[[level]])
+    shown <- .gllvmTMB_rotation_hint_shown(fit, level)
     if (advisory && !shown) {
+      ## Mark first: a handler may exit on the message and never return here.
+      .gllvmTMB_mark_rotation_hint_shown(fit, level)
       cli::cli_inform(c(
         "i" = "{.code Lambda_{level}} is identified only up to rotation (d_{level} = {fit[[paste0('d_', level)]]}).",
         "*" = "Use {.code rotate = \"varimax\"} for a quick rotation after fitting, or",
@@ -385,7 +418,13 @@ getLV <- function(
 #' Returns the implied trait covariance at `level = "unit"` or
 #' `level = "unit_obs"`. For a reduced-rank plus unique tier this is
 #' \eqn{\Sigma_X = \Lambda_X \Lambda_X^\top + \Psi_X}. `getResidualCor()`
-#' returns the corresponding correlation matrix. The canonical snake_case
+#' returns the corresponding correlation matrix. For non-Gaussian traits
+#' both include the per-trait link residual on the diagonal, as
+#' `extract_Sigma(link_residual = "auto")` and [extract_correlations()] do;
+#' use `extract_Sigma(link_residual = "none")` for the latent-scale matrix.
+#' A trait with no single link residual, as in [isdm_sources()] fits, gets `NA`
+#' for its variance and correlations.
+#' The canonical snake_case
 #' spellings in this package are [extract_residual_cov()] and
 #' [extract_residual_cor()], which forward here.
 #'
@@ -406,7 +445,8 @@ getResidualCov <- function(fit, level = "unit") {
   level <- .normalise_level(level, arg_name = "level")
   out <- .extract_Sigma_legacy_payload(
     fit,
-    level = if (level == "B") "unit" else "unit_obs"
+    level = if (level == "B") "unit" else "unit_obs",
+    link_residual = "auto"
   )
   if (is.null(out)) {
     return(NULL)
@@ -422,7 +462,8 @@ getResidualCor <- function(fit, level = "unit") {
   level <- .normalise_level(level, arg_name = "level")
   out <- .extract_Sigma_legacy_payload(
     fit,
-    level = if (level == "B") "unit" else "unit_obs"
+    level = if (level == "B") "unit" else "unit_obs",
+    link_residual = "auto"
   )
   if (is.null(out)) {
     return(NULL)
@@ -637,7 +678,8 @@ ordiplot.gllvmTMB_multi <- function(
 #' observation level, or the default `latent()` Psi when each unit has one
 #' observation per trait), the package does not estimate
 #' \eqn{\sigma_\varepsilon}: it fixes it at 1/1000 of the standard deviation
-#' of all responses pooled on the raw scale. That fixed value is still part
+#' of all responses pooled on the raw scale, or at 1e-6 when that is larger.
+#' That fixed value is still part
 #' of the fitted variance, so it is counted. It is negligible when the traits
 #' share a scale, but not when trait scales differ widely or when lognormal
 #' responses are large. Non-Gaussian link-implicit residual shares are

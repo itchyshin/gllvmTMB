@@ -56,6 +56,36 @@
   simulate = .gllvm_mask_simulate
 )
 
+.gllvm_mask_body_calls_usemethod <- function(fn) {
+  b <- body(fn)
+  if (!is.language(b)) {
+    return(FALSE)
+  }
+  found <- FALSE
+  walk <- function(e) {
+    if (found) {
+      return(invisible(NULL))
+    }
+    if (is.call(e) && identical(e[[1L]], quote(UseMethod))) {
+      found <<- TRUE
+      return(invisible(NULL))
+    }
+    if (is.pairlist(e) || is.call(e) || is.expression(e)) {
+      ## Index, and skip empty arguments (`x[, 1]`): binding one to a loop
+      ## variable and then using it is an error.
+      el <- as.list(e)
+      for (i in seq_along(el)) {
+        if (!identical(el[[i]], quote(expr = ))) {
+          walk(el[[i]])
+        }
+      }
+    }
+    invisible(NULL)
+  }
+  walk(b)
+  found
+}
+
 .gllvm_mask_is_generic <- function(fn) {
   if (!is.function(fn)) {
     return(FALSE)
@@ -63,7 +93,7 @@
   if (isTRUE(utils::isS3stdGeneric(fn))) {
     return(TRUE)
   }
-  any(grepl("UseMethod", deparse(body(fn)), fixed = TRUE))
+  .gllvm_mask_body_calls_usemethod(fn)
 }
 
 .register_gllvm_masking_methods <- function() {

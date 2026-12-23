@@ -68,6 +68,7 @@ test_that("gllvmTMB_check_consistency() errors on non-fit input", {
 
 test_that("gllvmTMB_check_consistency() rejects n_sim < 2", {
   fit <- structure(list(tmb_obj = NULL), class = "gllvmTMB_multi")
+  mock_cc_simulation(fit)
   expect_error(
     gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = 1L),
     "n_sim"
@@ -76,6 +77,38 @@ test_that("gllvmTMB_check_consistency() rejects n_sim < 2", {
     gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = NA_integer_),
     "n_sim"
   )
+})
+
+test_that("gllvmTMB_check_consistency() n_sim guard names a next step (#1247)", {
+  fit <- structure(list(tmb_obj = NULL), class = "gllvmTMB_multi")
+  mock_cc_simulation(fit)
+  ## cli wraps long bullets at the console width; collapse whitespace.
+  msg <- gsub("[[:space:]]+", " ", conditionMessage(tryCatch(
+    gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = 1L),
+    error = function(e) e
+  )))
+  expect_match(
+    msg,
+    "replicate count larger than the number of fixed parameters",
+    fixed = TRUE
+  )
+  expect_match(msg, "n_sim = 100L", fixed = TRUE)
+})
+
+test_that("the n_sim hint names a count that clears the parameter-count guard", {
+  ## 150 fixed parameters: the old hint ("at least 2, for example 100L")
+  ## named counts the next guard (n_sim <= n_par) would refuse.
+  fit <- structure(
+    list(tmb_obj = list(par = numeric(150))),
+    class = "gllvmTMB_multi"
+  )
+  mock_cc_simulation(fit)
+  msg <- gsub("[[:space:]]+", " ", conditionMessage(tryCatch(
+    gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = 1L),
+    error = function(e) e
+  )))
+  expect_match(msg, "in this fit (150)", fixed = TRUE)
+  expect_match(msg, "n_sim = 151L", fixed = TRUE)
 })
 
 ## ---- returns the documented structure -----------------------------------
@@ -138,6 +171,7 @@ test_that("diagnostics flags are drawn from the documented set", {
 test_that("n_sim not larger than the parameter count errors and names the count", {
   skip_on_cran()
   fit <- make_tiny_fit_for_cc()
+  mock_cc_simulation(fit)
   npar <- length(fit$tmb_obj$par)
   ## Too few replicates used to be swallowed and reported as a singular matrix.
   expect_error(
@@ -169,6 +203,13 @@ test_that("a template with no SIMULATE block errors instead of reporting a singu
     gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = npar + 20L, seed = 1),
     "simulation not available"
   )
+  ## No n_sim value can help, so the user is not sent to fix n_sim first (#1859).
+  for (n in list(1L, 5L, npar)) {
+    expect_error(
+      gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = n, seed = 1),
+      class = "gllvmTMB_check_consistency_simulation_unavailable"
+    )
+  }
 })
 
 test_that("identical replicate gradients (zero score SD) error even if the up-front probe passes", {

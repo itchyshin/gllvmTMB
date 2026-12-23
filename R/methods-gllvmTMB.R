@@ -307,6 +307,44 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   nd
 }
 
+## Rows whose grouping factor levels are unseen in training are coerced to
+## `NA` for index lookup; echo the user's supplied labels back on output.
+.gllvmTMB_drop_newdata_est <- function(nd) {
+  ## An incoming `est` would shadow the computed `est` in the returned table
+  ## (#2132), so the computed values replace it.
+  if ("est" %in% names(nd)) {
+    cli::cli_inform(
+      "The {.field est} column in {.arg newdata} is replaced by the computed values.",
+      class = "gllvmTMB_newdata_est_replaced"
+    )
+    nd <- nd[names(nd) != "est"]
+  }
+  nd
+}
+
+.gllvmTMB_echo_newdata_allow_unseen <- function(out, newdata, allow_unseen) {
+  if (!length(allow_unseen) || !NROW(out)) {
+    return(out)
+  }
+  nd_raw <- as.data.frame(newdata)
+  for (nm in unique(allow_unseen)) {
+    if (!nm %in% names(out) || !nm %in% names(nd_raw)) {
+      next
+    }
+    raw <- as.character(nd_raw[[nm]])
+    out_lab <- as.character(out[[nm]])
+    restore <- !is.na(raw) & is.na(out_lab)
+    if (!any(restore)) {
+      next
+    }
+    if (is.factor(out[[nm]])) {
+      out[[nm]] <- out_lab
+    }
+    out[[nm]][restore] <- raw[restore]
+  }
+  out
+}
+
 .gllvmTMB_predict_fixed_eta <- function(fit, X_new) {
   train_cols <- fit$X_fix_names %||% character(0)
   bfix <- .gllvmTMB_b_fix_values(fit)
@@ -467,7 +505,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 }
 
 ## Why Wald standard errors from `fit$sd_report` cannot be trusted, or NULL when
-## they can. Used by tidy(): a non-positive-definite Hessian still yields finite
+## they can. Used by tidy(), summary(), vcov() and fixed-effect Wald confint()
+## (#2013): a non-positive-definite Hessian still yields finite
 ## numbers from `sdreport()`, but they are not standard errors.
 .gllvmTMB_wald_unusable_reason <- function(fit) {
   sdr <- fit$sd_report
@@ -591,8 +630,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
       out[i] <- .tab_recorded_mean(e, tab_phi[i], tab_delta[i])
       if (fid == 23L) out[i] <- (1 - zi_row[i]) * out[i]
     } else if (fid == 14L) {
-      ## ordinal_probit carries no single-row response mean; keep the latent
-      ## (probit) scale rather than fabricate one.
+      ## ordinal_probit: placeholder on the latent (probit) scale. predict()
+      ## overwrites these rows with the expected category
+      ## (`.gllvmTMB_ordinal_expected_category()`), which needs the cutpoints.
       out[i] <- stats::pnorm(e)
     } else if (fid == 20L) {
       ## ordinal_logit: same "no single-row response mean" situation as
@@ -917,6 +957,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 #'   objective; a loading ridge is penalised MAP; and non-unit likelihood
 #'   weights define an estimating objective. Ordinary likelihood comparison is
 #'   unavailable on each of those restricted surfaces.
+#' * `logLik()`, and so `AIC()`, `BIC()` and `deviance()`, warns (class
+#'   `gllvmTMB_logLik_not_converged`) when `fit$fit_health$convergence_status`
+#'   is not `"converged"`. The value is still returned.
 #' * For non-Gaussian and mixed-family fits, the native-Laplace `logLik()` is
 #'   a Laplace *approximation* to the marginal log-likelihood, not the exact
 #'   value. Its error can be tens to hundreds of log-likelihood units, and it
@@ -1157,6 +1200,13 @@ summary.gllvmTMB_multi <- function(object, ...) {
     }
     if (isTRUE(object$likelihood_weights$active)) {
       df$Std.Err[] <- NA_real_
+    } else if (!is.null(.gllvmTMB_wald_unusable_reason(object))) {
+      df$Std.Err[] <- NA_real_
+      ## A missing sd_report is reported in `se_status` only; MSPL fits
+      ## print their own note.
+      if (!is.null(object$sd_report) && !.gllvmTMB_is_mspl(object)) {
+        .fixef_warn_nonpd_hessian()
+      }
     }
     out$fixef <- df
   }
@@ -1233,6 +1283,17 @@ summary.gllvmTMB_multi <- function(object, ...) {
     list(
       available = FALSE,
       reason = object$sdreport_error %||% "no sd_report on this fit"
+    )
+  } else if (!is.null(wald_bad <- .gllvmTMB_wald_unusable_reason(object))) {
+    ## sd_report exists here, so the only reason left is pdHess = FALSE.
+    list(
+      available = FALSE,
+      reason = paste(
+        "the Hessian is not positive-definite (pdHess = FALSE),",
+        "so standard errors are not reliable"
+      ),
+      wald_unusable = wald_bad,
+      non_finite = TRUE
     )
   } else if (!is.null(out$fixef) && nrow(out$fixef) > 0L &&
              !any(is.finite(out$fixef$Std.Err))) {
@@ -1514,6 +1575,12 @@ logLik.gllvmTMB_multi <- function(object, ...) {
     if (isTRUE(object$REML)) "REML" else "ML"
   attr(ll, "REML") <- isTRUE(object$REML)
   attr(ll, "at_maximum") <- TRUE
+  ## Package code (rank selection, profiles) fits many candidates and reports
+  ## their status itself, so only calls from outside the package warn. AIC() and
+  ## BIC() reach this method from the stats namespace and do warn.
+  if (!identical(topenv(parent.frame()), topenv())) {
+    .gllvmTMB_warn_convergence_status(object)
+  }
   ## Which integration engine produced this value (Arc 0 AGHQ). "Laplace" on
   ## a fit that predates AGHQ (fit$aghq is NULL) or explicitly used it
   ## (fit$aghq$used == FALSE); the AGHQ node count, route and ridge otherwise. AIC()/
@@ -1577,6 +1644,20 @@ logLik.gllvmTMB_multi <- function(object, ...) {
   ll
 }
 
+## Warn that a likelihood value comes from a fit outside the convergence rule.
+## A fit saved before `convergence_status` existed carries no status: no warning.
+.gllvmTMB_warn_convergence_status <- function(object) {
+  status <- object$fit_health$convergence_status %||% "converged"
+  if (!identical(status, "converged")) {
+    cli::cli_warn(c(
+      "The log-likelihood comes from a fit that did not pass the convergence rule (status {.val {status}}).",
+      "i" = "The value is returned unchanged, but AIC, BIC and likelihood-ratio comparisons that use it can mislead.",
+      ">" = "Inspect {.code fit$fit_health$boundary_params} and {.fn check_gllvmTMB} before comparing models."
+    ), class = "gllvmTMB_logLik_not_converged")
+  }
+  invisible(NULL)
+}
+
 #' @rdname gllvmTMB_multi-methods
 #' @details
 #' `nobs()` returns the number of **likelihood-contributing** observations --
@@ -1619,7 +1700,9 @@ nobs.gllvmTMB_multi <- function(object, ...) {
 #'   fits with no `ordinal_probit()` / `ordinal_logit()` traits. (Earlier
 #'   releases lumped the cutpoints into `"ran_pars"` as a categorisation
 #'   hack — see *NEWS*.)
-#' @param conf.int Whether to add `conf.low` / `conf.high` columns.
+#' @param conf.int Whether to add `conf.low` / `conf.high` columns. Limits
+#'   are computed for `effects = "fixed"` only; for `"ran_pars"` and
+#'   `"cutpoint"` both columns are `NA`, with a warning.
 #' @param conf.level Confidence level in (0, 1). Default 0.95.
 #' @param ... Currently unused.
 #'
@@ -1695,24 +1778,24 @@ tidy.gllvmTMB_multi <- function(
     ## the empty data.frame when the fit has no ordinal traits.
     fids_x <- x$tmb_data$family_id_vec
     if (is.null(fids_x) || !any(fids_x %in% c(14L, 20L))) {
-      return(data.frame(
+      return(.gllvmTMB_tidy_na_interval(data.frame(
         term = character(0),
         estimate = numeric(0),
         stringsAsFactors = FALSE
-      ))
+      ), conf.int, effects))
     }
     ## quiet = TRUE: these callers show cutpoint ESTIMATES only, with no
     ## `tau_se` column, so the missing-standard-error note would explain a
     ## column the reader is not looking at.
     cuts <- tryCatch(extract_cutpoints(x, quiet = TRUE), error = function(e) NULL)
     if (is.null(cuts) || nrow(cuts) == 0L) {
-      return(data.frame(
+      return(.gllvmTMB_tidy_na_interval(data.frame(
         term = character(0),
         estimate = numeric(0),
         stringsAsFactors = FALSE
-      ))
+      ), conf.int, effects))
     }
-    data.frame(
+    out <- data.frame(
       term = sprintf(
         "ordinal_cutpoint[%s, %s]",
         cuts$trait,
@@ -1721,6 +1804,7 @@ tidy.gllvmTMB_multi <- function(
       estimate = cuts$tau_estimate,
       stringsAsFactors = FALSE
     )
+    .gllvmTMB_tidy_na_interval(out, conf.int, effects)
   } else {
     rows <- list()
     if (x$use$diag_B) {
@@ -1838,8 +1922,34 @@ tidy.gllvmTMB_multi <- function(
     ## the dedicated `effect = "cutpoint"` class, since cutpoints are
     ## thresholds on the latent linear predictor — not variance
     ## components. Call `tidy(fit, "cutpoint")` to retrieve them.
-    do.call(rbind, rows)
+    .gllvmTMB_tidy_na_interval(do.call(rbind, rows), conf.int, effects)
   }
+}
+
+## Intervals are computed for fixed effects only. A request for another
+## effect class gets NA limits and a warning, not a silent drop (#2135).
+.gllvmTMB_tidy_na_interval <- function(out, conf.int, effects) {
+  if (!isTRUE(conf.int) || is.null(out)) {
+    return(out)
+  }
+  out$conf.low <- rep(NA_real_, nrow(out))
+  out$conf.high <- rep(NA_real_, nrow(out))
+  if (nrow(out)) {
+    cli::cli_warn(c(
+      "{.fn tidy} has no confidence intervals for {.code effects = \"{effects}\"}.",
+      "i" = "{.field conf.low} and {.field conf.high} are {.code NA}; the estimates are unchanged."
+    ), class = "gllvmTMB_tidy_interval_unavailable")
+  }
+  out
+}
+
+## Masked response rows (missing = include) must not return finite draws.
+.gllvmTMB_simulate_na_masked_response <- function(object, y) {
+  iyo <- object$tmb_data$is_y_observed
+  if (!is.null(iyo) && length(iyo) == length(y)) {
+    y[as.integer(iyo) == 0L] <- NA_real_
+  }
+  y
 }
 
 #' Simulate new responses from a fitted gllvmTMB model
@@ -1897,7 +2007,12 @@ tidy.gllvmTMB_multi <- function(
 #'   the stored latent modes at the fitted parameters. Forced to
 #'   `TRUE` when `newdata` is supplied (RE modes for unseen levels
 #'   cannot be redrawn).
-#' @param ... Currently unused.
+#' @param ... Unused. Anything passed here (for example `family`) is ignored with
+#'   a warning of class `gllvmTMB_simulate_unused_arg`; `simulate()` always uses
+#'   the family fitted to each row.
+#' @param n Must not be used. A bare `n =` argument partially matches both
+#'   `nsim` and `newdata` in R; supplying it triggers a classed error that
+#'   names `nsim` as the supported spelling.
 #'
 #' @return A matrix of dimension `n_obs x nsim` (or `nrow(newdata) x nsim`
 #'   when `newdata` is supplied). **Per-row family coverage (#1079):** rows
@@ -1913,6 +2028,16 @@ tidy.gllvmTMB_multi <- function(
 #'   path uses the same family-aware draw when each row's family and link
 #'   can be resolved. Otherwise it falls back to a Gaussian-on-link-scale
 #'   draw with a warning on the first fallback in the session.
+#'
+#'   Rows whose response was missing and masked under
+#'   `missing = miss_control(response = "include")` are `NA` in every draw,
+#'   as in [residuals.gllvmTMB_multi()]. Use [predict.gllvmTMB_multi()] for
+#'   fitted values on those rows.
+#'
+#'   On right-censored rows of a [censored_poisson()] fit, each count is drawn
+#'   from the uncensored Poisson distribution and then capped at that row's
+#'   censoring limit. A value below the limit is therefore expected, and means
+#'   that the new count was not censored.
 #' @importFrom stats simulate
 #' @export
 simulate.gllvmTMB_multi <- function(
@@ -1921,8 +2046,28 @@ simulate.gllvmTMB_multi <- function(
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
-  ...
+  ...,
+  n = NULL
 ) {
+  mc <- match.call(expand.dots = FALSE)
+  n_given <- "n" %in% names(mc)
+  nsim_given <- "nsim" %in% names(mc)
+  if (isTRUE(n_given)) {
+    if (isTRUE(nsim_given)) {
+      cli::cli_abort(c(
+        "Supply only one of {.arg nsim} and {.arg n}.",
+        "i" = "Both were set in this {.fn simulate} call.",
+        ">" = "Use {.code nsim = ...} for the number of simulations."
+      ), class = "gllvmTMB_simulate_n_nsim_conflict")
+    }
+    cli::cli_abort(c(
+      "This {.fn simulate} method uses {.arg nsim}, not {.arg n}.",
+      "i" = "A bare {.code n =} argument partially matches both {.arg nsim} and {.arg newdata} in R.",
+      ">" = "Call {.code simulate(fit, nsim = ...)} instead."
+    ), class = "gllvmTMB_simulate_n_use_nsim")
+  }
+  ## Count and name the extra arguments without evaluating them.
+  .gllvmTMB_simulate_warn_unused(...length(), ...names())
   nsim_value <- suppressWarnings(as.numeric(nsim))
   if (
     length(nsim) != 1L ||
@@ -1961,8 +2106,9 @@ simulate.gllvmTMB_multi <- function(
 
   if (isTRUE(object$temporal$active) && is.null(newdata)) {
     if (isTRUE(condition_on_RE)) {
-      out <- replicate(nsim, .draw_y_per_family(
-        object, as.numeric(object$report$eta)
+      out <- replicate(nsim, .gllvmTMB_simulate_na_masked_response(
+        object,
+        .draw_y_per_family(object, as.numeric(object$report$eta))
       ))
       if (is.null(dim(out))) out <- as.matrix(out)
       return(out)
@@ -1982,7 +2128,7 @@ simulate.gllvmTMB_multi <- function(
     out <- replicate(nsim, {
       eta <- .simulate_eta_unconditional(object) +
         .simulate_temporal_effect(object, redraw_scores = TRUE)
-      .draw_y_per_family(object, eta)
+      .gllvmTMB_simulate_na_masked_response(object, .draw_y_per_family(object, eta))
     })
     if (is.null(dim(out))) out <- as.matrix(out)
     return(out)
@@ -1995,7 +2141,9 @@ simulate.gllvmTMB_multi <- function(
     if (is.null(newdata)) {
       ## eta length matches family_id_vec length — family-aware OK.
       eta <- .aghq_conditional_training_eta(object)
-      out <- replicate(nsim, .draw_y_per_family(object, eta))
+      out <- replicate(nsim, .gllvmTMB_simulate_na_masked_response(
+        object, .draw_y_per_family(object, eta)
+      ))
     } else {
       pp <- predict(object, newdata = newdata)
       eta <- pp$est
@@ -2074,12 +2222,37 @@ simulate.gllvmTMB_multi <- function(
   ## Gaussian fits behave exactly as before (sigma_eps shared).
   out <- replicate(nsim, {
     eta_new <- .simulate_eta_unconditional(object)
-    .draw_y_per_family(object, eta_new)
+    .gllvmTMB_simulate_na_masked_response(
+      object, .draw_y_per_family(object, eta_new)
+    )
   })
   if (is.null(dim(out))) {
     out <- as.matrix(out)
   }
   out
+}
+
+#' Warn about arguments that `simulate()` received in `...` and ignored (#2004).
+#' @keywords internal
+#' @noRd
+.gllvmTMB_simulate_warn_unused <- function(n, nm) {
+  if (n == 0L) return(invisible(NULL))
+  if (is.null(nm)) nm <- rep("", n)
+  ## Before R 4.1.3, `...names()` did not match `names(list(...))` exactly, so
+  ## a missing name is also read as unnamed.
+  items <- ifelse(is.na(nm) | !nzchar(nm), "<unnamed>", nm)
+  bullets <- vapply(items, function(item) {
+    sprintf("`%s` is not an argument of simulate() and was ignored.", item)
+  }, character(1))
+  msg <- c(
+    "{.fn simulate} ignored {length(items)} unused argument{?s} passed in {.arg ...}.",
+    stats::setNames(gsub("([{}])", "\\1\\1", bullets), rep("!", length(bullets)))
+  )
+  if ("family" %in% items) {
+    msg <- c(msg, "i" = "{.fn simulate} always uses the family fitted to each row.")
+  }
+  cli::cli_warn(msg, class = "gllvmTMB_simulate_unused_arg")
+  invisible(NULL)
 }
 
 #' Draw one Gaussian response vector from a temporal-source fit
@@ -2933,9 +3106,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   pd <- if (is_mspl) {
     NA
   } else {
-    sdreport_ok &&
-      !is.null(object$sd_report$pdHess) &&
-      object$sd_report$pdHess
+    isTRUE(.gllvmTMB_pd_hessian(object))
   }
   flags$pd_hessian <- pd
   no_se_route <- !is.null(aghq_record) && !sdreport_ok
@@ -3028,18 +3199,56 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 
 ## ---- predict(newdata=) support helpers (#1132) ------------------------------
 
+#' Random-effect matrix for `predict(newdata=)`
+#'
+#' TMB reports only *free* random effects in `last.par.best`. When every trait's
+#' `diag_B` / `diag_W` row is mapped off (single-trial binomial under the Psi
+#' gate, for example), `s_B` or `s_W` can be absent from that vector, and
+#' `matrix(numeric(0), ...)` becomes an all-`NA` grid (the #1982 defect).
+#' `parList()` still carries the full internal array with pinned rows at zero,
+#' matching what enters `report$eta`. If neither source has a matrix of the
+#' expected size, stop: zeros would silently drop the term from the prediction.
+#'
+#' @keywords internal
+#' @noRd
+.gllvmTMB_predict_random_effect_matrix <- function(object, par, name, n_row, n_col) {
+  len <- n_row * n_col
+  par_slice <- par[names(par) == name]
+  if (length(par_slice) == len) {
+    return(matrix(as.numeric(par_slice), nrow = n_row, ncol = n_col))
+  }
+  ## `par` is the full vector, so it goes to `parList(par = )`; the first
+  ## argument of `parList()` takes the fixed parameters only.
+  pl <- object$tmb_obj$env$parList(par = par)
+  mat <- pl[[name, exact = TRUE]]
+  if (is.matrix(mat) && identical(dim(mat), as.integer(c(n_row, n_col)))) {
+    return(mat)
+  }
+  found <- if (is.null(mat)) {
+    "no such block"
+  } else {
+    paste(dim(mat) %||% length(mat), collapse = " x ")
+  }
+  cli::cli_abort(c(
+    "Cannot read the fitted random effects {.field {name}} for {.arg newdata}.",
+    "x" = "Expected a {n_row} x {n_col} matrix; the fit has {found}.",
+    ">" = "Refit the model with this version of {.pkg gllvmTMB}, or pass {.code re_form = ~0} to {.fn predict} for the fixed-effects-only prediction."
+  ), class = "gllvmTMB_predict_random_effect_mismatch")
+}
+
 #' Warn about arguments that `predict()` received in `...` and ignored
 #'
 #' `predict.gllvmTMB_multi()` uses no argument from `...`, so anything there is
-#' dropped. The near-miss spellings `re.form` (lme4 / glmmTMB) and `se_fit` are
-#' the easy ones to hit and silently return a different quantity (#1414), so
-#' the warning names the argument to use instead.
+#' dropped. The near-miss spelling `se_fit` is the easy one to hit and
+#' silently return a different quantity (#1414), so the warning names the
+#' argument to use instead. `re.form` is accepted as an alias of `re_form`
+#' (#1911) and must be removed from `dots` before this runs.
 #' @noRd
 .gllvmTMB_predict_warn_unused <- function(dots) {
   if (length(dots) == 0L) return(invisible(NULL))
   nm <- names(dots)
   if (is.null(nm)) nm <- rep("", length(dots))
-  hint <- c(re.form = "re_form", se_fit = "se.fit")
+  hint <- c(se_fit = "se.fit")
   items <- ifelse(nzchar(nm), nm, "<unnamed>")
   bullets <- vapply(seq_along(items), function(i) {
     if (items[i] %in% names(hint)) {
@@ -3653,6 +3862,13 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #'   offset is re-evaluated against `newdata`, so this is exact rather than
 #'   an approximation.
 #'
+#'   For [ordinal_probit()] / [ordinal_logit()] traits `"response"` is the
+#'   **expected category** \eqn{E[k] = \sum_k k \cdot P(\mathrm{category}\ k
+#'   \mid \eta, \tau)} on the 1 to K scale, computed from the fitted
+#'   cutpoints (see [extract_cutpoints()]), not a probability. This holds
+#'   with and without `newdata`, and `se.fit` is the delta-method standard
+#'   error of that expected category.
+#'
 #'   On a mixed-family fit the returned `est` column mixes scales by design
 #'   (expected counts beside probabilities). The fit's family/source column
 #'   is returned alongside it so each row's scale is identifiable.
@@ -3707,13 +3923,15 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #'   fits, fits without an active `mi()` missing-covariate model, and fits with
 #'   unit likelihood weights. A non-unit weighted objective has no certified
 #'   prediction-standard-error route.
-#' @param ... Unused. An argument passed here is ignored with a warning; in
-#'   particular `re.form` (use `re_form`) and `se_fit` (use `se.fit`).
+#' @param ... Additional arguments are ignored with a warning, except
+#'   `re.form` which is accepted as an alias of `re_form` (lme4 / glmmTMB
+#'   spelling); supplying both is an error. Near-miss `se_fit` (use `se.fit`) is warned and ignored.
 #'
 #' @return A data frame with the original row identifiers plus an `est`
 #'   column on the requested link or response scale, and (if
 #'   `se.fit = TRUE`) an `se.fit` column carrying the conditional
-#'   delta-method standard error described above.
+#'   delta-method standard error described above. An `est` column already in
+#'   `newdata` is replaced, with a message.
 #' @export
 predict.gllvmTMB_multi <- function(
   object,
@@ -3732,10 +3950,23 @@ predict.gllvmTMB_multi <- function(
     ), class = "gllvmTMB_predict_type_positional")
   }
   type <- match.arg(type)
-  .gllvmTMB_predict_warn_unused(list(...))
+  dots <- list(...)
+  if ("re.form" %in% names(dots)) {
+    if (!missing(re_form)) {
+      cli::cli_abort(c(
+        "{.arg re_form} and {.arg re.form} were both supplied.",
+        "i" = "{.arg re.form} is an alias of {.arg re_form}.",
+        ">" = "Pass only one of them."
+      ), class = "gllvmTMB_predict_re_form_twice")
+    }
+    re_form <- dots[["re.form"]]
+    dots <- dots[names(dots) != "re.form"]
+  }
+  .gllvmTMB_predict_warn_unused(dots)
   if (isTRUE(object$temporal$active) && !is.null(newdata)) {
+    temporal_fn <- paste0("temporal_", object$temporal$mode)
     cli::cli_abort(c(
-      "{.fn predict} with {.arg newdata} is not yet available for {.fn temporal_latent} fits.",
+      "{.fn predict} with {.arg newdata} is not yet available for {.fn {temporal_fn}} fits.",
       "i" = "New rows need an explicitly reconstructed series--occasion score index.",
       ">" = "Use {.code predict(fit)} for the training rows or {.code re_form = ~0} for fixed-effects-only training predictions."
     ), class = "gllvmTMB_temporal_predict_newdata")
@@ -3871,12 +4102,13 @@ predict.gllvmTMB_multi <- function(
     ))
     fixed_vars <- all.vars(stats::delete.response(stats::terms(object$formula)))
     observation_only_vars <- setdiff(observation_vars, fixed_vars)
+    allow_unseen_cols <- stats::na.omit(c(
+      object$unit_col, object$species_col, observation_only_vars
+    ))
     nd <- .gllvmTMB_restore_newdata_factor_levels(
       newdata,
       object$data,
-      allow_unseen = stats::na.omit(c(
-        object$unit_col, object$species_col, observation_only_vars
-      )),
+      allow_unseen = allow_unseen_cols,
       typed_observation = observation_vars
     )
 
@@ -3960,6 +4192,35 @@ predict.gllvmTMB_multi <- function(
       } else {
         NA_integer_
       }
+      unit_ok <- !is.na(st_id) & st_id >= 0L & st_id < object$n_sites & !is.na(tr_id)
+      ## The augmented unit-level tiers also need their slope covariate; without
+      ## it they stay in the omitted-tier warning below.
+      unit_index_tiers <- c(
+        unit_tiers,
+        if (isTRUE(object$use$rr_B_slope) &&
+              isTRUE(object$use$rr_B_slope_col %in% names(nd))) "rr_B_slope",
+        if (isTRUE(object$use$diag_B_slope) &&
+              isTRUE(object$use$diag_B_slope_col %in% names(nd))) "diag_B_slope"
+      )
+      if (length(unit_index_tiers) && !is.null(unit_lbl) && nzchar(unit_lbl) &&
+            unit_lbl %in% names(observation_data)) {
+        raw_unit <- as.character(observation_data[[unit_lbl]])
+        unit_unseen <- is.na(st_id)
+        if (any(unit_unseen)) {
+          n_unseen <- sum(unit_unseen)
+          unit_missing <- is.na(raw_unit[unit_unseen])
+          what <- if (all(unit_missing)) {
+            "a missing"
+          } else if (any(unit_missing)) {
+            "an unseen or missing"
+          } else {
+            "an unseen"
+          }
+          cli::cli_inform(c(
+            "i" = "{n_unseen} row{?s} {?has/have} {what} {.field {unit_lbl}} level and {cli::qty(n_unseen)}{?gets/get} population-level (zero unit effect) predictions."
+          ))
+        }
+      }
       ## Add rr_B + diag_B if active
       if (object$use$rr_B) {
         ## When lv_B is active the `z_B` PARAMETER is only the zero-mean
@@ -3990,14 +4251,52 @@ predict.gllvmTMB_multi <- function(
             eta[i] <- eta[i] + sum(L_B[t + 1L, ] * z_B[, s + 1L])
           }
         }
-        added <- c(added, "rr_B")
+        if (any(unit_ok)) {
+          added <- c(added, "rr_B")
+        }
+      }
+      ## rr_B_slope: augmented unit-level random regression.
+      ## src/gllvmTMB.cpp:1580-1584 -- z_B_slope is d_B_slope x n_sites and
+      ## Lambda_B_slope has 2T rows interleaved by trait (intercept.t1,
+      ## slope.t1, intercept.t2, ...); :3562-3572 adds
+      ## eta(o) += sum_j Z_B_lat(o, j) * sum_k Lambda_B_slope(j, k) z_B_slope(k, s),
+      ## where row o of Z_B_lat is 1 at 2t and x(o) at 2t + 1
+      ## (R/fit-multi.R:6450-6456). It is added here, between rr_B and
+      ## diag_B, in the same order as the template so training rows agree
+      ## to rounding. A missing slope covariate stays NA in that row, as in
+      ## the other slope tiers.
+      xs_col <- object$use$rr_B_slope_col
+      if (isTRUE(object$use$rr_B_slope) && !is.null(xs_col) &&
+            xs_col %in% names(nd) && !is.null(object$report$Lambda_B_slope)) {
+        L_Bs <- object$report$Lambda_B_slope
+        z_Bs <- matrix(
+          par[names(par) == "z_B_slope"],
+          nrow = ncol(L_Bs),
+          ncol = object$n_sites
+        )
+        x_s <- as.numeric(nd[[xs_col]])
+        ok_s <- !is.na(st_id) & st_id >= 0 & st_id < object$n_sites &
+          !is.na(tr_id)
+        for (i in which(ok_s)) {
+          s <- st_id[i] + 1L
+          r <- 2L * tr_id[i] + 1L
+          coef_int <- 0
+          coef_slp <- 0
+          for (k in seq_len(ncol(L_Bs))) {
+            coef_int <- coef_int + L_Bs[r, k] * z_Bs[k, s]
+            coef_slp <- coef_slp + L_Bs[r + 1L, k] * z_Bs[k, s]
+          }
+          eta[i] <- eta[i] + (coef_int + x_s[i] * coef_slp)
+        }
+        if (any(ok_s)) added <- c(added, "rr_B_slope")
       }
       if (object$use$diag_B) {
         s_B <- if (isTRUE(object$integrated_gaussian_diag_B)) {
           object$report$s_B_conditional_mean
         } else {
-          matrix(par[names(par) == "s_B"],
-                 nrow = object$n_traits, ncol = object$n_sites)
+          .gllvmTMB_predict_random_effect_matrix(
+            object, par, "s_B", object$n_traits, object$n_sites
+          )
         }
         if (!identical(dim(s_B), c(object$n_traits, object$n_sites))) {
           cli::cli_abort("The fitted unit-level diagonal effects have incompatible dimensions.")
@@ -4009,7 +4308,36 @@ predict.gllvmTMB_multi <- function(
             eta[i] <- eta[i] + s_B[t + 1L, s + 1L]
           }
         }
-        added <- c(added, "diag_B")
+        if (any(unit_ok)) {
+          added <- c(added, "diag_B")
+        }
+      }
+      ## diag_B_slope: augmented unit-level diagonal random regression.
+      ## src/gllvmTMB.cpp:1586-1592 -- s_B_slope is 2T x n_sites with rows
+      ## interleaved by trait (intercept.t1, slope.t1, intercept.t2, ...);
+      ## :3574-3580 adds eta(o) += sum_j Z_B_diag(o, j) * s_B_slope(j, s),
+      ## where row o of Z_B_diag is 1 at 2t and x(o) at 2t + 1
+      ## (R/fit-multi.R:6484-6490). It is added after diag_B, in the same
+      ## order as the template, so training rows agree to rounding. A missing
+      ## slope covariate stays NA in that row, as in the other slope tiers.
+      xd_col <- object$use$diag_B_slope_col
+      if (isTRUE(object$use$diag_B_slope) && !is.null(xd_col) &&
+            xd_col %in% names(nd)) {
+        s_Bs <- matrix(
+          par[names(par) == "s_B_slope"],
+          nrow = as.integer(object$tmb_data$n_lhs_cols_B_diag),
+          ncol = object$n_sites
+        )
+        x_d <- as.numeric(nd[[xd_col]])
+        ok_d <- !is.na(st_id) & st_id >= 0 & st_id < object$n_sites &
+          !is.na(tr_id) & 2L * tr_id + 2L <= nrow(s_Bs)
+        if (any(ok_d)) {
+          r <- 2L * tr_id[ok_d] + 1L
+          s <- st_id[ok_d] + 1L
+          eta[ok_d] <- eta[ok_d] +
+            (s_Bs[cbind(r, s)] + x_d[ok_d] * s_Bs[cbind(r + 1L, s)])
+          added <- c(added, "diag_B_slope")
+        }
       }
       ## propto: per-species random effect, additive.
       ## The guard was `!is.na(sp_id[1])` -- row ONE only -- so a newdata
@@ -4033,13 +4361,24 @@ predict.gllvmTMB_multi <- function(
         }
         added <- c(added, "propto")
       }
+      ## phylo_rr, then phylo_diag: two separate additions, in the template's
+      ## order. src/gllvmTMB.cpp adds the shared block first
+      ## (eta(o) += sum_k Lambda_phy(t, k) * g_phy(species_aug_id(o), k)) and
+      ## the per-trait block second
+      ## (eta(o) += exp(log_sd_phy_diag(t)) * g_phy_diag(species_aug_id(o), t)).
+      ## Adding their sum in one step rounds differently, which left
+      ## predict(newdata = training rows) a few ulp off report$eta on every
+      ## fit carrying phylo_diag (#1138).
       if (isTRUE(object$use$phylo_rr) || isTRUE(object$use$phylo_diag)) {
-        effects <- .structured_rho_contribution(object)
         ok <- !is.na(sp_id) & sp_id >= 0 & sp_id < object$n_species & !is.na(tr_id)
         if (any(ok)) {
-          eta[ok] <- eta[ok] + effects[cbind(sp_id[ok]+1L,tr_id[ok]+1L)]
-          added <- c(added, if (isTRUE(object$use$phylo_rr)) "phylo_rr",
-            if (isTRUE(object$use$phylo_diag)) "phylo_diag")
+          cell <- cbind(sp_id[ok] + 1L, tr_id[ok] + 1L)
+          for (tier in c("phylo_rr", "phylo_diag")) {
+            if (!isTRUE(object$use[[tier]])) next
+            effects <- .structured_rho_contribution(object, tiers = tier)
+            eta[ok] <- eta[ok] + effects[cell]
+            added <- c(added, tier)
+          }
         }
       }
       ## diag_species: per-(trait, species) random intercept.
@@ -4119,10 +4458,8 @@ predict.gllvmTMB_multi <- function(
         }
         ## diag_W: src/gllvmTMB.cpp:2509 -- eta(o) += s_W(t, ss).
         if (isTRUE(object$use$diag_W) && any(ok_ss)) {
-          s_W <- matrix(
-            par[names(par) == "s_W"],
-            nrow = object$n_traits,
-            ncol = object$n_site_species
+          s_W <- .gllvmTMB_predict_random_effect_matrix(
+            object, par, "s_W", object$n_traits, object$n_site_species
           )
           eta[ok_ss] <- eta[ok_ss] +
             s_W[cbind(tr_id[ok_ss] + 1L, ss_id[ok_ss] + 1L)]
@@ -4259,7 +4596,17 @@ predict.gllvmTMB_multi <- function(
         eta <- eta + spde_latent_slope_contrib
         added <- c(added, "spde_latent_slope")
       }
-      handled <- c(added, if (isTRUE(object$use$lv_B)) "lv_B")
+      handled <- added
+      if (length(unit_index_tiers) && !any(unit_ok) &&
+            !is.null(unit_lbl) && unit_lbl %in% names(nd)) {
+        ## Every row had an unseen or missing unit level: tiers were intentionally skipped,
+        ## not omitted for lack of newdata support (#1946).
+        handled <- c(handled, unit_index_tiers)
+      }
+      if (isTRUE(object$use$lv_B) &&
+            (isTRUE(object$use$rr_B) || "rr_B" %in% handled)) {
+        handled <- c(handled, "lv_B")
+      }
       unhandled <- .gllvmTMB_predict_unhandled_re_tiers(object, handled)
       if (length(added)) {
         cli::cli_inform(c(
@@ -4275,7 +4622,12 @@ predict.gllvmTMB_multi <- function(
         ), class = "gllvmTMB_predict_newdata_re_dropped")
       }
     }
-    out <- data.frame(nd, est = eta, stringsAsFactors = FALSE)
+    out <- data.frame(
+      .gllvmTMB_drop_newdata_est(nd), est = eta, stringsAsFactors = FALSE
+    )
+    out <- .gllvmTMB_echo_newdata_allow_unseen(
+      out, newdata, allow_unseen_cols
+    )
   }
   if (type == "response") {
     ## Per-row inverse link (BUG-1 / issue #399). On a mixed-family fit each
@@ -4298,14 +4650,19 @@ predict.gllvmTMB_multi <- function(
         } else {
           NULL
         }
+        eta_link <- out$est
         out$est <- .apply_linkinv_per_row(
-          out$est,
+          eta_link,
           fid_vec,
           lid_vec,
           sigma_eps = object$report$sigma_eps,
           zi = zi_row,
           tab_delta = object$tmb_data$tab_delta[tids_row + 1L],
           tab_phi = object$report$phi_beta[tids_row + 1L]
+        )
+        ## ordinal_probit / ordinal_logit rows: expected category (#1949).
+        out$est <- .gllvmTMB_ordinal_expected_category(
+          object, out$est, eta_link, fid_vec, tids_row + 1L
         )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)
@@ -4341,14 +4698,18 @@ predict.gllvmTMB_multi <- function(
         }
         tr_tab <- match(as.character(out[[object$trait_col]]),
                         levels(object$data[[object$trait_col]]))
+        eta_link <- out$est
         out$est <- .apply_linkinv_per_row(
-          out$est,
+          eta_link,
           per_row$fid,
           per_row$lid,
           sigma_eps = object$report$sigma_eps,
           zi = zi_row_nd,
           tab_delta = object$tmb_data$tab_delta[tr_tab],
           tab_phi = object$report$phi_beta[tr_tab]
+        )
+        out$est <- .gllvmTMB_ordinal_expected_category(
+          object, out$est, eta_link, per_row$fid, tr_tab
         )
       } else if (!is.null(fid_vec) && !is.null(tids_train) &&
             object$trait_col %in% names(out)) {
@@ -4385,14 +4746,18 @@ predict.gllvmTMB_multi <- function(
         } else {
           rep(NA_real_, n_tr)
         }
+        eta_link <- out$est
         out$est <- .apply_linkinv_per_row(
-          out$est,
+          eta_link,
           fid_by_trait[tr_out],
           lid_by_trait[tr_out],
           sigma_eps = object$report$sigma_eps,
           zi = zi_by_trait[tr_out],
           tab_delta = object$tmb_data$tab_delta[tr_out],
           tab_phi = object$report$phi_beta[tr_out]
+        )
+        out$est <- .gllvmTMB_ordinal_expected_category(
+          object, out$est, eta_link, fid_by_trait[tr_out], tr_out
         )
       } else if (!is.null(object$family$linkinv)) {
         out$est <- object$family$linkinv(out$est)
@@ -4421,6 +4786,10 @@ predict.gllvmTMB_multi <- function(
           sigma_eps = object$report$sigma_eps,
           zi = zi_row_se
         )
+        ## ordinal rows: derivative of the expected category, to match `est`.
+        deriv <- .gllvmTMB_ordinal_expected_category(
+          object, deriv, eta, fid_vec, tids_se + 1L, deriv = TRUE
+        )
         out$se.fit <- se_link * abs(deriv)
       } else {
         cli::cli_warn(c(
@@ -4441,12 +4810,12 @@ predict.gllvmTMB_multi <- function(
 #' Fitted values from a fitted gllvmTMB model
 #'
 #' A thin wrapper over [predict.gllvmTMB_multi()] at the training rows
-#' (`newdata = NULL`). Returns the same long data frame `predict()` returns
-#' -- one row per training observation, carrying its unit/species/trait
-#' identifiers alongside the fitted value -- rather than a bare vector, so
-#' row identity against the original data is preserved. `...` is forwarded
-#' to `predict()` unchanged, so its other arguments (`se.fit`, `re_form`)
-#' work here too.
+#' (`newdata = NULL`). Returns the fitted values as a numeric vector in the
+#' same row order as the model's training data (so `as.numeric(fitted(fit))`
+#' works without reaching for `$est`). Row identifiers live on
+#' `predict(object, newdata = NULL, ...)` instead. `...` is forwarded to
+#' `predict()` unchanged, so its other arguments (`se.fit`, `re_form`) work
+#' here too.
 #'
 #' @param object A fit returned by [gllvmTMB()].
 #' @param type One of `"response"` (default, the `fitted()` convention) or
@@ -4454,15 +4823,28 @@ predict.gllvmTMB_multi <- function(
 #' @param ... Forwarded to [predict.gllvmTMB_multi()] (e.g. `se.fit`,
 #'   `re_form`); see its documentation for what each accepts.
 #'
-#' @return A data frame with the original row identifiers (unit, species,
-#'   trait columns) plus an `est` column on the requested scale -- identical
-#'   in shape to `predict(object, newdata = NULL, type = type, ...)`. **For a
-#'   `multinomial()` fit** this is `.predict_multinomial()`'s output: K rows
-#'   per observation (one per category, including the baseline), not one.
+#' @return A numeric vector of fitted values on the requested scale, one
+#'   element per training row in data order. When `se.fit = TRUE`, a
+#'   `se.fit` attribute carries the conditional standard errors from
+#'   `predict()`, with `se.fit.scale` and `se.fit.conditional` copied from
+#'   that call. **For a `multinomial()` fit** the vector follows
+#'   `.predict_multinomial()`'s row order (K values per observation on
+#'   `type = "response"`, K-1 on `type = "link"`).
 #' @export
 fitted.gllvmTMB_multi <- function(object, type = c("response", "link"), ...) {
   type <- match.arg(type)
-  predict(object, newdata = NULL, type = type, ...)
+  out <- predict(object, newdata = NULL, type = type, ...)
+  vals <- as.numeric(out[["est"]])
+  if ("se.fit" %in% names(out)) {
+    attr(vals, "se.fit") <- as.numeric(out[["se.fit"]])
+  }
+  for (nm in c("se.fit.scale", "se.fit.conditional")) {
+    a <- attr(out, nm)
+    if (!is.null(a)) {
+      attr(vals, nm) <- a
+    }
+  }
+  vals
 }
 
 #' Deviance of a fitted gllvmTMB model
@@ -4486,6 +4868,7 @@ fitted.gllvmTMB_multi <- function(object, type = c("response", "link"), ...) {
 #'   is inherited unchanged.
 #' @export
 deviance.gllvmTMB_multi <- function(object, ...) {
+  .gllvmTMB_warn_convergence_status(object)
   -2 * as.numeric(stats::logLik(object, ...))
 }
 
@@ -5711,9 +6094,8 @@ predict_missing <- function(
   ## response mean, so `predict(object, type = "response")` (via
   ## `.apply_linkinv_per_row()`) falls back to the latent probit/logit-scale
   ## `pnorm(eta)`/`plogis(eta)` -- not a category quantity once K > 2.
-  ## Scoped to predict_missing()'s masked-row output only: replace those
-  ## rows' `est` with the expected category. The generic predict() path is
-  ## untouched.
+  ## Replace those rows' `est` with the expected category. predict() does
+  ## the same for its own rows via `.gllvmTMB_ordinal_expected_category()`.
   if (identical(type, "response")) {
     fid_vec <- object$tmb_data$family_id_vec
     if (!is.null(fid_vec) && length(fid_vec) == n_model &&
@@ -5723,6 +6105,49 @@ predict_missing <- function(
   }
 
   rownames(out) <- NULL
+  out
+}
+
+## Expected category for the ordinal_probit (fid 14) / ordinal_logit (fid 20)
+## rows of a `predict(type = "response")` result, on any row set (training
+## rows or `newdata`). `eta` is the link-scale predictor, `fid` the per-row
+## family id and `trait` the per-row 1-based trait index; `out` is returned
+## with its ordinal rows replaced and every other row untouched. With
+## cutpoints c_1 = 0 < c_2 < ... < c_{K-1} and CDF F (pnorm or plogis),
+##   E[k]        = K - sum_j F(c_j - eta)
+##   dE[k]/deta  =     sum_j f(c_j - eta)      (`deriv = TRUE`)
+## which is the same quantity as `.predict_missing_ordinal_response()`
+## below. An ordinal row whose trait is unknown gets NA, never a probability.
+.gllvmTMB_ordinal_expected_category <- function(object, out, eta, fid, trait,
+                                                deriv = FALSE) {
+  ord_idx <- which(fid %in% c(14L, 20L))
+  if (!length(ord_idx)) {
+    return(out)
+  }
+  n_cuts_pt <- as.integer(object$tmb_data$n_ordinal_cuts_per_trait)
+  off_pt <- as.integer(object$tmb_data$ordinal_offset_per_trait)
+  taus <- as.numeric(object$report$ordinal_cutpoints %||% numeric(0))
+  for (i in ord_idx) {
+    t <- as.integer(trait[i])
+    if (is.na(t) || t < 1L || t > length(n_cuts_pt)) {
+      out[i] <- NA_real_
+      next
+    }
+    kt_minus_2 <- n_cuts_pt[t]
+    tau_free <- if (kt_minus_2 > 0L) {
+      taus[(off_pt[t] + 1L):(off_pt[t] + kt_minus_2)]
+    } else {
+      numeric(0)
+    }
+    cuts <- c(0, tau_free)
+    out[i] <- if (isTRUE(deriv)) {
+      dens_fun <- if (fid[i] == 20L) stats::dlogis else stats::dnorm
+      sum(dens_fun(cuts - eta[i]))
+    } else {
+      cdf_fun <- if (fid[i] == 20L) stats::plogis else stats::pnorm
+      length(cuts) + 1 - sum(cdf_fun(cuts - eta[i]))
+    }
+  }
   out
 }
 

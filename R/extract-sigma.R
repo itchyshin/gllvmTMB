@@ -534,6 +534,11 @@ link_residual_per_trait <- function(fit) {
   out
 }
 
+## TRUE when the per-trait link residual changes diag(Sigma). NA counts: an
+## unavailable residual makes that diagonal entry NA, also when no other trait
+## has a non-zero residual (#2134).
+.has_link_residual <- function(x) anyNA(x) || any(x != 0)
+
 ## Off-diagonal block of the multinomial softmax link residual.
 ##
 ## A `multinomial()` trait over K categories is fitted as K-1 baseline-category
@@ -592,19 +597,26 @@ link_residual_per_trait <- function(fit) {
 #' \eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top} component. Calling
 #' `extract_Sigma(fit, level, part = "total")` then returns just the shared
 #' component. This is useful for an intentionally loadings-only target. It should
-#' not be described as a full latent-liability covariance unless the relevant
-#' family/link residual is also included. Whether the diagonal is incomplete
-#' depends on the estimand and response family.
+#' not be described as a full liability-scale covariance (binomial, ordinal and
+#' multinomial traits) unless the link residual is also included
+#' (`link_residual = "auto"`). Without that addition,
+#' `part = "total"` is the **latent-scale** fitted covariance
+#' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} only).
+#' Whether the diagonal is incomplete depends on the estimand and response
+#' family.
 #'
 #' For Gaussian / lognormal / Gamma fits this function emits an advisory note
 #' when a reduced-rank tier has no Psi component. Use the ordinary
 #' `latent(..., unique = TRUE)` default for
 #' \eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}.
 #'
-#' For non-Gaussian families (binomial, Poisson, Gamma) the latent-scale
-#' residual variance has a closed-form approximation that should be added
-#' to the diagonal of \eqn{\boldsymbol\Sigma} -- see the `link_residual`
-#' argument below.
+#' For non-Gaussian families a family/link-implicit residual variance has a
+#' closed form or an approximation that `link_residual = "auto"` adds to the
+#' diagonal of \eqn{\boldsymbol\Sigma}. For binomial, ordinal and multinomial
+#' traits this gives the **liability scale** of de Villemereuil, Schielzeth,
+#' Nakagawa and Morrissey (2016, Eq. 24). For Poisson, negative binomial, Gamma,
+#' Tweedie and Beta traits it adds a distribution-specific variance approximation
+#' instead; see the `link_residual` argument below.
 #'
 #' ## The `part` argument
 #'
@@ -648,11 +660,20 @@ link_residual_per_trait <- function(fit) {
 #'
 #' ## Family-aware link residuals
 #'
-#' For non-Gaussian responses each row carries an implicit observation-level
-#' residual on the latent (link) scale. Adding it to the per-trait diagonal
-#' of \eqn{\boldsymbol\Sigma} defines one family-specific latent-scale convention.
-#' It can make the denominator explicit, but it does not make different response
-#' families directly commensurate without additional scientific assumptions.
+#' For non-Gaussian responses `link_residual = "auto"` adds a per-trait variance
+#' \eqn{\sigma^2_d} to the diagonal of \eqn{\boldsymbol\Sigma}. What the sum means
+#' depends on the family. For binomial, ordinal and multinomial traits
+#' \eqn{\sigma^2_d} is a constant fixed by the link, and the result is the
+#' marginal **liability-scale** covariance (de Villemereuil et al. 2016, Eq. 24).
+#' For Poisson, negative binomial, Gamma, Tweedie and Beta traits
+#' \eqn{\sigma^2_d} is a distribution-specific variance approximation on the link
+#' scale that depends on the fitted mean, the dispersion or both; the result is
+#' not a liability scale. Beta-binomial and delta traits add both kinds of term.
+#' `"none"` leaves the fitted **latent-scale** covariance
+#' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} without
+#' \eqn{\sigma^2_d}; their Eq. 4). Adding \eqn{\sigma^2_d} can make the
+#' denominator explicit, but it does not make different response families
+#' directly commensurate without additional scientific assumptions.
 #'
 #' Per-family formulas (Nakagawa & Schielzeth 2010; Nakagawa, Johnson &
 #' Schielzeth 2017):
@@ -687,7 +708,9 @@ link_residual_per_trait <- function(fit) {
 #' \eqn{(\pi^2/6)(\mathbf{I}+\mathbf{J})} block is added to the multinomial
 #' trait's \eqn{(K-1)}-contrast block of \eqn{\boldsymbol\Sigma} (the diagonal
 #' \eqn{\pi^2/3} entry-by-entry with the other families, the \eqn{\pi^2/6}
-#' off-diagonal as a block); `"none"` returns the latent-scale V unchanged. The
+#' off-diagonal as a block); `"none"` returns the latent-scale covariance
+#' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}) without
+#' link-implicit \eqn{\sigma^2_d}. The
 #' addition is tier-agnostic -- it applies to whichever tier \eqn{\boldsymbol\Sigma}
 #' is requested (`level = "phy"`, a spatial or kernel tier, or an ordinary latent
 #' term) -- and it makes the categorical block commensurable with any single-scale
@@ -743,14 +766,21 @@ link_residual_per_trait <- function(fit) {
 #'   is an alias for `"unique"` (the per-trait residual Psi diagonal, now
 #'   folded into `latent()` by default).
 #' @param link_residual For non-Gaussian fits. `"auto"` (default) adds a
-#'   per-trait link-specific implicit residual variance to the diagonal of
-#'   `Sigma`, giving the marginal latent-scale interpretation; in mixed-
-#'   family fits each unambiguous trait gets the residual implied by its family/link
-#'   (see "Family-aware link residuals" below for the full table).
-#'   `"none"` returns the fitted model covariance without link-residual additions
-#'   (\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top + \boldsymbol\Psi} where a
-#'   latent decomposition is present). For Gaussian or lognormal-only fits this
-#'   argument is effectively a no-op (their implied \eqn{\sigma^2_d = 0}).
+#'   per-trait link-specific implicit residual variance \eqn{\sigma^2_d} to the
+#'   diagonal of `Sigma`. For binomial, ordinal and multinomial traits this gives
+#'   the marginal **liability-scale** interpretation (de Villemereuil et al. 2016,
+#'   Eq. 24); for Poisson, negative binomial, Gamma, Tweedie and Beta traits it
+#'   adds a distribution-specific variance approximation. In mixed-family fits each
+#'   unambiguous trait gets the residual implied by its family/link (see
+#'   "Family-aware link residuals" below for the full table). `"none"` returns
+#'   the fitted model covariance on the **latent scale** without
+#'   link-residual additions (\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top +
+#'   \boldsymbol\Psi} where a latent decomposition is present; Eq. 4). For
+#'   Gaussian or lognormal-only fits this argument is effectively a no-op (their
+#'   implied \eqn{\sigma^2_d = 0}). A trait whose rows come from more than one
+#'   family, such as a count and a detection source in [isdm_sources()], has no
+#'   single link residual: `"auto"` then gives `NA` for its variance and
+#'   correlations, with a warning. Use `"none"` for such fits.
 #' @param .skip_warn Internal flag (default `FALSE`). When `TRUE`,
 #'   suppresses the once-per-session deprecation message that the
 #'   internal `.normalise_level()` helper emits for legacy `level`
@@ -1812,13 +1842,23 @@ extract_Sigma <- function(
       class = "gllvmTMB_Sigma_phy_slope"
     ))
   } else if (identical(level, "spde")) {
-    spde_indep_intercept <- isTRUE(fit$use$spatial_indep) &&
+    ## spatial_indep(), its `common = TRUE` form (also spatial_scalar()) and
+    ## spatial_unique() are all per-trait fields with no loading matrix (#1934).
+    spde_indep_intercept <- isTRUE(fit$use$spde) &&
       !isTRUE(fit$use$spatial_latent)
     rho_indep <- identical(fit$source_strength$source,"spatial") &&
       isTRUE(fit$tmb_data$spde_lv_k==0L)
     if (spde_indep_intercept && !rho_indep) {
+      common <- isTRUE(fit$use$spatial_scalar)
+      term <- if (common) {
+        "{.code spatial_indep(common = TRUE)} (also written {.fn spatial_scalar})"
+      } else if (isTRUE(fit$use$spatial_indep)) {
+        "{.fn spatial_indep}"
+      } else {
+        "{.fn spatial_unique}"
+      }
       cli::cli_abort(c(
-        "Fit has intercept-only {.fn spatial_indep} at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}.",
+        paste0("Fit has intercept-only ", term, " at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}."),
         "i" = paste0(
           "For this term, the per-trait field scale is {.code exp(-fit$report$log_tau_spde)} ",
           "(a larger {.code log_tau_spde} means a smaller field) and the inverse range is ",
@@ -1826,6 +1866,9 @@ extract_Sigma <- function(
           "The marginal field SD is approximately ",
           "{.code exp(-fit$report$log_tau_spde) / (sqrt(4 * pi) * fit$report$kappa)}."
         ),
+        if (common) {
+          c("i" = "All traits share one field scale, so {.code fit$report$log_tau_spde} repeats one value for every trait.")
+        },
         "i" = paste0(
           "For a {.code spatial_indep(1 + x | coords)} slope fit, ",
           "{.code extract_Sigma(fit, level = \"spatial\")} returns the slope covariance."
@@ -1948,10 +1991,9 @@ extract_Sigma <- function(
   names(link_resid_per_trait) <- trait_names
   if (link_residual == "auto") {
     link_resid_per_trait <- link_residual_per_trait(fit)
-    nonzero <- link_resid_per_trait != 0
     ## Only part = "total" adds this residual. part = "shared" / "unique"
     ## used to print the note anyway (#1580).
-    if (identical(part, "total") && any(nonzero, na.rm = TRUE)) {
+    if (identical(part, "total") && .has_link_residual(link_resid_per_trait)) {
       ## Map family_id back to a label for the report.
       fam_lookup <- function(fid) {
         switch(
@@ -2037,7 +2079,7 @@ extract_Sigma <- function(
   } else {
     ## "total": LLt + diag(Psi) + (optional) per-trait link-implicit residual
     Sigma <- LLt + diag(Sd, nrow = T)
-    if (any(link_resid_per_trait != 0, na.rm = TRUE)) {
+    if (.has_link_residual(link_resid_per_trait)) {
       diag(Sigma) <- diag(Sigma) + link_resid_per_trait
     }
     ## Multinomial off-diagonal coupling: the per-trait path above adds the

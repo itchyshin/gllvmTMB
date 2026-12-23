@@ -4,12 +4,66 @@
 
 .gllvmTMB_formula_function_heads <- function(expr) {
   if (!is.call(expr)) return(character())
-  head <- as.character(expr[[1L]])
+  ## For a namespace-qualified head (`pkg::fn`) the function name is `fn`, so
+  ## `mgcv::s()` and `survival::strata()` meet the same refusals as `s()` and
+  ## `strata()`, and a package name such as `cluster` is not read as a helper.
+  head <- expr[[1L]]
+  if (is.call(head) && as.character(head[[1L]])[[1L]] %in% c("::", ":::")) {
+    head <- head[[3L]]
+  }
+  head <- as.character(head)
   nested <- unlist(
     lapply(as.list(expr)[-1L], .gllvmTMB_formula_function_heads),
     use.names = FALSE
   )
   unique(c(head, nested))
+}
+
+## The symbol in `gllvmTMB::symbol`, or NULL. Another package's prefix does not
+## count: base::diag() is not a covariance keyword.
+.gllvmTMB_namespace_qualified_symbol <- function(head) {
+  if (!is.call(head)) return(NULL)
+  op <- head[[1L]]
+  if (!(is.name(op) && as.character(op) %in% c("::", ":::"))) return(NULL)
+  if (length(head) < 3L || !identical(as.character(head[[2L]]), "gllvmTMB")) return(NULL)
+  sym <- head[[3L]]
+  if (is.name(sym)) as.character(sym) else NULL
+}
+
+.gllvmTMB_abort_namespaced_covstruct_call <- function(e) {
+  ns_fn <- .gllvmTMB_namespace_qualified_symbol(e[[1L]])
+  ## scalar() is a keyword too, but the shared traits() list leaves it out.
+  if (!is.null(ns_fn) && ns_fn %in% c(.traits_covstruct_keywords, "scalar")) {
+    cli::cli_abort(c(
+      "Covariance keywords must not be namespace-qualified in the formula.",
+      "x" = "Found {.code {deparse(e)}}.",
+      ">" = "Write {.code {ns_fn}(...)} without the {.code gllvmTMB::} prefix; qualification inside arguments is still fine."
+    ), class = "gllvmTMB_namespaced_covstruct_keyword")
+  }
+  invisible(TRUE)
+}
+
+.gllvmTMB_reject_namespaced_covstruct_keywords <- function(e) {
+  if (!is.call(e)) return(invisible(NULL))
+  .gllvmTMB_abort_namespaced_covstruct_call(e)
+  fn <- as.character(e[[1L]])
+  if (length(fn) == 1L && fn %in% c("+")) {
+    for (i in seq_along(e)[-1L]) .gllvmTMB_reject_namespaced_covstruct_keywords(e[[i]])
+    return(invisible(NULL))
+  }
+  if (length(fn) == 1L && fn %in% c("-")) {
+    if (length(e) == 3L) {
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[3L]])
+    } else {
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+    }
+    return(invisible(NULL))
+  }
+  if (length(fn) == 1L && fn == "(" && length(e) == 2L) {
+    .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+  }
+  invisible(NULL)
 }
 
 .gllvmTMB_reject_unsupported_formula_helpers <- function(expr) {
@@ -83,7 +137,10 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
 
   walk <- function(e, sign = 1L) {
     if (is.call(e)) {
-      fn <- as.character(e[[1L]])
+      .gllvmTMB_abort_namespaced_covstruct_call(e)
+      ## Only a bare-symbol head names an operator or covstruct keyword; a
+      ## `pkg::fn` head is itself a call (#1966).
+      fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
       if (fn %in% c("+")) {
         for (i in seq_along(e)[-1L]) walk(e[[i]], sign)
         return(invisible())
@@ -220,18 +277,15 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       }
     }
   }
+  ## Build the fixed formula from the call itself, without turning it into text
+  ## and back (#1967), and in the user's formula environment so downstream
+  ## fixed-effect evaluation resolves variables in the caller's frame rather
+  ## than the parser's (#688).
   fixed <- if (is.null(lhs)) {
-    stats::reformulate(deparse(fixed_rhs))
+    stats::as.formula(call("~", fixed_rhs), env = formula_env)
   } else {
-    fmla <- call("~", lhs, fixed_rhs)
-    ## `deparse()` can wrap a long programmatic formula.  `as.formula()`
-    ## expects one string, rather than the wrapped character vector.
-    eval(call("as.formula", paste(deparse(fmla), collapse = " ")))
+    stats::as.formula(call("~", lhs, fixed_rhs), env = formula_env)
   }
-  ## reformulate()/as.formula() attach the parser's environment; restore the
-  ## user's formula environment so downstream fixed-effect evaluation resolves
-  ## variables in the caller's frame rather than the parser's (#688).
-  environment(fixed) <- formula_env
   ## The raw RHS (mi() wrapper intact) is needed by the missing-predictor layer
   ## to verify that mi() appears only as a simple additive term.
   mi_rhs <- rhs

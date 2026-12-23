@@ -113,10 +113,21 @@
   affected <- c(binomial_labs, multinomial_labs, ordinal_labs)
   n_affected <- length(affected)
   noun <- if (n_affected == 1L) "trait" else "traits"
+  n_kinds <- sum(c(length(binomial_labs), length(multinomial_labs),
+                   length(ordinal_labs)) > 0L)
+  kind <- if (n_kinds != 1L) {
+    "binary / categorical-contrast / single-observation ordinal"
+  } else if (length(binomial_labs) > 0L) {
+    "binary"
+  } else if (length(multinomial_labs) > 0L) {
+    "categorical-contrast"
+  } else {
+    "single-observation ordinal"
+  }
   msg <- c(
     "i" = sprintf(
-      "Skipping the default between-unit {.field Psi} for %d binary / categorical-contrast / single-observation ordinal %s under the family-specific identifiability gate.",
-      n_affected, noun
+      "Skipping the default between-unit {.field Psi} for %d %s %s under the family-specific identifiability gate.",
+      n_affected, kind, noun
     ),
     "i" = sprintf("Affected %s: %s.", noun, paste(affected, collapse = ", "))
   )
@@ -145,7 +156,7 @@
     )
   }
   c(msg,
-    "*" = "Mapped {.code theta_diag_B[t]} and the corresponding {.code s_B} row off."
+    "*" = "These traits get no between-unit {.field Psi}; any other traits keep theirs."
   )
 }
 
@@ -884,9 +895,28 @@
 ## levels with zero observations. Distinguish that case (actionable:
 ## droplevels()) from a genuine coverage gap in a species that IS observed
 ## (not fixable by droplevels -- the tree/vcv itself is incomplete).
+## `index_hint` ("tree" or "phylo_vcv") lets a phylogenetic caller add the
+## simulate_site_trait() relabelling advice (#1995). Callers that can be
+## reached by an animal or kernel term leave it NULL: the user passed no such
+## object there.
+.gllvm_is_sim_index_species_levels <- function(levs) {
+  if (!length(levs)) {
+    return(FALSE)
+  }
+  if (!all(grepl("^[0-9]+$", levs))) {
+    return(FALSE)
+  }
+  nums <- suppressWarnings(as.integer(levs))
+  if (anyNA(nums)) {
+    return(FALSE)
+  }
+  identical(sort(nums), seq_len(length(levs)))
+}
+
 .gllvm_abort_uncovered_species_levels <- function(levs, covered, data, species, what,
                                                   level_word = "species",
-                                                  mismatch_tail = NULL) {
+                                                  mismatch_tail = NULL,
+                                                  index_hint = NULL) {
   missing_levs <- setdiff(levs, covered)
   if (!length(missing_levs)) {
     return(invisible(NULL))
@@ -933,6 +963,40 @@
       )
     }
     bullets <- c(bullets, "i" = observed_line)
+  }
+  if (!is.null(index_hint) && length(observed_missing) &&
+      !length(intersect(levs, covered)) &&
+      .gllvm_is_sim_index_species_levels(levs)) {
+    n <- length(levs)
+    is_tree <- identical(index_hint, "tree")
+    shown <- paste(utils::head(covered, 3L), collapse = ", ")
+    if (length(covered) > 3L) {
+      shown <- paste0(shown, ", ...")
+    }
+    ## cli reads braces as code; a label may contain them.
+    shown <- gsub("([{}])", "\\1\\1", shown)
+    bullets <- c(
+      bullets,
+      "i" = sprintf(
+        "`%s` has the integer levels 1 to %d, but `%s` has the names %s.",
+        species, n, if (is_tree) "tree$tip.label" else "rownames(phylo_vcv)", shown
+      ),
+      "i" = paste0(
+        "If these data came from `simulate_site_trait(Cphy = )`, species i is row i of `Cphy`",
+        if (is_tree) ", which is tip i of `tree$tip.label` when `Cphy = ape::vcv(tree)`." else "."
+      )
+    )
+    ## The assignment only works when there is one name per level.
+    if (length(covered) == n) {
+      bullets <- c(
+        bullets,
+        ">" = sprintf(
+          "Only in that case, use `%s <- as.character(seq_len(%dL))` before fitting. Otherwise relabel `%s` with the real species names.",
+          if (is_tree) "tree$tip.label" else "rownames(phylo_vcv) <- colnames(phylo_vcv)",
+          n, species
+        )
+      )
+    }
   }
   cli::cli_abort(bullets)
 }
@@ -1079,7 +1143,8 @@
     }
     .gllvm_abort_uncovered_species_levels(
       levs, phylo_tree$tip.label, data, group,
-      "{.arg tree} tip labels for {.fn phylo_slope}"
+      "{.arg tree} tip labels for {.fn phylo_slope}",
+      index_hint = "tree"
     )
     phy_prec <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
     tip_to_aug <- match(levs, rownames(phy_prec$precision))
@@ -1468,6 +1533,38 @@
   invisible(NULL)
 }
 
+## Issue #1952: a unit (between-row) factor with declared levels that have no
+## rows is counted by nlevels(), which allocates latent scores / RE tiers for
+## phantom units (getLV() / ordiplot() list zero scores). Abort and name the
+## empty level(s) rather than silently keeping them.
+##
+## A unit whose rows were removed only because every response is NA is a
+## different case: the user's data do contain it. The code that drops those rows
+## lists such units in the data attribute `gllvmTMB_all_na_units`. The attribute
+## stays on `fit$data`, so a refit on that data is not refused either.
+.empty_factor_levels <- function(x) {
+  if (!is.factor(x)) return(NULL)
+  empty <- setdiff(levels(x), as.character(unique(x[!is.na(x)])))
+  if (length(empty)) empty else NULL
+}
+
+.abort_empty_unit_levels <- function(data, unit) {
+  ## A missing unit label has its own error, which explains these empty levels.
+  if (anyNA(data[[unit]])) return(invisible(NULL))
+  empty <- setdiff(
+    .empty_factor_levels(data[[unit]]),
+    attr(data, "gllvmTMB_all_na_units", exact = TRUE)
+  )
+  if (length(empty)) {
+    cli::cli_abort(c(
+      "Unit column {.field {unit}} has {length(empty)} level{?s} with no rows in {.arg data}: {.val {empty}}.",
+      "i" = "Every declared level counts as a unit, so an empty level adds a unit with a latent score of zero that no data inform.",
+      ">" = "Call {.code droplevels()} on the {.field {unit}} column before fitting, so its levels match the units actually observed."
+    ), class = "gllvmTMB_empty_unit_level")
+  }
+  invisible(NULL)
+}
+
 .abort_one_level_fixed_factors <- function(mf) {
   tt <- stats::terms(mf)
   resp_idx <- attr(tt, "response")
@@ -1722,7 +1819,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (fid == 8L && !identical(f$link, "logit"))
       cli::cli_abort(c(
         "betabinomial: only the logit link is currently supported.",
-        ">" = "Use {.code betabinomial(link = \"logit\")} (the default) or {.code betabinomial(link = \"cloglog\")}."
+        ">" = "Use {.code betabinomial(link = \"logit\")} (the default)."
       ))
     if (fid == 9L && !identical(f$link, "identity"))
       cli::cli_abort(c(
@@ -2485,6 +2582,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     !diag_is_unique_augmented
   use_diag_species <- any(kinds == "diag" & groupings == species &
                             !diag_claimed_by_B)
+  ## `indep(..., common = TRUE)` / `scalar()` on the cluster slot: one shared
+  ## trait variance (Sigma = sigma^2 I_T). Same TMB `map` as `diag_B_common`.
+  ## A diagonal already claimed by the unit tier stays on `diag_B_common`.
+  diag_species_common <- FALSE
+  if (!is.null(species)) {
+    idx_species_common <- which(
+      kinds == "diag" & groupings == species & !diag_claimed_by_B
+    )
+    diag_species_common <- length(idx_species_common) > 0L &&
+      isTRUE(parsed$covstructs[[idx_species_common[1L]]]$extra$common)
+  }
   ## ---- cluster2: a SECOND independent diagonal grouping slot ------------
   ## A renamed copy of the `cluster` (diag_species / q_sp) tier on a
   ## distinct grouping column, so a user can fit two crossed/nested plain
@@ -2495,6 +2603,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   cluster2_col <- if (is.null(cluster2)) NULL else as.character(cluster2)[1]
   use_diag_cluster2 <- !is.null(cluster2_col) &&
     any(kinds == "diag" & groupings == cluster2_col)
+  ## Same shared-variance request on the cluster2 slot. The predicate matches
+  ## `use_diag_cluster2`, so a term that does not activate this slot is not
+  ## pooled here.
+  diag_cluster2_common <- FALSE
+  if (isTRUE(use_diag_cluster2)) {
+    idx_cluster2_common <- which(kinds == "diag" & groupings == cluster2_col)
+    diag_cluster2_common <- length(idx_cluster2_common) > 0L &&
+      isTRUE(parsed$covstructs[[idx_cluster2_common[1L]]]$extra$common)
+  }
   use_propto <- any(kinds == "propto")
   use_equalto <- any(kinds == "equalto")
   use_spde   <- any(kinds == "spde")
@@ -4032,6 +4149,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "{.fn censored_poisson} rows: a right-censored row (censored = 1) needs a censoring limit {.code y >= 1}.",
           ">" = "A limit of 0 is uninformative ({.code P(Y >= 0) = 1}); drop the row or set {.code censored = 0}."
         ))
+      cens_y <- y_cens[!is.na(y_cens) & cens_flag %in% 1]
+      if (any(!is.finite(cens_y) | cens_y != round(cens_y)))
+        cli::cli_abort(c(
+          "{.fn censored_poisson} rows: a censoring limit {.code y} must be a finite whole number.",
+          ">" = "A right-censored count means {.code Y >= y}; for a fractional limit use the next whole number up, {.code ceiling(y)}."
+        ))
       cens_limit[cens_rows] <- ifelse(!is.na(cens_flag) & cens_flag == 1, y_cens, 0)
     }
     ## Masked rows (response = "include") carry NA in both columns; they are
@@ -4073,7 +4196,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (has_binom && !is.null(weights) && is.numeric(weights) &&
         length(weights) == nrow(data)) {
       n_trials <- as.numeric(weights)
-      if (any(!is.finite(n_trials)) || any(n_trials <= 0))
+      ## A masked row (response = "include") needs no trial count; it gets a
+      ## safe sentinel below. gllvmTMB_wide() writes 0 there (#589, #2051).
+      n_trials_obs <- if (is.null(is_y_observed)) n_trials else
+        n_trials[as.logical(is_y_observed)]
+      if (any(!is.finite(n_trials_obs)) || any(n_trials_obs <= 0))
         cli::cli_abort(c(
           "`weights` (used as binomial size) must be positive and finite.",
           ">" = "Pass a positive finite trial count per row, e.g. {.code weights = n_trials}."
@@ -4212,6 +4339,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     weights_i[family_id_vec %in% c(1L, 8L)] <- 1.0
   } else {
     weights_i <- rep(1.0, n_obs)
+  }
+  ## Some zero weights are fine; with no positive weight on any observed
+  ## response the likelihood is constant and any estimate "converges" (#1950).
+  if (!any(is_y_observed == 1L & weights_i > 0)) {
+    cli::cli_abort(c(
+      "Every observed response has zero likelihood weight, so no data enter the fit.",
+      "i" = "Some {.arg weights} may be zero; at least one observed response needs a positive weight.",
+      ">" = "Check how {.arg weights} was computed, or omit it for an unweighted fit."
+    ), class = "gllvmTMB_all_zero_likelihood_weight")
   }
   weighted_objective <- any(
     !(family_id_vec %in% c(1L, 8L)) &
@@ -4997,7 +5133,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       if (length(empty_cats) > 0L)
         cli::cli_warn(c(
           "{fam_label_t}: trait {t} has no observations in {cli::qty(length(empty_cats))}categor{?y/ies} {empty_cats} of 1..{Kt}.",
-          "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) and still pass convergence checks.",
+          "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
       ordinal_K_per_trait[t]      <- Kt
@@ -5590,7 +5726,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ))
       levs <- levels(data[[species]])
       .gllvm_abort_uncovered_species_levels(
-        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels"
+        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels",
+        index_hint = "tree"
       )
       phy_prec <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
       Ainv_phy_rr      <- phy_prec$precision            # sparse dgCMatrix
@@ -5687,8 +5824,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           )
         )
       } else {
+        animal_term <- any(vapply(
+          parsed$covstructs,
+          function(cs) isTRUE(cs$extra$.animal_source), logical(1)
+        ))
         .gllvm_abort_uncovered_species_levels(
-          levs, rownames(phylo_vcv), data, species, "{.arg phylo_vcv} rownames"
+          levs, rownames(phylo_vcv), data, species, "{.arg phylo_vcv} rownames",
+          index_hint = if (animal_term) NULL else "phylo_vcv"
         )
       }
       Aphy <- phylo_vcv[levs, levs, drop = FALSE]
@@ -5878,7 +6020,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           ">" = "Pass an object read by {.fn ape::read.tree} or {.fn ape::read.nexus}."
         ))
       .gllvm_abort_uncovered_species_levels(
-        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels"
+        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels",
+        index_hint = "tree"
       )
       phy_prec_propto <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
       sparse_propto <- .resolve_sparse_propto_precision(phy_prec_propto$precision, levs)
@@ -5938,6 +6081,39 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       structured_rho$source_diagonal <- setNames(as.numeric(structured_rho_diagonal), levs)
       structured_rho$resolved_scale <- "legacy propto marginal covariance and conditioning"
       structured_rho$representation <- "dense"
+    }
+  }
+
+  ## ---- Guard: one observed level of the structured grouping factor (#1937) --
+  ## With one species (individual, kernel level) the shared effect is one
+  ## constant per trait, so it cannot be told apart from the trait intercept
+  ## and its variance is not estimable. Response-column slopes group on
+  ## `trait`, and the mi() covariate model is not a response term: neither is
+  ## checked here. Runs after the level-coverage checks, whose message is the
+  ## right one when the grouping column does not match the tree or kernel.
+  ## Crossed kernels group on their own columns, not `species`, and the
+  ## crossing check already needs two or more levels of each.
+  if (use_phylo_rr || use_phylo_diag || use_propto ||
+      (use_kernel_multi && !crossed_kernels) ||
+      use_phylo_latent_slope ||
+      (use_phylo_slope && !use_phylo_column_slope)) {
+    structured_group <- if (is.na(phylo_slope_group) || use_phylo_column_slope) {
+      species
+    } else {
+      phylo_slope_group
+    }
+    if (length(unique(data[[structured_group]])) < 2L) {
+      written <- parsed$structured_keywords
+      term_label <- if (length(written) > 0L) {
+        paste0("`", written, "()`", collapse = " and ")
+      } else {
+        "a phylogenetic, animal or kernel term"
+      }
+      cli::cli_abort(c(
+        "At least two levels of {.var {structured_group}} in {.arg data} are needed to fit {term_label}.",
+        "x" = "Only one level is present, so the variance between levels cannot be estimated.",
+        ">" = "Add observations for more levels of {.var {structured_group}}, or remove the term."
+      ), class = "gllvmTMB_phylo_insufficient_species")
     }
   }
 
@@ -7655,10 +7831,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (!use_diag_species) {
     tmb_map$theta_diag_species <- factor(rep(NA_integer_, n_traits))
     tmb_map$q_sp               <- factor(rep(NA_integer_, length(tmb_params$q_sp)))
+  } else if (diag_species_common) {
+    ## One shared cluster-tier SD across traits. The vector stays length
+    ## n_traits so the C++ template is unchanged; TMB's map collapses it
+    ## to one estimable value. Same trick as theta_diag_B / theta_diag_W.
+    tmb_map$theta_diag_species <- factor(rep(1L, n_traits))
   }
   if (!use_diag_cluster2) {
     tmb_map$theta_diag_cluster2 <- factor(rep(NA_integer_, n_traits))
     tmb_map$r_c2                <- factor(rep(NA_integer_, length(tmb_params$r_c2)))
+  } else if (diag_cluster2_common) {
+    tmb_map$theta_diag_cluster2 <- factor(rep(1L, n_traits))
   }
   if (!use_equalto || exact_pair_marginal) {
     tmb_map$e_eq <- factor(rep(NA_integer_, length(tmb_params$e_eq)))
@@ -8078,7 +8261,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
-      .inform_sigma_eps_autosuppress(level_lab, small_eps)
+      .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd)
     }
   }
 
@@ -8325,7 +8508,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "An explicit between-unit diagonal ({.fn indep} or {.fn diag}) is not identified for single-observation ordinal traits.",
           "i" = "Trait{?s} affected: {.val {ordinal_labs}}.",
           "i" = "One observation per (trait, unit) cannot separate that diagonal from the fixed threshold scale (1 for {.fn ordinal_probit}, pi^2/3 for {.fn ordinal_logit}).",
-          "*" = "Mapped {.code theta_diag_B[t]} and the corresponding {.code s_B} row off. Repeated observations of the same trait in a unit identify the term."
+          "*" = "The between-unit variance for the affected {cli::qty(length(ordinal_labs))}trait{?s} is not estimated. Repeated observations of the same trait in a unit identify the term."
         ))
       } else {
         cli::cli_inform(.auto_psi_skip_message(
@@ -9209,17 +9392,28 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## optimisation to the default fit; restart 1 is still the default start,
   ## so the returned fit only changes when the svd start reaches a strictly
   ## lower objective. Jittered restarts (`n_init > 1`) follow it.
+  ## Under a `lambda_constraint` (a mapped `theta_rr_B`) the svd start fills
+  ## only the free slots; pinned loadings keep their values (#1585).
   svd_restart <- NULL
+  theta_rr_B_map <- tmb_map[["theta_rr_B"]]
+  theta_rr_B_fixed <- tmb_params$theta_rr_B
   if (!isFALSE(control$svd_start) && !is.null(svd_latent_start) &&
       identical(estimator, "ml") && !isTRUE(start_provenance$start_from) &&
-      is.null(start_method$method) && is.null(tmb_map[["theta_rr_B"]])) {
+      is.null(start_method$method)) {
     theta_idx <- which(names(obj$par) == "theta_rr_B")
     z_idx <- which(names(obj$env$par) == "z_B")
-    if (length(theta_idx) == length(svd_latent_start$theta) &&
+    theta_free <- if (is.null(theta_rr_B_map)) {
+      seq_along(svd_latent_start$theta)
+    } else {
+      match(seq_len(nlevels(theta_rr_B_map)), as.integer(theta_rr_B_map))
+    }
+    if (length(theta_idx) > 0L &&
+        length(theta_idx) == length(theta_free) &&
+        length(theta_rr_B_fixed) == length(svd_latent_start$theta) &&
         length(z_idx) == length(svd_latent_start$z) &&
         all(z_idx %in% obj$env$random)) {
       svd_par <- obj$par
-      svd_par[theta_idx] <- svd_latent_start$theta
+      svd_par[theta_idx] <- svd_latent_start$theta[theta_free]
       svd_restart <- list(par = svd_par, z_idx = z_idx,
                           z = as.vector(svd_latent_start$z))
     }
@@ -9235,12 +9429,29 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     n_jitter, length(obj$par), control$init_jitter
   )
   jitter_i <- 0L
+  pre_svd_env <- NULL
   check_spatial_start <- is_spatial_marginal && length(spde_idx) == 1L &&
     identical(random, "omega_spde") && identical(estimator, "ml") &&
     !weighted_objective && !use_mi_predictor && !isTRUE(isdm_internal) &&
     all(family_id_vec == 0L & link_id_vec == 0L)
   spatial_start <- NULL
   for (i in seq_len(n_restarts)) {
+    ## Under a mapped theta_rr_B the svd start is an extra start: the later
+    ## jittered starts see the inner-optimiser state the default start left,
+    ## as they did before the svd start was admitted there (#1585).
+    if (!is.null(pre_svd_env)) {
+      obj$env$last.par <- pre_svd_env$last.par
+      obj$env$last.par.best <- pre_svd_env$last.par.best
+      obj$env$value.best <- pre_svd_env$value.best
+      pre_svd_env <- NULL
+    }
+    if (identical(start_labels[i], "svd") && !is.null(theta_rr_B_map)) {
+      pre_svd_env <- list(
+        last.par = obj$env$last.par,
+        last.par.best = obj$env$last.par.best,
+        value.best = obj$env$value.best
+      )
+    }
     par0 <- switch(
       start_labels[i],
       initial = obj$par,
@@ -9358,8 +9569,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     runaway_blocked <- FALSE
     if (success_i && identical(start_labels[i], "svd") && !is.null(best_opt)) {
       guard <- .gllvmTMB_svd_runaway_blocked(
-        opt_i$par[names(opt_i$par) == "theta_rr_B"],
-        best_opt$par[names(best_opt$par) == "theta_rr_B"],
+        .gllvmTMB_theta_unmap(opt_i$par[names(opt_i$par) == "theta_rr_B"],
+                              theta_rr_B_map, theta_rr_B_fixed),
+        .gllvmTMB_theta_unmap(best_opt$par[names(best_opt$par) == "theta_rr_B"],
+                              theta_rr_B_map, theta_rr_B_fixed),
         n_traits, d_B
       )
       runaway_blocked <- guard$blocked
@@ -10088,22 +10301,42 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             ## first-order-corrected surrogate (see
             ## .gllvmTMB_aghq_recover_descent()). When it runs, the gradient
             ## reported and judged is F's own, at the returned iterate.
-            F_honest <- function(p) {
-              a <- .gllvmTMB_aghq_adapt(obj_lap, p, d_B, n_sites)
-              obj_try$env$data$aghq_mode   <- a$mode
-              obj_try$env$data$aghq_Lt     <- a$Lt
-              obj_try$env$data$aghq_logdet <- as.numeric(a$logdet)
-              obj_try$retape()
-              v <- as.numeric(obj_try$fn(p))
-              if (.gllvmTMB_loading_ridge_applies(aghq_ridge_tau, names(obj_try$par))) {
-                li_h <- .gllvmTMB_ridge_block_index(names(obj_try$par))
-                v <- v + 0.5 * sum(p[li_h]^2) / aghq_ridge_tau^2
+            ##
+            ## #2049: F is probed by central differences, and each probe used
+            ## to retape. The live tape is built once and re-reads the nodes.
+            ## The surrogate tape is rebuilt only by `sync`, immediately
+            ## before its own gradient is read. If the live tape cannot be
+            ## built, the previous retape-per-probe evaluation remains.
+            live <- tryCatch(
+              .gllvmTMB_aghq_live_value(
+                obj_try = obj_try, obj_lap = obj_lap,
+                tmb_params = tmb_params, map_aghq = map_aghq,
+                fixed_prior_spec = fixed_prior_spec,
+                kernel_psi_sd_prior_spec = kernel_psi_sd_prior_spec,
+                residual_sd_prior = control$residual_sd_prior,
+                d_B = d_B, n_sites = n_sites,
+                ridge_tau = aghq_ridge_tau
+              ),
+              error = function(e) {
+                .gllvmTMB_aghq_tape_trace$live_error <- conditionMessage(e)
+                NULL
               }
-              v
+            )
+            if (is.null(live)) {
+              F_honest <- function(p) {
+                .gllvmTMB_aghq_sync_surrogate(
+                  obj_try, obj_lap, p, d_B, n_sites
+                )
+                .gllvmTMB_aghq_honest_value(obj_try, p, aghq_ridge_tau)
+              }
+              sync_honest <- NULL
+            } else {
+              F_honest <- live$value
+              sync_honest <- live$sync
             }
             rec <- .gllvmTMB_aghq_recover_descent(
               F_honest, obj_try, par_best, F_best, aghq_ridge_tau, run_one,
-              rho_min = rho_min
+              rho_min = rho_min, sync = sync_honest
             )
             if (!is.null(rec)) {
               if (rec$F < F_best) {
@@ -11473,6 +11706,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
   }
   if (isTRUE(warn_tweedie_boundary)) .gllvmTMB_warn_tweedie_p_boundary(fit)
+  fit <- .aghq_sync_report_training_eta(fit)
   fit
 }
 
@@ -13180,6 +13414,77 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   list(mode = mode, Lt = Lt, logdet = logdet)
 }
 
+## Counts for the #2049 regression. Not part of the fit object.
+.gllvmTMB_aghq_tape_trace <- new.env(parent = emptyenv())
+.gllvmTMB_aghq_tape_trace$live_builds <- 0L
+.gllvmTMB_aghq_tape_trace$live_evals <- 0L
+.gllvmTMB_aghq_tape_trace$surrogate_retapes <- 0L
+.gllvmTMB_aghq_tape_trace$live_error <- NULL
+
+## Honest AGHQ objective at `p`, including the R-level loading ridge when it
+## is the quantity the adaptation loop minimises. `obj$fn` already carries
+## any attached fixed prior.
+.gllvmTMB_aghq_honest_value <- function(obj, p, ridge_tau) {
+  v <- as.numeric(obj$fn(p))
+  if (.gllvmTMB_loading_ridge_applies(ridge_tau, names(obj$par))) {
+    li <- .gllvmTMB_ridge_block_index(names(obj$par))
+    v <- v + 0.5 * sum(p[li]^2) / ridge_tau^2
+  }
+  v
+}
+
+## Point the surrogate tape at the adaptation of `p`. This is the one place
+## a recovery iteration rebuilds that tape.
+.gllvmTMB_aghq_sync_surrogate <- function(obj_try, obj_lap, p, d_B, n_sites) {
+  a <- .gllvmTMB_aghq_adapt(obj_lap, p, d_B, n_sites)
+  obj_try$env$data$aghq_mode <- a$mode
+  obj_try$env$data$aghq_Lt <- a$Lt
+  obj_try$env$data$aghq_logdet <- as.numeric(a$logdet)
+  obj_try$retape()
+  .gllvmTMB_aghq_tape_trace$surrogate_retapes <-
+    .gllvmTMB_aghq_tape_trace$surrogate_retapes + 1L
+  invisible(a)
+}
+
+## One AGHQ tape whose adaptation arrays are re-read on every evaluation.
+## `value(p)` is the honest objective. `sync(p)` rebuilds the caller's
+## surrogate tape at `p` so its gradient stays the frozen-node gradient.
+.gllvmTMB_aghq_live_value <- function(obj_try, obj_lap, tmb_params, map_aghq,
+                                      fixed_prior_spec, kernel_psi_sd_prior_spec,
+                                      residual_sd_prior, d_B, n_sites,
+                                      ridge_tau) {
+  data_live <- lapply(obj_try$env$data, identity)
+  data_live$aghq_live_adapt <- 1L
+  obj_live <- TMB::MakeADFun(
+    data = data_live, parameters = tmb_params, map = map_aghq,
+    random = NULL, DLL = obj_try$env$DLL, silent = TRUE
+  )
+  if (!identical(names(obj_live$par), names(obj_try$par))) {
+    stop("AGHQ live tape parameter vector does not align with the surrogate")
+  }
+  obj_live <- .gllvmTMB_attach_fixed_priors(obj_live, fixed_prior_spec)
+  obj_live <- .gllvmTMB_attach_kernel_psi_sd_prior(
+    obj_live, kernel_psi_sd_prior_spec
+  )
+  obj_live <- .gllvmTMB_attach_residual_sd_prior(obj_live, residual_sd_prior)
+  .gllvmTMB_aghq_tape_trace$live_builds <-
+    .gllvmTMB_aghq_tape_trace$live_builds + 1L
+  .gllvmTMB_aghq_tape_trace$live_error <- NULL
+  value <- function(p) {
+    a <- .gllvmTMB_aghq_adapt(obj_lap, p, d_B, n_sites)
+    obj_live$env$data$aghq_mode <- a$mode
+    obj_live$env$data$aghq_Lt <- a$Lt
+    obj_live$env$data$aghq_logdet <- as.numeric(a$logdet)
+    .gllvmTMB_aghq_tape_trace$live_evals <-
+      .gllvmTMB_aghq_tape_trace$live_evals + 1L
+    .gllvmTMB_aghq_honest_value(obj_live, p, ridge_tau)
+  }
+  sync <- function(p) {
+    .gllvmTMB_aghq_sync_surrogate(obj_try, obj_lap, p, d_B, n_sites)
+  }
+  list(value = value, sync = sync, obj = obj_live)
+}
+
 ## Recover descent on the honest AGHQ objective after a cap-1 stall (#1746).
 ##
 ## The adaptation loop minimises a SURROGATE whose nodes are frozen at the
@@ -13198,20 +13503,25 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## c = grad F(theta_0) - grad S(theta_0). The tilted surrogate then has F's
 ## gradient at theta_0, so its step is a descent direction for F. grad F is a
 ## central finite difference of F itself (every evaluation re-adapts the
-## nodes and retapes), so each gradient costs 2 * length(par) retapes; the
-## budget of `max_iter` steps bounds the extra work at (max_iter + 1) such
-## gradients per stalled start. A step is kept only if it strictly lowers F.
-## The loop ends when no step lowers F or the budget runs out -- never on the
-## convergence tolerances, so they judge the result and cannot steer it.
+## nodes). Rebuilding the tape on every probe costs 2 * length(par) retapes
+## per gradient (#2049). The caller can instead pass a value function that
+## re-reads the nodes from one tape, plus `sync`, which rebuilds `obj` only
+## when its gradient is about to be read. A step is kept only if it strictly
+## lowers F. The loop ends when no step lowers F or the budget runs out --
+## never on the convergence tolerances, so they judge the result and cannot
+## steer it.
 ##
 ## `F_eval(p)` must return F(p) exactly as the adaptation loop scores it
-## (re-adapted nodes, attached fixed priors, loading ridge), and must leave
-## `obj`'s nodes adapted at `p`. Returns NULL when the honest gradient cannot
-## be evaluated, otherwise list(par, F, grad, opt, iterations) at the best
-## point found (`par`/`F` unchanged and `opt` NULL if no step was kept).
+## (re-adapted nodes, attached fixed priors, loading ridge). When `sync` is
+## a function it must leave `obj` adapted at `p`, and the loop calls it
+## before reading `obj`'s gradient. When `sync` is NULL, `F_eval` itself
+## must leave `obj` adapted at `p`. Returns NULL when the honest gradient
+## cannot be evaluated, otherwise list(par, F, grad, opt, iterations) at the
+## best point found (`par`/`F` unchanged and `opt` NULL if no step was kept).
 .gllvmTMB_aghq_recover_descent <- function(F_eval, obj, par, F0, ridge_tau,
                                            run_one, max_iter = 3L,
-                                           rho_min = 1 / 64, iter_cap = 25L) {
+                                           rho_min = 1 / 64, iter_cap = 25L,
+                                           sync = NULL) {
   fd_grad <- function(p) {
     h <- 1e-5 * pmax(1, abs(p))
     vapply(seq_along(p), function(i) {
@@ -13226,7 +13536,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   opt <- NULL
   n_iter <- 0L
   for (r in seq_len(max_iter)) {
-    ok <- tryCatch({ F_eval(par); TRUE }, error = function(e) FALSE)
+    ok <- tryCatch({
+      if (is.function(sync)) sync(par) else F_eval(par)
+      TRUE
+    }, error = function(e) FALSE)
     if (!ok) break
     tilt <- g - .gllvmTMB_penalised_gradient(obj, par, ridge_tau)
     par0 <- par
@@ -13446,13 +13759,25 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## Gaussian / lognormal observation residual. Do not name `indep()`:
 ## the same pin fires for the folded Psi of `latent(..., unique = TRUE)`
 ## and for a legacy `unique()` term (#1580).
-.inform_sigma_eps_autosuppress <- function(level_lab, small_eps) {
+.inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
+                                           data_sd = NA_real_) {
+  ## The pin is max(1e-3 * sd(y), 1e-6). Say which side of the max applied, so
+  ## a tiny-scale response is not told "1/1000 of sd(y)" when the absolute
+  ## 1e-6 floor is what fixed sigma_eps (#2050).
+  pin_note <- if (is.finite(data_sd) && small_eps > 1e-3 * data_sd) {
+    paste0("the absolute floor 1e-6; 1/1000 of sd(y) would be ",
+           format(signif(1e-3 * data_sd, 3)))
+  } else if (is.finite(data_sd)) {
+    "1/1000 of sd(y)"
+  } else {
+    "1/1000 of sd(y), floored at 1e-6"
+  }
   cli::cli_inform(c(
     "i" = paste0(
       "Auto-suppressing {.code sigma_eps}: ",
       "the per-row diagonal at {.val {level_lab}} already absorbs the observation residual."
     ),
-    "*" = "Fixed at {.val {signif(small_eps, 3)}} (~1/1000 of sd(y)) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
+    "*" = "Fixed at {.val {signif(small_eps, 3)}} ({pin_note}) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
 }
 

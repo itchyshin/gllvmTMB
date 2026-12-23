@@ -206,9 +206,9 @@ run_fits <- function() {
               identical(as.character(fit$kernel_levels$group), c("left_id", "right_id")),
               identical(names(fit$kernel_matrices), sides),
               identical(vapply(fit$kernel_matrices, nrow, integer(1L)), c(left = 5L, right = 4L)),
-              length(fitted(fit)$est) == length(fit$tmb_data$y),
-              all(is.finite(fitted(fit)$est)),
-              identical(fitted(fit)$est, predict(fit)$est))
+              length(fitted(fit)) == length(fit$tmb_data$y),
+              all(is.finite(fitted(fit))),
+              identical(fitted(fit), predict(fit)$est))
     data.frame(mode = mode, left = point$left, right = point$right,
                n = sum(cell$obs), logLik = fit_ll, dense_gap = abs(fit_ll - dense_ll))
   })

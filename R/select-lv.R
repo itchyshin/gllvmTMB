@@ -914,7 +914,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     f_k <- .select_lv_set_d(formula, k)
     t0 <- proc.time()[["elapsed"]]
     ## Every rank refits the same data, so the warning about exact copies of
-    ## rows is let through once and muffled for the later ranks.
+    ## rows is given once and the later ranks skip the check.
     fit_k <- tryCatch(
       .gllvmTMB_copy_warning_once(
         do.call(gllvmTMB, c(list(formula = f_k, data = data), dots)),

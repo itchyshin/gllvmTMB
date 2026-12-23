@@ -45,11 +45,11 @@ test_that("delta restarts refuse bad values and unsupported settings", {
                          delta_restarts = TRUE), "requires delta Gamma with blocked CV")
   complete <- fixture
   complete$data <- read.csv(system.file("extdata", "structured-rank-delta-gamma.csv", package = "gllvmTMB"))
-  expect_error(delta_restart_select(complete, delta_restarts = TRUE), "masked phylo_latent")
+  expect_error(delta_restart_select(complete, delta_restarts = TRUE), "at least one missing response cell")
   expect_error(delta_restart_select(fixture, delta_restarts = TRUE, ranks = list(phy = 0:2, tip = 0:1)),
                "ranks zero or one|free coordinates")
   expect_error(delta_restart_select(fixture, delta_restarts = TRUE, ranks = list(phy = 0:1)),
-               "masked phylo_latent")
+               "at least one missing response cell")
   expect_error(select_lv(fixture$formula, fixture$data, unit = "group", cluster = "group",
                          family = delta_gamma(), ranks = list(phy = 0:1, tip = 0:1),
                          criterion = "blocked_cv", folds = fixture$data$fold,
@@ -66,7 +66,7 @@ test_that("delta restarts refuse bad values and unsupported settings", {
     phylo_latent(0 + trait | group, vcv = fixture$K, unique = FALSE) +
     latent(0 + trait | group, unique = TRUE)
   expect_error(delta_restart_select(no_unique, delta_restarts = TRUE),
-               "masked phylo_latent|Delta Gamma rank selection needs")
+               "at least one missing response cell|Delta Gamma rank selection needs")
 })
 
 test_that("delta restarts off leaves the selector unchanged", {

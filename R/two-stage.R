@@ -74,6 +74,13 @@ block_V <- function(study_id, sampling_var, rho_within = 0.5) {
       ">" = "Drop or impute the missing sampling variances before calling {.fn block_V}."
     ))
   }
+  if (any(is.infinite(sampling_var))) {
+    cli::cli_abort(c(
+      "{.arg sampling_var} must be finite.",
+      "x" = "{sum(is.infinite(sampling_var))} entr{?y is/ies are} infinite.",
+      ">" = "Check the sampling variances; an infinite variance gives an infinite or NaN block in {.fn block_V}."
+    ))
+  }
   if (any(sampling_var < 0)) {
     cli::cli_abort("All sampling_var entries must be non-negative.")
   }

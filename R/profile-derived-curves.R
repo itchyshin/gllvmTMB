@@ -8,7 +8,9 @@
 ##
 ## Five new user-facing functions:
 ##   - profile_repeatability()   (target: R = sigma2_B / (sigma2_B + sigma2_W))
-##   - profile_phylo_signal()    (target: H^2 = sigma2_phy / (sigma2_phy + sigma2_non))
+##   - profile_phylo_signal()    (target: H^2 = sigma2_phy / (sigma2_phy + sigma2_non),
+##                                phylo_indep() + indep() only; exact constraint,
+##                                see R/profile-derived.R)
 ##   - profile_communality()     (target: c^2 = (LL^T)_tt / Sigma_tt)
 ##   - profile_correlation()     (target: rho = Sigma_ij / sqrt(Sigma_ii * Sigma_jj))
 ##   - profile_proportions()     (target: p_c,t = sigma2_c,t / sum_c' sigma2_c',t)
@@ -471,15 +473,23 @@ profile_repeatability <- function(
 
 #' Profile-likelihood curve(s) for per-trait phylogenetic signal
 #'
-#' For each requested trait, sweep over a grid of candidate values of
-#' the 2-component phylogenetic signal
-#' \eqn{H^2_t = \sigma^2_{\text{phy},t} /
-#'              (\sigma^2_{\text{phy},t} + \sigma^2_{\text{non},t})},
-#' refit the model under each constraint, and return the LR curve.
-#' Currently supports only the simple 2-component case (phylo_diag +
-#' species-level diag); 3-component decompositions error with a note.
+#' For each requested trait, the model is refitted with the phylogenetic
+#' signal \eqn{H^2_t = P_t / (P_t + N_t)} held exactly at each value of a
+#' grid, and the likelihood-ratio curve is returned. \eqn{P_t} is all the
+#' phylogenetic variance of trait \eqn{t} and \eqn{N_t} its non-phylogenetic
+#' variance at the species level, as in [extract_phylo_signal()].
 #'
-#' Parallel CURVE endpoint to [profile_ci_phylo_signal()].
+#' The curve is available for one model only:
+#' `phylo_indep(0 + trait | species)` with `indep(0 + trait | species)` and no
+#' other species-level term. For any other model, including
+#' `phylo_latent(species, d, unique = TRUE)` with
+#' `indep(0 + trait | species)`, the function stops with an error of class
+#' `gllvmTMB_phylo_signal_profile_unavailable`; use
+#' `confint(fit, parm = "phylo_signal", method = "wald")` or
+#' `method = "bootstrap"` there.
+#'
+#' Curve endpoint that goes with [profile_ci_phylo_signal()]. The bounds
+#' stored in the `refit_bounds` attribute are the ones that function returns.
 #'
 #' @param fit A fit returned by [gllvmTMB()].
 #' @param trait_idx Integer vector of trait indices, or `NULL` for all.
@@ -489,7 +499,8 @@ profile_repeatability <- function(
 #' @param conf_level Confidence level. Default 0.95.
 #'
 #' @return A data.frame of class `profile_phylo_signal`,
-#'   `profile_derived`, `data.frame`.
+#'   `profile_derived`, `data.frame`. `objective` and `delta_deviance` are
+#'   `NA` at a grid value where the constrained refit did not converge.
 #'
 #' @seealso [profile_ci_phylo_signal()], [plot.profile_derived()].
 #'
@@ -510,28 +521,22 @@ profile_phylo_signal <- function(
   if (!has_phy) {
     cli::cli_abort(c(
       "Phylogenetic signal requires a phylogenetic component.",
-      "i" = "Refit with {.code phylo_latent()}."
+      ">" = "Refit with {.code phylo_indep(0 + trait | species)} plus {.code indep(0 + trait | species)}, the only combination this curve supports."
     ))
   }
-  has_simple_2comp <-
-    isTRUE(fit$use$phylo_diag) &&
-      isTRUE(fit$use$diag_species) &&
-      !isTRUE(fit$use$rr_B) &&
-      !isTRUE(fit$use$diag_B)
-  if (!has_simple_2comp) {
-    cli::cli_abort(c(
-      "Multi-component (3+) phylogenetic signal curve not yet implemented.",
-      "i" = "Currently only the simple {.code phylo_diag + diag_species} 2-component case is supported."
-    ))
+  route <- .phylo_signal_profile_route(fit)
+  if (is.null(route)) {
+    cli::cli_abort(
+      c(
+        "No profile-likelihood curve for phylogenetic signal in this model.",
+        "i" = .phylo_signal_no_profile_reason,
+        ">" = "Use {.code confint(fit, parm = \"phylo_signal\", method = \"wald\")} or {.code method = \"bootstrap\"} for an interval."
+      ),
+      class = "gllvmTMB_phylo_signal_profile_unavailable"
+    )
   }
-  par_names <- names(fit$opt$par)
-  ix_phy <- which(par_names == "log_sd_phy_diag")
-  ix_non <- which(par_names == "theta_diag_species")
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)
-  if (length(ix_phy) != T || length(ix_non) != T) {
-    cli::cli_abort("Per-trait dimensions mismatch on {.code phylo_diag} / {.code theta_diag_species}.")
-  }
   if (is.null(trait_idx)) {
     trait_idx <- seq_len(T)
   }
@@ -544,18 +549,17 @@ profile_phylo_signal <- function(
   bounds_list <- vector("list", length(trait_idx))
   for (k in seq_along(trait_idx)) {
     t <- trait_idx[k]
-    H2_hat <- stats::plogis(2 * (fit$opt$par[ix_phy[t]] - fit$opt$par[ix_non[t]]))
+    H2_hat <- route$H2[t]
     grid <- .proportion_grid(
       p_hat = H2_hat,
       n_grid = n_grid,
       grid_extent = grid_extent
     )
-    ## Use tmbprofile() on the 2-component lincomb so the curve agrees
-    ## point-by-point with profile_ci_phylo_signal()'s tmbprofile_wrapper().
-    lc <- .zero_lincomb(fit)
-    lc[ix_phy[t]] <- 2
-    lc[ix_non[t]] <- -2
-    obj <- .tmbprofile_curve_grid(fit, lincomb = lc, grid = grid, transform = stats::qlogis)
+    ## The same exact constrained refit as profile_ci_phylo_signal().
+    constrained_nll <- .phylo_signal_constrained_nll(
+      fit, route$ix_phy[t], route$ix_non[t]
+    )
+    obj <- vapply(grid, constrained_nll, numeric(1))
     target_lab <- paste0("phylo_signal:", trait_names[t])
     out_list[[k]] <- data.frame(
       target = target_lab,
@@ -567,16 +571,11 @@ profile_phylo_signal <- function(
       stringsAsFactors = FALSE,
       row.names = NULL
     )
-    ci <- tmbprofile_wrapper(
-      fit,
-      lincomb = lc,
-      level = conf_level,
-      transform = stats::plogis
-    )
+    ci <- .phylo_signal_profile_bounds(fit, route, t, conf_level)
     bounds_list[[k]] <- data.frame(
       target = target_lab,
-      lower = unname(ci["lower"]),
-      upper = unname(ci["upper"]),
+      lower = ci$lower,
+      upper = ci$upper,
       stringsAsFactors = FALSE
     )
   }

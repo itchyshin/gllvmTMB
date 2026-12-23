@@ -26,19 +26,28 @@ robust scale (default 4).}
 }
 \value{
 A data.frame of class \code{profile_phylo_signal},
-\code{profile_derived}, \code{data.frame}.
+\code{profile_derived}, \code{data.frame}. \code{objective} and \code{delta_deviance} are
+\code{NA} at a grid value where the constrained refit did not converge.
 }
 \description{
-For each requested trait, sweep over a grid of candidate values of
-the 2-component phylogenetic signal
-\eqn{H^2_t = \sigma^2_{\text{phy},t} /
-             (\sigma^2_{\text{phy},t} + \sigma^2_{\text{non},t})},
-refit the model under each constraint, and return the LR curve.
-Currently supports only the simple 2-component case (phylo_diag +
-species-level diag); 3-component decompositions error with a note.
+For each requested trait, the model is refitted with the phylogenetic
+signal \eqn{H^2_t = P_t / (P_t + N_t)} held exactly at each value of a
+grid, and the likelihood-ratio curve is returned. \eqn{P_t} is all the
+phylogenetic variance of trait \eqn{t} and \eqn{N_t} its non-phylogenetic
+variance at the species level, as in \code{\link[=extract_phylo_signal]{extract_phylo_signal()}}.
 }
 \details{
-Parallel CURVE endpoint to \code{\link[=profile_ci_phylo_signal]{profile_ci_phylo_signal()}}.
+The curve is available for one model only:
+\code{phylo_indep(0 + trait | species)} with \code{indep(0 + trait | species)} and no
+other species-level term. For any other model, including
+\code{phylo_latent(species, d, unique = TRUE)} with
+\code{indep(0 + trait | species)}, the function stops with an error of class
+\code{gllvmTMB_phylo_signal_profile_unavailable}; use
+\code{confint(fit, parm = "phylo_signal", method = "wald")} or
+\code{method = "bootstrap"} there.
+
+Curve endpoint that goes with \code{\link[=profile_ci_phylo_signal]{profile_ci_phylo_signal()}}. The bounds
+stored in the \code{refit_bounds} attribute are the ones that function returns.
 }
 \seealso{
 \code{\link[=profile_ci_phylo_signal]{profile_ci_phylo_signal()}}, \code{\link[=plot.profile_derived]{plot.profile_derived()}}.

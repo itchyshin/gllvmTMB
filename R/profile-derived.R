@@ -140,28 +140,191 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
   do.call(rbind, out_list)
 }
 
-## ---- Phylogenetic signal H^2: lincomb profile (2-component) ----------------
-## When the fit has phylo_unique (log_sd_phy_diag, per-trait) and species-
-## level B unique (theta_diag_B, per-trait), and NO species-level B latent,
-## H^2 = sigma2_phy / (sigma2_phy + sigma2_non) reduces to a 2-component
-## ratio profileable via lincomb. For 3-component decompositions (phy +
-## non-shared from latent + non-unique from unique) we fall back to Wald
-## with a note; full profile is available via fix-and-refit but the math
-## is not yet implemented.
+## ---- Phylogenetic signal H^2: exact profile (phylo_indep + indep) ----------
+## H^2_t = P_t / (P_t + N_t), with P_t the whole phylogenetic variance of
+## trait t (shared loadings plus phylogenetic Psi) and N_t the species-level
+## non-phylogenetic variance.
+##
+## The only model profiled here is a lone `phylo_indep()` with
+## `indep(0 + trait | species)`. R/fit-multi.R stores a lone diagonal
+## phylogenetic term in the phylo_rr slot with a diagonal loading matrix, so
+## P_t = theta_rr_phy[t]^2 (the loading itself, not its log) and
+## N_t = exp(2 * theta_diag_species[t]). The ratio is not a linear contrast of
+## the fitted parameters, so the constraint H^2_t = q is imposed exactly by
+## elimination: optimise over log|loading| and put
+##   theta_diag_species[t] = log|loading| - qlogis(q) / 2.
+##
+## Every other model gets the Wald interval with its own label. In particular
+## `use$phylo_diag` is TRUE only when the fit ALSO has shared phylogenetic
+## loadings, so the former contrast `log_sd_phy_diag[t] - theta_diag_species[t]`
+## always left the shared variance out of H^2 and must not come back.
 
-#' Profile-likelihood CI for per-trait phylogenetic signal H^2
+## Which parameters carry H^2 when the exact profile applies; NULL otherwise.
+#' @keywords internal
+#' @noRd
+.phylo_signal_profile_route <- function(fit) {
+  structure_ok <-
+    isTRUE(fit$use$phylo_rr) &&
+    isTRUE(fit$use$phylo_unique) &&
+    !isTRUE(fit$use$phylo_diag) &&
+    isTRUE(fit$use$diag_species) &&
+    !isTRUE(fit$use$rr_B) &&
+    !isTRUE(fit$use$diag_B)
+  if (!structure_ok) {
+    return(NULL)
+  }
+  n_traits <- nlevels(fit$data[[fit$trait_col]])
+  ix_phy <- .par_indices(fit, "theta_rr_phy")
+  ix_non <- .par_indices(fit, "theta_diag_species")
+  if (length(ix_phy) != n_traits || length(ix_non) != n_traits) {
+    return(NULL)
+  }
+  ## The profiled ratio must be the reported H^2. Any variance this route does
+  ## not know about shows up here as a mismatch and sends the fit to Wald.
+  par <- fit$opt$par
+  phy <- unname(par[ix_phy])^2
+  ratio <- phy / (phy + exp(2 * unname(par[ix_non])))
+  reported <- tryCatch(
+    suppressMessages(extract_phylo_signal(fit))$H2,
+    error = function(e) NULL
+  )
+  if (is.null(reported) || length(reported) != n_traits ||
+        !all(is.finite(reported)) || max(abs(reported - ratio)) > 1e-6) {
+    return(NULL)
+  }
+  list(ix_phy = ix_phy, ix_non = ix_non, H2 = reported)
+}
+
+## Lowest and highest H^2 the exact profile is evaluated at. A profile that
+## has not crossed the cutoff by then reports the boundary 0 or 1.
+.phylo_signal_profile_floor <- 1e-4
+
+## Returns function(q): the negative log-likelihood minimised under
+## H^2_t = q, or NA when that constrained fit did not converge.
+#' @keywords internal
+#' @noRd
+.phylo_signal_constrained_nll <- function(fit, ix_phy, ix_non) {
+  obj <- fit$tmb_obj
+  par_hat <- fit$opt$par
+  sgn <- if (par_hat[ix_phy] < 0) -1 else 1
+  total <- par_hat[ix_phy]^2 + exp(2 * par_hat[ix_non])
+  function(q) {
+    checkpoint <- .gllvmTMB_profile_tmb_checkpoint(obj)
+    on.exit(.gllvmTMB_restore_profile_tmb_checkpoint(obj, checkpoint))
+    half_logit <- stats::qlogis(q) / 2
+    ## `free` is the parameter vector without theta_diag_species[t], holding
+    ## log|loading| where the loading was.
+    expand <- function(free) {
+      par <- par_hat
+      par[-ix_non] <- free
+      par[ix_non] <- par[ix_phy] - half_logit
+      par[ix_phy] <- sgn * exp(par[ix_phy])
+      par
+    }
+    not_evaluable <- .Machine$double.xmax / 1e3
+    fn <- function(free) {
+      val <- tryCatch(obj$fn(expand(free)), error = function(e) NA_real_)
+      if (is.finite(val)) val else not_evaluable
+    }
+    gr <- function(free) {
+      par <- expand(free)
+      g <- as.numeric(obj$gr(par))
+      g[ix_phy] <- g[ix_phy] * par[ix_phy] + g[ix_non]
+      g[-ix_non]
+    }
+    ## Start from the fitted model with the same total variance split as q.
+    start <- par_hat
+    start[ix_phy] <- log(q * total) / 2
+    start <- start[-ix_non]
+    opt <- NULL
+    for (attempt in 1:2) {
+      opt <- tryCatch(
+        .phylo_signal_nlminb(start, fn, gr),
+        error = function(e) NULL
+      )
+      if (is.null(opt) || identical(as.integer(opt$convergence), 0L)) {
+        break
+      }
+      start <- opt$par
+    }
+    if (is.null(opt) || !identical(as.integer(opt$convergence), 0L) ||
+          !is.finite(opt$objective) || opt$objective >= not_evaluable) {
+      return(NA_real_)
+    }
+    opt$objective
+  }
+}
+
+#' @keywords internal
+#' @noRd
+.phylo_signal_nlminb <- function(start, fn, gr) {
+  withCallingHandlers(
+    stats::nlminb(
+      start, fn, gr,
+      control = list(eval.max = 1000, iter.max = 1000)
+    ),
+    warning = function(w) {
+      if (grepl("NA/NaN function evaluation", conditionMessage(w), fixed = TRUE)) {
+        invokeRestart("muffleWarning")
+      }
+    }
+  )
+}
+
+## Exact profile bounds for one trait: list(lower, upper).
+#' @keywords internal
+#' @noRd
+.phylo_signal_profile_bounds <- function(fit, route, t, level) {
+  floor <- .phylo_signal_profile_floor
+  bounds <- .profile_ci_via_refit(
+    fit,
+    target_fn = NULL,
+    q_hat = min(max(route$H2[t], floor), 1 - floor),
+    level = level,
+    constrained_nll = .phylo_signal_constrained_nll(
+      fit, route$ix_phy[t], route$ix_non[t]
+    ),
+    q_lo_floor = floor,
+    q_hi_ceiling = 1 - floor,
+    root_tol = 1e-5,
+    root_maxiter = 100L
+  )
+  lower <- bounds$lower
+  upper <- bounds$upper
+  if (!is.na(lower) && lower <= floor) lower <- 0
+  if (!is.na(upper) && upper >= 1 - floor) upper <- 1
+  list(lower = lower, upper = upper)
+}
+
+.phylo_signal_no_profile_reason <- paste(
+  "A profile-likelihood interval for phylogenetic signal is available only",
+  "for {.code phylo_indep(0 + trait | species)} with",
+  "{.code indep(0 + trait | species)} and no other species-level term."
+)
+
+#' Confidence interval for per-trait phylogenetic signal H^2
 #'
-#' For fits with `phylo_indep(species)` and `indep(0 + trait | species)`
-#' but no species-level `latent()` term, `H^2 = sigma2_phy / (sigma2_phy +
-#' sigma2_non)` is a 2-component ratio profileable via a single linear
-#' contrast (`log_sd_phy_diag[t] - theta_diag_species[t]`).
+#' Phylogenetic signal is
+#' \eqn{H^2_t = P_t / (P_t + N_t)}, where \eqn{P_t} is all the phylogenetic
+#' variance of trait \eqn{t} (shared `phylo_latent()` loadings plus the
+#' phylogenetic `Psi`) and \eqn{N_t} is its non-phylogenetic variance at the
+#' species level. The interval is always for this \eqn{H^2_t}, the value that
+#' [extract_phylo_signal()] reports.
 #'
-#' For richer 3-component decompositions (PGLLVM with `phylo_latent()` plus
-#' a species-level latent decomposition with Psi), full profile requires
-#' fix-and-refit on the multi-component constraint and remains planned. The
-#' current `method = "profile"` entry point returns the existing numerical
-#' delta-method Wald bounds with a clear `method = "wald(numeric)"` label
-#' rather than returning empty bounds.
+#' A profile-likelihood interval is computed for one model only:
+#' `phylo_indep(0 + trait | species)` with `indep(0 + trait | species)` and no
+#' other species-level term. There \eqn{H^2_t} depends on two parameters, and
+#' the model is refitted with \eqn{H^2_t} held exactly at each candidate
+#' value. A bound is 0 or 1 when the likelihood does not rule out that end.
+#'
+#' For every other model, including
+#' `phylo_latent(species, d, unique = TRUE)` with
+#' `indep(0 + trait | species)`, no profile is available. The function says
+#' so and returns the delta-method Wald interval, labelled
+#' `method = "wald(numeric)"`. Use
+#' `confint(fit, parm = "phylo_signal", method = "bootstrap")` for an interval
+#' that does not rely on the Wald approximation.
+#'
 #' New structured source attenuation is excluded: this source-allocation
 #' interval does not account for rho. Use [extract_Sigma()] for point trait
 #' covariance and source-strength metadata.
@@ -170,7 +333,7 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 #' @param trait_idx Integer index of the trait, or `NULL` for all.
 #' @param level Confidence level. Default 0.95.
 #' @return A data frame with columns `trait`, `H2`, `lower`, `upper`,
-#'   `method`.
+#'   `method`. `method` is `"profile"` or `"wald(numeric)"`.
 #'
 #' @keywords internal
 #' @export
@@ -195,51 +358,17 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
     trait_idx <- seq_len(T)
   }
 
-  ## Two-component ratio: phy_diag (log_sd_phy_diag) vs non-phy unique
-  ## (diag_species, theta_diag_species). Available when:
-  ##   use$phylo_diag = TRUE  AND  use$diag_species = TRUE
-  ##   AND no species-level rr_B / diag_B (else 3-component)
-  has_simple_2comp <-
-    isTRUE(fit$use$phylo_diag) &&
-    isTRUE(fit$use$diag_species) &&
-    !isTRUE(fit$use$rr_B) &&
-    !isTRUE(fit$use$diag_B)
-
-  if (has_simple_2comp) {
-    ix_phy <- .par_indices(fit, "log_sd_phy_diag")
-    ix_non <- .par_indices(fit, "theta_diag_species")
-    if (length(ix_phy) != T || length(ix_non) != T) {
-      cli::cli_inform(
-        "Per-trait dimensions mismatch; falling back to point estimate only."
-      )
-      ## Point estimate only (no CIs)
-      ps <- extract_phylo_signal(fit)
-      return(data.frame(
-        trait = trait_names[trait_idx],
-        H2 = ps$H2[trait_idx],
-        lower = NA_real_,
-        upper = NA_real_,
-        method = "(unavailable)",
-        stringsAsFactors = FALSE
-      ))
-    }
+  route <- .phylo_signal_profile_route(fit)
+  if (!is.null(route)) {
     out_list <- vector("list", length(trait_idx))
     for (k in seq_along(trait_idx)) {
       t <- trait_idx[k]
-      lc <- .zero_lincomb(fit)
-      lc[ix_phy[t]] <- 2
-      lc[ix_non[t]] <- -2
-      ci <- tmbprofile_wrapper(
-        fit,
-        lincomb = lc,
-        level = level,
-        transform = stats::plogis
-      )
+      bounds <- .phylo_signal_profile_bounds(fit, route, t, level)
       out_list[[k]] <- data.frame(
         trait = trait_names[t],
-        H2 = unname(ci["estimate"]),
-        lower = unname(ci["lower"]),
-        upper = unname(ci["upper"]),
+        H2 = route$H2[t],
+        lower = bounds$lower,
+        upper = bounds$upper,
         method = "profile",
         stringsAsFactors = FALSE,
         row.names = NULL
@@ -248,9 +377,11 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
     return(do.call(rbind, out_list))
   }
 
-  cli::cli_inform(
-    "Multi-component (3+) phylogenetic signal profile CIs require fix-and-refit and are not implemented yet. Returning numerical delta-method Wald bounds with method = {.val wald(numeric)}."
-  )
+  cli::cli_inform(c(
+    .phylo_signal_no_profile_reason,
+    "i" = "Returning the delta-method Wald interval for the reported H^2, labelled {.code method = \"wald(numeric)\"}.",
+    ">" = "Use {.code confint(fit, parm = \"phylo_signal\", method = \"bootstrap\")} for an interval that does not rely on the Wald approximation."
+  ))
   .phylo_signal_wald_ci(fit, trait_idx = trait_idx, level = level)
 }
 
@@ -399,7 +530,8 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
   lambda = 1e6,
   max_expand = 8L,
   root_tol = 0.005,
-  root_maxiter = 25L
+  root_maxiter = 25L,
+  constrained_nll = NULL
 ) {
   ## Default reference is chi-square_1 (on the L_max - L_c scale). The internal
   ## B_lv prototype can pass an explicit t-sensitivity cutoff, but that route is
@@ -407,10 +539,17 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
   if (is.null(crit)) crit <- .qchisq_threshold(level)
   mle_val <- as.numeric(fit$opt$objective)
   ## Build a fast deviance-excess function for uniroot
+  ## `constrained_nll`, when given, is a function(q_0) returning the negative
+  ## log-likelihood minimised under an EXACT constraint. It replaces the
+  ## penalty refit; the bracketing below is the same.
   excess <- function(q_0) {
-    nll <- .fix_and_refit_nll(
-      fit, target_fn, q_0, lambda = lambda, target_grad = target_grad
-    )
+    nll <- if (is.null(constrained_nll)) {
+      .fix_and_refit_nll(
+        fit, target_fn, q_0, lambda = lambda, target_grad = target_grad
+      )
+    } else {
+      constrained_nll(q_0)
+    }
     if (is.na(nll)) {
       return(NA_real_)
     }

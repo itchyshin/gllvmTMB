@@ -2,7 +2,7 @@
 % Please edit documentation in R/profile-derived.R
 \name{profile_ci_phylo_signal}
 \alias{profile_ci_phylo_signal}
-\title{Profile-likelihood CI for per-trait phylogenetic signal H^2}
+\title{Confidence interval for per-trait phylogenetic signal H^2}
 \usage{
 profile_ci_phylo_signal(fit, trait_idx = NULL, level = 0.95)
 }
@@ -15,20 +15,31 @@ profile_ci_phylo_signal(fit, trait_idx = NULL, level = 0.95)
 }
 \value{
 A data frame with columns \code{trait}, \code{H2}, \code{lower}, \code{upper},
-\code{method}.
+\code{method}. \code{method} is \code{"profile"} or \code{"wald(numeric)"}.
 }
 \description{
-For fits with \code{phylo_indep(species)} and \code{indep(0 + trait | species)}
-but no species-level \code{latent()} term, \code{H^2 = sigma2_phy / (sigma2_phy + sigma2_non)} is a 2-component ratio profileable via a single linear
-contrast (\code{log_sd_phy_diag[t] - theta_diag_species[t]}).
+Phylogenetic signal is
+\eqn{H^2_t = P_t / (P_t + N_t)}, where \eqn{P_t} is all the phylogenetic
+variance of trait \eqn{t} (shared \code{phylo_latent()} loadings plus the
+phylogenetic \code{Psi}) and \eqn{N_t} is its non-phylogenetic variance at the
+species level. The interval is always for this \eqn{H^2_t}, the value that
+\code{\link[=extract_phylo_signal]{extract_phylo_signal()}} reports.
 }
 \details{
-For richer 3-component decompositions (PGLLVM with \code{phylo_latent()} plus
-a species-level latent decomposition with Psi), full profile requires
-fix-and-refit on the multi-component constraint and remains planned. The
-current \code{method = "profile"} entry point returns the existing numerical
-delta-method Wald bounds with a clear \code{method = "wald(numeric)"} label
-rather than returning empty bounds.
+A profile-likelihood interval is computed for one model only:
+\code{phylo_indep(0 + trait | species)} with \code{indep(0 + trait | species)} and no
+other species-level term. There \eqn{H^2_t} depends on two parameters, and
+the model is refitted with \eqn{H^2_t} held exactly at each candidate
+value. A bound is 0 or 1 when the likelihood does not rule out that end.
+
+For every other model, including
+\code{phylo_latent(species, d, unique = TRUE)} with
+\code{indep(0 + trait | species)}, no profile is available. The function says
+so and returns the delta-method Wald interval, labelled
+\code{method = "wald(numeric)"}. Use
+\code{confint(fit, parm = "phylo_signal", method = "bootstrap")} for an interval
+that does not rely on the Wald approximation.
+
 New structured source attenuation is excluded: this source-allocation
 interval does not account for rho. Use \code{\link[=extract_Sigma]{extract_Sigma()}} for point trait
 covariance and source-strength metadata.

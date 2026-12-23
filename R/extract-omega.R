@@ -484,12 +484,14 @@ extract_Omega <- function(
 #'   compatibility.
 #' @param conf_level Confidence level when `ci = TRUE`. Default 0.95.
 #' @param method One of `"profile"` (default), `"wald"`, `"bootstrap"`.
-#'   Only used when `ci = TRUE`. For 2-component decompositions
-#'   (a phylo diagonal vs species-level diagonal component only) profile uses a linear
-#'   contrast; for 3-component decompositions (PGLLVM with
-#'   phylo_latent plus a species-level latent decomposition with Psi) the full
-#'   profile path is not yet implemented and falls back to numerical
-#'   delta-method Wald bounds labelled `"wald(numeric)"`.
+#'   Only used when `ci = TRUE`. Every method gives an interval for the
+#'   reported `H2`. A profile-likelihood interval is computed for
+#'   `phylo_indep(0 + trait | species)` with `indep(0 + trait | species)` and
+#'   no other species-level term. For any other model, including
+#'   `phylo_latent(species, d, unique = TRUE)` with
+#'   `indep(0 + trait | species)`, `"profile"` says so and returns the
+#'   delta-method Wald interval; read the `H2_method` column, which is then
+#'   `"wald(numeric)"`.
 #' @param nsim Number of bootstrap replicates when
 #'   `method = "bootstrap"`. Default 500.
 #' @param seed Optional RNG seed for the bootstrap.

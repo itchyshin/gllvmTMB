@@ -749,10 +749,10 @@
     ),
     .profile_route_row(
       "phylo_signal", "phy", "profile", "partial",
-      "lincomb_two_component_or_wald_numeric_fallback",
-      "phylo-signal profile-CI: 2-component only, partial beyond",
-      "Two-component phylo signal profiles directly; richer PGLLVM decompositions use labelled numeric Wald fallback.",
-      "Full 3+ component profile remains planned."
+      "exact_constraint_phylo_indep_or_wald_numeric_fallback",
+      "phylo-signal profile-CI: phylo_indep + indep only, Wald beyond",
+      "A lone phylo_indep() with indep() on species is profiled with H^2 held exactly; every other decomposition, including phylo_latent(unique = TRUE), uses labelled numeric Wald fallback.",
+      "Profile for fits with shared phylogenetic loadings remains planned."
     ),
     .profile_route_row(
       "proportion", "unit", "profile", "blocked",

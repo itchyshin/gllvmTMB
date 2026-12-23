@@ -1724,9 +1724,13 @@
 #'       -- same grammar as \code{"icc"}. Routes to
 #'       [profile_ci_phylo_signal()] for \code{"profile"} and the companion
 #'       Wald/bootstrap helpers for \code{"wald"} / \code{"bootstrap"}.
-#'       For multi-component fits, \code{"profile"} falls back to numerical
-#'       Wald bounds with an explicit method label until the full
-#'       fix-and-refit profile is implemented.
+#'       The interval is always for the phylogenetic signal that
+#'       [extract_phylo_signal()] reports. \code{"profile"} computes a
+#'       profile-likelihood interval for
+#'       \code{phylo_indep(0 + trait | species)} with
+#'       \code{indep(0 + trait | species)} and no other species-level term.
+#'       For any other model it says so and returns the delta-method Wald
+#'       interval.
 #'     \item \code{"communality:<tier>"} (one tier, all traits) or
 #'       \code{"communality:<tier>:<trait>"} (one tier, one trait).
 #'       Tier is one of \code{"unit"} / \code{"unit_obs"} / \code{"phy"}

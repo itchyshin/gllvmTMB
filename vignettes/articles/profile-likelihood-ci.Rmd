@@ -63,7 +63,7 @@ request now; it is not a claim about empirical coverage.
 | Repeatability | `extract_repeatability()` | Wald is the default; requesting profile stops with a typed withdrawal because no full-covariance profile route is available. |
 | Trait correlation | `extract_correlations()` | Point-only is the default. Fisher-z and bootstrap bounds are opt-in; a profile interval is not currently available. |
 | Communality | `extract_communality()` | Point estimates are the default; Wald and bootstrap bounds are opt-in; a profile interval is not currently available. |
-| Phylogenetic signal | `extract_phylo_signal()` | A simple two-component decomposition can use a profile contrast. Richer decompositions return labelled numerical-Wald bounds; a general profile constraint is not implemented. |
+| Phylogenetic signal | `extract_phylo_signal()` | `phylo_indep()` with `indep()` on species gets a profile-likelihood interval. Every other model, including `phylo_latent(..., unique = TRUE)`, returns labelled numerical-Wald bounds; a general profile constraint is not implemented. |
 | Predictor-informed latent effect $B_{lv}$ | `extract_lv_effects()` | Point estimates and experimental delta-method Wald summaries are available; profile and bootstrap intervals are not currently available. |
 | Full covariance matrix | `confint(fit, parm = "Sigma_unit", ...)` | Route depends on the fitted structure. Read the returned method and any fallback message rather than assuming every matrix element was directly profiled. |
 
@@ -243,12 +243,17 @@ not been established for this model class.
 
 ### Phylogenetic signal is decomposition-specific
 
-For a simple two-component decomposition, the package can profile a contrast
-of the two log-standard deviations. For richer phylogenetic plus
-non-phylogenetic decompositions, `extract_phylo_signal()` currently uses
-labelled numerical-Wald bounds. A general profile constraint and a working
-general bootstrap interval are not available for those richer decompositions.
-Do not relabel the fallback.
+The interval is always for the phylogenetic signal that
+`extract_phylo_signal()` reports: all phylogenetic variance of a trait over its
+species-level variance. For `phylo_indep(0 + trait | species)` with
+`indep(0 + trait | species)` and no other species-level term, the package
+refits the model with the signal held exactly at each candidate value and
+returns a profile-likelihood interval. For every other model, including
+`phylo_latent(species, d, unique = TRUE)` with `indep(0 + trait | species)`,
+`extract_phylo_signal()` says that no profile is available and returns
+numerical-Wald bounds labelled `"wald(numeric)"`. A general profile constraint
+and a working general bootstrap interval are not available for those richer
+decompositions. Do not relabel the fallback.
 
 ## What profile likelihood means
 

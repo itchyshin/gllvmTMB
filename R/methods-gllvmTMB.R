@@ -492,7 +492,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 }
 
 ## Why Wald standard errors from `fit$sd_report` cannot be trusted, or NULL when
-## they can. Used by tidy(): a non-positive-definite Hessian still yields finite
+## they can. Used by tidy(), summary(), vcov() and fixed-effect Wald confint()
+## (#2013): a non-positive-definite Hessian still yields finite
 ## numbers from `sdreport()`, but they are not standard errors.
 .gllvmTMB_wald_unusable_reason <- function(fit) {
   sdr <- fit$sd_report
@@ -1182,6 +1183,13 @@ summary.gllvmTMB_multi <- function(object, ...) {
     }
     if (isTRUE(object$likelihood_weights$active)) {
       df$Std.Err[] <- NA_real_
+    } else if (!is.null(.gllvmTMB_wald_unusable_reason(object))) {
+      df$Std.Err[] <- NA_real_
+      ## A missing sd_report is reported in `se_status` only; MSPL fits
+      ## print their own note.
+      if (!is.null(object$sd_report) && !.gllvmTMB_is_mspl(object)) {
+        .fixef_warn_nonpd_hessian()
+      }
     }
     out$fixef <- df
   }
@@ -1258,6 +1266,17 @@ summary.gllvmTMB_multi <- function(object, ...) {
     list(
       available = FALSE,
       reason = object$sdreport_error %||% "no sd_report on this fit"
+    )
+  } else if (!is.null(wald_bad <- .gllvmTMB_wald_unusable_reason(object))) {
+    ## sd_report exists here, so the only reason left is pdHess = FALSE.
+    list(
+      available = FALSE,
+      reason = paste(
+        "the Hessian is not positive-definite (pdHess = FALSE),",
+        "so standard errors are not reliable"
+      ),
+      wald_unusable = wald_bad,
+      non_finite = TRUE
     )
   } else if (!is.null(out$fixef) && nrow(out$fixef) > 0L &&
              !any(is.finite(out$fixef$Std.Err))) {
@@ -1867,6 +1886,15 @@ tidy.gllvmTMB_multi <- function(
   }
 }
 
+## Masked response rows (missing = include) must not return finite draws.
+.gllvmTMB_simulate_na_masked_response <- function(object, y) {
+  iyo <- object$tmb_data$is_y_observed
+  if (!is.null(iyo) && length(iyo) == length(y)) {
+    y[as.integer(iyo) == 0L] <- NA_real_
+  }
+  y
+}
+
 #' Simulate new responses from a fitted gllvmTMB model
 #'
 #' Draws `nsim` new response vectors from a fitted model. By default
@@ -1922,6 +1950,9 @@ tidy.gllvmTMB_multi <- function(
 #'   the stored latent modes at the fitted parameters. Forced to
 #'   `TRUE` when `newdata` is supplied (RE modes for unseen levels
 #'   cannot be redrawn).
+#' @param n Must not be used. A bare `n =` argument partially matches both
+#'   `nsim` and `newdata` in R; supplying it triggers a classed error that
+#'   names `nsim` as the supported spelling.
 #' @param ... Currently unused.
 #'
 #' @return A matrix of dimension `n_obs x nsim` (or `nrow(newdata) x nsim`
@@ -1938,6 +1969,16 @@ tidy.gllvmTMB_multi <- function(
 #'   path uses the same family-aware draw when each row's family and link
 #'   can be resolved. Otherwise it falls back to a Gaussian-on-link-scale
 #'   draw with a warning on the first fallback in the session.
+#'
+#'   Rows whose response was missing and masked under
+#'   `missing = miss_control(response = "include")` are `NA` in every draw,
+#'   as in [residuals.gllvmTMB_multi()]. Use [predict.gllvmTMB_multi()] for
+#'   fitted values on those rows.
+#'
+#'   On right-censored rows of a [censored_poisson()] fit, each count is drawn
+#'   from the uncensored Poisson distribution and then capped at that row's
+#'   censoring limit. A value below the limit is therefore expected, and means
+#'   that the new count was not censored.
 #' @importFrom stats simulate
 #' @export
 simulate.gllvmTMB_multi <- function(
@@ -1946,8 +1987,26 @@ simulate.gllvmTMB_multi <- function(
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
+  n = NULL,
   ...
 ) {
+  mc <- match.call(expand.dots = FALSE)
+  n_given <- "n" %in% names(mc)
+  nsim_given <- "nsim" %in% names(mc)
+  if (isTRUE(n_given)) {
+    if (isTRUE(nsim_given)) {
+      cli::cli_abort(c(
+        "Supply only one of {.arg nsim} and {.arg n}.",
+        "i" = "Both were set in this {.fn simulate} call.",
+        ">" = "Use {.code nsim = ...} for the number of simulations."
+      ), class = "gllvmTMB_simulate_n_nsim_conflict")
+    }
+    cli::cli_abort(c(
+      "This {.fn simulate} method uses {.arg nsim}, not {.arg n}.",
+      "i" = "A bare {.code n =} argument partially matches both {.arg nsim} and {.arg newdata} in R.",
+      ">" = "Call {.code simulate(fit, nsim = ...)} instead."
+    ), class = "gllvmTMB_simulate_n_use_nsim")
+  }
   nsim_value <- suppressWarnings(as.numeric(nsim))
   if (
     length(nsim) != 1L ||
@@ -1986,8 +2045,9 @@ simulate.gllvmTMB_multi <- function(
 
   if (isTRUE(object$temporal$active) && is.null(newdata)) {
     if (isTRUE(condition_on_RE)) {
-      out <- replicate(nsim, .draw_y_per_family(
-        object, as.numeric(object$report$eta)
+      out <- replicate(nsim, .gllvmTMB_simulate_na_masked_response(
+        object,
+        .draw_y_per_family(object, as.numeric(object$report$eta))
       ))
       if (is.null(dim(out))) out <- as.matrix(out)
       return(out)
@@ -2007,7 +2067,7 @@ simulate.gllvmTMB_multi <- function(
     out <- replicate(nsim, {
       eta <- .simulate_eta_unconditional(object) +
         .simulate_temporal_effect(object, redraw_scores = TRUE)
-      .draw_y_per_family(object, eta)
+      .gllvmTMB_simulate_na_masked_response(object, .draw_y_per_family(object, eta))
     })
     if (is.null(dim(out))) out <- as.matrix(out)
     return(out)
@@ -2020,7 +2080,9 @@ simulate.gllvmTMB_multi <- function(
     if (is.null(newdata)) {
       ## eta length matches family_id_vec length — family-aware OK.
       eta <- .aghq_conditional_training_eta(object)
-      out <- replicate(nsim, .draw_y_per_family(object, eta))
+      out <- replicate(nsim, .gllvmTMB_simulate_na_masked_response(
+        object, .draw_y_per_family(object, eta)
+      ))
     } else {
       pp <- predict(object, newdata = newdata)
       eta <- pp$est
@@ -2099,7 +2161,9 @@ simulate.gllvmTMB_multi <- function(
   ## Gaussian fits behave exactly as before (sigma_eps shared).
   out <- replicate(nsim, {
     eta_new <- .simulate_eta_unconditional(object)
-    .draw_y_per_family(object, eta_new)
+    .gllvmTMB_simulate_na_masked_response(
+      object, .draw_y_per_family(object, eta_new)
+    )
   })
   if (is.null(dim(out))) {
     out <- as.matrix(out)

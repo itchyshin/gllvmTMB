@@ -114,6 +114,8 @@
 #'   Joined fields are available to fixed effects but cannot be coefficient
 #'   bases, grouping columns, or covariance sources. In wide input, key this
 #'   table by the synthetic column name `trait` and omit the `trait` argument.
+#'   A main effect of such a field needs `0 +`, as in
+#'   `traits(...) ~ 0 + pathway`, because trait intercepts already contain it.
 #' @param trait Name of the column holding the trait factor (the
 #'   "trait" dimension of the unit × trait response matrix). Default
 #'   `"trait"`.
@@ -1719,6 +1721,7 @@ gllvmTMB <- function(
       unwrap = TRUE
     )
   }
+  .column_data_assert_not_trait_aliased(formula, trait, column_vars)
   column_coef_spec <- .parse_column_coef_formula(
     formula = formula,
     trait_col = trait,
@@ -2038,6 +2041,7 @@ gllvmTMB <- function(
       ci_level       = ci_level,
       ci_nboot       = ci_nboot,
       ci_seed        = ci_seed,
+      julia_bridge   = isTRUE(control$julia_bridge),
       call           = match.call()
     ))
   }
@@ -3377,7 +3381,12 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param allow_nongaussian_reml Permit `REML = TRUE` for non-Gaussian families.
 #'   Default `FALSE`; the restricted likelihood is defined by a Gaussian
 #'   marginalisation, so this is an escape hatch, not an endorsement.
-#' @param ... Reserved for future use. Currently ignored with a warning.
+#' @param julia_bridge If `TRUE`, `engine = "julia"` also accepts NB1 and
+#'   per-trait ordinal models with fixed-effect covariates. These are
+#'   experimental point fits without confidence intervals. The default `FALSE`
+#'   refuses them. Ignored when `engine = "tmb"`.
+#' @param ... Reserved for future use. Currently ignored with a warning,
+#'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
 #'
 #' @return A `gllvmTMBcontrol` list.
 #'
@@ -3650,6 +3659,9 @@ gllvmTMBcontrol <- function(
   svd_start = TRUE,
   va_polish = TRUE,
   priors = NULL,
+  ## Appended after every pre-existing argument so that adding it does not
+  ## shift the position of any argument a caller may pass positionally.
+  julia_bridge = FALSE,
   ...
 ) {
   ## Did the CALLER name `aghq_ridge`, or is this the package default? The
@@ -3731,6 +3743,7 @@ gllvmTMBcontrol <- function(
   allow_nongaussian_reml <- .gllvmTMB_as_flag(
     allow_nongaussian_reml, "allow_nongaussian_reml"
   )
+  julia_bridge <- .gllvmTMB_as_flag(julia_bridge, "julia_bridge")
   aghq_iter_cap <- .gllvmTMB_as_count(aghq_iter_cap, "aghq_iter_cap")
   aghq_n_adapt <- .gllvmTMB_as_count(aghq_n_adapt, "aghq_n_adapt")
   aghq_escalate_patience <- .gllvmTMB_as_count(
@@ -3833,6 +3846,12 @@ gllvmTMBcontrol <- function(
       ">" = "Use {.code init_jitter = 0} to disable jitter between restarts."
     ))
   }
+  if (isTRUE(list(...)[["REML"]])) {
+    cli::cli_abort(c(
+      "{.arg REML} is not an argument of {.fn gllvmTMBcontrol}.",
+      ">" = "Pass it to {.fn gllvmTMB} directly: {.code gllvmTMB(..., REML = TRUE)}."
+    ), class = "gllvmTMB_control_reml")
+  }
   if (...length() > 0L) {
     cli::cli_warn(
       "Extra arguments to {.fun gllvmTMBcontrol} are ignored in this version."
@@ -3881,7 +3900,8 @@ gllvmTMBcontrol <- function(
     warn_runaway = warn_runaway,
     laplace_warn_thresh = laplace_warn_thresh,
     laplace_auto_refit = laplace_auto_refit,
-    allow_nongaussian_reml = allow_nongaussian_reml
+    allow_nongaussian_reml = allow_nongaussian_reml,
+    julia_bridge = julia_bridge
   )
   if (!is.null(priors)) {
     control$prior_table <- priors

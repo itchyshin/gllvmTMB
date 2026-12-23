@@ -513,7 +513,9 @@ extract_communality <- function(
 #'   latent axes in columns), `loadings` (traits in rows, axes in columns), and
 #'   `row_id` (the row identifiers of `scores`). The temporal branch also
 #'   returns `row_index` (the pair table behind the rows of `scores`) and
-#'   `temporal_sign` (the sign convention applied to the axes).
+#'   `temporal_sign` (the sign convention applied to the axes). A fit whose
+#'   only latent term is [spatial_latent()] has no unit scores, so this stops
+#'   with an error that points to `extract_Sigma(fit, level = "spatial")`.
 #'
 #' @examples
 #' ## Simulate 6 traits recorded on a few species at each of 80 sites.
@@ -580,6 +582,7 @@ extract_ordination <- function(
       component = component
     ))
   }
+  .abort_spatial_latent_only_ordination(fit)
   obj <- fit$tmb_obj
   par <- obj$env$last.par.best
   trait_names <- levels(fit$data[[fit$trait_col]])
@@ -695,6 +698,28 @@ extract_ordination <- function(
     "i" = "Quadrature integrates the unit scores out, so the fit has no joint covariance for them. The point scores from {.fn getLV} and {.fn extract_ordination} are conditional modes.",
     ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} (or {.code laplace_auto_refit = FALSE}) for score uncertainty."
   ), class = c("gllvmTMB_aghq_inference_unsupported", class))
+}
+
+## A `spatial_latent()`-only fit has shared axes, but they are fields on the
+## mesh, not a score for each unit. Refuse instead of returning NULL (#1976).
+## `spatial_dep()` sets `use$spatial_latent` too and is not an ordination.
+.abort_spatial_latent_only_ordination <- function(fit) {
+  slope <- isTRUE(fit$use$spde_latent_slope)
+  spatial <- slope ||
+    (isTRUE(fit$use$spatial_latent) && !isTRUE(fit$use$spatial_dep))
+  other_latent <- c("rr_B", "rr_W", "rr_B_slope", "phylo_rr",
+                    "phylo_latent_slope", "kernel")
+  if (!spatial || isTRUE(fit$temporal$active) ||
+      any(vapply(fit$use[other_latent], isTRUE, logical(1L)))) {
+    return(invisible(NULL))
+  }
+  level <- if (slope) "spde_slope" else "spatial"
+  report <- if (slope) "Lambda_spde_slope" else "Lambda_spde"
+  cli::cli_abort(c(
+    "This fit has only {.fn spatial_latent} axes, so it has no unit ordination scores to return.",
+    "i" = "The {.fn spatial_latent} axes are spatial fields on the mesh. Unit scores come from an ordinary {.fn latent} term.",
+    ">" = "Use {.code extract_Sigma(fit, level = \"{level}\")} for the cross-trait spatial covariance. The spatial loadings are in {.code fit$report${report}}."
+  ), class = "gllvmTMB_ordination_spatial_latent_only")
 }
 
 ## `fallback` is the AGHQ route's stored conditional modes (d x n): that tape

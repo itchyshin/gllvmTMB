@@ -9,7 +9,11 @@
 ##                                          (R/profile-ci.R)
 ##   method = "wald"                    -- Wald CI from sd_report
 ##   method = "bootstrap"               -- parametric bootstrap via
-##                                          bootstrap_Sigma()
+##                                          bootstrap_Sigma() for Sigma
+##                                          matrices and the derived targets
+##                                          that implement it. Fixed effects
+##                                          and direct variance/dispersion
+##                                          parameters refuse (#2073).
 ##
 ## Main parameter-class dispatch paths:
 ##   parm = "Sigma_unit" | "Sigma_unit_obs" |
@@ -23,7 +27,9 @@
 ##          "proportion:*"                       -> derived-summary helpers
 ##   parm = character/integer/missing            -> Wald / profile on
 ##                                                   fixed effects + var
-##                                                   components
+##                                                   components.
+##                                                   method = "bootstrap"
+##                                                   aborts (#2073).
 
 .confint_warn_unbounded <- function(out) {
   if (is.null(out) || (!is.matrix(out) && !is.data.frame(out))) {
@@ -903,6 +909,19 @@
   invisible(NULL)
 }
 
+## #2013: the fixed-effect Wald readers (summary(), vcov(), confint()) withhold
+## the numbers, as tidy() does, instead of returning them with a warning.
+.fixef_warn_nonpd_hessian <- function() {
+  cli::cli_warn(
+    c(
+      "The Hessian is not positive-definite ({.code pdHess = FALSE}); fixed-effect Wald standard errors, covariances and intervals are returned as {.code NA}.",
+      "i" = "Diagnose with {.run gllvmTMB_diagnose(fit)}, or use {.code confint(fit, method = \"profile\")}, which does not use the Hessian."
+    ),
+    class = "gllvmTMB_wald_nonpd_hessian"
+  )
+  invisible(NULL)
+}
+
 .confint_colnames <- function(level) {
   c(
     sprintf("%.1f %%", 100 * (1 - level) / 2),
@@ -1448,6 +1467,12 @@
       "i" = "Use the matching {.fn extract_*} extractor with {.code method = \"wald\"} instead."
     ))
   }
+  ## `b_fix[k]` labels are fixed effects: withhold them like vcov() (#2013).
+  withheld <- chosen$tmb_parameter %in% "b_fix" &
+    !is.null(.gllvmTMB_wald_unusable_reason(object))
+  if (any(withheld)) {
+    .fixef_warn_nonpd_hessian()
+  }
   z <- stats::qnorm(1 - (1 - level) / 2)
   lower <- numeric(nrow(chosen))
   upper <- numeric(nrow(chosen))
@@ -1472,7 +1497,7 @@
       .gllvmTMB_sdreport_se_index(object, idx),
       error = function(e) NA_real_
     )
-    if (is.na(se) || !is.finite(se)) {
+    if (withheld[i] || is.na(se) || !is.finite(se)) {
       lower[i] <- NA_real_
       upper[i] <- NA_real_
     } else {
@@ -1484,6 +1509,20 @@
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
   .confint_finalize_matrix(out, level)
+}
+
+#' @keywords internal
+#' @noRd
+.confint_abort_fixef_bootstrap <- function() {
+  cli::cli_abort(
+    c(
+      "A parametric bootstrap is not implemented for fixed effects or for direct variance and dispersion parameters.",
+      "i" = "{.arg nsim} and {.arg seed} are not used on this path.",
+      ">" = "Use {.code method = \"wald\"} or {.code method = \"profile\"}.",
+      ">" = "A parametric bootstrap is available for covariance matrices, for example {.code confint(fit, parm = \"Sigma_unit\", method = \"bootstrap\")}."
+    ),
+    class = "gllvmTMB_fixef_bootstrap_not_implemented"
+  )
 }
 
 #' Confidence intervals for a fitted gllvmTMB model
@@ -1498,14 +1537,20 @@
 #'     numerical route can represent asymmetric likelihood shape, but its
 #'     reference distribution and coverage remain target-specific.
 #'   \item \code{method = "wald"}: Gaussian-approximation CIs from
-#'     \code{sd_report}. Fastest; poor near boundaries.
+#'     \code{sd_report}. Fastest; poor near boundaries. Fixed-effect bounds
+#'     are \code{NA}, with a warning, when the Hessian is not
+#'     positive-definite (\code{pdHess = FALSE}).
 #'   \item \code{method = "bootstrap"}: fitted-model parametric bootstrap via
 #'     \code{bootstrap_Sigma()}. Slowest; inspect failed refits, Monte Carlo
 #'     resolution, and whether simulation covers every active model component.
 #' }
 #'
 #' Fixed-effect and direct-parameter intervals use the requested \code{method}
-#' where supported, and Sigma-matrix
+#' where supported. \code{method = "bootstrap"} on fixed effects, or on a
+#' direct variance or dispersion parameter, stops (class
+#' \code{gllvmTMB_fixef_bootstrap_not_implemented}) and does not return the
+#' Wald interval. Use \code{method = "wald"} or \code{method = "profile"}.
+#' Sigma-matrix
 #' intervals accept canonical \code{parm = "Sigma_unit"} /
 #' \code{"Sigma_unit_obs"} names, diagonal extra-grouping
 #' \code{"Sigma_cluster"} / \code{"Sigma_cluster2"} names, plus legacy
@@ -1569,7 +1614,9 @@
 #'     is missing, an integer index, or a character vector of fixed-effect
 #'     term names, returns a numeric matrix with rows = parameters and
 #'     columns = lower / upper bounds (same shape as
-#'     [stats::confint()]). Method choice applies.
+#'     [stats::confint()]). \code{method = "profile"} and
+#'     \code{method = "wald"} apply. \code{method = "bootstrap"} stops
+#'     rather than returning a Wald interval.
 #'   \item \strong{Lambda and derived summaries} -- \code{"Lambda..."},
 #'     \code{"icc..."}, \code{"phylo_signal..."}, \code{"communality..."},
 #'     \code{"rho..."}, and \code{"proportion..."} tokens dispatch to their
@@ -2106,13 +2153,19 @@ confint.gllvmTMB_multi <- function(
         return(.confint_wald_targets(object, parm = parm, level = level, ...))
       }
       ## bootstrap on direct variance/dispersion components is not
-      ## (yet) wired through here; fall through to the existing
-      ## fixed-effects path's bootstrap-fallback handler which will
-      ## issue a "not implemented; falling back to Wald" note.
+      ## implemented. Fall through; the fixed-effects path refuses
+      ## method = "bootstrap" instead of returning a Wald interval (#2073).
     }
   }
 
   ## ---- Fixed-effects / variance-component path -----------------------------
+  ## The Sigma and derived-target branches above own the real bootstrap.
+  ## This path used to print one note and return the Wald interval, with
+  ## nsim and seed ignored and no method tag on the result (#2073).
+  if (identical(method, "bootstrap")) {
+    .confint_abort_fixef_bootstrap()
+  }
+
   .confint_require_sdreport(object, method)
 
   if (method == "wald") {
@@ -2136,12 +2189,9 @@ confint.gllvmTMB_multi <- function(
     }
     td <- .confint_fixef_profile(object, level = level, rows = rows)
   } else {
-    ## bootstrap on fixed effects: not currently supported (existing bootstrap
-    ## machinery only covers Sigma matrices). Fall back to Wald with a note.
-    cli::cli_inform(
-      "Bootstrap on fixed effects is not implemented; falling back to {.code method = \"wald\"}."
-    )
-    td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
+    ## match.arg() admits only profile, wald, and bootstrap. Bootstrap
+    ## already aborted above; this guards a future fourth token.
+    .confint_abort_fixef_bootstrap()
   }
 
   if (!missing(parm)) {

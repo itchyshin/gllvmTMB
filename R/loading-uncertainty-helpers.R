@@ -99,13 +99,15 @@
   if (!is.null(T_mat) && !identical(dim(T_mat), rep(ncol(Lambda_raw), 2L)))
     cli::cli_abort("Rotation matrix dimension mismatch.")
 
-  evaluate_loading <- function(report) {
+  evaluate_loading <- function(report, from_tape = FALSE) {
     Lambda <- as.matrix(report[[lam_name]])
     if (!is.null(T_mat)) Lambda <- Lambda %*% T_mat
     if (identical(loading_scale, "raw")) return(Lambda)
 
     fit_at_par <- fit
     fit_at_par$report <- report
+    ## A tape report's eta omits the AGHQ modes; the stored report's does not.
+    if (from_tape) fit_at_par$aghq$report_eta_includes_z_B <- FALSE
     .standardize_loadings_by_total_variance(
       fit_at_par,
       Lambda = Lambda,
@@ -129,7 +131,7 @@
     par_plus <- par_best
     par_plus[fixed_idx[p]] <- par_plus[fixed_idx[p]] + eps
     rep_plus <- obj$report(par_plus)
-    J[, p] <- (as.numeric(evaluate_loading(rep_plus)) - Lambda_vec) / eps
+    J[, p] <- (as.numeric(evaluate_loading(rep_plus, from_tape = TRUE)) - Lambda_vec) / eps
   }
 
   cov_lambda <- J %*% fit$sd_report$cov.fixed %*% t(J)

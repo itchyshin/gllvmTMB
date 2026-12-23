@@ -37,9 +37,9 @@ phylogenetic variance of trait \eqn{t} and \eqn{N_t} its non-phylogenetic
 variance at the species level, as in \code{\link[=extract_phylo_signal]{extract_phylo_signal()}}.
 }
 \details{
-The curve is available for one model only:
-\code{phylo_indep(0 + trait | species)} with \code{indep(0 + trait | species)} and no
-other species-level term. For any other model, including
+The curve is available when \code{phylo_indep(0 + trait | species)} and
+\code{indep(0 + trait | species)} are the only species-level terms; site-level
+terms may be present. For any other model, including
 \code{phylo_latent(species, d, unique = TRUE)} with
 \code{indep(0 + trait | species)}, the function stops with an error of class
 \code{gllvmTMB_phylo_signal_profile_unavailable}; use

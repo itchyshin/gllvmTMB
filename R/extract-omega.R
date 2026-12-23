@@ -485,9 +485,9 @@ extract_Omega <- function(
 #' @param conf_level Confidence level when `ci = TRUE`. Default 0.95.
 #' @param method One of `"profile"` (default), `"wald"`, `"bootstrap"`.
 #'   Only used when `ci = TRUE`. Every method gives an interval for the
-#'   reported `H2`. A profile-likelihood interval is computed for
-#'   `phylo_indep(0 + trait | species)` with `indep(0 + trait | species)` and
-#'   no other species-level term. For any other model, including
+#'   reported `H2`. A profile-likelihood interval is computed when
+#'   `phylo_indep(0 + trait | species)` and `indep(0 + trait | species)` are
+#'   the only species-level terms. For any other model, including
 #'   `phylo_latent(species, d, unique = TRUE)` with
 #'   `indep(0 + trait | species)`, `"profile"` says so and returns the
 #'   delta-method Wald interval; read the `H2_method` column, which is then

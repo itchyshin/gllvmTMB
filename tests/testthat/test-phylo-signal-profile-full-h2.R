@@ -34,13 +34,17 @@ phylo_h2_profile_data <- function(seed, n_sp = 50L, n_sites = 8L,
 ## Constrained deviance at H^2_t = h2, by an independent route: eliminate the
 ## non-phylogenetic log-SD in the ORIGINAL parameters and minimise without
 ## gradients.
-phylo_h2_constrained_deviance <- function(fit, t, h2) {
+## `non` names the species-level non-phylogenetic log-SD; a single fitted value
+## (`common = TRUE`) is shared by every trait.
+phylo_h2_constrained_deviance <- function(fit, t, h2,
+                                          non = "theta_diag_species") {
   obj <- fit$tmb_obj
   keep <- obj$env$last.par.best
   on.exit(obj$env$last.par.best <- keep, add = TRUE)
   par_hat <- fit$opt$par
   i_phy <- which(names(par_hat) == "theta_rr_phy")[t]
-  i_non <- which(names(par_hat) == "theta_diag_species")[t]
+  i_non <- which(names(par_hat) == non)
+  if (length(i_non) > 1L) i_non <- i_non[t]
   total <- par_hat[i_phy]^2 + exp(2 * par_hat[i_non])
   expand <- function(free) {
     par <- par_hat
@@ -191,4 +195,110 @@ test_that("phylo_indep() + indep(): the profile interval is the exact likelihood
   rb <- attr(cu, "refit_bounds")
   expect_equal(c(rb$lower, rb$upper), c(ci$lower[1], ci$upper[1]),
                tolerance = 1e-6)
+})
+
+## The profile must also be given, and be exact, in the other set-ups where
+## phylo_indep() and indep() are the only species-level terms.
+expect_exact_phylo_h2_profile <- function(fit, non, traits = 1L) {
+  expect_equal(fit$opt$convergence, 0L)
+  pe <- extract_phylo_signal(fit)
+  expect_no_message(ci <- profile_ci_phylo_signal(fit))
+  expect_true(all(ci$method == "profile"))
+  expect_equal(ci$H2, pe$H2, tolerance = 1e-8)
+  expect_true(all(ci$lower <= ci$H2 & ci$H2 <= ci$upper))
+  cutoff <- stats::qchisq(0.95, df = 1)
+  n_checked <- 0L
+  for (t in traits) {
+    for (b in c(ci$lower[t], ci$upper[t])) {
+      if (b > 0 && b < 1) {
+        dev <- phylo_h2_constrained_deviance(fit, t, b, non = non)
+        expect_equal(dev, cutoff, tolerance = 0.02)
+        n_checked <- n_checked + 1L
+      }
+    }
+  }
+  expect_gt(n_checked, 0L)
+  cu <- profile_phylo_signal(fit, trait_idx = traits[1L], n_grid = 3L)
+  expect_s3_class(cu, "profile_phylo_signal")
+  expect_true(all(is.finite(cu$delta_deviance)))
+  invisible(ci)
+}
+
+test_that("phylo_indep() + indep(): a site-level term does not remove the profile", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  d <- phylo_h2_profile_data(5, n_sp = 40L, n_sites = 6L, sd_phy = c(1.2, 0.8))
+  df <- d$df
+  tree <- d$tree
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species) + indep(0 + trait | site),
+    data = df, trait = "trait", unit = "site", cluster = "species"
+  )))
+  expect_true(isTRUE(fit$use$diag_species))
+  expect_true(isTRUE(fit$use$diag_B))
+  expect_exact_phylo_h2_profile(fit, non = "theta_diag_species")
+
+  fit_lv <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species) + latent(0 + trait | site, d = 1),
+    data = df, trait = "trait", unit = "site", cluster = "species"
+  )))
+  expect_true(isTRUE(fit_lv$use$rr_B))
+  ci <- suppressMessages(suppressWarnings(profile_ci_phylo_signal(fit_lv)))
+  expect_true(all(ci$method == "profile"))
+  expect_true(all(ci$lower <= ci$H2 & ci$H2 <= ci$upper))
+})
+
+test_that("phylo_indep() + indep(): unit = species gets the same exact profile", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  d <- phylo_h2_profile_data(6, n_sp = 40L, n_sites = 6L, sd_phy = c(1.2, 0.8))
+  df <- d$df
+  tree <- d$tree
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species),
+    data = df, trait = "trait", unit = "species", cluster = "species"
+  )))
+  ## The species variance sits in the unit slot here.
+  expect_false(isTRUE(fit$use$diag_species))
+  expect_true(isTRUE(fit$use$diag_B))
+  ci <- expect_exact_phylo_h2_profile(fit, non = "theta_diag_B", traits = 1:2)
+
+  ## Same model and data with the species column as `cluster` only: the same
+  ## likelihood, so the same interval.
+  fit_cl <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species),
+    data = df, trait = "trait", unit = "site", cluster = "species"
+  )))
+  ci_cl <- profile_ci_phylo_signal(fit_cl)
+  expect_equal(ci$H2, ci_cl$H2, tolerance = 1e-4)
+  expect_equal(ci$lower, ci_cl$lower, tolerance = 1e-3)
+  expect_equal(ci$upper, ci_cl$upper, tolerance = 1e-3)
+
+  ## A species-level latent() is in H2, so no profile there.
+  fit_lv <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      latent(0 + trait | species, d = 1),
+    data = df, trait = "trait", unit = "species", cluster = "species"
+  )))
+  ci_lv <- suppressMessages(suppressWarnings(profile_ci_phylo_signal(fit_lv)))
+  expect_true(all(ci_lv$method == "wald(numeric)"))
+})
+
+test_that("phylo_indep() + indep(common = TRUE): one shared species variance is profiled exactly", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  d <- phylo_h2_profile_data(7, n_sp = 40L, n_sites = 6L, sd_phy = c(1.2, 0.8))
+  df <- d$df
+  tree <- d$tree
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species, common = TRUE),
+    data = df, trait = "trait", unit = "site", cluster = "species"
+  )))
+  expect_equal(sum(names(fit$opt$par) == "theta_diag_species"), 1L)
+  expect_exact_phylo_h2_profile(fit, non = "theta_diag_species", traits = 1:2)
 })

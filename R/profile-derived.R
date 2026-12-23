@@ -145,14 +145,19 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 ## trait t (shared loadings plus phylogenetic Psi) and N_t the species-level
 ## non-phylogenetic variance.
 ##
-## The only model profiled here is a lone `phylo_indep()` with
-## `indep(0 + trait | species)`. R/fit-multi.R stores a lone diagonal
-## phylogenetic term in the phylo_rr slot with a diagonal loading matrix, so
-## P_t = theta_rr_phy[t]^2 (the loading itself, not its log) and
-## N_t = exp(2 * theta_diag_species[t]). The ratio is not a linear contrast of
-## the fitted parameters, so the constraint H^2_t = q is imposed exactly by
-## elimination: optimise over log|loading| and put
-##   theta_diag_species[t] = log|loading| - qlogis(q) / 2.
+## The model profiled here is a lone `phylo_indep()` whose only species-level
+## companion is `indep(0 + trait | species)`. R/fit-multi.R stores a lone
+## diagonal phylogenetic term in the phylo_rr slot with a diagonal loading
+## matrix, so P_t = theta_rr_phy[t]^2 (the loading itself, not its log) and
+## N_t = exp(2 * log-SD of the species variance). That log-SD is
+## theta_diag_species[t] when `unit` is not the species column and
+## theta_diag_B[t] when it is; `common = TRUE` leaves one value shared by all
+## traits. The ratio is not a linear contrast of the fitted parameters, so the
+## constraint H^2_t = q is imposed exactly by elimination: optimise over
+## log|loading| and put
+##   log-SD = log|loading| - qlogis(q) / 2.
+## Terms that are not in H^2 (anything at the site level when `unit` is not
+## the species column) stay free and do not affect the constraint.
 ##
 ## Every other model gets the Wald interval with its own label. In particular
 ## `use$phylo_diag` is TRUE only when the fit ALSO has shared phylogenetic
@@ -163,19 +168,38 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 #' @keywords internal
 #' @noRd
 .phylo_signal_profile_route <- function(fit) {
-  structure_ok <-
-    isTRUE(fit$use$phylo_rr) &&
-    isTRUE(fit$use$phylo_unique) &&
-    !isTRUE(fit$use$phylo_diag) &&
-    isTRUE(fit$use$diag_species) &&
-    !isTRUE(fit$use$rr_B) &&
-    !isTRUE(fit$use$diag_B)
-  if (!structure_ok) {
+  use <- fit$use
+  lone_phylo_indep <-
+    isTRUE(use$phylo_rr) &&
+    isTRUE(use$phylo_unique) &&
+    !isTRUE(use$phylo_diag)
+  if (!lone_phylo_indep) {
+    return(NULL)
+  }
+  ## The species-level non-phylogenetic log-SD. With `unit` on the species
+  ## column the unit tier IS species-level, so a latent or slope term there
+  ## is in H^2 (or beside it) and the fit goes to Wald.
+  non_name <- NULL
+  if (.phylo_signal_unit_is_cluster(fit)) {
+    unit_extra <- isTRUE(use$rr_B) || isTRUE(use$lv_B) ||
+      isTRUE(use$rr_B_slope) || isTRUE(use$diag_B_slope) ||
+      isTRUE(use$diag_species)
+    if (isTRUE(use$diag_B) && !unit_extra) {
+      non_name <- "theta_diag_B"
+    }
+  } else if (isTRUE(use$diag_species)) {
+    non_name <- "theta_diag_species"
+  }
+  if (is.null(non_name)) {
     return(NULL)
   }
   n_traits <- nlevels(fit$data[[fit$trait_col]])
   ix_phy <- .par_indices(fit, "theta_rr_phy")
-  ix_non <- .par_indices(fit, "theta_diag_species")
+  ix_non <- .par_indices(fit, non_name)
+  if (length(ix_non) == 1L) {
+    ## `indep(..., common = TRUE)`: one species variance for all traits.
+    ix_non <- rep(ix_non, n_traits)
+  }
   if (length(ix_phy) != n_traits || length(ix_non) != n_traits) {
     return(NULL)
   }
@@ -298,8 +322,8 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 
 .phylo_signal_no_profile_reason <- paste(
   "A profile-likelihood interval for phylogenetic signal is available only",
-  "for {.code phylo_indep(0 + trait | species)} with",
-  "{.code indep(0 + trait | species)} and no other species-level term."
+  "when {.code phylo_indep(0 + trait | species)} and",
+  "{.code indep(0 + trait | species)} are the only species-level terms."
 )
 
 #' Confidence interval for per-trait phylogenetic signal H^2
@@ -311,9 +335,11 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 #' species level. The interval is always for this \eqn{H^2_t}, the value that
 #' [extract_phylo_signal()] reports.
 #'
-#' A profile-likelihood interval is computed for one model only:
-#' `phylo_indep(0 + trait | species)` with `indep(0 + trait | species)` and no
-#' other species-level term. There \eqn{H^2_t} depends on two parameters, and
+#' A profile-likelihood interval is computed when
+#' `phylo_indep(0 + trait | species)` and `indep(0 + trait | species)` are
+#' the only species-level terms. The fit may have site-level terms, `unit`
+#' may or may not be the species column, and `indep()` may use
+#' `common = TRUE`. There \eqn{H^2_t} depends on two parameters, and
 #' the model is refitted with \eqn{H^2_t} held exactly at each candidate
 #' value. A bound is 0 or 1 when the likelihood does not rule out that end.
 #'
@@ -321,9 +347,10 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 #' `phylo_latent(species, d, unique = TRUE)` with
 #' `indep(0 + trait | species)`, no profile is available. The function says
 #' so and returns the delta-method Wald interval, labelled
-#' `method = "wald(numeric)"`. Use
-#' `confint(fit, parm = "phylo_signal", method = "bootstrap")` for an interval
-#' that does not rely on the Wald approximation.
+#' `method = "wald(numeric)"`. The same happens in the rare fit that holds a
+#' species variance fixed instead of estimating it. Use
+#' `confint(fit, parm = "phylo_signal", method = "bootstrap")` for a
+#' parametric-bootstrap interval; its coverage has not been established.
 #'
 #' New structured source attenuation is excluded: this source-allocation
 #' interval does not account for rho. Use [extract_Sigma()] for point trait
@@ -380,7 +407,7 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
   cli::cli_inform(c(
     .phylo_signal_no_profile_reason,
     "i" = "Returning the delta-method Wald interval for the reported H^2, labelled {.code method = \"wald(numeric)\"}.",
-    ">" = "Use {.code confint(fit, parm = \"phylo_signal\", method = \"bootstrap\")} for an interval that does not rely on the Wald approximation."
+    ">" = "Use {.code confint(fit, parm = \"phylo_signal\", method = \"bootstrap\")} for a parametric-bootstrap interval."
   ))
   .phylo_signal_wald_ci(fit, trait_idx = trait_idx, level = level)
 }

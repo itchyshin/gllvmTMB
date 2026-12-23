@@ -26,9 +26,11 @@ species level. The interval is always for this \eqn{H^2_t}, the value that
 \code{\link[=extract_phylo_signal]{extract_phylo_signal()}} reports.
 }
 \details{
-A profile-likelihood interval is computed for one model only:
-\code{phylo_indep(0 + trait | species)} with \code{indep(0 + trait | species)} and no
-other species-level term. There \eqn{H^2_t} depends on two parameters, and
+A profile-likelihood interval is computed when
+\code{phylo_indep(0 + trait | species)} and \code{indep(0 + trait | species)} are
+the only species-level terms. The fit may have site-level terms, \code{unit}
+may or may not be the species column, and \code{indep()} may use
+\code{common = TRUE}. There \eqn{H^2_t} depends on two parameters, and
 the model is refitted with \eqn{H^2_t} held exactly at each candidate
 value. A bound is 0 or 1 when the likelihood does not rule out that end.
 
@@ -36,9 +38,10 @@ For every other model, including
 \code{phylo_latent(species, d, unique = TRUE)} with
 \code{indep(0 + trait | species)}, no profile is available. The function says
 so and returns the delta-method Wald interval, labelled
-\code{method = "wald(numeric)"}. Use
-\code{confint(fit, parm = "phylo_signal", method = "bootstrap")} for an interval
-that does not rely on the Wald approximation.
+\code{method = "wald(numeric)"}. The same happens in the rare fit that holds a
+species variance fixed instead of estimating it. Use
+\code{confint(fit, parm = "phylo_signal", method = "bootstrap")} for a
+parametric-bootstrap interval; its coverage has not been established.
 
 New structured source attenuation is excluded: this source-allocation
 interval does not account for rho. Use \code{\link[=extract_Sigma]{extract_Sigma()}} for point trait

@@ -751,7 +751,7 @@
       "phylo_signal", "phy", "profile", "partial",
       "exact_constraint_phylo_indep_or_wald_numeric_fallback",
       "phylo-signal profile-CI: phylo_indep + indep only, Wald beyond",
-      "A lone phylo_indep() with indep() on species is profiled with H^2 held exactly; every other decomposition, including phylo_latent(unique = TRUE), uses labelled numeric Wald fallback.",
+      "A fit whose only species-level terms are phylo_indep() and indep() is profiled with H^2 held exactly (site-level terms allowed, unit on species or not); every other decomposition, including phylo_latent(unique = TRUE), uses labelled numeric Wald fallback.",
       "Profile for fits with shared phylogenetic loadings remains planned."
     ),
     .profile_route_row(

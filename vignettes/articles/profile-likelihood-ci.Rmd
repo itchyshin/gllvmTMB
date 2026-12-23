@@ -245,15 +245,17 @@ not been established for this model class.
 
 The interval is always for the phylogenetic signal that
 `extract_phylo_signal()` reports: all phylogenetic variance of a trait over its
-species-level variance. For `phylo_indep(0 + trait | species)` with
-`indep(0 + trait | species)` and no other species-level term, the package
+species-level variance. When `phylo_indep(0 + trait | species)` and
+`indep(0 + trait | species)` are the only species-level terms, the package
 refits the model with the signal held exactly at each candidate value and
-returns a profile-likelihood interval. For every other model, including
+returns a profile-likelihood interval. Site-level terms may be present, and
+`unit` may or may not be the species column. For every other model, including
 `phylo_latent(species, d, unique = TRUE)` with `indep(0 + trait | species)`,
 `extract_phylo_signal()` says that no profile is available and returns
-numerical-Wald bounds labelled `"wald(numeric)"`. A general profile constraint
-and a working general bootstrap interval are not available for those richer
-decompositions. Do not relabel the fallback.
+numerical-Wald bounds labelled `"wald(numeric)"`. No general profile is
+available for those richer decompositions. `method = "bootstrap"` gives a
+parametric-bootstrap interval there, but its coverage has not been
+established. Do not relabel the fallback.
 
 ## What profile likelihood means
 

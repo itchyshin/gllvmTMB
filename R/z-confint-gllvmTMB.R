@@ -1726,9 +1726,9 @@
 #'       Wald/bootstrap helpers for \code{"wald"} / \code{"bootstrap"}.
 #'       The interval is always for the phylogenetic signal that
 #'       [extract_phylo_signal()] reports. \code{"profile"} computes a
-#'       profile-likelihood interval for
-#'       \code{phylo_indep(0 + trait | species)} with
-#'       \code{indep(0 + trait | species)} and no other species-level term.
+#'       profile-likelihood interval when
+#'       \code{phylo_indep(0 + trait | species)} and
+#'       \code{indep(0 + trait | species)} are the only species-level terms.
 #'       For any other model it says so and returns the delta-method Wald
 #'       interval.
 #'     \item \code{"communality:<tier>"} (one tier, all traits) or

@@ -33,7 +33,7 @@
 }
 
 ## One row per boundary parameter: `name` (the component) and `kind`
-## (sd, loading, runaway_loading, dispersion or other). The existing
+## (sd, loading, runaway_loading, dispersion, single_level or other). The existing
 ## `boundary_flags` strings are folded in, so a Heywood case (a unique SD
 ## collapsed to zero, a Gamma shape at its ceiling, a loading run away) is a kind
 ## of boundary and not a separate status. A flag from another source (for
@@ -68,7 +68,10 @@
   if (n_boundary > 0L) {
     return("boundary")
   }
-  if (isFALSE(pd_hessian) || isTRUE(se_nonfinite)) {
+  ## `abs()`: a negative objective (positive log-likelihood) is ordinary for
+  ## continuous data; only a value that underflowed to zero is degenerate (#1914).
+  if (isFALSE(pd_hessian) || isTRUE(se_nonfinite) ||
+      abs(obj_val) <= .Machine$double.xmin) {
     return("degenerate")
   }
   "converged"
@@ -311,6 +314,13 @@
   } else {
     NULL
   }
+  ## These go to `boundary_params` only. `boundary_flags` also decides whether
+  ## the automatic warm restart runs, so adding them there would change estimates.
+  extra <- rbind(
+    extra,
+    .gllvmTMB_dispersion_ceiling_params(object),
+    .gllvmTMB_single_level_params(object)
+  )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
   convergence_status <- .gllvmTMB_convergence_status(
@@ -583,6 +593,48 @@
   out <- c(out, pick(rep$phi_gamma_delta, sort(unique(tid[fid == 13L])),
                      function(p) 1 / p^2))
   out
+}
+
+## Traits whose estimated dispersion or Student df sits at its numerical
+## ceiling (#1914), one `boundary_params` row each. Thresholds are the
+## check_gllvmTMB() defaults; the Gamma shape is covered by
+## `.gllvmTMB_boundary_flags()`.
+.gllvmTMB_dispersion_ceiling_params <- function(object) {
+  specs <- list(
+    list(fid = c(5L, 18L), report = "phi_nbinom2", thresh = 1e4),
+    list(fid = 11L, report = "phi_truncnb2", thresh = 1e4),
+    list(fid = 15L, report = "phi_nbinom1", thresh = 1e4),
+    list(fid = 9L, report = "df_student", thresh = 1e3),
+    list(fid = 8L, report = "phi_betabinom", thresh = 1e4)
+  )
+  fid <- as.integer(object$tmb_data$family_id_vec %||% integer(0L))
+  tid <- as.integer(object$tmb_data$trait_id %||% integer(0L))
+  if (!length(fid) || length(tid) != length(fid)) return(NULL)
+  trait_names <- .gllvmTMB_trait_names(object)
+  ## `student(df = )` fixes df at the user's value: not a boundary estimate.
+  df_map <- object$tmb_obj$env$map$log_df_student
+  out <- character(0)
+  for (sp in specs) {
+    vals <- as.numeric(object$report[[sp$report]] %||% numeric(0L))
+    traits <- sort(unique(tid[fid %in% sp$fid])) + 1L
+    traits <- traits[traits <= length(vals)]
+    if (identical(sp$report, "df_student") && !is.null(df_map)) {
+      traits <- traits[!is.na(df_map[traits])]
+    }
+    traits <- traits[!is.finite(vals[traits]) | vals[traits] >= sp$thresh]
+    for (t in traits) {
+      out <- c(out, paste0(sp$report, "_", .gllvmTMB_trait_label(trait_names, t)))
+    }
+  }
+  if (!length(out)) return(NULL)
+  data.frame(name = out, kind = "dispersion", stringsAsFactors = FALSE)
+}
+
+## A unit-level latent term with one unit has no between-unit variation to
+## estimate, whatever value its loadings took (#1908).
+.gllvmTMB_single_level_params <- function(object) {
+  if (!isTRUE(object$use$rr_B) || !isTRUE(object$n_sites == 1L)) return(NULL)
+  data.frame(name = "unit", kind = "single_level", stringsAsFactors = FALSE)
 }
 
 .gllvmTMB_gamma_shape_at_ceiling <- function(object, ceiling) {

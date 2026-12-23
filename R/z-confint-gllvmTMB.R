@@ -175,6 +175,13 @@
   isTRUE(object$use[[flag]])
 }
 
+## User-facing label for the reduced-rank term on one Sigma tier. The engine
+## fits dep() as a full-rank latent(), flagged per tier (`dep_B`, `dep_W`).
+.sigma_rr_tier_label <- function(object, info) {
+  dep_flag <- sub("^rr_", "dep_", info$rr_flag)
+  if (isTRUE(object$use[[dep_flag]])) "dep" else "latent"
+}
+
 ## Internal helper: log-SD parameter block for a diagonal sigma tier.
 .sigma_info_diag_param <- function(info) {
   if (!is.null(info$diag_param)) {
@@ -3181,10 +3188,20 @@ confint.gllvmTMB_multi <- function(
   diag_used <- .sigma_info_diag_used(object, info)
   if (rr_used || !diag_used) {
     if (rr_used) {
+      tier <- .sigma_rr_tier_label(object, info)
+      ## profile_ci_total_variance() needs a unique-variance part on the tier,
+      ## which dep() and latent(unique = FALSE) do not have.
+      advice <- if (diag_used) {
+        c(
+          "i" = "The only standard error available covers the unique-variance part, not the total.",
+          ">" = "Use {.code method = \"bootstrap\"}, or for the diagonal {.code profile_ci_total_variance(fit, tier = {.val {info$level}})}."
+        )
+      } else {
+        c(">" = "Use {.code method = \"bootstrap\"}.")
+      }
       cli::cli_inform(c(
-        "Wald intervals are not available for {.val {info$display}} on a {.fn latent} tier; {.field lower} and {.field upper} are {.code NA}.",
-        "i" = "The only standard error available covers the unique-variance part, not the total.",
-        ">" = "Use {.code method = \"bootstrap\"}, or for the diagonal {.code profile_ci_total_variance(fit, tier = {.val {info$level}})}."
+        "Wald intervals are not available for {.val {info$display}} on a {.fn {tier}} tier; {.field lower} and {.field upper} are {.code NA}.",
+        advice
       ))
     }
     return(out)

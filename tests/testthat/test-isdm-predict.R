@@ -198,7 +198,7 @@ test_that("#1132 defect 2: re_form is honoured in-sample, and for NA / numeric 0
   ## fitted() forwards ... to the same in-sample path (Ayumi #25, PR #1114),
   ## so its roxygen claim that re_form "works here too" is now true.
   expect_equal(
-    suppressMessages(fitted(fit, type = "link", re_form = ~0))$est,
+    suppressMessages(fitted(fit, type = "link", re_form = ~0)),
     zero$est
   )
 
@@ -264,22 +264,24 @@ test_that("#1132 defect 1: a tier that cannot be re-added is named, not dropped 
 
   set.seed(1)
   sim <- gllvmTMB::simulate_site_trait(
-    n_sites = 30, n_species = 1, n_traits = 2,
-    mean_species_per_site = 1, seed = 1
+    n_sites = 30, n_species = 8, n_traits = 2,
+    mean_species_per_site = 4, seed = 1
   )
   df <- sim$data
   df$x <- rnorm(nrow(df))
+  sp <- levels(factor(df$species))
+  C <- 0.5^abs(outer(seq_along(sp), seq_along(sp), "-"))
+  dimnames(C) <- list(sp, sp)
 
-  ## An augmented random-SLOPE tier. These have no established reshape
-  ## convention (getREsd() roxygen), so they are deliberately NOT re-added.
-  ## This test originally used `re_int` as its example -- until #1138 made
-  ## re_int reconstructible, at which point this test correctly began to
-  ## fail. Keep it pointed at something still genuinely unhandled.
+  ## A phylogenetic intercept-plus-slope tier, which is NOT re-added.
+  ## This test originally used `re_int` as its example, then the unit-level
+  ## `latent(1 + x | site)`, until #1138 made each of them reconstructible.
+  ## Keep it pointed at something still genuinely unhandled.
   fit <- suppressMessages(suppressWarnings(gllvmTMB::gllvmTMB(
-    value ~ 0 + trait + latent(1 + x | site, d = 1),
-    data = df, silent = TRUE
+    value ~ 0 + trait + phylo_indep(1 + x | species, vcv = C),
+    data = df, cluster = "species", silent = TRUE
   )))
-  expect_true(isTRUE(as.integer(fit$tmb_data$use_rr_B_slope) == 1L))
+  expect_identical(as.integer(fit$tmb_data$use_phylo_slope_correlated), 1L)
 
   expect_warning(
     suppressMessages(predict(fit, newdata = df)),
@@ -521,8 +523,11 @@ test_that("#1133 item 3: the in-sample path carries the arm/source column", {
   expect_identical(names(out)[ncol(out)], "est")
   expect_identical(out$est, as.numeric(fit$report$eta))
 
-  ## fitted() wraps the same path, so it inherits the label.
-  expect_true(fam_var %in% names(suppressMessages(fitted(fit, type = "link"))))
+  ## fitted() is the `est` column only; identifiers stay on predict().
+  expect_equal(
+    suppressMessages(fitted(fit, type = "link")),
+    suppressMessages(predict(fit, type = "link"))$est
+  )
 })
 
 test_that("#1133 item 3: a single-family fit's output shape is unchanged", {

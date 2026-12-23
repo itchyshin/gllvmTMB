@@ -219,6 +219,12 @@
 #' @param ... Further arguments forwarded to [gllvmTMB()] for every fit in
 #'   the sweep (`trait =`, `unit =`, `family =`, `control =`, etc.). Must not
 #'   include `REML = TRUE` or non-unit likelihood `weights =` (see Details).
+#'   In a named Gaussian `blocked_cv` grid, `gaussian_restarts = TRUE`
+#'   enables a bounded restart policy for two positive-rank fixed kernel
+#'   terms with trait-specific variances, trait intercepts, one row per
+#'   shared group and fixed observation SD. Use default optimizer controls.
+#'   The result includes `restart_attempts` with fold labels, optimizer
+#'   budgets and fit diagnostics.
 #'   The print method ignores these arguments.
 #' @param d_max Single positive integer: the largest rank to try. Fitting is
 #'   only identifiable up to the number of traits `p` (a `p`-row loading
@@ -230,7 +236,7 @@
 #'   criterion among converged fits with an available score and no
 #'   confirmed non-positive-definite Hessian.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
-#'   cells), `"bic_sites"` (observed units), or `"blocked_cv"` (joint
+#'   cells), `"bic_sites"` (observed units or supplied site groups for crossed kernels), or `"blocked_cv"` (joint
 #'   held-out log score for Gaussian, one-part lognormal, Poisson,
 #'   right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
 #'   Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
@@ -242,10 +248,29 @@
 #'   `kernel_latent()`. Omitted terms keep their specified ranks. Each
 #'   term using `d = "auto"` needs a candidate vector. Where supported,
 #'   rank zero retains a diagonal trait covariance for a term with `unique = TRUE`.
+#' @param gaussian_restarts Enable bounded training-only restarts for
+#'   supported two-kernel Gaussian blocked-CV rank comparisons.
+#' @param count_restarts Enable bounded training-only restarts for supported
+#'   masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+#'   For NB1, the restart applies to the joint rank-one candidate on two
+#'   named kernels. For zero-inflated NB2, use a rank-one relationship
+#'   kernel and a rank-zero ordinary group effect on the same grouping.
+#'   Inspect the restart attempts alongside the fold scores. An ineligible
+#'   required fold withholds the selected fit.
+#' @param nb1_restarts Enable training-only optimizer restarts for log-link NB1
+#'   blocked CV with missing response cells and two named fixed kernel terms at
+#'   the same repeated unit. Include an explicit `1 +` for trait intercepts.
+#'   Use ranks zero or one and trait-specific variances. Only rank (1, 1)
+#'   uses restarts, recorded in `restart_attempts`. For each fold and refit,
+#'   the native, two PCA starts and one optional variance retry share the
+#'   `nlminb` iteration and evaluation budgets.
 #' @param max_candidates Maximum candidate grid size. Positional searches default
 #'   to 100 candidates.
 #' @param tie_atol Absolute score tolerance for ties with `ranks`. Ties
 #'   favor the lower total rank, then the ranks in model term order.
+#' @param site_groups For crossed kernels with `criterion = "bic_sites"`, one
+#'   site label per input row. The BIC sample size counts distinct labels among
+#'   rows with at least one measured response.
 #' @param folds One fold label per input row for structured
 #'   `"blocked_cv"`. Use identical group assignments for all candidates.
 #'   With lognormal, zero-inflated counts, right-censored or
@@ -692,7 +717,13 @@
 #'   \item{table}{A `data.frame` with one row per attempted `d`: `d`,
 #'     `npar`, `logLik`, `aic`, `bic`, `aicc`, `converged` (optimizer
 #'     convergence flag), `pd_hessian`, `seconds`, and `error` (the error
-#'     message when a fit failed, else `NA`). With `criterion = "bic_sites"`,
+#'     message when a fit failed, else `NA`). The legacy rank sweep also reports
+#'     `logLik_gain` (increase in `logLik` over the best smaller `d` that
+#'     fitted, `Inf` for the smallest `d` that fitted; a negative value means
+#'     the higher rank fitted worse) and `rank_saturated` (`TRUE` only when
+#'     the gain is within numerical precision of zero in either direction, so
+#'     the extra axis adds no empirical support; a clearly worse higher rank
+#'     is `FALSE`). With `criterion = "bic_sites"`,
 #'     the table also includes `n_sites` and `bic_sites`. Eligible fits must
 #'     agree on the observed unit count.}
 #'   \item{selected_d}{The chosen rank under `criterion`.}
@@ -760,7 +791,8 @@
 #' @export
 select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"),
                       ranks = NULL, tie_atol = 1e-8, folds = NULL,
-                      max_candidates = NULL) {
+                      max_candidates = NULL, nb1_restarts = FALSE, count_restarts = FALSE,
+                      gaussian_restarts = FALSE, site_groups = NULL) {
   usage <- "Call {.code select_lv(formula, data, d_max = ...)}; it refits the model at each rank."
   if (!missing(formula) &&
       inherits(formula, c("gllvmTMB_multi", "gllvmTMB"))) {
@@ -775,6 +807,18 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       "{.fn select_lv} needs {.arg {absent}}.",
       ">" = usage
     ), class = "gllvmTMB_select_lv_bad_args")
+  }
+  if (!is.null(site_groups) && is.null(ranks)) {
+    stop("site_groups requires structured candidate ranks.", call. = FALSE)
+  }
+  .lv_validate_gaussian_restarts(gaussian_restarts)
+  if (gaussian_restarts && is.null(ranks)) {
+    stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  .lv_validate_count_restarts(count_restarts, nb1_restarts)
+  if ((nb1_restarts || count_restarts) && is.null(ranks)) {
+    stop(if (count_restarts) "count_restarts" else "nb1_restarts",
+         " requires candidate ranks with blocked CV.", call. = FALSE)
   }
   if (!is.null(ranks)) {
     if (!missing(d_max) || missing(criterion)) {
@@ -802,6 +846,8 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     }
     result <- do.call(.lv_select_structured, c(list(formula = formula, data = data, ranks = ranks,
                                                 criterion = criterion, tie_atol = tie_atol, folds = folds,
+                                                nb1_restarts = nb1_restarts, count_restarts = count_restarts,
+                                                gaussian_restarts = gaussian_restarts, site_groups = site_groups,
                                                 max_candidates = max_candidates %||%
                                                   if (is.null(names(ranks))) 100L else Inf),
                                            dots))
@@ -982,6 +1028,20 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
 
   table <- do.call(rbind, rows)
   rownames(table) <- NULL
+  table <- .select_lv_mark_loglik_saturation(table)
+  sat_d <- table$d[!is.na(table$rank_saturated) & table$rank_saturated]
+  if (length(sat_d) > 0L) {
+    sat_note <- sprintf(
+      "d = %s: logLik matches a smaller rank (no gain from extra axes)",
+      paste(sat_d, collapse = ", ")
+    )
+    cli::cli_warn(c(
+      "Latent rank(s) {paste(sat_d, collapse = ', ')} report the same logLik as a smaller {.arg d}; the extra axis does not increase empirical support.",
+      "i" = sat_note,
+      "i" = "With {.arg unique = TRUE}, trait covariance has only p(p + 1)/2 moments; ranks above what the data can support often plateau rather than improve the objective.",
+      "i" = "Treat saturated rows as tied at the empirical maximum rank, not as better ordinations."
+    ), class = "gllvmTMB_select_lv_rank_saturated")
+  }
 
   ## Eligible = fit succeeded, optimizer converged, and the Hessian is not
   ## CONFIRMED non-PD. pd_hessian == NA (se = FALSE, so sdreport() never
@@ -1044,6 +1104,35 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
 ## known); treat NA as "not eligible" rather than propagating NA through `&`.
 .select_lv_isTRUE_vec <- function(x) !is.na(x) & x
 
+## For each converged row, compare logLik to the best logLik among strictly
+## smaller d values. Ties within sqrt(eps) scaling, in either direction, flag
+## rank saturation (the higher rank adds parameters but not likelihood
+## support). A clearly lower logLik is a worse fit, not a tie, so it is not
+## flagged.
+.select_lv_mark_loglik_saturation <- function(table) {
+  table$logLik_gain <- NA_real_
+  table$rank_saturated <- NA
+  ok <- is.na(table$error) & is.finite(table$logLik)
+  if (!any(ok)) {
+    return(table)
+  }
+  for (i in which(ok)) {
+    di <- table$d[i]
+    prior <- ok & table$d < di
+    if (!any(prior)) {
+      table$logLik_gain[i] <- Inf
+      table$rank_saturated[i] <- FALSE
+      next
+    }
+    best_lower <- max(table$logLik[prior], na.rm = TRUE)
+    gain <- table$logLik[i] - best_lower
+    tol <- sqrt(.Machine$double.eps) * (1 + abs(best_lower))
+    table$logLik_gain[i] <- gain
+    table$rank_saturated[i] <- is.finite(gain) && abs(gain) <= tol
+  }
+  table
+}
+
 #' @rdname select_lv
 #' @param x A `"gllvmTMB_select_lv"` object.
 #' @md
@@ -1054,6 +1143,7 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     x$criterion, x$selected_d
   ))
   tab <- x$table
+  saturated <- tab[["rank_saturated"]]
   mark <- ifelse(tab$d == x$selected_d, "*", " ")
   show <- data.frame(
     mark = mark,
@@ -1067,9 +1157,19 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     pdHess = tab$pd_hessian,
     check.names = FALSE
   )
+  if (!is.null(saturated)) {
+    show$saturated <- saturated
+  }
   names(show)[1] <- ""
   if ("bic_sites" %in% names(tab)) show$BIC_sites <- round(tab$bic_sites, 3)
   print(show, row.names = FALSE)
+  sat_d <- tab$d[saturated %in% TRUE]
+  if (length(sat_d)) {
+    cat(sprintf(
+      "\nRank-saturated (logLik tied to a smaller d): %s\n",
+      paste(sat_d, collapse = ", ")
+    ))
+  }
   if (any(!is.na(tab$error))) {
     cat("\nFailed fits:\n")
     for (i in which(!is.na(tab$error))) {
@@ -1077,4 +1177,10 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     }
   }
   invisible(x)
+}
+
+.lv_validate_gaussian_restarts <- function(enabled) {
+  if (!is.logical(enabled) || length(enabled) != 1L || is.na(enabled)) {
+    stop("gaussian_restarts must be TRUE or FALSE.", call. = FALSE)
+  }
 }

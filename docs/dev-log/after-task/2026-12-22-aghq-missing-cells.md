@@ -18,7 +18,8 @@ before the results.
   to estimate two factors.
 - The fit warns when more than one answer may fit equally well, or when the factors rest on
   few pairs or on pairs with fewer than 10 shared sites.
-- Every fit with gaps says how many cells are missing and that they are not treated as zeros.
+- Every fit with gaps says how many cells are missing and that they are not treated as zeros. It
+  also names how many sites have no record at all.
 - A 900-fit study: `dev/aghq-general/missing/RESULTS.md`.
 - A design for standard errors: `dev/aghq-general/standard-errors/DESIGN.md`. Nothing built.
 
@@ -43,7 +44,12 @@ before the results.
 - `R CMD check --as-cran` without tests, vignettes or manual, at `87ecd173b`: 0 errors, 1
   warning, 4 notes. The warning (non-ASCII text in `R/select-lv-structured.R`) and the note on
   `tail` are on `main` already.
-- Study: scored twice with separate scripts, same numbers.
+- Study: scored twice with separate scripts, then by an independent reviewer from the plan
+  alone. Same numbers each time.
+- Four independent reviews at the end (study, code, standard-error design, the two fixes), each
+  checked by a second reviewer. They found no numerical error. Confirmed points were corrected:
+  three messages, one missing test against Laplace, the wording of the results, and a cost
+  estimate for the standard-error study that was about half the real one.
 
 ## 6. Tests of the Tests
 
@@ -74,7 +80,7 @@ The full suite found one older test that expected gaps to be refused
 - AGHQ was only slightly closer to the truth than Laplace in this study, and much slower.
 - No standard errors or intervals. AGHQ-POIS-01 stays partial; `confint()` is unchanged.
 - When recording depends on the count itself, estimates are biased and the fit gives no sign.
-- The study author wrote both scoring scripts.
+- Sub-agents did the reviews. No person has read the code yet.
 
 ## 11. Team Learning
 

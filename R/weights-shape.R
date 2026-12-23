@@ -139,7 +139,15 @@ normalise_weights <- function(
         ">" = "Give those cells a numeric weight, or set the matching cells of {.arg Y} to NA."
       ))
     }
-    if (any(mask & !na_w)) {
+    ## A scalar weight of 1 is broadcast and then masked, so every observed
+    ## cell still has weight 1. An explicit all-ones matrix is the same
+    ## unit-weight input written cell by cell; drop the masked entries
+    ## instead of requiring those cells to be NA (#2133). Non-unit matrices
+    ## still have to put NA on every masked response cell.
+    unit_weight_matrix <- length(w_mat) > 0L &&
+      all(is.finite(w_mat)) &&
+      all(w_mat == 1)
+    if (!unit_weight_matrix && any(mask & !na_w)) {
       cli::cli_abort(c(
         "{.arg weights} has a value where {.arg Y} is NA.",
         "i" = "Each NA cell in {.arg Y} must also be NA in {.arg weights}.",

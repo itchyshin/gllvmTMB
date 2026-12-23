@@ -16,10 +16,9 @@
 ##
 ## * Richer cases (3+ components, or `unique` at unit-tier instead of
 ##   species cluster): H^2 = sigma2_phy / V_eta is a nonlinear function
-##   of multiple fixed parameters. Wald path builds a numerical Jacobian
-##   d H^2 / d theta_fixed at the MLE (perturbing each fixed-parameter
-##   index by `eps` and recomputing the per-trait variance components
-##   from `obj$report(par_plus)`), then SE^2 = J * cov.fixed * J'.
+##   of multiple fixed parameters. Wald path builds the Jacobian
+##   d H^2 / d theta_fixed at the MLE by the chain rule through the
+##   reported loadings and SDs, then SE^2 = J * cov.fixed * J'.
 ##   Symmetric Wald on the H^2 scale, clipped to [0, 1] for sanity.
 ##
 ## Bootstrap: parametric simulate-refit (re-using the same machinery
@@ -61,11 +60,11 @@
   invisible(TRUE)
 }
 
-## ---- Numerical Jacobian of per-trait H^2 -----------------------------------
+## ---- Jacobian of per-trait H^2 ---------------------------------------------
 ## Used by the richer-cases Wald path. We compute H^2_t from a parameter
 ## vector `par` by calling `obj$report(par)` and reading off the variance
-## components, then perturb each fixed parameter index by `eps` and form
-## the finite-difference column.
+## components. Its derivative is the exact chain rule through those
+## components; only their own derivatives come from perturbed reports.
 ##
 ## H^2_t = Sigma_phy_diag[t] / V_eta_t
 ## V_eta_t = Sigma_phy_diag[t] + Sigma_non_shared_diag[t] +
@@ -160,6 +159,36 @@
   H2
 }
 
+## Exact chain rule for H^2 = P / (P + N): with dP and dN the derivatives of the
+## phylogenetic and non-phylogenetic variances along one parameter,
+##   dH^2 = (N dP - P dN) / (P + N)^2.
+## P and N are sums of squares of the reported loadings and SDs (the same
+## components as `.phylo_signal_H2_from_report()`), so each reported entry x
+## with derivative dx adds x^2 to the variance and 2 x dx to its derivative.
+## A loading of zero therefore contributes exactly zero (#2137).
+#' @keywords internal
+#' @noRd
+.phylo_signal_dH2 <- function(rep_list, drep_list, T, unit_is_cluster) {
+  sum_products <- function(keys, other) {
+    total <- rep(0, T)
+    for (key in keys) {
+      if (!is.null(rep_list[[key]])) {
+        total <- total +
+          rowSums(as.matrix(rep_list[[key]]) * as.matrix(other[[key]]))
+      }
+    }
+    total
+  }
+  phy <- c("Lambda_phy", "sd_phy_diag")
+  non <- c(if (unit_is_cluster) c("Lambda_B", "sd_B"), "sd_q")
+  P <- sum_products(phy, rep_list)
+  N <- sum_products(non, rep_list)
+  dP <- 2 * sum_products(phy, drep_list)
+  dN <- 2 * sum_products(non, drep_list)
+  V <- P + N
+  ifelse(V > 0, (N / V) * (dP / V) - (P / V) * (dN / V), NA_real_)
+}
+
 #' @keywords internal
 #' @noRd
 .phylo_signal_jacobian <- function(fit, T, eps = 1e-6) {
@@ -173,15 +202,32 @@
   H2_base <- .phylo_signal_H2_from_report(rep_base, T = T, unit_is_cluster = uic)
   n_par <- length(fixed_idx)
   J <- matrix(0, T, n_par)
+  ## The reported loadings are linear in the parameters and the SDs are
+  ## exp(parameter), so a central difference of these entries is accurate at
+  ## any scale. H^2 itself is never differenced.
+  keys <- intersect(
+    c("Lambda_phy", "sd_phy_diag", "Lambda_B", "sd_B", "sd_q"),
+    names(rep_base)
+  )
+  report_at <- function(p, step) {
+    par_step <- par_best
+    par_step[fixed_idx[p]] <- par_step[fixed_idx[p]] + step
+    tryCatch(obj$report(par_step), error = function(e) NULL)
+  }
   for (p in seq_len(n_par)) {
-    par_plus <- par_best
-    par_plus[fixed_idx[p]] <- par_plus[fixed_idx[p]] + eps
-    rep_plus <- tryCatch(obj$report(par_plus), error = function(e) NULL)
+    rep_plus <- report_at(p, eps)
     if (is.null(rep_plus)) {
       next
     }
-    H2_plus <- .phylo_signal_H2_from_report(rep_plus, T = T, unit_is_cluster = uic)
-    J[, p] <- (H2_plus - H2_base) / eps
+    ## Backward report unavailable: use the one-sided difference.
+    rep_minus <- report_at(p, -eps)
+    width <- if (is.null(rep_minus)) eps else 2 * eps
+    rep_low <- rep_minus %||% rep_base
+    drep <- lapply(
+      stats::setNames(keys, keys),
+      function(key) (rep_plus[[key]] - rep_low[[key]]) / width
+    )
+    J[, p] <- .phylo_signal_dH2(rep_base, drep, T = T, unit_is_cluster = uic)
   }
   list(H2 = H2_base, J = J)
 }
@@ -201,7 +247,7 @@
 #'
 #' * Richer cases (3+ components, a compatibility-routed diagonal
 #'   phylogenetic component, or species-level diagonal Psi at the unit tier with
-#'   `unit == species`): numerical Jacobian of H^2 on the
+#'   `unit == species`): chain-rule Jacobian of H^2 on the
 #'   fixed-parameter scale, then symmetric Wald on the logit-H^2 scale
 #'   (with delta-method SE on logit) and back-transform via [plogis()].
 #'   At H^2 near 0 or 1 the logit blows up; the path falls back to

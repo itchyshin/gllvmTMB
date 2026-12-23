@@ -38,7 +38,8 @@
 #'
 #' @return Length-3 numeric vector with names `estimate`, `lower`,
 #'   `upper`. Entries are NA when the fit cannot supply the required
-#'   `sdreport` or Lambda/Psi report items.
+#'   `sdreport` or Lambda/Psi report items, or when the trait's link
+#'   residual is NA.
 #'
 #' @keywords internal
 #' @noRd
@@ -132,14 +133,13 @@
   link_resid_vec <- if (tier == "phy" || identical(link_residual, "none")) {
     rep(0, T_n)
   } else {
-    tryCatch(
-      link_residual_per_trait(fit),
-      error = function(e) rep(0, T_n)
-    )
+    link_residual_per_trait(fit)
   }
-  link_resid_t <- if (length(link_resid_vec) >= trait_idx)
-    unname(link_resid_vec[trait_idx]) else 0
-  if (!is.finite(link_resid_t)) link_resid_t <- 0
+  link_resid_t <- unname(link_resid_vec[trait_idx])
+  ## An unavailable residual is not zero: report NA, as the point estimate
+  ## from `extract_communality()` does (#2134).
+  if (!is.finite(link_resid_t))
+    return(c(estimate = NA_real_, lower = NA_real_, upper = NA_real_))
 
   ## Scalar communality at one trait given a report list.
   c2_from_report <- function(rep_x) {

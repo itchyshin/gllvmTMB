@@ -99,7 +99,8 @@ simulate_unit_trait <- function(n_units        = 50L,
   if (!length(sigma2_eps) %in% c(1L, n_traits)) {
     cli::cli_abort(c(
       "{.arg sigma2_eps} must have length 1 or {n_traits} (one value per trait).",
-      "x" = "Got length {length(sigma2_eps)}."
+      "x" = "Got length {length(sigma2_eps)}.",
+      ">" = "Pass one variance for all traits, or one per trait."
     ))
   }
   sd_eps <- rep_len(sqrt(sigma2_eps), n_traits)
@@ -180,7 +181,8 @@ simulate_unit_trait <- function(n_units        = 50L,
   if (isTRUE(n < 1)) {
     cli::cli_abort(c(
       "{.arg {arg}} must be at least 1.",
-      "x" = "Got {n}, which gives a data set with no rows."
+      "x" = "Got {n}, which gives a data set with no rows.",
+      ">" = "Set {.arg {arg}} to a whole number of 1 or more."
     ), call = rlang::caller_env())
   }
 }

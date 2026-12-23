@@ -31,3 +31,16 @@ test_that("block_V() does not call text sampling_var infinite", {
   err <- expect_error(block_V(c("s1", "s1"), c("0.1", "0.4")))
   expect_false(grepl("infinite", conditionMessage(err), fixed = TRUE))
 })
+
+test_that("block_V() says to drop rows with an infinite variance first", {
+  study <- c("s1", "s1", "s2", "s2")
+  v <- c(0.1, 0.4, Inf, 0.3)
+  err <- expect_error(block_V(study, v))
+  msg <- gsub("[[:space:]]+", " ", cli::ansi_strip(conditionMessage(err)))
+  expect_match(msg, "1 entry is infinite", fixed = TRUE)
+  expect_match(msg, "Drop those rows", fixed = TRUE)
+  ## Following the advice gives the block that dropping the row from V gave.
+  V <- block_V(study[-3L], v[-3L])
+  expect_equal(V[1:2, 1:2], block_V(study[1:2], v[1:2]))
+  expect_equal(V[3L, ], c(0, 0, 0.3))
+})

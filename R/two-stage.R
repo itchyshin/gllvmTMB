@@ -31,8 +31,9 @@
 #' @param study_id A factor (or coercible to one) identifying which
 #'   study each row belongs to. Rows with the same `study_id` form a
 #'   block in V.
-#' @param sampling_var Numeric vector of per-row sampling variances,
-#'   length `length(study_id)`.
+#' @param sampling_var Numeric vector of finite per-row sampling variances,
+#'   length `length(study_id)`. Drop rows with a missing or infinite
+#'   variance first.
 #' @param rho_within Either a single numeric in (-1, 1) used for every
 #'   study's off-diagonals, or a named numeric vector with one entry
 #'   per `study_id` level (allowing study-specific within-study
@@ -78,7 +79,8 @@ block_V <- function(study_id, sampling_var, rho_within = 0.5) {
     cli::cli_abort(c(
       "{.arg sampling_var} must be finite.",
       "x" = "{sum(is.infinite(sampling_var))} entr{?y is/ies are} infinite.",
-      ">" = "Check the sampling variances; an infinite variance gives an infinite or NaN block in {.fn block_V}."
+      "i" = "An infinite variance gives infinite or NaN entries in the matrix.",
+      ">" = "Drop those rows from the data, {.arg study_id} and {.arg sampling_var} before calling {.fn block_V}."
     ))
   }
   if (any(sampling_var < 0)) {

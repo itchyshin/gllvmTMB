@@ -5038,6 +5038,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ordinal_K_per_trait       <- integer(n_traits)
   ## Ordinal traits whose factor response has unused top levels (refs #1397).
   ordinal_unused_top        <- NULL
+  ## Each wide traits() column's own levels; NULL for long data.
+  wide_trait_levels <- attr(data, ".gllvmTMB_trait_levels", exact = TRUE)
   ordinal_init_log_incs     <- numeric(0)
 
   ## multinomial (fid 16) metadata. C1a wires the TMB data with safe defaults so
@@ -5144,14 +5146,21 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## A factor response carries its declared levels, so the case is
       ## detectable there. Integer codes do not say how many categories were
       ## intended, so it stays undetectable for them (refs #1397).
-      if (is.factor(y_raw) && nlevels(y_raw) > Kt) {
-        top_levels <- levels(y_raw)[seq.int(Kt + 1L, nlevels(y_raw))]
+      ## The declared levels are those of the trait's own column (wide
+      ## input), otherwise those of the response factor. Compare by label.
+      declared <- NULL
+      if (is.factor(y_raw)) {
         trait_label_t <- levels(data[[trait]])[t]
+        declared <- wide_trait_levels[[trait_label_t]] %||% levels(y_raw)
+        seen <- match(as.character(y_raw[rows_t]), declared)
+        top_levels <- declared[seq_along(declared) > max(seen, na.rm = TRUE)]
+      }
+      if (!is.null(declared) && length(top_levels) > 0L) {
         cli::cli_warn(c(
           "{fam_label_t}: trait {t} ({trait_label_t}) has no observations in the top {cli::qty(length(top_levels))}level{?s} {.val {top_levels}} of the response factor.",
           "x" = "The fit uses K = {Kt} categories for this trait. Nothing is estimated for the unused {cli::qty(length(top_levels))}level{?s}: no cutpoint, no probability and no prediction.",
           "i" = "If several traits share one factor column and this trait has fewer categories by design, the fit is as intended.",
-          ">" = "Otherwise remove the unused {cli::qty(length(top_levels))}level{?s} with {.fn droplevels}, or merge {cli::qty(length(top_levels))}{?it/them} into a neighbour, and report that the top {cli::qty(length(top_levels))}categor{?y was/ies were} not observed."
+          ">" = "If no other trait uses the {cli::qty(length(top_levels))}level{?s}, {.fn droplevels} removes {cli::qty(length(top_levels))}{?it/them}. If another trait does, {.fn droplevels} does not help (wide ordered-factor columns must also keep the same levels): supply integer codes 1 to K instead, or read this as information. Either way, report that the top {cli::qty(length(top_levels))}categor{?y was/ies were} not observed."
         ), class = "gllvmTMB_ordinal_unused_top_level")
         ordinal_unused_top <- rbind(ordinal_unused_top, data.frame(
           trait = trait_label_t,

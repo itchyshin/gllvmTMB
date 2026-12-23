@@ -408,8 +408,9 @@
 #'   natural boundary (deviance asymptotes), the affected bound is the
 #'   transformed limit (e.g. `lower = 0` with `transform = exp`; see
 #'   **Boundary behaviour**). `NA` marks a bound that could not be located
-#'   (truncated profile search or `tmbprofile()` failure), not a one-sided
-#'   asymptote at the parameter boundary.
+#'   (truncated profile search, `tmbprofile()` failure, or a profile that fell
+#'   below the fitted objective), not a one-sided asymptote at the parameter
+#'   boundary.
 #'
 #' @section Boundary behaviour:
 #' When a variance component is near zero, the profile likelihood becomes

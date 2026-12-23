@@ -1961,8 +1961,9 @@
 #' factor with unused top levels, an `ordinal_unused_top_level_<trait>` row is
 #' `"WARN"`. The fit has fewer categories than the factor declares and
 #' estimates nothing for the unused levels, which no fitted parameter can
-#' show. Remove the unused levels with `droplevels()` or merge them into a
-#' neighbour. The row is not available for integer-coded responses, which do
+#' show. If no other trait uses the unused levels, `droplevels()` removes them.
+#' If another trait does, supply integer codes 1 to K or keep the data as they
+#' are. The row is not available for integer-coded responses, which do
 #' not say how many categories were intended.
 #'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
@@ -2143,14 +2144,20 @@
 #'   estimate at or below this value is reported as a
 #'   `boundary_phi_nbinom1_<trait>` warning: the trait has run to the Poisson
 #'   limit, because `Var(y) = mu * (1 + phi)` and `phi` near zero leaves no
-#'   overdispersion to estimate. The standard error of `phi` is not usable
-#'   there. Refit that trait with `poisson()`. Default `1e-3`, a variance
+#'   overdispersion beyond what any random effects in the model already carry.
+#'   The data themselves can still be overdispersed. The standard error of
+#'   `phi` is not usable there. Refitting that trait with `poisson()` and the
+#'   same random effects gives essentially the same fit. Default `1e-3`, a variance
 #'   within 0.1% of Poisson. In a simulation of 7200 trait fits without random
 #'   effects (50, 200 or 1000 units; true `phi` of 0, 0.1, 0.5 or 2) no fit at
 #'   or below `1e-3` gained more than 0.003 log-likelihood units over the
 #'   Poisson fit, no trait with a true `phi` of 0.5 or more was flagged at 200
 #'   or 1000 units, and every fit that gained nothing over Poisson was at or
-#'   below `1e-3`. `nbinom1()` is the only family whose simpler model sits at a
+#'   below `1e-3`. With a latent term the random effect can take up the
+#'   overdispersion, so traits with a true `phi` of 0.5 to 2 are flagged fairly
+#'   often (in the same study, at 200 units with
+#'   `latent(d = 1, unique = FALSE)`, 28 of 60 fits of the high-mean trait at
+#'   `phi` = 0.5). `nbinom1()` is the only family whose simpler model sits at a
 #'   dispersion of zero; for the others it is the ceiling. The same value sets
 #'   `fit$fit_health$convergence_status` to `"boundary"` at fit time.
 #' @param df_student_ceiling_thresh Numeric scalar. A `student()` degrees-of-freedom
@@ -2658,7 +2665,7 @@ check_gllvmTMB <- function(
         paste0("unused: ", unused_top$unused[[i]], "; fitted K = ", unused_top$K[[i]]),
         "every level observed",
         "the response factor has top levels with no observations for this trait, so the fit has fewer categories than the factor declares and estimates nothing for them",
-        "remove the unused levels with droplevels() or merge them into a neighbour, and report that the top category was not observed; ignore this row if the trait has fewer categories by design"
+        "if no other trait uses the unused levels, remove them with droplevels(); otherwise supply integer codes 1 to K, or keep the data as they are; report that the top category was not observed; ignore this row if the trait has fewer categories by design"
       )))
     }
   }
@@ -2890,7 +2897,7 @@ check_gllvmTMB <- function(
       limit = "a degenerate heavy-tailed limit (NB size mu / phi -> 0)",
       floor_limit = "the Poisson limit (phi -> 0)",
       action = "if phi is at the ceiling, the NB1 variance Var(y) = mu * (1 + phi) is not identified for this trait; consider nbinom2(), or check for outliers and a misspecified mean",
-      floor_action = "phi is at zero, so this trait shows no overdispersion; refit it with poisson(), and do not read the standard error of phi"
+      floor_action = "phi is at zero: this trait shows no overdispersion beyond what any random effects in the model already carry; refitting it with poisson() and the same random effects gives essentially the same fit; do not read the standard error of phi"
     ),
     list(
       fid = 9L, report = "df_student", prefix = "boundary_df_student_",

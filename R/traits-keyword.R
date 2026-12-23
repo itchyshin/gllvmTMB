@@ -836,6 +836,17 @@ rewrite_traits_lhs <- function(
     env = eval_env
   )
 
+  ## Stacking factor columns gives one factor with the union of their levels.
+  ## Keep each column's own levels when they differ from that union, so a trait
+  ## is not told that another column's levels are its unused ones (refs #1397).
+  if (!cbind_mode && is.factor(data_long$.y_wide_)) {
+    own_levels <- lapply(as.list(data)[trait_cols], levels)
+    stacked_levels <- levels(data_long$.y_wide_)
+    if (!all(vapply(own_levels, identical, logical(1L), stacked_levels))) {
+      attr(data_long, ".gllvmTMB_trait_levels") <- own_levels
+    }
+  }
+
   list(
     formula_long = formula_long,
     data_long = data_long,

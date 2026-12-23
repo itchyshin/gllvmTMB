@@ -1723,6 +1723,9 @@ gllvmTMB <- function(
   if (!is.factor(data[[trait]])) {
     data[[trait]] <- factor(data[[trait]])
   }
+  ## Levels of each wide traits() column (NULL for long data). Read before the
+  ## steps below, which can rebuild `data` and lose the attribute.
+  trait_levels <- attr(data, ".gllvmTMB_trait_levels", exact = TRUE)
   inherited_column_vars <- attr(data, "gllvmTMB_column_vars") %||% character()
   prepared_column_data <- .column_data_prepare(
     column_data = column_data,
@@ -2049,6 +2052,8 @@ gllvmTMB <- function(
     trait_col = trait
   )
   data <- observed_response$data
+  ## Kept on the fit's data so that a refit of `fit$data` sees them too.
+  attr(data, ".gllvmTMB_trait_levels") <- trait_levels
   weights <- observed_response$weights
   weights <- normalise_weights(
     weights = weights,

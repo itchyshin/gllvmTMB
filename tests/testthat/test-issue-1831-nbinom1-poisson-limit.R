@@ -62,6 +62,7 @@ test_that("nbinom1 on Poisson counts is a boundary fit and check_gllvmTMB() warn
   expect_identical(rows$status, c("WARN", "WARN", "PASS"))
   expect_match(rows$message[1], "Poisson limit", fixed = TRUE)
   expect_match(rows$action[1], "poisson()", fixed = TRUE)
+  expect_match(rows$action[1], "random effects", fixed = TRUE)
   expect_identical(chk$status[chk$component == "boundary_flags"], "WARN")
   expect_identical(chk$status[chk$component == "convergence_status"], "WARN")
   ## The floor is the caller's to move, as the ceiling is.
@@ -86,4 +87,53 @@ test_that("an ordinary overdispersed nbinom1 fit is not flagged", {
   expect_identical(nrow(fit$fit_health$boundary_params), 0L)
   chk <- check_gllvmTMB(fit, laplace_accuracy = FALSE)
   expect_true(all(chk$status[startsWith(chk$component, "boundary_phi_nbinom1_")] == "PASS"))
+})
+
+## A random effect can take up the overdispersion of a trait. phi then runs to
+## zero although the data are strongly overdispersed, so the row must not say
+## that the trait shows none.
+nb1_absorbed_check <- function(formula_rhs, seed, phi) {
+  withr::local_options(gllvmTMB.quiet_grammar_notes = TRUE, lifecycle_verbosity = "quiet")
+  set.seed(seed)
+  n <- 200L
+  d <- expand.grid(unit = factor(seq_len(n)), trait = factor(c("x", "y", "z")))
+  lv <- stats::rnorm(n)
+  eta <- c(-0.5, 1, 3)[as.integer(d$trait)] +
+    c(0.5, 0.4, 0.3)[as.integer(d$trait)] * lv[as.integer(d$unit)]
+  mu <- exp(eta)
+  d$value <- stats::rnbinom(nrow(d), mu = mu, size = mu / phi)
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    stats::reformulate(c("0 + trait", formula_rhs), response = "value"),
+    data = d, unit = "unit", trait = "trait", family = nbinom1()
+  )))
+  z <- d$value[d$trait == "z"]
+  list(
+    vmr = stats::var(z) / mean(z),
+    rows = as.data.frame(check_gllvmTMB(fit, laplace_accuracy = FALSE))
+  )
+}
+
+expect_absorbed_1831 <- function(out) {
+  rows <- out$rows[startsWith(out$rows$component, "boundary_phi_nbinom1_"), ]
+  at_floor <- rows[rows$status == "WARN", ]
+  expect_gt(nrow(at_floor), 0L)
+  expect_true(all(grepl("beyond what any random effects", at_floor$action, fixed = TRUE)))
+  expect_true(all(grepl("same random effects", at_floor$action, fixed = TRUE)))
+  expect_false(any(grepl("shows no overdispersion;", at_floor$action, fixed = TRUE)))
+}
+
+test_that("a latent term that absorbs the overdispersion is described truthfully", {
+  skip_on_cran()
+  ## Seed 2 puts trait z at the floor although its variance is well above its
+  ## mean.
+  out <- nb1_absorbed_check("latent(0 + trait | unit, d = 1)", seed = 2L, phi = 1.2)
+  expect_gt(out$vmr, 3)
+  expect_absorbed_1831(out)
+})
+
+test_that("independent unit effects that absorb the overdispersion are described truthfully", {
+  skip_on_cran()
+  out <- nb1_absorbed_check("indep(0 + trait | unit)", seed = 2L, phi = 1.2)
+  expect_gt(out$vmr, 3)
+  expect_absorbed_1831(out)
 })

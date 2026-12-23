@@ -128,6 +128,11 @@ test_that("#1924 data: profile limits are NA with the reason, Wald limits stay f
       ytol = gllvmTMB:::.profile_ytol(0.95), trace = FALSE
     )
     expect_lt(min(prof[[2L]]) - fit$opt$objective, -1)
+    insp <- suppressMessages(suppressWarnings(
+      confint_inspect(fit, parm = profile_targets(fit)$parm[[2L]])
+    ))
+    expect_true("below_fit" %in% insp$diagnostics, info = fam$family)
+    expect_false("no_lower_crossing" %in% insp$diagnostics, info = fam$family)
     wald <- confint(fit, method = "wald")
     expect_true(all(is.finite(wald)), info = fam$family)
   }

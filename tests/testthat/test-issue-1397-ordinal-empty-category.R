@@ -140,3 +140,75 @@ test_that("an empty middle level and an unused top level each get their own warn
   expect_true(any(grepl("has no observations in category 2 of 1..4", msgs, fixed = TRUE)))
   expect_true(any(grepl("top level \"5\"", msgs, fixed = TRUE)))
 })
+
+## Wide traits() input stacks the response columns into one factor with the
+## union of their levels. Each trait is judged on its own column's levels.
+.unused_top_messages_1397 <- function(formula, data, family = ordinal_probit()) {
+  msgs <- character()
+  fit <- withCallingHandlers(
+    suppressMessages(gllvmTMB(
+      formula, data = data, unit = "unit", family = family,
+      control = gllvmTMBcontrol(n_init = 1, se = FALSE)
+    )),
+    warning = function(cnd) {
+      if (inherits(cnd, "gllvmTMB_ordinal_unused_top_level"))
+        msgs <<- c(msgs, conditionMessage(cnd))
+      invokeRestart("muffleWarning")
+    }
+  )
+  list(fit = fit, msgs = msgs)
+}
+
+.wide_codes_1397 <- function(k, seed) {
+  set.seed(seed)
+  sample(rep_len(seq_len(k), 60L))
+}
+
+test_that("wide input: columns with fewer levels, all used, give no unused-level warning (#1397)", {
+  skip_on_cran()
+  w <- data.frame(unit = factor(seq_len(60)))
+  w$a <- factor(.wide_codes_1397(3L, 1), levels = 1:3)
+  w$b <- factor(.wide_codes_1397(5L, 2), levels = 1:5)
+  for (fam in list(ordinal_probit(), ordinal_logit())) {
+    out <- .unused_top_messages_1397(traits(a, b) ~ 1, w, fam)
+    expect_length(out$msgs, 0L)
+    expect_null(out$fit$ordinal_unused_top)
+    chk <- check_gllvmTMB(out$fit, laplace_accuracy = FALSE)
+    expect_false(any(startsWith(chk$component, "ordinal_unused_top_level_")))
+  }
+})
+
+test_that("wide input: another column's labels are not a trait's unused levels (#1397)", {
+  skip_on_cran()
+  w <- data.frame(unit = factor(seq_len(60)))
+  w$b <- factor(.wide_codes_1397(5L, 2), levels = 1:5)
+  w$lab <- factor(c("no", "some", "much")[.wide_codes_1397(3L, 3)],
+                  levels = c("no", "some", "much"))
+  out <- .unused_top_messages_1397(traits(b, lab) ~ 1, w)
+  expect_length(out$msgs, 0L)
+  expect_null(out$fit$ordinal_unused_top)
+})
+
+test_that("wide input: only a trait's own unused top level is named, also in a refit (#1397)", {
+  skip_on_cran()
+  w <- data.frame(unit = factor(seq_len(60)))
+  w$a <- factor(.wide_codes_1397(3L, 1), levels = 1:4)
+  w$b <- factor(.wide_codes_1397(6L, 2), levels = 1:6)
+  out <- .unused_top_messages_1397(traits(a, b) ~ 1, w)
+  expect_length(out$msgs, 1L)
+  expect_match(out$msgs, "trait 1 (a) has no observations in the top level", fixed = TRUE)
+  expect_no_match(out$msgs, "\"5\"", fixed = TRUE)
+  expect_identical(out$fit$ordinal_unused_top$unused, "4")
+  expect_identical(out$fit$ordinal_unused_top$K, 3L)
+  ## droplevels() cannot help a trait that shares its levels, and the
+  ## message must not promise that it does.
+  expect_match(gsub("\\s+", " ", out$msgs), "If no other trait uses", fixed = TRUE)
+  chk <- check_gllvmTMB(out$fit, laplace_accuracy = FALSE)
+  row <- chk[chk$component == "ordinal_unused_top_level_a", ]
+  expect_match(row$action, "no other trait uses", fixed = TRUE)
+  ## The stacked data of the fit keep the levels of each column.
+  again <- .unused_top_messages_1397(
+    .y_wide_ ~ 0 + trait, out$fit$data
+  )
+  expect_identical(again$fit$ordinal_unused_top$unused, "4")
+})

@@ -28,6 +28,10 @@
 ##   n = 1000: phi 0: 337, 0.1: 12,  0.5: 0,  2: 0
 ## The flags at phi = 0.1 and at n = 50 are fits whose dispersion truly
 ## collapsed (no gain over Poisson), not interior estimates.
+## With a latent term the random effect can take up the overdispersion, so
+## traits with a true dispersion of 0.5 to 2 are flagged fairly often: in the
+## latent block (200 units) 28 of 60 fits of the high-mean trait at phi = 0.5,
+## and 35 of 360 trait fits with phi of 0.5 or 2.
 ## Chosen cut-off: 1e-3 (check_gllvmTMB(phi_nbinom1_floor_thresh = )).
 
 suppressPackageStartupMessages({library(gllvmTMB); library(parallel)})

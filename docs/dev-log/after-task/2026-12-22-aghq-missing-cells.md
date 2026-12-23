@@ -39,11 +39,12 @@ before the results.
 
 ## 5. Checks Run
 
-- Full suite on Totoro at `140ed5a6e`: 936 files, 38,447 checks passed. Two files failed there
-  because the copy has no git history or Julia checkout. Both pass in the worktree (206 checks).
-- `R CMD check --as-cran` without tests, vignettes or manual, at `87ecd173b`: 0 errors, 1
+- Full suite on Totoro, on the code joined with `main` at `8b64585d5`: 954 files, 38,906 checks
+  passed. Two files failed there because the copy has no git history or Julia checkout. Both
+  pass in the worktree (206 checks).
+- `R CMD check --as-cran` without tests, vignettes or manual, on the same code: 0 errors, 1
   warning, 4 notes. The warning (non-ASCII text in `R/select-lv-structured.R`) and the note on
-  `tail` are on `main` already.
+  `tail` come from files this branch does not touch.
 - Study: scored twice with separate scripts, then by an independent reviewer from the plan
   alone. Same numbers each time.
 - Four independent reviews at the end (study, code, standard-error design, the two fixes), each

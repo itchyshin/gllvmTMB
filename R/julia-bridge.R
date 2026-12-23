@@ -351,8 +351,28 @@ gllvm_julia_gate_registry <- function() {
   unname(Sys.which("julia"))
 }
 
+# LD_LIBRARY_PATH for a Julia child process. On Linux, R puts system library
+# folders on it, and they win over the libraries bundled with Julia. Julia 1.13
+# then loads an older system libzstd and cannot unpack its package registry
+# (#2159). Folders that hold a libzstd are left out; the others stay, because
+# RCall may need them to load libR.
+.gllvm_julia_child_ld_path <- function(value = Sys.getenv("LD_LIBRARY_PATH")) {
+  dirs <- strsplit(value, ":", fixed = TRUE)[[1L]]
+  has_zstd <- vapply(
+    dirs,
+    function(d) length(Sys.glob(file.path(d, "libzstd.so*"))) > 0L,
+    logical(1)
+  )
+  paste(dirs[!has_zstd], collapse = ":")
+}
+
 # Run Julia as a child process; returns stdout lines with attribute "status".
-.gllvm_julia_run <- function(julia_bin, args) {
+.gllvm_julia_run <- function(julia_bin, args, sysname = Sys.info()[["sysname"]]) {
+  old <- Sys.getenv("LD_LIBRARY_PATH", NA)
+  if (identical(sysname, "Linux") && !is.na(old)) {
+    on.exit(Sys.setenv(LD_LIBRARY_PATH = old), add = TRUE)
+    Sys.setenv(LD_LIBRARY_PATH = .gllvm_julia_child_ld_path(old))
+  }
   out <- suppressWarnings(system2(julia_bin, args, stdout = TRUE, stderr = TRUE))
   if (is.null(attr(out, "status"))) attr(out, "status") <- 0L
   out
@@ -482,9 +502,20 @@ gllvm_julia_gate_registry <- function() {
     )
   )
   if (!identical(as.integer(attr(out, "status")), 0L)) {
+    log_file <- file.path(env_dir, "gllvmTMB-build.log")
+    writeLines(out, log_file)
+    ## The cause is on the first ERROR line; the last lines are stack frames.
+    first <- grep("ERROR:", out, fixed = TRUE)
+    shown <- if (length(first)) {
+      utils::head(out[first[[1L]]:length(out)], 20L)
+    } else {
+      utils::tail(out, 20L)
+    }
     stop(
       "engine = 'julia': building the Julia environment in ", env_dir, " failed. ",
-      "Last Julia output:\n", paste(utils::tail(out, 20L), collapse = "\n"),
+      "The full Julia output is in ", log_file, ".\n",
+      if (length(first)) "From the first error:\n" else "Last Julia output:\n",
+      paste(shown, collapse = "\n"),
       call. = FALSE
     )
   }

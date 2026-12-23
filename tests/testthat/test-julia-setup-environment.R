@@ -205,6 +205,69 @@ test_that("a failed build or a missing Julia binary stops with a clear message",
   )
 })
 
+test_that("a failed build shows the first Julia error and keeps the whole log", {
+  output <- c(
+    "   Resolving package versions...",
+    "ERROR: failed to unpack the registry",
+    "Stacktrace:",
+    sprintf(" [%d] frame", 1:40)
+  )
+  local_mocked_bindings(
+    .gllvm_julia_run = function(julia_bin, args) structure(output, status = 1L)
+  )
+  env <- file.path(withr::local_tempdir(), "env")
+  msg <- conditionMessage(expect_error(
+    suppressMessages(.gllvm_julia_env_build(env, "/x", "/usr/bin/julia"))
+  ))
+  expect_match(msg, "ERROR: failed to unpack the registry", fixed = TRUE)
+  expect_no_match(msg, "Resolving package versions", fixed = TRUE)
+  log_file <- file.path(env, "gllvmTMB-build.log")
+  expect_match(msg, log_file, fixed = TRUE)
+  expect_identical(readLines(log_file), output)
+
+  ## Without an ERROR line the end of the output is shown.
+  output <- sprintf("line %d", 1:40)
+  msg <- conditionMessage(expect_error(
+    suppressMessages(.gllvm_julia_env_build(env, "/x", "/usr/bin/julia"))
+  ))
+  expect_match(msg, "line 40", fixed = TRUE)
+  expect_no_match(msg, "line 20\n", fixed = TRUE)
+})
+
+test_that("the Julia child does not see folders with a system libzstd (Linux)", {
+  skip_on_os("windows")
+  zstd <- withr::local_tempdir()
+  other <- withr::local_tempdir()
+  file.create(file.path(zstd, "libzstd.so.1"))
+  both <- paste(other, zstd, sep = ":")
+  ## A stand-in for Julia that prints the variable it was given.
+  fake <- file.path(withr::local_tempdir(), "julia")
+  writeLines(c("#!/bin/sh", "echo \"LD=${LD_LIBRARY_PATH-unset}\""), fake)
+  Sys.chmod(fake, "755")
+  child <- function(...) as.character(.gllvm_julia_run(fake, "--version", ...))
+
+  withr::local_envvar(LD_LIBRARY_PATH = both)
+  expect_identical(child(sysname = "Linux"), paste0("LD=", other))
+  expect_identical(Sys.getenv("LD_LIBRARY_PATH"), both)
+  expect_error(.gllvm_julia_run(stop("no path"), "x", sysname = "Linux"), "no path")
+  expect_identical(Sys.getenv("LD_LIBRARY_PATH"), both)
+
+  ## Other systems keep the variable, and an unset one stays unset.
+  seen <- NULL
+  local_mocked_bindings(
+    .gllvm_julia_child_ld_path = function(value) {
+      seen <<- value
+      value
+    }
+  )
+  for (os in c("Darwin", "Windows")) child(sysname = os)
+  expect_null(seen)
+  withr::local_envvar(LD_LIBRARY_PATH = NA)
+  child(sysname = "Linux")
+  expect_null(seen)
+  expect_identical(Sys.getenv("LD_LIBRARY_PATH", NA), NA_character_)
+})
+
 test_that("a user-supplied julia_project is used as is; otherwise the managed one", {
   built <- 0L
   local_mocked_bindings(

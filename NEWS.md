@@ -170,8 +170,12 @@
   before Julia starts that Julia's own `libunwind` is preloaded. Without
   the preload R can crash with a segmentation fault, so setup stops and
   prints the `export LD_PRELOAD=...` line to run before starting R.
-  `options(gllvmTMB.julia_check_libunwind = FALSE)` skips this check
-  (refs #2159).
+  `options(gllvmTMB.julia_check_libunwind = FALSE)` skips this check.
+  On Linux, Julia processes that R starts for this setup no longer see library
+  folders from `LD_LIBRARY_PATH` that hold a system `libzstd`; with Julia 1.13
+  the build could otherwise fail to unpack the package registry. If the build
+  fails, the error shows the output from the first Julia error and the path of
+  a log file with all of it (refs #2159).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.

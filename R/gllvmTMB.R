@@ -3137,13 +3137,35 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   random part must be a single ordinary `latent()` block on the unit tier.
 #'   Check `fit$aghq$used` and `fit$aghq$converged`; a non-converged AGHQ fit
 #'   warns that its estimates may be unreliable.
-#'   For Poisson log-link models, an explicit node count of at least two
-#'   also admits a single ordinary rank-one `latent(..., unique = TRUE)`
-#'   block with at least three traits, one observed record per site and trait,
-#'   unit weights, and unconstrained model parameters. Nested quadrature
-#'   estimates the trait-specific variances alongside the shared loadings.
-#'   This route returns point estimates. Standard errors and intervals are
-#'   unavailable, and recovery evidence is limited to small simulated panels.
+#'   The route that runs depends on the model; `fit$aghq$route` names it
+#'   (`"template"`, `"bernoulli_rank2"`, `"poisson_rank1"` or `"nested"`, and
+#'   `"none"` for a Laplace fit). Only a node count you type selects the last
+#'   two: `"auto"` and `TRUE` never do.
+#'   On the `"nested"` route, `fit$aghq$starts_agree` says whether the starting
+#'   points tried reached the same log-likelihood (`NA`: not known). `TRUE` does
+#'   not show that no better optimum exists.
+#'
+#'   \tabular{llllllll}{
+#'     Route \tab Families \tab Ranks \tab Traits at least \tab Unique variances \tab Ridge \tab Standard errors \tab Nodes at least \cr
+#'     loadings only \tab families the gate admits \tab 1 or more \tab none \tab none (`unique = FALSE`) \tab `aghq_ridge`, default 2 \tab Wald, nodes held fixed \tab 2 \cr
+#'     rank-two Bernoulli \tab one trial, logit \tab 2 \tab none \tab none (`unique = FALSE`) \tab `aghq_ridge = Inf` only \tab Wald, nodes held fixed \tab 4 \cr
+#'     rank-one Poisson \tab Poisson, log \tab 1 \tab 3 \tab free \tab `aghq_ridge`, default 2 \tab none \tab 2 \cr
+#'     nested \tab Poisson (log) ranks 2 to 3; binomial (logit, 2 or more trials) ranks 1 to 3 \tab 1 to 3 \tab 3, 5, 6 for ranks 1, 2, 3 \tab free \tab none \tab none \tab 9 \cr
+#'   }
+#'
+#'   The two free-variance routes need a single ordinary `latent()` block with
+#'   its default unique variances, one observed record per site and trait, unit
+#'   weights, and unconstrained parameters. They return point estimates only:
+#'   standard errors and intervals are unavailable (the estimates, covariances,
+#'   correlations and predictions remain usable), and recovery evidence is
+#'   limited to small simulated panels. The nested route refuses a finite
+#'   ridge and returns the Laplace fit with a warning. On both free-variance
+#'   routes, predictions, scores and [getLV()] are conditional modes at the
+#'   AGHQ estimates (the joint mode of the scores and unique effects), not
+#'   posterior means.
+#'   The nested route is slow: rank three took 2 to 7 minutes on panels of 25
+#'   to 80 sites, and typically 30 to 65 minutes with 200 sites and eight
+#'   traits.
 #' @param aghq_iter_cap Optimiser iteration budget for the first adaptation
 #'   pass. Default `1L`. Later passes escalate when continuation is enabled.
 #' @param aghq_n_adapt Maximum number of adaptation passes. Default `400L`.
@@ -3151,8 +3173,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   `Inf` disables it. Default `2`. Naming a numeric value explicitly also
 #'   makes the `Laplace + ridge` control reachable without quadrature.
 #'   The default does not penalise an ordinary Laplace fit unless the caller
-#'   explicitly names `aghq_ridge`. AGHQ itself is opt-in, but once enabled it
-#'   uses the default `tau = 2` penalised MAP route unless `Inf` is requested.
+#'   explicitly names `aghq_ridge`. AGHQ itself is opt-in. Once enabled, the
+#'   loadings-only and rank-one Poisson routes use the default `tau = 2`
+#'   penalised MAP fit unless `Inf` is requested. The nested route applies no
+#'   ridge, and a finite ridge named explicitly sends that model back to
+#'   Laplace (see `aghq`). `fit$aghq$ridge_tau` is `Inf` when there is none.
 #'   `"auto"` is an **opt-in experimental** route for pure single-trial
 #'   Bernoulli models with one ordinary unit-tier `latent()` block. It uses an
 #'   unpenalised 9-node multi-start AGHQ pilot, then
@@ -3317,7 +3342,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   kept. `FALSE` uses the Laplace warm start only, reproducing the behaviour of
 #'   earlier versions. The extra start costs one additional adaptation run, and
 #'   exists because the Laplace optimum is sometimes itself a runaway that the
-#'   quadrature would otherwise inherit.
+#'   quadrature would otherwise inherit. The `"nested"` route runs seven
+#'   starts: the Laplace optimum, two variations of it, a fixed pattern and three
+#'   with random loadings. The random ones are the same in every call and do not
+#'   touch the session's random-number stream. On that route a start that ends with a
+#'   unique SD near zero is refitted once from a larger value, also with `FALSE`.
 #' @param aghq_escalate_patience Number of accepted passes before the iteration
 #'   cap is escalated. Default `3L`.
 #' @param aghq_rho_min Minimum trust-region-style acceptance ratio for a pass.
@@ -3431,6 +3460,17 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' gllvmTMBcontrol(aghq_ridge = "auto")
 #' # The same fixed loading MAP penalty, named independently of integration.
 #' gllvmTMBcontrol(loading_ridge = 2)
+#'
+#' \donttest{
+#' # Nested AGHQ: binomial, rank one, free unique variances (a node count is needed).
+#' set.seed(1); z <- rnorm(60)
+#' d <- data.frame(site = factor(rep(1:60, 5)), trait = factor(rep(1:5, each = 60)))
+#' d$y <- rbinom(300, 8, plogis(c(1, -1, 0.8, 0.5, -0.6)[d$trait] * z[d$site]))
+#' fit <- gllvmTMB(cbind(y, 8 - y) ~ 0 + trait + latent(0 + trait | site, d = 1),
+#'   data = d, family = binomial(), unit = "site",
+#'   control = gllvmTMBcontrol(aghq = 9, se = FALSE))
+#' fit$aghq$route
+#' }
 #'
 #' # A half-normal prior on selected named-kernel Psi SDs. The scale is in
 #' # response units; each row selects one kernel and trait.

@@ -1,0 +1,7 @@
+free fit: nll 3689.502 conv 0 evals 74 time 148s
+refined-grid check: nll(32,15)=3689.5019 nll(70,40)=3689.4534 diff=4.85e-02
+disp1 5: nll 3690.409 sigma1 0.484 conv 0 (24s)
+disp1 2.5: nll 3695.546 sigma1 0.252 conv 0 (34s)
+disp1 10: nll 3689.605 sigma1 0.580 conv 0 (44s)
+disp1 1.25: nll 3722.394 sigma1 0.006 conv 0 (61s)
+disp1 20: nll 3690.189 sigma1 0.616 conv 1 (201s)

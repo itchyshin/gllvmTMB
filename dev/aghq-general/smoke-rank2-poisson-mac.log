@@ -1,0 +1,50 @@
+Tiny panel (6 sites x 5 traits):
+     [,1] [,2] [,3] [,4] [,5]
+[1,]    0    0    0    0    0
+[2,]    5    4   60    2    1
+[3,]   14    0   22    2    1
+[4,]    1    2    4    0    3
+[5,]    3    1   10    1    2
+[6,]    0    2    2    0    4
+
+== 1. Independent reference is itself converged ==
+max |ref(121,201) - ref(161,301)| on sites 1-2             5.68e-14
+
+== 2. Rank two, free unique variances: nested rule vs reference ==
+k_outer = k_inner =  3: max site |diff|, panel diff, mode resid 6.72e-03 -2.94e-02 5.00e-04
+k_outer = k_inner =  5: max site |diff|, panel diff, mode resid 7.15e-05 2.66e-04 1.37e-04
+k_outer = k_inner =  7: max site |diff|, panel diff, mode resid 8.72e-06 2.26e-05 1.00e-05
+k_outer = k_inner =  9: max site |diff|, panel diff, mode resid 1.35e-06 -4.54e-06 5.51e-10
+k_outer = k_inner = 11: max site |diff|, panel diff, mode resid 5.37e-08 3.07e-08 6.63e-10
+k_outer = k_inner = 15: max site |diff|, panel diff, mode resid 1.72e-09 -5.14e-09 6.59e-10
+k_outer = k_inner = 21: max site |diff|, panel diff, mode resid 8.92e-12 4.65e-12 6.59e-10
+k_outer = 9, k_inner = 15: panel diff                      -3.58e-08
+k_outer = 15, k_inner = 9: panel diff                      -4.51e-06
+smallest inner curvature weight seen (should be >= 0)      1.94e-01
+
+== 3. Zero-uniqueness limit (all unique SDs zero) ==
+k = 15: panel diff vs loadings-only reference              -5.48e-11
+k = 15: panel diff with two unique SDs at zero             -4.97e-09
+
+== 4. Rank-one limit (second loading column zero) ==
+rank-two rule with zero column vs 1-D reference            -5.25e-09
+rank-one rule vs 1-D reference                             -5.25e-09
+shipped rank-one objective vs 1-D reference                -5.25e-09
+
+== 5. Rotation and sign of the loadings ==
+k =  5: rotated minus unrotated, sign-flipped minus unrotated -4.37e-06 0.00e+00
+k =  9: rotated minus unrotated, sign-flipped minus unrotated 1.77e-08 1.42e-14
+k = 15: rotated minus unrotated, sign-flipped minus unrotated 1.53e-12 0.00e+00
+
+== 6. Fisher-identity gradient vs central differences of the rule ==
+k =  5: max |identity - numeric|, max |numeric|            4.79e-03 4.77e+01
+k =  9: max |identity - numeric|, max |numeric|            2.10e-05 4.77e+01
+k = 15: max |identity - numeric|, max |numeric|            1.28e-07 4.77e+01
+
+== 7. Cost of one evaluation, 200 sites x 5 traits ==
+k =  5: seconds (value), seconds (value + gradient), Newton its 0.70 0.68 100
+k =  9: seconds (value), seconds (value + gradient), Newton its 0.07 0.07 10
+k = 15: seconds (value), seconds (value + gradient), Newton its 0.17 0.20 5
+rank-one rule, k = 15: seconds (value)                     0.02
+
+[1] "R version 4.6.0 (2026-04-24)"

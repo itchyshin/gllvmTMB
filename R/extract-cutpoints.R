@@ -143,8 +143,13 @@ extract_cutpoints <- function(fit, quiet = FALSE) {
   if (is.null(fit$sd_report) && length(taus) > 0L && !isTRUE(quiet)) {
     cli::cli_inform(c(
       "i" = "{.field tau_se} is {.code NA}: this fit has no {.field sd_report}.",
-      ">" = "Compute standard errors without refitting:
+      ">" = if (.gllvmTMB_standard_errors_refused(fit)) {
+        paste0("Standard errors cannot be computed for this fit.",
+             .gllvmTMB_no_standard_errors_advice(fit))
+      } else {
+        "Compute standard errors without refitting:
              {.code fit <- standard_errors(fit)}"
+      }
     ))
   }
   if (!is.null(fit$sd_report)) {

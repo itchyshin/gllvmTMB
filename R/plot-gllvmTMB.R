@@ -591,7 +591,8 @@ plot.gllvmTMB_multi <- function(
     }
     cli::cli_abort(c(
       "No correlation is available to plot.",
-      "i" = "The variance of every trait is unavailable or zero."
+      "i" = "The variance of every trait is unavailable or zero.",
+      ">" = "Check the fit with {.fn check_gllvmTMB}."
     ))
   }
   diag_tab$level <- "diagonal"

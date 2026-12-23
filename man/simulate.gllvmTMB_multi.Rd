@@ -59,7 +59,9 @@ cannot be redrawn).}
 \code{nsim} and \code{newdata} in R; supplying it triggers a classed error that
 names \code{nsim} as the supported spelling.}
 
-\item{...}{Currently unused.}
+\item{...}{Unused. Anything passed here (for example \code{family}) is ignored with
+a warning of class \code{gllvmTMB_simulate_unused_arg}; \code{simulate()} always uses
+the family fitted to each row.}
 }
 \value{
 A matrix of dimension \verb{n_obs x nsim} (or \verb{nrow(newdata) x nsim}

@@ -4,7 +4,14 @@
 
 .gllvmTMB_formula_function_heads <- function(expr) {
   if (!is.call(expr)) return(character())
-  head <- as.character(expr[[1L]])
+  ## For a namespace-qualified head (`pkg::fn`) the function name is `fn`, so
+  ## `mgcv::s()` and `survival::strata()` meet the same refusals as `s()` and
+  ## `strata()`, and a package name such as `cluster` is not read as a helper.
+  head <- expr[[1L]]
+  if (is.call(head) && as.character(head[[1L]])[[1L]] %in% c("::", ":::")) {
+    head <- head[[3L]]
+  }
+  head <- as.character(head)
   nested <- unlist(
     lapply(as.list(expr)[-1L], .gllvmTMB_formula_function_heads),
     use.names = FALSE
@@ -131,7 +138,9 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
   walk <- function(e, sign = 1L) {
     if (is.call(e)) {
       .gllvmTMB_abort_namespaced_covstruct_call(e)
-      fn <- as.character(e[[1L]])
+      ## Only a bare-symbol head names an operator or covstruct keyword; a
+      ## `pkg::fn` head is itself a call (#1966).
+      fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
       if (fn %in% c("+")) {
         for (i in seq_along(e)[-1L]) walk(e[[i]], sign)
         return(invisible())

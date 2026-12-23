@@ -2010,7 +2010,9 @@ tidy.gllvmTMB_multi <- function(
 #' @param n Must not be used. A bare `n =` argument partially matches both
 #'   `nsim` and `newdata` in R; supplying it triggers a classed error that
 #'   names `nsim` as the supported spelling.
-#' @param ... Currently unused.
+#' @param ... Unused. Anything passed here (for example `family`) is ignored with
+#'   a warning of class `gllvmTMB_simulate_unused_arg`; `simulate()` always uses
+#'   the family fitted to each row.
 #'
 #' @return A matrix of dimension `n_obs x nsim` (or `nrow(newdata) x nsim`
 #'   when `newdata` is supplied). **Per-row family coverage (#1079):** rows
@@ -2064,6 +2066,8 @@ simulate.gllvmTMB_multi <- function(
       ">" = "Call {.code simulate(fit, nsim = ...)} instead."
     ), class = "gllvmTMB_simulate_n_use_nsim")
   }
+  ## Count and name the extra arguments without evaluating them.
+  .gllvmTMB_simulate_warn_unused(...length(), ...names())
   nsim_value <- suppressWarnings(as.numeric(nsim))
   if (
     length(nsim) != 1L ||
@@ -2226,6 +2230,29 @@ simulate.gllvmTMB_multi <- function(
     out <- as.matrix(out)
   }
   out
+}
+
+#' Warn about arguments that `simulate()` received in `...` and ignored (#2004).
+#' @keywords internal
+#' @noRd
+.gllvmTMB_simulate_warn_unused <- function(n, nm) {
+  if (n == 0L) return(invisible(NULL))
+  if (is.null(nm)) nm <- rep("", n)
+  ## Before R 4.1.3, `...names()` did not match `names(list(...))` exactly, so
+  ## a missing name is also read as unnamed.
+  items <- ifelse(is.na(nm) | !nzchar(nm), "<unnamed>", nm)
+  bullets <- vapply(items, function(item) {
+    sprintf("`%s` is not an argument of simulate() and was ignored.", item)
+  }, character(1))
+  msg <- c(
+    "{.fn simulate} ignored {length(items)} unused argument{?s} passed in {.arg ...}.",
+    stats::setNames(gsub("([{}])", "\\1\\1", bullets), rep("!", length(bullets)))
+  )
+  if ("family" %in% items) {
+    msg <- c(msg, "i" = "{.fn simulate} always uses the family fitted to each row.")
+  }
+  cli::cli_warn(msg, class = "gllvmTMB_simulate_unused_arg")
+  invisible(NULL)
 }
 
 #' Draw one Gaussian response vector from a temporal-source fit
@@ -3171,6 +3198,43 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 
 
 ## ---- predict(newdata=) support helpers (#1132) ------------------------------
+
+#' Random-effect matrix for `predict(newdata=)`
+#'
+#' TMB reports only *free* random effects in `last.par.best`. When every trait's
+#' `diag_B` / `diag_W` row is mapped off (single-trial binomial under the Psi
+#' gate, for example), `s_B` or `s_W` can be absent from that vector, and
+#' `matrix(numeric(0), ...)` becomes an all-`NA` grid (the #1982 defect).
+#' `parList()` still carries the full internal array with pinned rows at zero,
+#' matching what enters `report$eta`. If neither source has a matrix of the
+#' expected size, stop: zeros would silently drop the term from the prediction.
+#'
+#' @keywords internal
+#' @noRd
+.gllvmTMB_predict_random_effect_matrix <- function(object, par, name, n_row, n_col) {
+  len <- n_row * n_col
+  par_slice <- par[names(par) == name]
+  if (length(par_slice) == len) {
+    return(matrix(as.numeric(par_slice), nrow = n_row, ncol = n_col))
+  }
+  ## `par` is the full vector, so it goes to `parList(par = )`; the first
+  ## argument of `parList()` takes the fixed parameters only.
+  pl <- object$tmb_obj$env$parList(par = par)
+  mat <- pl[[name, exact = TRUE]]
+  if (is.matrix(mat) && identical(dim(mat), as.integer(c(n_row, n_col)))) {
+    return(mat)
+  }
+  found <- if (is.null(mat)) {
+    "no such block"
+  } else {
+    paste(dim(mat) %||% length(mat), collapse = " x ")
+  }
+  cli::cli_abort(c(
+    "Cannot read the fitted random effects {.field {name}} for {.arg newdata}.",
+    "x" = "Expected a {n_row} x {n_col} matrix; the fit has {found}.",
+    ">" = "Refit the model with this version of {.pkg gllvmTMB}, or pass {.code re_form = ~0} to {.fn predict} for the fixed-effects-only prediction."
+  ), class = "gllvmTMB_predict_random_effect_mismatch")
+}
 
 #' Warn about arguments that `predict()` received in `...` and ignored
 #'
@@ -4230,8 +4294,9 @@ predict.gllvmTMB_multi <- function(
         s_B <- if (isTRUE(object$integrated_gaussian_diag_B)) {
           object$report$s_B_conditional_mean
         } else {
-          matrix(par[names(par) == "s_B"],
-                 nrow = object$n_traits, ncol = object$n_sites)
+          .gllvmTMB_predict_random_effect_matrix(
+            object, par, "s_B", object$n_traits, object$n_sites
+          )
         }
         if (!identical(dim(s_B), c(object$n_traits, object$n_sites))) {
           cli::cli_abort("The fitted unit-level diagonal effects have incompatible dimensions.")
@@ -4393,10 +4458,8 @@ predict.gllvmTMB_multi <- function(
         }
         ## diag_W: src/gllvmTMB.cpp:2509 -- eta(o) += s_W(t, ss).
         if (isTRUE(object$use$diag_W) && any(ok_ss)) {
-          s_W <- matrix(
-            par[names(par) == "s_W"],
-            nrow = object$n_traits,
-            ncol = object$n_site_species
+          s_W <- .gllvmTMB_predict_random_effect_matrix(
+            object, par, "s_W", object$n_traits, object$n_site_species
           )
           eta[ok_ss] <- eta[ok_ss] +
             s_W[cbind(tr_id[ok_ss] + 1L, ss_id[ok_ss] + 1L)]

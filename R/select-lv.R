@@ -961,7 +961,10 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       n_sites[k] <- .select_lv_observed_units(fit_k)
     }
     aic_k <- -2 * ll_k + 2 * npar_k
-    bic_k <- -2 * ll_k + npar_k * log(n_k)
+    ## BIC counts rows that enter the likelihood with positive weight (#1905);
+    ## AICc below keeps `nobs`.
+    n_bic_k <- if (inherits(fit_k, "gllvmTMB_multi")) .gllvmTMB_bic_n(fit_k) else n_k
+    bic_k <- -2 * ll_k + npar_k * log(n_bic_k)
     rows[[k]] <- data.frame(
       d = k, npar = npar_k, logLik = ll_k,
       aic = aic_k, bic = bic_k,

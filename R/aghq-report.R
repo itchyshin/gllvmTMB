@@ -381,11 +381,32 @@ AIC.gllvmTMB_multi <- function(object, ..., k = 2) {
 #' @rdname gllvmTMB_multi-methods
 #' @export
 BIC.gllvmTMB_multi <- function(object, ...) {
-  .gllvmTMB_check_weighted_objective(c(list(object), list(...)), "BIC")
-  .aghq_check_engine_consistency(c(list(object), list(...)))
-  .aghq_check_penalised(c(list(object), list(...)), "BIC")
-  .gllvmTMB_check_reml_comparability(c(list(object), list(...)), "BIC")
-  NextMethod()
+  objs <- c(list(object), list(...))
+  .gllvmTMB_check_weighted_objective(objs, "BIC")
+  .aghq_check_engine_consistency(objs)
+  .aghq_check_penalised(objs, "BIC")
+  .gllvmTMB_check_reml_comparability(objs, "BIC")
+  out <- NextMethod()
+  ## `stats::BIC()` takes n from the `nobs` attribute of logLik(), which counts
+  ## every observed response. The BIC penalty counts only the rows that enter
+  ## the likelihood with positive weight (#1905), so a fit where the two counts
+  ## differ has its value moved from log(nobs) to log(that count). Where they
+  ## agree the value from `stats::BIC()` is returned untouched.
+  for (i in seq_along(objs)) {
+    fit <- objs[[i]]
+    if (!inherits(fit, "gllvmTMB_multi")) next
+    n_bic <- .gllvmTMB_bic_n(fit)
+    n_all <- stats::nobs(fit)
+    if (isTRUE(n_bic == n_all)) next
+    df <- attr(suppressWarnings(stats::logLik(fit)), "df")
+    shift <- df * (log(n_bic) - log(n_all))
+    if (is.data.frame(out)) {
+      out$BIC[i] <- out$BIC[i] + shift
+    } else {
+      out <- out + shift
+    }
+  }
+  out
 }
 
 ## ---------------------------------------------------------------------

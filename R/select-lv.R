@@ -168,7 +168,7 @@
     if (any(grepl("ridge tau", engines, fixed = TRUE))) {
       c(">" = "You can ask for quadrature without a ridge at every rank: {.code control = gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)}. It is slow and can fail to converge, above all from rank 3, so call {.fn select_lv} with a small {.arg d_max} and check that every rank converged. A rank that quadrature cannot fit is still a Laplace fit.")
     },
-    "!" = "{.code gllvmTMBcontrol(aghq = FALSE)} makes every rank a Laplace fit, but with binary responses the Laplace loadings can become extremely large (249 to 362 in three simulated datasets of 50 sites and 8 traits). Check {.fn getLoadings} before you use such a fit.",
+    "!" = "{.code gllvmTMBcontrol(aghq = FALSE)} makes every rank a Laplace fit, but with binary responses the Laplace loadings can become extremely large. Check {.fn getLoadings} before you use such a fit.",
     "i" = "None of these choices has been shown to find the true rank."
   )
 }
@@ -760,7 +760,7 @@
 #' because [gllvmTMB()] refits some Laplace fits of rank 1 to 3 by
 #' quadrature with a loading ridge (see `laplace_auto_refit` in
 #' [gllvmTMBcontrol()]). Ranks above 3 are never refitted. The error is
-#' common with binary responses and five or more traits, and it also
+#' common with binary responses, and it also
 #' stops `latent(d = "auto")`.
 #'
 #' `criterion = "bic_sites"` stops with an error of class
@@ -775,8 +775,7 @@
 #' It is slow and can fail to converge, above all from rank 3, and a rank
 #' that did not converge is left out of the choice. `gllvmTMBcontrol(aghq = FALSE)` makes every rank
 #' a Laplace fit. With binary responses that can give extremely large
-#' loadings (249 to 362 in three simulated datasets of 50 sites and 8
-#' traits), so check [getLoadings()] first. None of these choices has been
+#' loadings, so check [getLoadings()] first. None of these choices has been
 #' shown to find the true rank.
 #'
 #'

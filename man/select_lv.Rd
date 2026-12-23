@@ -583,7 +583,7 @@ method of each rank. This can happen with the default settings,
 because \code{\link[=gllvmTMB]{gllvmTMB()}} refits some Laplace fits of rank 1 to 3 by
 quadrature with a loading ridge (see \code{laplace_auto_refit} in
 \code{\link[=gllvmTMBcontrol]{gllvmTMBcontrol()}}). Ranks above 3 are never refitted. The error is
-common with binary responses and five or more traits, and it also
+common with binary responses, and it also
 stops \code{latent(d = "auto")}.
 
 \code{criterion = "bic_sites"} stops with an error of class
@@ -598,8 +598,7 @@ quadrature without a ridge at every rank, where quadrature is available.
 It is slow and can fail to converge, above all from rank 3, and a rank
 that did not converge is left out of the choice. \code{gllvmTMBcontrol(aghq = FALSE)} makes every rank
 a Laplace fit. With binary responses that can give extremely large
-loadings (249 to 362 in three simulated datasets of 50 sites and 8
-traits), so check \code{\link[=getLoadings]{getLoadings()}} first. None of these choices has been
+loadings, so check \code{\link[=getLoadings]{getLoadings()}} first. None of these choices has been
 shown to find the true rank.
 }
 

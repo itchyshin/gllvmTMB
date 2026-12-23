@@ -4,7 +4,7 @@
   This happens when the compared ranks were fitted by different methods
   (Laplace, or quadrature with other nodes or another loading ridge), because
   their information criteria are not comparable. It is common with binary
-  responses and five or more traits under the default settings. The
+  responses under the default settings. The
   error lists the method of each rank. You can fit one rank that you choose
   yourself, compare only the lower ranks that share a method with a smaller
   `d_max`, or ask for quadrature without a ridge at every rank with

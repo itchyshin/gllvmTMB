@@ -18,6 +18,13 @@
 
 * `extract_Sigma()` and `extract_correlations()` on `engine = "julia"` fits now return `NA` only for the correlations of a trait whose variance is zero or not finite, as TMB fits do. Previously one such trait could make the whole correlation matrix `NA`. The covariances are unchanged (refs #1477).
 * Fits that enter the AGHQ cap-1 stall recovery, including default binomial `latent()` fits sent there by `laplace_auto_refit`, now run faster. The recovery builds one tape that re-reads the quadrature points, instead of rebuilding the tape about `2 * length(par)` times for each gradient. The objective, the convergence rule and the estimates are unchanged (refs #2049).
+* With `missing = miss_control(response = "include")`, `gllvmTMB()` now ignores a missing or infinite weight on a row whose response is `NA`, as the default `"drop"` mode already did. This holds for long and `traits()` data and for every family, including binomial, where `weights` are trial counts; `gllvmTMB_wide()` with binomial trial counts and `NA` responses no longer stops either. A non-finite weight on an observed response is still an error (refs #2051).
+
+* `gllvmTMB()` now stops when every observed response has a weight of zero. Before, such a fit used no data but still reported convergence with an objective of 0. Fits in which only some weights are zero are unchanged (refs #1950).
+
+* `gllvmTMB()` now stops when a model with a `latent()`, `indep()` or `dep()` term on the `unit` factor is given `unit` levels that have no rows in `data`. The error names the levels and suggests `droplevels()`. Before, each such level counted as a unit and appeared in `getLV()` and `ordiplot()` with a score of zero. Models without such a term, units whose responses are all `NA`, and fits with `engine = "julia"` are unchanged (refs #1952).
+
+* `gllvmTMBcontrol(opt = ...)` now stops with an error that names `optArgs` and `optimizer`, instead of "argument 1 matches multiple formal arguments". Calls that worked before are unchanged (refs #1954).
 
 * `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).
 

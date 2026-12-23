@@ -1309,6 +1309,15 @@ gllvmTMB <- function(
       rewrite$data_long,
       ".gllvmTMB_traits_source_row"
     ) <- rewrite$source_row
+    ## Units that have a row in the wide data but no stacked cell (#1952).
+    wide_unit <- unit %||% site %||% "site"
+    all_na_units <- setdiff(
+      .empty_factor_levels(rewrite$data_long[[wide_unit]]),
+      .empty_factor_levels(data[[wide_unit]])
+    )
+    if (length(all_na_units)) {
+      attr(rewrite$data_long, "gllvmTMB_all_na_units") <- all_na_units
+    }
     recurse_args <- list(
       formula = rewrite$formula_long,
       data = rewrite$data_long,
@@ -2045,6 +2054,16 @@ gllvmTMB <- function(
       call           = match.call()
     ))
   }
+  ## Refuse unit levels that were already empty in the supplied data (#1952).
+  ## Any level still empty here lost its rows because every response is NA.
+  ## Only a latent() / indep() / dep() term on the unit gives such a level a
+  ## score, so a model without one (for example phylogenetic terms only, with
+  ## the levels taken from the tree) is left alone.
+  has_unit_tier <- any(vapply(parsed$covstructs, function(cs) {
+    cs$kind %in% c("rr", "diag") && identical(deparse(cs$group), site)
+  }, logical(1)))
+  if (has_unit_tier) .abort_empty_unit_levels(data_original, site)
+  attr(data, "gllvmTMB_all_na_units") <- .empty_factor_levels(data[[site]])
   fit_once <- function(.control) gllvmTMB_multi_fit(
     parsed,
     data,
@@ -2856,6 +2875,22 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
         fixed_formula, data, trait_col = trait_col
       )
     }
+    ## Include keeps the NA-response rows, so a non-finite weight on one of
+    ## them used to reach .validate_observed_weights and was reported as an
+    ## observed cell (#2051). Drop mode never validates those rows. Replace
+    ## only the non-finite weights on missing-response rows; an NA weight on
+    ## an observed row is left in place and still aborts. The value is 1, not
+    ## 0, so that it is also a valid binomial trial count and leaves unit
+    ## weights unit; the row itself is masked out of the likelihood.
+    if (!is.null(weights) && is.null(dim(weights)) &&
+        is.numeric(weights) && length(weights) == n_row &&
+        any(response_missing)) {
+      bad <- response_missing & !is.finite(weights)
+      if (any(bad)) {
+        weights <- as.numeric(weights)
+        weights[bad] <- 1
+      }
+    }
     return(list(
       data = data,
       weights = weights,
@@ -3387,6 +3422,7 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   refuses them. Ignored when `engine = "tmb"`.
 #' @param ... Reserved for future use. Currently ignored with a warning,
 #'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
+#' @param opt Not a setting. Supplying it is an error that points to `optArgs`.
 #'
 #' @return A `gllvmTMBcontrol` list.
 #'
@@ -3662,8 +3698,19 @@ gllvmTMBcontrol <- function(
   ## Appended after every pre-existing argument so that adding it does not
   ## shift the position of any argument a caller may pass positionally.
   julia_bridge = FALSE,
-  ...
+  ...,
+  ## Not a setting. R matches `opt =` to several arguments and stops before
+  ## the body runs, so the misspelling of `optArgs` gets its own name after
+  ## the dots, where it can be refused with a useful message (#1954).
+  opt
 ) {
+  if (!missing(opt)) {
+    cli::cli_abort(c(
+      "{.arg opt} is not a setting of {.fn gllvmTMBcontrol}.",
+      "i" = "Pass native optimiser settings through {.arg optArgs}, and choose the solver with {.arg optimizer} ({.val nlminb} or {.val optim}).",
+      ">" = "For example: {.code gllvmTMBcontrol(optArgs = list(control = list(iter.max = 200, eval.max = 250)))}."
+    ), class = "gllvmTMB_control_opt_typo")
+  }
   ## Did the CALLER name `aghq_ridge`, or is this the package default? The
   ## distinction is load-bearing and must be captured before any other
   ## statement can touch the promise.

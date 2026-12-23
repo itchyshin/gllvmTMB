@@ -1479,6 +1479,38 @@
   invisible(NULL)
 }
 
+## Issue #1952: a unit (between-row) factor with declared levels that have no
+## rows is counted by nlevels(), which allocates latent scores / RE tiers for
+## phantom units (getLV() / ordiplot() list zero scores). Abort and name the
+## empty level(s) rather than silently keeping them.
+##
+## A unit whose rows were removed only because every response is NA is a
+## different case: the user's data do contain it. The code that drops those rows
+## lists such units in the data attribute `gllvmTMB_all_na_units`. The attribute
+## stays on `fit$data`, so a refit on that data is not refused either.
+.empty_factor_levels <- function(x) {
+  if (!is.factor(x)) return(NULL)
+  empty <- setdiff(levels(x), as.character(unique(x[!is.na(x)])))
+  if (length(empty)) empty else NULL
+}
+
+.abort_empty_unit_levels <- function(data, unit) {
+  ## A missing unit label has its own error, which explains these empty levels.
+  if (anyNA(data[[unit]])) return(invisible(NULL))
+  empty <- setdiff(
+    .empty_factor_levels(data[[unit]]),
+    attr(data, "gllvmTMB_all_na_units", exact = TRUE)
+  )
+  if (length(empty)) {
+    cli::cli_abort(c(
+      "Unit column {.field {unit}} has {length(empty)} level{?s} with no rows in {.arg data}: {.val {empty}}.",
+      "i" = "Every declared level counts as a unit, so an empty level adds a unit with a latent score of zero that no data inform.",
+      ">" = "Call {.code droplevels()} on the {.field {unit}} column before fitting, so its levels match the units actually observed."
+    ), class = "gllvmTMB_empty_unit_level")
+  }
+  invisible(NULL)
+}
+
 .abort_one_level_fixed_factors <- function(mf) {
   tt <- stats::terms(mf)
   resp_idx <- attr(tt, "response")
@@ -4110,7 +4142,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (has_binom && !is.null(weights) && is.numeric(weights) &&
         length(weights) == nrow(data)) {
       n_trials <- as.numeric(weights)
-      if (any(!is.finite(n_trials)) || any(n_trials <= 0))
+      ## A masked row (response = "include") needs no trial count; it gets a
+      ## safe sentinel below. gllvmTMB_wide() writes 0 there (#589, #2051).
+      n_trials_obs <- if (is.null(is_y_observed)) n_trials else
+        n_trials[as.logical(is_y_observed)]
+      if (any(!is.finite(n_trials_obs)) || any(n_trials_obs <= 0))
         cli::cli_abort(c(
           "`weights` (used as binomial size) must be positive and finite.",
           ">" = "Pass a positive finite trial count per row, e.g. {.code weights = n_trials}."
@@ -4249,6 +4285,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     weights_i[family_id_vec %in% c(1L, 8L)] <- 1.0
   } else {
     weights_i <- rep(1.0, n_obs)
+  }
+  ## Some zero weights are fine; with no positive weight on any observed
+  ## response the likelihood is constant and any estimate "converges" (#1950).
+  if (!any(is_y_observed == 1L & weights_i > 0)) {
+    cli::cli_abort(c(
+      "Every observed response has zero likelihood weight, so no data enter the fit.",
+      "i" = "Some {.arg weights} may be zero; at least one observed response needs a positive weight.",
+      ">" = "Check how {.arg weights} was computed, or omit it for an unweighted fit."
+    ), class = "gllvmTMB_all_zero_likelihood_weight")
   }
   weighted_objective <- any(
     !(family_id_vec %in% c(1L, 8L)) &

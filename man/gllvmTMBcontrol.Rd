@@ -44,7 +44,8 @@ gllvmTMBcontrol(
   va_polish = TRUE,
   priors = NULL,
   julia_bridge = FALSE,
-  ...
+  ...,
+  opt
 )
 }
 \arguments{
@@ -539,6 +540,8 @@ refuses them. Ignored when \code{engine = "tmb"}.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning,
 except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
+
+\item{opt}{Not a setting. Supplying it is an error that points to \code{optArgs}.}
 }
 \value{
 A \code{gllvmTMBcontrol} list.

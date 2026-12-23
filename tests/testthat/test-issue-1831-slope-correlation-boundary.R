@@ -9,18 +9,25 @@
 }
 
 test_that("each reported slope correlation is screened (#1831)", {
-  flags <- function(...) {
-    gllvmTMB:::.gllvmTMB_boundary_flags(list(report = list(...), use = list()))
+  object <- function(...) list(report = list(...), use = list())
+  screened <- function(...) {
+    gllvmTMB:::.gllvmTMB_slope_correlation_params(object(...))$name
   }
   R <- diag(4)
   R[1, 2] <- R[2, 1] <- 0.3
-  expect_length(flags(cor_b = 0.99, cor_b_mat = R, cor_spde_field = R), 0L)
-  expect_length(flags(cor_b = NaN), 0L)
-  expect_identical(flags(cor_b = -0.999), "boundary_cor_b")
-  expect_identical(flags(cor_spde_b = 0.999), "boundary_cor_spde_b")
+  expect_null(screened(cor_b = 0.99, cor_b_mat = R, cor_spde_field = R))
+  expect_null(screened(cor_b = NaN))
+  expect_identical(screened(cor_b = -0.999), "cor_b")
+  expect_identical(screened(cor_spde_b = 0.999), "cor_spde_b")
   R[3, 4] <- R[4, 3] <- -0.9999
-  expect_identical(flags(cor_b_mat = R), "boundary_cor_b_mat")
-  expect_identical(flags(cor_spde_field = R), "boundary_cor_spde_field")
+  expect_identical(screened(cor_b_mat = R), "cor_b_mat")
+  expect_identical(screened(cor_spde_field = R), "cor_spde_field")
+  ## `boundary_flags` decides whether the automatic warm restart runs, so a
+  ## correlation listed there would change estimates.
+  expect_length(
+    gllvmTMB:::.gllvmTMB_boundary_flags(object(cor_b = -0.999, cor_b_mat = R)),
+    0L
+  )
 })
 
 test_that("a phylo_indep slope fit with correlation 1 is a boundary fit (#1831)", {
@@ -48,6 +55,11 @@ test_that("a phylo_indep slope fit with correlation 1 is a boundary fit (#1831)"
   expect_true("cor_b_mat" %in% fit$fit_health$boundary_params$name)
   expect_identical(fit$opt$convergence, 0L)
   expect_identical(fit$convergence_status, "boundary")
+  expect_length(fit$fit_health$boundary_flags, 0L)
+  chk <- suppressWarnings(suppressMessages(check_gllvmTMB(fit)))
+  row <- chk[chk$component == "boundary_flags", ]
+  expect_identical(as.character(row$status), "WARN")
+  expect_identical(as.character(row$value), "boundary_cor_b_mat")
 })
 
 test_that("a moderate slope correlation stays converged (#1831)", {

@@ -1,0 +1,16 @@
+cfg n ko m_out m_in = 10 3 2 2
+done n 10 ko 3 m_out 2 m_in 2 
+        0.87 real         0.63 user         0.10 sys
+           261226496  maximum resident set size
+cfg n ko m_out m_in = 40 9 6 8
+done n 40 ko 9 m_out 6 m_in 8 
+        1.37 real         1.08 user         0.15 sys
+           804585472  maximum resident set size
+cfg n ko m_out m_in = 40 15 6 8
+done n 40 ko 15 m_out 6 m_in 8 
+        2.82 real         2.38 user         0.32 sys
+          2172715008  maximum resident set size
+cfg n ko m_out m_in = 200 9 6 8
+done n 200 ko 9 m_out 6 m_in 8 
+        3.42 real         2.86 user         0.42 sys
+          2989375488  maximum resident set size

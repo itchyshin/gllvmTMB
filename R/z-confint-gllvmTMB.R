@@ -869,7 +869,12 @@
   no_se_msg <- c(
     "{.fn {caller}} needs standard errors, and this fit has none.",
     "x" = "This fit has no {.field sd_report}: {reason}",
-    ">" = "Compute them without refitting: {.code fit <- standard_errors(fit)}"
+    ">" = if (.gllvmTMB_standard_errors_refused(object)) {
+      paste0("Standard errors cannot be computed for this fit.",
+             .gllvmTMB_no_standard_errors_advice(object))
+    } else {
+      "Compute them without refitting: {.code fit <- standard_errors(fit)}"
+    }
   )
   if (offer_route) {
     no_se_msg <- c(

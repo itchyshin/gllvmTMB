@@ -42,16 +42,14 @@ test_that(".aghq_engine_label defaults to Laplace", {
   expect_equal(gllvmTMB:::.aghq_engine_label(fit2), "Laplace")
 })
 
-test_that(".aghq_engine_label parses AGHQ reason", {
+test_that(".aghq_engine_label names the node count and the kind of fit", {
   fit <- list(aghq = list(
     used = TRUE,
     k = 5L,
     reason = "quadrature on z_B (d = 2, k = 5, 25 nodes); ok"
   ))
   lab <- gllvmTMB:::.aghq_engine_label(fit)
-  expect_match(lab, "AGHQ")
-  expect_match(lab, "5")
-  expect_match(lab, "25")
+  expect_identical(lab, "AGHQ (k = 5, loadings only)")
 })
 
 test_that(".aghq_check_engine_consistency stays silent for one fit", {

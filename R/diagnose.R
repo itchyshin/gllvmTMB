@@ -245,7 +245,12 @@
     max(se, na.rm = TRUE)
   }
   restart_history <- object$restart_history %||% data.frame()
-  selected_restart <- if (
+  ## `restart_history` records the Laplace warm start. Its restart number is
+  ## not the AGHQ start, which is in `fit$aghq$start_used`.
+  aghq_fit <- isTRUE(object$aghq$used)
+  selected_restart <- if (aghq_fit) {
+    NA_integer_
+  } else if (
     nrow(restart_history) > 0L &&
       "selected" %in% names(restart_history) &&
       any(restart_history$selected)
@@ -316,7 +321,9 @@
   converged <- identical(convergence_status, "converged")
 
   health <- list(
-    optimizer = if (nrow(restart_history) > 0L) {
+    optimizer = if (aghq_fit) {
+      object$aghq$optimizer %||% NA_character_
+    } else if (nrow(restart_history) > 0L) {
       restart_history$optimizer[which.max(restart_history$selected)]
     } else {
       NA_character_
@@ -2029,8 +2036,11 @@ check_gllvmTMB <- function(
   is_mspl <- .gllvmTMB_is_mspl(object)
   health <- object$fit_health %||% .gllvmTMB_build_fit_health(object)
   hessian_rank <- .gllvmTMB_hessian_rank(object)
+  ## An AGHQ route that measured its own convergence is judged on that record;
+  ## the Laplace-style rows below would read the wrong objective.
+  aghq_record <- if (is_mspl) NULL else .aghq_measured_record(object)
   rows <- list(
-    .gllvmTMB_check_row(
+    if (is.null(aghq_record)) .gllvmTMB_check_row(
       "optimizer_convergence",
       if (isTRUE(health$convergence == 0L)) "PASS" else "FAIL",
       health$convergence,
@@ -2041,14 +2051,28 @@ check_gllvmTMB <- function(
         health$message %||% "optimizer did not report clean convergence"
       },
       "try multiple starts, stronger starts, rescaling, or an alternative optimizer"
+    ) else .gllvmTMB_check_row(
+      "optimizer_convergence",
+      if (aghq_record$converged) "PASS" else "FAIL",
+      health$convergence,
+      "0",
+      paste0("AGHQ record: ", aghq_record$stop_reason),
+      "raise aghq, add traits or sites, lower the rank, or refit with gllvmTMBcontrol(aghq = FALSE)"
     ),
-    .gllvmTMB_check_row(
+    if (is.null(aghq_record)) .gllvmTMB_check_row(
       "convergence_status",
       if (identical(health$convergence_status, "converged")) "PASS" else "WARN",
       health$convergence_status %||% NA_character_,
       "converged",
       "first match of not_converged, boundary, degenerate; a warning, not an error",
       "see fit$fit_health$boundary_params and the gradient, Hessian and boundary rows"
+    ) else .gllvmTMB_check_row(
+      "convergence_status",
+      if (aghq_record$converged) "PASS" else "WARN",
+      if (aghq_record$converged) "converged" else "not_converged",
+      "converged",
+      "taken from the AGHQ route's own convergence record",
+      "see fit$aghq$stop_reason"
     ),
     .gllvmTMB_check_row(
       "max_gradient",
@@ -2194,7 +2218,17 @@ check_gllvmTMB <- function(
         "number of optimizer starts recorded on the fit",
         "refit with current gllvmTMB if provenance is missing"
       ),
-      .gllvmTMB_check_row(
+      if (isTRUE(object$aghq$used)) .gllvmTMB_check_row(
+        "aghq_start",
+        if (is.finite(object$aghq$start_used %||% NA_real_) &&
+            isTRUE(object$aghq[["starts_agree"]] %||% TRUE)) "PASS" else "INFO",
+        object$aghq$start_used %||% NA_integer_,
+        "finite start id",
+        paste0(sprintf("AGHQ start with the best final objective, of %s run",
+                       object$aghq$n_starts %||% NA_integer_),
+               .aghq_starts_note(object$aghq)),
+        "restart_history above is the Laplace warm start, not the AGHQ start"
+      ) else .gllvmTMB_check_row(
         "selected_restart",
         if (is.finite(health$selected_restart)) "PASS" else "WARN",
         health$selected_restart,
@@ -2238,7 +2272,11 @@ check_gllvmTMB <- function(
           flag,
           "none",
           "near-boundary loading or variance component detected",
-          "consider lower rank, simpler covariance, or stronger starts"
+          if (is.null(.aghq_measured_record(object))) {
+            "consider lower rank, simpler covariance, or stronger starts"
+          } else {
+            "consider lower rank or simpler covariance"
+          }
         ))
       )
     }
@@ -2703,6 +2741,36 @@ check_gllvmTMB <- function(
     }
   }
 
+  ## An AGHQ route with no standard errors: the Hessian rows do not apply.
+  if (!is_mspl && isTRUE(object$aghq$nested_poisson) && is.null(object$sd_report)) {
+    no_se <- c("sdreport", "pd_hessian", "hessian_rank", "max_fixed_se")
+    rows <- lapply(rows, function(row) {
+      if (row$component %in% no_se) {
+        row$status <- "INFO"
+        row$value <- "withheld"
+        row$threshold <- "not applicable"
+        row$message <- "this AGHQ route has no standard errors; the estimates remain usable"
+        row$action <- "refit with gllvmTMBcontrol(aghq = FALSE) for Laplace-based inference"
+      }
+      row
+    })
+  }
+  unique_zero <- if (isTRUE(object$aghq$used)) .aghq_unique_sd_at_zero(object)
+  if (!is.null(unique_zero)) {
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      "aghq_unique_sd_at_zero",
+      "INFO",
+      sprintf("%d of %d", unique_zero[["zero"]], unique_zero[["total"]]),
+      "none",
+      "unique SDs estimated at zero (the shared factors carry all of that trait's variation)",
+      if (unique_zero[["zero"]] > 0L) {
+        "a zero unique SD is a boundary estimate, not a failed fit"
+      } else {
+        "no unique SD is at zero"
+      }
+    )))
+  }
+
   out <- do.call(rbind, rows)
   rownames(out) <- NULL
   out
@@ -2925,7 +2993,17 @@ gllvmTMB_diagnose <- function(
     hints <- c(hints, paste(binomial_screen$message[[1L]],
                            binomial_screen$action[[1L]]))
   }
-  if (!isTRUE(san$converged)) {
+  aghq_rec <- san$aghq_record
+  if (!is.null(aghq_rec) && !isTRUE(san$converged)) {
+    hints <- c(
+      hints,
+      paste0(
+        "AGHQ did not converge: ", aghq_rec$stop_reason, ". ",
+        "More starts will not help; raise `aghq`, add traits or sites, lower ",
+        "the rank, or refit with `gllvmTMBcontrol(aghq = FALSE)`."
+      )
+    )
+  } else if (is.null(aghq_rec) && !isTRUE(san$converged)) {
     hints <- c(
       hints,
       paste(
@@ -2937,7 +3015,7 @@ gllvmTMB_diagnose <- function(
       )
     )
   }
-  if (!is_mspl && !isTRUE(object$likelihood_weights$active) &&
+  if (!is_mspl && is.null(aghq_rec) && !isTRUE(object$likelihood_weights$active) &&
       isTRUE(object$use$rr_B) && !isTRUE(object$aghq$penalised) &&
       any(object$tmb_data$family_id_vec == 1L) &&
       (!isTRUE(san$converged) || identical(san$pd_hessian, FALSE))) {
@@ -2948,7 +3026,17 @@ gllvmTMB_diagnose <- function(
       "posterior SDs and compare prior scales before interpretation."
     ))
   }
-  if (isTRUE(san$max_gradient >= gradient_thresh)) {
+  if (!is.null(aghq_rec) && !is.null(san$unique_sd_at_zero) &&
+      san$unique_sd_at_zero[["zero"]] > 0L) {
+    hints <- c(
+      hints,
+      sprintf(
+        "%d of %d unique SDs are at zero: the shared factors carry all of those traits' variation. This is a boundary estimate, not a failed fit.",
+        san$unique_sd_at_zero[["zero"]], san$unique_sd_at_zero[["total"]]
+      )
+    )
+  }
+  if (is.null(aghq_rec) && isTRUE(san$max_gradient >= gradient_thresh)) {
     hints <- c(
       hints,
       paste(
@@ -2962,7 +3050,7 @@ gllvmTMB_diagnose <- function(
       )
     )
   }
-  if (!isTRUE(san$pd_hessian)) {
+  if (!isTRUE(san$pd_hessian) && !(!is.null(aghq_rec) && is.na(san$pd_hessian))) {
     hints <- c(
       hints,
       if (is_mspl) {
@@ -3017,6 +3105,12 @@ gllvmTMB_diagnose <- function(
     ,
     drop = FALSE
   ]
+  ## The AGHQ hint above already covers unique SDs at zero.
+  if (!is.null(aghq_rec) && !is.null(san$unique_sd_at_zero) &&
+      san$unique_sd_at_zero[["zero"]] > 0L) {
+    chk_warn <- chk_warn[!(chk_warn$value == "near_zero_sd_B" |
+                             chk_warn$component == "near_zero_psi_unit"), , drop = FALSE]
+  }
   if (nrow(chk_warn) > 0L) {
     for (i in seq_len(nrow(chk_warn))) {
       row <- chk_warn[i, , drop = FALSE]

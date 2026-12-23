@@ -196,3 +196,25 @@ standard_errors <- function(fit) {
   fit$fit_health[keep] <- old_health[keep]
   fit
 }
+
+## TRUE when `standard_errors(fit)` would refuse, so no message may send the
+## user there (nested AGHQ, weighted objectives, MSPL).
+## What to do instead, by cause; "" where no refit gives standard errors.
+.gllvmTMB_no_standard_errors_advice <- function(fit) {
+  if (isTRUE(fit$aghq$nested_poisson)) {
+    " Refit with gllvmTMBcontrol(aghq = FALSE) for Laplace-based standard errors."
+  } else if (isTRUE(fit$likelihood_weights$active)) {
+    " Refit with unit likelihood weights for ordinary standard errors."
+  } else {
+    ""
+  }
+}
+
+.gllvmTMB_standard_errors_refused <- function(fit) {
+  inherits(tryCatch({
+    .gllvmTMB_mspl_assert_inference(fit, "standard_errors")
+    .gllvmTMB_require_unweighted_inference(fit, "standard_errors()",
+                                           prior_curvature = TRUE)
+    NULL
+  }, error = function(e) e), "error")
+}

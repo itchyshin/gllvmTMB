@@ -3384,6 +3384,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' 2. If that fails to converge cleanly, switch the optimiser to
 #'    `optim` with `BFGS`:
 #'    `gllvmTMBcontrol(optimizer = "optim", optArgs = list(method = "BFGS"))`.
+#'    This fallback does not help zero-inflated families. Judge such a fit by
+#'    `fit$fit_health$convergence_status`, `max_gradient` and
+#'    `min_random_curvature` (a large gradient or a curvature near zero means
+#'    the fit is not a maximum), not by `converged` alone, which is also
+#'    `FALSE` for a sound fit with a parameter at its boundary.
 #' 3. `start_method = list(method = "res", jitter.sd = 0.2)` is
 #'    **soft-deprecated as of 0.6.0** and warns once per session. It still
 #'    fits: it decomposes the fixed-effect residual matrix into starting

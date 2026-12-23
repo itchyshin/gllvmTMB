@@ -115,7 +115,14 @@ chibar2_pvalue <- function(LRT, q) {
   }
   q <- as.integer(q)
   j <- seq_len(q)
-  sum(choose(q, j) * 2^(-q) * stats::pchisq(LRT, df = j, lower.tail = FALSE))
+  ## Normalised Binomial(q, 1/2) mixing weights. choose(q, j) * 2^(-q)
+  ## overflows (choose(1030, 515) > .Machine$double.xmax) or underflows
+  ## (2^(-q) -> 0) for large q and silently returned Inf or NaN; dbinom()
+  ## computes the same weights stably. The final cap only guards against
+  ## rounding of the summed weights pushing the result just above 1.
+  p <- sum(stats::dbinom(j, size = q, prob = 0.5) *
+    stats::pchisq(LRT, df = j, lower.tail = FALSE))
+  min(p, 1)
 }
 
 #' Boundary likelihood-ratio test for one or more variance components

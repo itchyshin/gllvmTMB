@@ -1,4 +1,5 @@
 test_that("missing predictor Gamma Laplace uses the observed joint Hessian", {
+  skip_on_cran()
   # GLLVModels.jl #1717, 0a86c417aa04c04d43c998a5ced20df853ccf7d4,
   # test/test_missing_predictor_multi.jl. Only the benchmark site's response
   # enters the comparison. Other sites establish the fitted model's design.

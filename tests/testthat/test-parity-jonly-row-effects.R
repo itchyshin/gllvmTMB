@@ -8,6 +8,7 @@
 # See itchyshin/GLLVModels.jl#1649 (jonly_row_effects).
 
 test_that("fixed and random site intercepts match Poisson row effects in Julia", {
+  skip_on_cran()
   withr::local_seed(20261204)
   Y <- matrix(c(
     31, 17, 31, 32, 26, 8, 22, 28, 11, 3, 18, 11,

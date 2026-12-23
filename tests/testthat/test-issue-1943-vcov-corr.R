@@ -58,3 +58,21 @@ test_that("#1943 vcov(..., corr = TRUE) keeps pinned coefficients NA without a w
   expect_equal(C[free, free], stats::cov2cor(V[free, free]), tolerance = 1e-8)
   expect_identical(dimnames(C), dimnames(V))
 })
+
+test_that("#1943 vcov(..., corr = TRUE) gives NA for a zero or negative variance", {
+  skip_on_cran()
+  set.seed(1943)
+  df <- expand.grid(trait = factor(c("a", "b")), site = factor(seq_len(40L)))
+  df$x <- rep(stats::rnorm(40L), each = 2L)
+  df$value <- stats::rnorm(nrow(df), 0.3 * df$x)
+  fit <- suppressMessages(gllvmTMB(
+    value ~ 0 + trait + trait:x,
+    data = df, unit = "site", family = stats::gaussian()
+  ))
+  idx <- which(rownames(fit$sd_report$cov.fixed) == "b_fix")
+  fit$sd_report$cov.fixed[idx[1L], idx[1L]] <- 0
+  fit$sd_report$cov.fixed[idx[2L], idx[2L]] <- -0.01
+  expect_no_warning(C <- vcov(fit, corr = TRUE))
+  expect_true(all(is.na(C[1:2, ])) && all(is.na(C[, 1:2])))
+  expect_equal(unname(diag(C)[3:4]), c(1, 1))
+})

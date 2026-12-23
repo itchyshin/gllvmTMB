@@ -33,9 +33,17 @@ test_that("a failed forward report falls back to a backward difference", {
   expect_equal(jac$J[1, 1], 0.5, tolerance = 1e-4)
 })
 
-test_that("the forward difference is unchanged when every report succeeds", {
+test_that("the central difference is used when every report succeeds", {
   fit <- mock_fit(function(p) list(sd_phy_diag = exp(p), sd_q = 1))
   jac <- gllvmTMB:::.phylo_signal_jacobian(fit, T = 1L)
-  eps <- 1e-6
-  expect_equal(jac$J[1, 1], (exp(2 * eps) / (exp(2 * eps) + 1) - 0.5) / eps)
+  expect_equal(jac$J[1, 1], 0.5, tolerance = 1e-8)
+})
+
+test_that("a failed backward report falls back to a forward difference", {
+  fit <- mock_fit(function(p) {
+    if (p < 0) stop("backward step outside the valid region")
+    list(sd_phy_diag = exp(p), sd_q = 1)
+  })
+  jac <- gllvmTMB:::.phylo_signal_jacobian(fit, T = 1L)
+  expect_equal(jac$J[1, 1], 0.5, tolerance = 1e-4)
 })

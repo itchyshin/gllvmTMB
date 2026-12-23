@@ -50,7 +50,7 @@
 #' @param entries Optional matrix or data.frame of `(i, k)` index
 #'   pairs specifying which Lambda entries to profile. Default `NULL`
 #'   profiles every entry that is NOT pinned (i.e. every free entry
-#'   the data informs). Pinned entries are skipped. An explicit
+#'   the data informs), so pinned entries are skipped. An explicit
 #'   selector that names a pinned or engine-fixed entry is an error.
 #' @param n_grid Integer; number of grid points per entry. Default 11.
 #' @param grid_extent Numeric; total grid width as a multiple of a

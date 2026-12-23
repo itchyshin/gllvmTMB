@@ -1,4 +1,5 @@
 test_that("ordinal likelihoods and scores match the Julia far-tail reference", {
+  skip_on_cran()
   # GLLVModels.jl #1719, 48d72c38c675a078f6e2cb9a83d4a48521bc9310,
   # test/auto/test_ordinal_logscale_tail.jl. For the upper category, move
   # eta by one to account for the second cutoff at 1 in this test.

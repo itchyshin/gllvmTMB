@@ -95,6 +95,8 @@ jonly_em_fa_ppca_ref <- list(
   )
 )
 
+## The two PPCA cases repeat gaussian_K1 and gaussian_K2 in
+## test-gllvmjl-parity-fixtures.R; the two EM FA cases are only checked here.
 for (case in names(jonly_em_fa_ppca_ref)) {
   test_that(paste("gllvmTMB Gaussian fit matches GLLVModels.jl", case), {
     skip_on_cran()

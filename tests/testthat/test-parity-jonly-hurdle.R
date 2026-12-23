@@ -1,4 +1,7 @@
 test_that("separate occurrence and truncated Poisson fits match Julia's hurdle fit", {
+  skip_on_cran()
+  # Scope of the two-fit mapping: one latent factor on the positive counts, a
+  # separate presence intercept for each trait, and Laplace integration.
   # Seed 20261204. References are from fit_hurdle_poisson_gllvm(Y; K = 1)
   # in GLLVModels.jl dc132ec95c90a1172dda90e2f7ba25c885698898.
   fixture <- test_path("fixtures", "gllvmjl-parity")

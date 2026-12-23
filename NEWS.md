@@ -1,5 +1,17 @@
 # gllvmTMB development
 
+* `vcov(fit, corr = TRUE)` now gives `NA` in the row and column of a coefficient whose estimated variance is zero or negative. It used to show 1 on the diagonal, with `NaN` elsewhere in the row and a warning (refs #1943).
+
+* Starting values for models with several latent axes now keep every loading when two leading traits have almost identical loadings. This applies to the loading rotation and to the SVD restart; a small nonzero loading could be dropped before. Only starting values are affected.
+
+* `loading_profile()` now stops, with class `gllvmTMB_loading_profile_fixed_entry`, when `entries` names a fixed loading (pinned by `lambda_constraint` or fixed at zero by the model). It used to replace the fixed value with each grid value and so profile a different model. `entries = NULL` still skips fixed loadings.
+
+* Wald intervals for phylogenetic signal are now `NA` when the model cannot be evaluated on either side of an estimate. The derivative used to be taken as zero, which could give a falsely narrow interval. When only one side fails, a one-sided difference is used.
+
+* Hurdle negative binomial (GLLVModels.jl `fit_hurdle_nb_gllvm()`) is recorded as a known parity gap, not a supported mapping: Julia fits one shared NB2 size, `truncated_nbinom2()` fits one per trait, and the Laplace curvature differs. A skipped test, `test-parity-jonly-hurdle-nb-known-gap.R`, carries the reason (#2063).
+
+* A regression test matches GLLVModels.jl's hurdle Poisson fit using separate `binomial()` and `truncated_poisson()` fits. It checks the joint log-likelihood and the shared covariance, and the mapping covers only this case: one latent factor on the positive counts, a separate presence intercept for each trait, and Laplace integration (#2063).
+
 * Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
 
 * `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).
@@ -326,11 +338,9 @@
 * An explicit `indep()` or `diag()` on single-observation ordinal traits is mapped off, with a warning, under the same identifiability gate as the default between-unit Psi. One observation per (trait, unit) cannot separate that diagonal from the fixed threshold scale (#1574).
 * `predict(newdata = )` now re-adds the per-trait spatial intercept and slope fields of `spatial_dep(1 + x | coords)` and `spatial_indep(1 + x | coords)` (the `spde_dep_slope` tier, together with the `spde_slope` switch it runs through), so on training rows it reproduces the fitted linear predictor exactly instead of omitting the tier with a warning. New rows use their own coordinates, their own trait and their own value of `x`; a row with a missing `x` gets `NA`. If `newdata` lacks `x` or the coordinate columns, the tier is still named in the warning, and coordinates outside the mesh are reported as they are for the other spatial fields. Not covered by this entry, and still named in the warning: `spatial_slope()` response-column slopes (refs #1138).
 * Bootstrap wrappers keep `nsim = 500`. That default no longer warns that it is too small. The warning names `nsim`, and the `profile_ci_total_variance()` hint is shown only when the bootstrap asks for Sigma diagonals. `bootstrap_Sigma()` still warns when `n_boot` is below 999 (#1576).
-* Hurdle negative binomial (GLLVModels.jl `fit_hurdle_nb_gllvm()`) is recorded as a known parity gap, not a supported mapping: Julia fits one shared NB2 size, `truncated_nbinom2()` fits one per trait, and the Laplace curvature differs. A skipped test, `test-parity-jonly-hurdle-nb-known-gap.R`, carries the reason (#2063).
 * `compare_dep_vs_two_psi()` and `compare_indep_vs_two_psi()` pass the stored phylogeny inside the generated `phylo_*()` keyword. The refit no longer prints the global `phylo_vcv` / `phylo_tree` deprecation (#1568).
 * `engine = "julia"` now stops on `REML = TRUE`, a non-`NULL` `lambda_constraint` and a non-`NULL` `known_V` (class `gllvmTMB_julia_unsupported_arg`) instead of silently ignoring them (#1347).
 * `engine = "julia"` now also stops on `cluster2`, `phylo_vcv`, `phylo_tree`, `mesh` and `missing = miss_control(predictor = "model")` (class `gllvmTMB_julia_unsupported_arg`), and on non-default `d_B`, `d_W`, `init_strategy`, `start_method`, `aghq` and `aghq_ridge` in `gllvmTMBcontrol()` (class `gllvmTMB_julia_unsupported_control`). These were accepted and never reached GLLVModels.jl (#1347).
-* A regression test matches GLLVModels.jl's hurdle Poisson fit using separate `binomial()` and `truncated_poisson()` fits. It checks the joint log-likelihood and the shared covariance for one latent factor on the positive counts, with trait-specific occurrence intercepts and Laplace integration (#2063).
 * `offset()` now admits a nonzero offset on `binomial(cloglog)` rows (change of support, e.g. `log(area)`), not only on count families and not only inside an integrated `isdm_sources()` fit. `binomial(logit)` and `binomial(probit)` still refuse a nonzero offset (#946).
 * `gllvmTMB_check_consistency()` now stops with a "simulation not available"
   error when the template cannot simulate new responses (it currently cannot),

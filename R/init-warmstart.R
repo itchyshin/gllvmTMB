@@ -555,7 +555,9 @@
   ## Rotate so the top rank x rank block of Lambda is lower triangular with a
   ## positive diagonal (the packed layout of `gll_unpack_rr_loadings()`); the
   ## scores take the same orthogonal rotation, so Lambda %*% t(Z) is unchanged.
-  Q <- qr.Q(qr(t(L[seq_len(rank), , drop = FALSE])))
+  ## tol = 0 disables LINPACK column moves, as in
+  ## .gllvmTMB_lower_triangular_rotation(): the packing below needs trait order.
+  Q <- qr.Q(qr(t(L[seq_len(rank), , drop = FALSE]), tol = 0))
   L <- L %*% Q
   Z <- Z %*% Q
   sgn <- sign(diag(L[seq_len(rank), , drop = FALSE]))

@@ -1,4 +1,5 @@
 test_that("unconditional binomial simulation uses the fitted ten-trial size", {
+  skip_on_cran()
   # Same 4-trait, 60-site fixture and mean tolerance as GLLVModels.jl #1720,
   # head 5e1228e46d4bf085549459c7b9293c2df984c3d4, test/test_simulate.jl.
   # The package RNGs differ, so compare support and mean rather than draws.

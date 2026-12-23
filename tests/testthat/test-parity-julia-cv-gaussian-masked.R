@@ -1,4 +1,5 @@
 test_that("Gaussian CV refits use the same observed cells as the Julia fixture", {
+  skip_on_cran()
   # GLLVModels.jl #1722, ae1c5a305726ca1d5115f410b08441229421dc2c,
   # test/test_cv.jl, no-X case. The fixture carries the Julia fold assignments.
   # At the data-generating parameters, Julia's observed-cell multivariate

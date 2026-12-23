@@ -49,3 +49,6 @@ shared sites or more.
 
 About 160 core-hours, so 2 to 2.5 hours on 100 cores of Totoro. Ten fits with 300 sites are
 timed first. If the estimate then exceeds 3 hours, the study is not started.
+
+Timed before the start (dataset numbers 901 to 906, not used in the study): about 120 s per fit
+with 100 sites and 320 to 380 s with 300. That makes about 110 core-hours, so about 1.5 hours.

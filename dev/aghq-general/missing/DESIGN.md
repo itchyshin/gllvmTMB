@@ -48,18 +48,20 @@ factors, the pairs must determine 2p - 1 loadings.
   (`identification/recheck.py`).
 - Two partners per trait is necessary but not sufficient.
 
-Proposed check, before fitting:
+Check before fitting (`.aghq_nested_pattern`):
 
-1. Count a pair as seen only if it shares a minimum number of sites, set from the pilot.
-   Pairs below it stay in the likelihood.
-2. Refuse with fewer than five traits, or when a trait has fewer than two partners, and
-   name the trait.
-3. Refuse when the derivative matrix has rank below 2p - 1 at three fixed random
-   loadings (restore the caller's random state).
-4. Warn when the solution is not certified unique: start from five traits missing at most
-   one pair, then keep adding traits with two partners already in.
-5. Warn when dropping any one trait fails step 3, since a trait with loadings near zero
-   tells nothing about the others. After fitting, repeat step 3 at the estimate.
+1. Refuse when a trait was recorded together with fewer than two others, and name every
+   such trait.
+2. Refuse when the derivative matrix has rank below 2p - 1 at fixed random loadings, and
+   list the pairs never seen together.
+3. Caution when the solution is not certified unique, when the factors rest on pairs with
+   fewer than 10 shared sites, or when some traits are essential: if their loadings are near
+   zero, the rest cannot be estimated. With five traits every trait is essential, on a
+   complete panel too, so nothing is said.
+
+Few shared sites give a caution and not a refusal, because complete panels have no minimum
+number of sites either. An independent check compared the rank and uniqueness steps with
+exact arithmetic for every pattern of five and six traits, and found no wrong answer.
 
 None of this promises that the data are informative enough.
 

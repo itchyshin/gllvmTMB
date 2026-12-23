@@ -1841,6 +1841,7 @@
     crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns,
                                           poisson = poisson || nbinom1 || nbinom2 || beta_binomial)
   }
+  copy_state <- new.env(parent = emptyenv())
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
                             fit_args = dots, occurrence = hurdle_occurrence, original = hurdle_y) {
     if (!is.null(diagonal_ic_kernel)) {
@@ -1866,8 +1867,12 @@
       fit_args$control$warn_runaway <- FALSE
     }
     fit_model <- function(arguments) {
-      do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
-        family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments))
+      ## One warning about exact copies of rows for the whole selection.
+      .gllvmTMB_copy_warning_once(
+        do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
+          family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments)),
+        copy_state
+      )
     }
     fit <- fit_model(fit_args)
     if (beta_binomial && crossed_terms &&

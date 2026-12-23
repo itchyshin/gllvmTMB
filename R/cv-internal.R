@@ -360,7 +360,12 @@
     ),
     aux
   )
-  do.call(gllvmTMB, call_args)
+  ## The fit being cross-validated has already warned about exact copies of
+  ## rows; the fold refits do not repeat it.
+  .gllvmTMB_copy_warning_once(
+    do.call(gllvmTMB, call_args),
+    list2env(list(seen = TRUE), parent = emptyenv())
+  )
 }
 
 ## `value ~ 0 + trait`: the null_trait reference (trait means only, no

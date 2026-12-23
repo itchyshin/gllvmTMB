@@ -907,13 +907,19 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   fits <- vector("list", d_max)
   names(fits) <- as.character(ks)
   failed <- character(0L)
+  copy_state <- new.env(parent = emptyenv())
   if (use_bic_sites) n_sites <- rep(NA_integer_, d_max)
 
   for (k in ks) {
     f_k <- .select_lv_set_d(formula, k)
     t0 <- proc.time()[["elapsed"]]
+    ## Every rank refits the same data, so the warning about exact copies of
+    ## rows is let through once and muffled for the later ranks.
     fit_k <- tryCatch(
-      do.call(gllvmTMB, c(list(formula = f_k, data = data), dots)),
+      .gllvmTMB_copy_warning_once(
+        do.call(gllvmTMB, c(list(formula = f_k, data = data), dots)),
+        copy_state
+      ),
       error = function(e) e
     )
     elapsed <- proc.time()[["elapsed"]] - t0

@@ -1522,6 +1522,10 @@ gllvmTMB <- function(
     return(fit)
   }
 
+  ## Rows that are exact copies of another row are fitted, with one warning for
+  ## the whole fit (in place of the refusals of #1907 and #1951).
+  .gllvmTMB_warn_exact_copy_rows(formula, data, trait, unit, unit_obs, cluster)
+
   ## #1752: a documented one-grouping kernel call names its own grouping
   ## (`kernel_indep(unit, K = K)`) and does not pass `cluster`. The dense
   ## kernel reuses the cluster slot, so an omitted cluster must be that
@@ -3996,6 +4000,93 @@ gllvmTMBcontrol <- function(
 ## after the formula (common tutorial mistake). Without this, a family object
 ## lands in {.arg unit_obs} and {.code unit_obs %in% names(data)} coerces a
 ## length-12 logical vector (#1906). Names the arguments that are wrong.
+## Rows of `data` that are exact copies of an earlier row: the same value in
+## every column, so the same unit, trait, response and predictors. Returns their
+## row numbers.
+##
+## Ordinary replicated data must come back empty. Replicates share a unit and a
+## trait and can share a response value by chance (counts, binary responses,
+## rounded measurements). Two rules keep them out. A column that tells two rows
+## apart (a visit or sample number, say) means they are not copies, whether or
+## not the model uses it. And copies are reported only when they are the only
+## repeats in the data: if any unit and trait, with the same predictor values,
+## holds two different response values, the data are replicated by design and
+## nothing is reported. Rows with a missing response are left out.
+.gllvmTMB_exact_copy_rows <- function(formula, data, trait, unit,
+                                      unit_obs = NULL, cluster = NULL) {
+  if (!inherits(formula, "formula") || length(formula) < 3L ||
+      !is.data.frame(data) || nrow(data) < 2L) {
+    return(integer(0))
+  }
+  response <- intersect(all.vars(formula[[2L]]), names(data))
+  cols <- intersect(
+    names(data),
+    unique(c(all.vars(formula), trait, unit, unit_obs, cluster))
+  )
+  key <- setdiff(cols, response)
+  if (!length(response) || !length(key)) return(integer(0))
+  ## A matrix or list column does not paste to one label per row; the error is
+  ## caught below and no rows are reported.
+  row_label <- function(columns, rows) {
+    out <- do.call(paste, c(unname(as.list(data[rows, columns, drop = FALSE])), sep = "\r"))
+    stopifnot(length(out) == length(rows))
+    out
+  }
+  tryCatch({
+    rows <- which(stats::complete.cases(data[response]))
+    copy <- duplicated(row_label(names(data), rows))
+    if (!any(copy) ||
+        sum(!duplicated(row_label(cols, rows))) !=
+          sum(!duplicated(row_label(key, rows)))) {
+      return(integer(0))
+    }
+    rows[copy]
+  }, error = function(e) integer(0))
+}
+
+.gllvmTMB_warn_exact_copy_rows <- function(formula, data, trait, unit,
+                                           unit_obs = NULL, cluster = NULL) {
+  rows <- .gllvmTMB_exact_copy_rows(formula, data, trait, unit, unit_obs, cluster)
+  if (!length(rows)) return(invisible(NULL))
+  ## Wide `traits()` input is stacked before it gets here; name the wide rows.
+  source_row <- attr(data, ".gllvmTMB_traits_source_row", exact = TRUE)
+  if (length(source_row) == nrow(data)) rows <- unique(source_row[rows])
+  n <- length(rows)
+  shown <- utils::head(rows, 5L)
+  ## Plain text, so that cli does not read the row numbers as a quantity.
+  what <- if (n == 1L) {
+    "1 row of {.arg data} is an exact copy"
+  } else {
+    paste(n, "rows of {.arg data} are exact copies")
+  }
+  where <- paste0(
+    if (n == 1L) "Row " else "Rows ",
+    paste(shown, collapse = ", "),
+    if (n > length(shown)) paste0(" and ", n - length(shown), " more") else ""
+  )
+  cli::cli_warn(c(
+    paste(what, "of another row: the same unit, trait, response and predictor values, and the same value in every other column."),
+    "i" = "Each copy is fitted as a separate observation, so a row entered twice counts twice.",
+    "i" = paste0(where, "."),
+    ">" = "Remove the copies if rows were entered twice. If they are separate measurements that happen to agree, keep them and ignore this warning."
+  ), class = "gllvmTMB_exact_copy_rows")
+  invisible(NULL)
+}
+
+## Evaluate `expr`, a call that fits the same data again (one rank of a sweep,
+## one fold of a cross-validation). The warning about exact copies of rows is
+## let through the first time `state` sees it and muffled after that. `state`
+## is an environment; start it with `seen = TRUE` to muffle every time.
+.gllvmTMB_copy_warning_once <- function(expr, state) {
+  withCallingHandlers(
+    expr,
+    gllvmTMB_exact_copy_rows = function(w) {
+      if (isTRUE(state$seen)) invokeRestart("muffleWarning")
+      state$seen <- TRUE
+    }
+  )
+}
+
 .gllvmTMB_check_top_level_call_slots <- function(data, trait, unit, unit_obs, cluster) {
   is_name <- function(x) is.character(x) && length(x) == 1L && !is.na(x)
   bad <- c(

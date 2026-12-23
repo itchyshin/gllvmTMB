@@ -43,7 +43,8 @@
 #' @param psi_W Optional length-`n_traits` vector of trait-specific
 #'   within-unit (observation-level) variances --
 #'   `\boldsymbol\Psi_W = diag(psi_W)`.
-#' @param sigma2_eps Row-level residual variance. Default 0.5.
+#' @param sigma2_eps Row-level residual variance: one value for all traits, or
+#'   one value per trait (length `n_traits`). Default 0.5.
 #' @param seed Optional RNG seed. The caller's random-number state is restored on exit.
 #' @param ... Reserved for future extensions; currently ignored.
 #'
@@ -92,6 +93,14 @@ simulate_unit_trait <- function(n_units        = 50L,
   n_obs_per_unit <- as.integer(n_obs_per_unit)
   n_traits       <- as.integer(n_traits)
 
+  if (!length(sigma2_eps) %in% c(1L, n_traits)) {
+    cli::cli_abort(c(
+      "{.arg sigma2_eps} must have length 1 or {n_traits} (one value per trait).",
+      "x" = "Got length {length(sigma2_eps)}."
+    ))
+  }
+  sd_eps <- rep_len(sqrt(sigma2_eps), n_traits)
+
   ## ---- Truth defaults ------------------------------------------------------
   if (is.null(alpha)) alpha <- stats::rnorm(n_traits, mean = 0, sd = 1)
   stopifnot(length(alpha) == n_traits)
@@ -129,7 +138,7 @@ simulate_unit_trait <- function(n_units        = 50L,
       for (t in seq_len(n_traits)) {
         eta <- alpha[t] + b_mat[u, t] + w_uot[t]
         ## Gaussian response only at this stage.
-        y <- eta + stats::rnorm(1, sd = sqrt(sigma2_eps))
+        y <- eta + stats::rnorm(1, sd = sd_eps[t])
         rows[[length(rows) + 1L]] <- data.frame(
           unit             = u,
           observation      = o,

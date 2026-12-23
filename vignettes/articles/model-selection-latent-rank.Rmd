@@ -556,8 +556,11 @@ For beta-binomial logit responses, use `family = betabinomial()`
 and `criterion = "blocked_cv"`. Write each trait as
 `cbind(successes, failures)` in `traits()` and give each group one fold.
 Each measured cell needs at least two trials. A missing success or failure
-omits both counts for that cell. Each training set needs at least two
-observed groups and both successes and failures per trait. The held score
+omits both counts for that cell. This applies when one grouping column is
+shared by all kernels. In the crossed layouts below (a different grouping
+column for each kernel), R stops with an error if any response is missing.
+Each training set needs at least two observed groups and both successes and
+failures per trait. The held score
 uses the measured held denominators and the training estimates of precision.
 Inspect `grid$folds` for counts, scores and messages.
 
@@ -1184,21 +1187,8 @@ error before any fold is scored: R asks for at least two trials per observed
 cell, and Julia raises an `ArgumentError` with the same requirement. A
 missing response is different, as the limits after the table explain.
 
-Holding out right groups tests a different prediction task. Both
-packages score all eight right-group folds on this fixture and select
-`(0, 0)`. If a crossed beta-binomial fit stops with singular convergence
-under the default optimizer, R retries it once with BFGS on the same
-data. The retry applies to BIC candidates, training folds and the final
-refit. Explicit R optimizer settings turn it off. Inspect every fold when
-changing the grouping.
-
-R and Julia agree on seven of the eight held scores and on the selected
-ranks. They differ on the second fold for ranks `(0, 1)`: R scores
--81.675 and the Julia default scores -82.352. On that training fold the
-Julia default stops at a log-likelihood 0.016 below the one R reaches,
-and still reports convergence. In Julia, run `using Optim`
-and pass `optimizer = Optim.BFGS()` to get the R score on this fold. When a rank choice is close, refit with
-another optimizer and compare the results.
+Holding out right groups tests a different prediction task. The code
+below scores one fold per right group.
 
 ```{r crossed-beta-binomial-right-groups, eval=FALSE}
 right_folds <- as.integer(data$right)
@@ -1213,6 +1203,21 @@ stopifnot(right_cv$complete, nrow(right_cv$folds) == 8L,
           identical(right_cv$folds, right_fit$select_lv$folds))
 right_cv$folds
 ```
+
+Both packages score all eight right-group folds on this fixture and select
+`(0, 0)`. If a crossed beta-binomial fit stops with singular convergence
+under the default optimizer, R retries it once with BFGS on the same
+data. The retry applies to BIC candidates, training folds and the final
+refit. Explicit R optimizer settings turn it off. Inspect every fold when
+changing the grouping.
+
+R and Julia agree on seven of the eight held scores and on the selected
+ranks. They differ on the second fold for ranks `(0, 1)`: R scores
+-81.675 and the Julia default scores -82.352. On that training fold the
+Julia default stops at a log-likelihood 0.016 below the one R reaches,
+and still reports convergence. In Julia, run `using Optim`
+and pass `optimizer = Optim.BFGS()` to get the R score on this fold. When a rank choice is close, refit with
+another optimizer and compare the results.
 
 ## Compare Poisson ranks for three crossed groups
 
@@ -3479,8 +3484,8 @@ Read the table with these limits.
   reports on these small datasets is not caused by the missing cell. With
   no missing response, blocked CV already recorded failed folds and
   returned no winner for NB2 (6 of 8 folds, with the information scores
-  flagged incomplete) and for beta-binomial (2 of 8), each with the
-  Poisson-limit or binomial-limit message. NB1 scored all 8 folds on the
+  flagged incomplete) and for beta-binomial (2 of 8), each with a
+  message that the fit's extra-spread parameter had shrunk to zero, so the model could not be told apart from a plain Poisson or binomial model. NB1 scored all 8 folds on the
   complete data. We tried two positions for the missing cell. With the first
   trait missing in the third column of the response matrix, NB1 failed 3 of 8
   folds and returned no winner, and the NB2 and beta-binomial counts matched

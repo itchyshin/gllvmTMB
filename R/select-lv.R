@@ -765,7 +765,18 @@
 #' `family()` and printing. The native Beta model estimates its own
 #' precision for each trait and uses signed observed curvature.
 #' For information criteria, an eligible choice from an incomplete grid
-#' is marked `provisional`. A required fold failure withholds the
+#' is marked `provisional`, with a warning of class
+#' `gllvmTMB_select_lv_provisional` that names the candidates left out and
+#' why. The choice is then among the remaining candidates only. If no
+#' candidate could be compared, `selected_ranks` and `selected_fit` are
+#' `NULL` and the warning has class `gllvmTMB_select_lv_none_compared`.
+#' One common reason with binary responses is that [gllvmTMB()] refits
+#' some Laplace fits by quadrature with a loading ridge (see
+#' `laplace_auto_refit` in [gllvmTMBcontrol()]). Such a fit cannot be
+#' compared with Laplace fits. Turning the refit off is not a fix, because
+#' it keeps the inaccurate Laplace fit, which with binary responses can
+#' then fail the loading check.
+#' A required fold failure withholds the
 #' blocked CV choice. If the full-data refit fails after blocked CV,
 #' `selected_ranks` remains available and `refit_message` explains the
 #' missing fit. Intervals from a selected fit are conditional on the

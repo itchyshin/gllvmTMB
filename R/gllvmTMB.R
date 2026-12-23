@@ -548,6 +548,8 @@
 #' With `rank_candidates`, a wide `traits()` formula can compare several
 #' covariance ranks with an explicit criterion. Give each
 #' `d = "auto"` term a candidate vector and set fixed ranks in the formula.
+#' For AIC and BIC, a warning names the candidates that could not be
+#' compared and why; see [select_lv()].
 #' For blocked cross-validation, pass `rank_criterion = "blocked_cv"` and
 #' `rank_folds`. The comparison in `fit$select_lv` includes the fold scores.
 #'

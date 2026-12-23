@@ -603,6 +603,8 @@ on the selected rank. This workflow is exploratory.
 With \code{rank_candidates}, a wide \code{traits()} formula can compare several
 covariance ranks with an explicit criterion. Give each
 \code{d = "auto"} term a candidate vector and set fixed ranks in the formula.
+For AIC and BIC, a warning names the candidates that could not be
+compared and why; see \code{\link[=select_lv]{select_lv()}}.
 For blocked cross-validation, pass \code{rank_criterion = "blocked_cv"} and
 \code{rank_folds}. The comparison in \code{fit$select_lv} includes the fold scores.
 

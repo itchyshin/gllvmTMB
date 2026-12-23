@@ -50,7 +50,8 @@
 #' @param entries Optional matrix or data.frame of `(i, k)` index
 #'   pairs specifying which Lambda entries to profile. Default `NULL`
 #'   profiles every entry that is NOT pinned (i.e. every free entry
-#'   the data informs). Pinned entries are skipped.
+#'   the data informs). Pinned entries are skipped. An explicit
+#'   selector that names a pinned or engine-fixed entry is an error.
 #' @param n_grid Integer; number of grid points per entry. Default 11.
 #' @param grid_extent Numeric; total grid width as a multiple of a
 #'   robust scale estimate of the loading (default 6 — i.e. estimate
@@ -156,6 +157,22 @@ loading_profile <- function(fit,
       cli::cli_abort("{.arg entries} must be a 2-column matrix or data.frame of (i, k).")
     free_idx <- as.matrix(entries[, 1:2, drop = FALSE])
     storage.mode(free_idx) <- "integer"
+    ## An explicit selector must name a free loading. Refitting a pinned or
+    ## engine-fixed entry would replace its constraint with each grid value
+    ## and profile a different model.
+    in_range <- !is.na(free_idx[, 1L]) & !is.na(free_idx[, 2L]) &
+      free_idx[, 1L] >= 1L & free_idx[, 1L] <= n_traits &
+      free_idx[, 2L] >= 1L & free_idx[, 2L] <= K
+    hit <- rep(FALSE, nrow(free_idx))
+    hit[in_range] <- is_pinned[free_idx[in_range, , drop = FALSE]]
+    if (any(hit)) {
+      bad <- paste0("(", free_idx[hit, 1L], ", ", free_idx[hit, 2L], ")")
+      cli::cli_abort(c(
+        "{.arg entries} selects {length(bad)} fixed loading{?s}: {bad}.",
+        "i" = "Fixed loadings (pinned by {.code lambda_constraint} or the engine's upper-triangle zeros) have nothing to profile.",
+        ">" = "Drop those rows from {.arg entries}, or leave {.arg entries} as {.code NULL} to profile every free loading."
+      ), class = "gllvmTMB_loading_profile_fixed_entry")
+    }
   }
   if (nrow(free_idx) == 0L)
     cli::cli_abort("No free entries to profile.")

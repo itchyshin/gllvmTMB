@@ -96,6 +96,9 @@ simulate_site_trait <- function(n_sites = 50,
                                 seed = NULL) {
   .gllvmTMB_local_seed(seed)
 
+  .check_design_count(n_sites, "n_sites")
+  .check_design_count(n_species, "n_species")
+  .check_design_count(n_traits, "n_traits")
   if (!is.numeric(n_predictors) || length(n_predictors) != 1L ||
       is.na(n_predictors) || n_predictors < 0 ||
       n_predictors != round(n_predictors)) {

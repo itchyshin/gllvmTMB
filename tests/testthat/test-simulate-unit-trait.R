@@ -210,3 +210,9 @@ test_that("simulate_unit_trait(): sigma2_eps of another length is refused (#2130
   expect_error(simulate_unit_trait(n_traits = 2, sigma2_eps = c(1, 2, 3)), "sigma2_eps")
   expect_error(simulate_unit_trait(n_traits = 2, sigma2_eps = numeric(0)), "sigma2_eps")
 })
+
+test_that("simulate_unit_trait(): a design with no rows names the argument (#2131)", {
+  expect_error(simulate_unit_trait(n_units = 0), "n_units.*at least 1")
+  expect_error(simulate_unit_trait(n_obs_per_unit = 0), "n_obs_per_unit.*at least 1")
+  expect_error(simulate_unit_trait(n_traits = 0), "n_traits.*at least 1")
+})

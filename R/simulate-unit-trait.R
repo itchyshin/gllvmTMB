@@ -89,6 +89,9 @@ simulate_unit_trait <- function(n_units        = 50L,
                                 ...) {
   .gllvmTMB_local_seed(seed)
 
+  .check_design_count(n_units, "n_units")
+  .check_design_count(n_obs_per_unit, "n_obs_per_unit")
+  .check_design_count(n_traits, "n_traits")
   n_units        <- as.integer(n_units)
   n_obs_per_unit <- as.integer(n_obs_per_unit)
   n_traits       <- as.integer(n_traits)
@@ -170,4 +173,14 @@ simulate_unit_trait <- function(n_units        = 50L,
   )
   list(data  = dat,
        truth = truth)
+}
+
+## Refuse a simulation design that would have no rows (#2131).
+.check_design_count <- function(n, arg) {
+  if (isTRUE(n < 1)) {
+    cli::cli_abort(c(
+      "{.arg {arg}} must be at least 1.",
+      "x" = "Got {n}, which gives a data set with no rows."
+    ), call = rlang::caller_env())
+  }
 }

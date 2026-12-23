@@ -361,3 +361,9 @@ test_that("simulate_site_trait(): a zero spatial variance leaves other draws alo
   expect_equal(shift, unname(tapply(shift, site, mean)[site]), ignore_attr = TRUE)
   expect_true(any(abs(shift) > 0.01))
 })
+
+test_that("simulate_site_trait(): a design with no rows names the argument (#2131)", {
+  expect_error(simulate_site_trait(n_sites = 0), "n_sites.*at least 1")
+  expect_error(simulate_site_trait(n_species = 0), "n_species.*at least 1")
+  expect_error(simulate_site_trait(n_traits = 0), "n_traits.*at least 1")
+})

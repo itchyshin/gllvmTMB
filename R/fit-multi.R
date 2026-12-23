@@ -5364,6 +5364,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       if (!is.null(mesh_inkey) && is.null(mesh)) mesh <- mesh_inkey
     }
   }
+  ## No matrix or tree from any source: name the pedigree that failed (#1981).
+  if (is.null(phylo_vcv) && is.null(phylo_tree)) {
+    .gllvm_raise_pedigree_error(parsed$covstructs)
+  }
   if (has_kernel_term &&
       !use_kernel_multi &&
       is.na(kernel_single_rho) &&

@@ -38,3 +38,73 @@ test_that("pedigree errors keep accepting the animal/father synonyms (#1981)", {
   expect_no_match(msg, "Missing column")
   expect_no_match(msg, "phylo_vcv")
 })
+
+.bad_ped_data <- function() {
+  set.seed(1981)
+  ids <- paste0("i", 1:12)
+  d <- expand.grid(
+    id = factor(ids, levels = ids), rep = 1:3, trait = factor(paste0("t", 1:3))
+  )
+  d$value <- stats::rnorm(12)[as.integer(d$id)] + stats::rnorm(nrow(d))
+  d
+}
+
+.good_ped <- function() {
+  data.frame(
+    id = paste0("i", 1:12),
+    sire = c(rep(NA, 4), rep("i1", 4), rep("i5", 4)),
+    dam = c(rep(NA, 4), rep("i2", 4), rep("i3", 4))
+  )
+}
+
+.animal_fit <- function(formula, ...) {
+  suppressMessages(suppressWarnings(gllvmTMB(
+    formula, data = .bad_ped_data(), trait = "trait", unit = "id",
+    cluster = "id", control = gllvmTMBcontrol(se = FALSE), ...
+  )))
+}
+
+test_that("every animal_*() route reports a malformed pedigree (#1981)", {
+  bad <- .good_ped()[c("id", "dam")]
+  dup <- .good_ped()[c(1:12, 12), ]
+  for (f in list(
+    value ~ 0 + trait + animal_scalar(id, pedigree = bad),
+    value ~ 0 + trait + animal_indep(0 + trait | id, common = TRUE, pedigree = bad),
+    value ~ 0 + trait + animal_indep(0 + trait | id, pedigree = bad),
+    value ~ 0 + trait + animal_latent(id, d = 1, pedigree = bad)
+  )) {
+    msg <- conditionMessage(expect_error(.animal_fit(f)))
+    expect_match(msg, "at least 3 columns")
+    expect_no_match(msg, "phylo_vcv")
+  }
+  msg <- conditionMessage(expect_error(.animal_fit(
+    value ~ 0 + trait + animal_scalar(id, pedigree = dup)
+  )))
+  expect_match(msg, "Duplicated id")
+})
+
+test_that("a malformed pedigree is not an error when the fit does not need it (#1981)", {
+  skip_on_cran()
+  bad <- .good_ped()[c("id", "dam")]
+  A <- pedigree_to_A(.good_ped())
+  for (f in list(
+    list(
+      value ~ 0 + trait + animal_indep(0 + trait | id, pedigree = bad),
+      value ~ 0 + trait + animal_indep(0 + trait | id, A = A)
+    ),
+    list(
+      value ~ 0 + trait + animal_scalar(id, pedigree = bad),
+      value ~ 0 + trait + animal_scalar(id, A = A)
+    )
+  )) {
+    expect_equal(
+      .animal_fit(f[[1L]], phylo_vcv = A)$opt$objective,
+      .animal_fit(f[[2L]])$opt$objective
+    )
+  }
+  expect_no_error(suppressMessages(suppressWarnings(suggest_lambda_constraint(
+    value ~ 0 + trait + latent(0 + trait | id, d = 2) +
+      animal_indep(0 + trait | id, pedigree = pedigree_not_defined_yet),
+    data = .bad_ped_data(), trait = "trait", unit = "id"
+  ))))
+})

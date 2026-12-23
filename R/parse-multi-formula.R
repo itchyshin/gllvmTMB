@@ -300,29 +300,19 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
   )
 }
 
-## A `pedigree =` argument is rewritten to `pedigree_to_Ainv_sparse(ped)`.
-## Its errors are passed on to the user (#1981); any other in-keyword argument
-## that fails to evaluate is kept as an expression, as before.
+## `pedigree = ped` is rewritten to `gllvmTMB::pedigree_to_Ainv_sparse(ped)`.
 .gllvm_is_pedigree_to_ainv_call <- function(expr) {
-  if (!is.call(expr)) return(FALSE)
-  fn <- expr[[1L]]
-  if (identical(fn, quote(gllvmTMB::pedigree_to_Ainv_sparse))) return(TRUE)
-  is.call(fn) &&
-    identical(fn[[1L]], as.symbol("::")) &&
-    identical(fn[[3L]], as.symbol("pedigree_to_Ainv_sparse"))
+  is.call(expr) &&
+    identical(expr[[1L]], quote(gllvmTMB::pedigree_to_Ainv_sparse))
 }
 
-.gllvm_eval_covstruct_extra_arg <- function(expr, eval_env, arg_name) {
-  tryCatch(
-    eval(expr, envir = eval_env),
-    error = function(err) {
-      if (identical(arg_name, "vcv") &&
-          .gllvm_is_pedigree_to_ainv_call(expr)) {
-        stop(err)
-      }
-      expr
-    }
-  )
+## Raise the first pedigree error kept by parse_covstruct_call(). The fit calls
+## this only when nothing else supplies the relationship matrix (#1981).
+.gllvm_raise_pedigree_error <- function(covstructs) {
+  for (cs in covstructs) {
+    if (!is.null(cs$extra$.pedigree_error)) stop(cs$extra$.pedigree_error)
+  }
+  invisible(NULL)
 }
 
 #' Parse a single covstruct call expression
@@ -361,10 +351,15 @@ parse_covstruct_call <- function(e, fn, eval_env = parent.frame(),
     extra_names <- names(extra_args)
     for (i in seq_along(extra_args)) {
       nm <- if (is.null(extra_names) || nchar(extra_names[i]) == 0L) NULL else extra_names[i]
-      val <- .gllvm_eval_covstruct_extra_arg(
-        extra_args[[i]],
-        eval_env = eval_env,
-        arg_name = nm
+      val <- tryCatch(
+        eval(extra_args[[i]], envir = eval_env),
+        error = function(err) {
+          ## Keep a pedigree error for the fit, which may not need this matrix.
+          if (.gllvm_is_pedigree_to_ainv_call(extra_args[[i]])) {
+            extra$.pedigree_error <<- err
+          }
+          extra_args[[i]]
+        }
       )
       if (is.null(nm)) {
         ## Positional — for rr() this is the rank d

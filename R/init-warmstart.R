@@ -351,7 +351,9 @@
   rank <- ncol(loadings)
   if (rank == 0L) return(list(loadings = loadings, scores = scores))
   block <- loadings[seq_len(rank), seq_len(rank), drop = FALSE]
-  qr_block <- qr(t(block))
+  ## tol = 0 disables LINPACK column moves: the packer below assumes the
+  ## rotated block is lower-triangular in the original trait order.
+  qr_block <- qr(t(block), tol = 0)
   q <- qr.Q(qr_block, complete = TRUE)
   loadings <- loadings %*% q
   scores <- scores %*% q

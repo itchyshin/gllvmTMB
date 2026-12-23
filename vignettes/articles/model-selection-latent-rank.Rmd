@@ -33,8 +33,8 @@ multi-trait data can be fitted with one, two, or more latent variables
 (LVs), how do AIC, BIC, fit health, and biological interpretability help
 decide which model to report?
 
-This is model-based rank selection — comparing penalised marginal
-likelihoods of fitted GLLVMs — not a PCA or NMDS scree rule that picks
+This is model-based rank selection: comparing penalised marginal
+likelihoods of fitted GLLVMs, not a PCA or NMDS scree rule that picks
 dimensions by variance explained. The LVs here are random effects of a
 fitted covariance model (below), not an eigen-decomposition of the raw
 data, so "how many LVs?" is answered by penalised likelihood and fit
@@ -400,7 +400,7 @@ The selected rank recovers the planted covariance pattern in this
 fixture. That statement is narrower than "AIC/BIC proved the true
 rank." It means the selected fitted model is a useful summary of this
 candidate set and this simulated data-generating mechanism. These are
-recovery numbers on a single deterministic fixture — a display of
+recovery numbers on a single deterministic fixture, a display of
 behaviour on this data-generating mechanism, not empirical coverage
 across replicate simulations.
 
@@ -567,7 +567,7 @@ Inspect `grid$folds` for counts, scores and messages.
 In the paired masked example, 40 groups each have two observation
 rows across five traits. With eight pairs omitted, each fold uses
 294 measured training pairs and 98 held pairs. Both packages scored
-all 16 candidate–fold combinations and chose ranks (0, 2) for the
+all 16 candidate and fold combinations and chose ranks (0, 2) for the
 phylogenetic and ordinary terms, respectively. In each package, the
 fitting shortcut agrees with the explicit selector on the fold
 scores and selected fit.
@@ -893,12 +893,12 @@ The default does fail on other data. To see how often, we simulated 30
 datasets with this design: 20 groups, five traits, the same two kernels and
 observation SD, the same two omitted cells, and one or two latent axes drawn
 at random for each kernel. We ran the default and `gaussian_restarts` in both
-packages (Julia 1.10.14; Julia 1.13.5 gave the same no-winner counts and,
-with the default, a different chosen rank on 2 datasets, which makes the 8
-below 7). With the default, R returned no winner on 11 of the 30
+packages, on Julia 1.10.14. With the default, R returned no winner on 11 of the 30
 datasets, each time because a training fit stopped with singular convergence in
 at least one fold, and Julia returned no winner on 1. On the 19 datasets where both returned a winner, they chose
-different ranks on 8. With the restart, R returned a winner on all 30 and
+different ranks on 8. (Julia 1.13.5 gave the same no-winner counts. With the
+default it chose a different rank on 2 datasets, so the two packages differed
+on 7 of the 19 instead of 8.) With the restart, R returned a winner on all 30 and
 changed its choice on 1 of the 19 datasets where its default had returned one.
 Julia's restart did worse on these data: it returned no winner on 19 of the 30,
 each time because at least one fold ended with "No eligible Gaussian kernel fit
@@ -3525,6 +3525,11 @@ covariance sources. Each cell gives two answers separated by a slash:
 first the information scores (`aic`, `bic`, `bic_sites`), then
 `blocked_cv`. The answer is `Both` (works in R and Julia), `R` (R
 only), `Julia` (Julia only) or `Neither`.
+
+For example, "Both / Julia" in the first row and first column means that for
+Gaussian responses with an estimated SD and one named source, the information
+scores work in R and in Julia, while blocked cross-validation works in Julia
+only.
 
 "Works" means the call scores the candidate ranks. It does not promise
 a winner: a particular dataset can still fail a fit check and leave the

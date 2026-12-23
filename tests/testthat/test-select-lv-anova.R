@@ -462,6 +462,31 @@ test_that(".select_lv_mark_loglik_saturation() flags tied logLik at higher d", {
   expect_equal(out$logLik_gain[4], 0)
 })
 
+test_that(".select_lv_mark_loglik_saturation() does not flag a clearly worse higher d", {
+  tab <- data.frame(
+    d = 1:4,
+    logLik = c(-100, -80, -110, -80 - 1e-10),
+    error = NA_character_
+  )
+  out <- .select_lv_mark_loglik_saturation(tab)
+  expect_equal(out$logLik_gain[3], -30)
+  expect_false(out$rank_saturated[3])
+  ## a real tie just below the best smaller rank is still flagged
+  expect_true(out$rank_saturated[4])
+  ## a real gain of 5 is not flagged
+  gain5 <- .select_lv_mark_loglik_saturation(data.frame(
+    d = 1:2, logLik = c(-100, -95), error = NA_character_
+  ))
+  expect_false(gain5$rank_saturated[2])
+  ## no warning path: a sweep whose only extra rank is much worse
+  expect_length(
+    which(.select_lv_mark_loglik_saturation(data.frame(
+      d = 1:2, logLik = c(-80, -110), error = NA_character_
+    ))$rank_saturated %in% TRUE),
+    0L
+  )
+})
+
 ## Issue #1989: 5-trait latent(unique = TRUE) can plateau at d = 3 with higher
 ## ranks adding parameters but no logLik gain (rank saturation, not a fit bug).
 test_that("select_lv() marks rank saturation when logLik ties at higher d (#1989)", {

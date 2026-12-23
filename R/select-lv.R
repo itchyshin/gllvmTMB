@@ -734,10 +734,12 @@
 #'     `npar`, `logLik`, `aic`, `bic`, `aicc`, `converged` (optimizer
 #'     convergence flag), `pd_hessian`, `seconds`, and `error` (the error
 #'     message when a fit failed, else `NA`). The legacy rank sweep also reports
-#'     `logLik_gain` (increase in `logLik` over the best smaller eligible `d`,
-#'     `Inf` for the smallest eligible `d`) and `rank_saturated` (`TRUE` when a
-#'     higher `d` matches the best smaller-rank `logLik` to numerical
-#'     precision, so the extra axis adds no empirical support). With `criterion = "bic_sites"`,
+#'     `logLik_gain` (increase in `logLik` over the best smaller `d` that
+#'     fitted, `Inf` for the smallest `d` that fitted; a negative value means
+#'     the higher rank fitted worse) and `rank_saturated` (`TRUE` only when
+#'     the gain is within numerical precision of zero in either direction, so
+#'     the extra axis adds no empirical support; a clearly worse higher rank
+#'     is `FALSE`). With `criterion = "bic_sites"`,
 #'     the table also includes `n_sites` and `bic_sites`. Eligible fits must
 #'     agree on the observed unit count.}
 #'   \item{selected_d}{The chosen rank under `criterion`.}
@@ -1093,8 +1095,10 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
 .select_lv_isTRUE_vec <- function(x) !is.na(x) & x
 
 ## For each converged row, compare logLik to the best logLik among strictly
-## smaller d values. Ties within sqrt(eps) scaling flag rank saturation (the
-## higher rank adds parameters but not likelihood support).
+## smaller d values. Ties within sqrt(eps) scaling, in either direction, flag
+## rank saturation (the higher rank adds parameters but not likelihood
+## support). A clearly lower logLik is a worse fit, not a tie, so it is not
+## flagged.
 .select_lv_mark_loglik_saturation <- function(table) {
   table$logLik_gain <- NA_real_
   table$rank_saturated <- NA
@@ -1114,7 +1118,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     gain <- table$logLik[i] - best_lower
     tol <- sqrt(.Machine$double.eps) * (1 + abs(best_lower))
     table$logLik_gain[i] <- gain
-    table$rank_saturated[i] <- is.finite(gain) && gain <= tol
+    table$rank_saturated[i] <- is.finite(gain) && abs(gain) <= tol
   }
   table
 }

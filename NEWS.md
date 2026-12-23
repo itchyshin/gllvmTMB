@@ -74,14 +74,16 @@
   shared count examples and can withhold a winner on simulated Gaussian data,
   and how far the second-mask comparisons reach. The table also records that R
   takes COM-Poisson blocked CV for two fixed kernels at one
-  grouping. No default changed.
+  grouping. This table and the restarts change no default.
 
 * The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its
   table gains `logLik_gain`, the increase in `logLik` over the best smaller
-  rank that fitted (`Inf` for the smallest rank), and `rank_saturated`, `TRUE`
-  when a higher rank matches that `logLik` to numerical precision so the extra
-  axis adds no empirical support. A saturated rank also raises a warning of
-  class `gllvmTMB_select_lv_rank_saturated`. Saved results created before this
+  rank that fitted (`Inf` for the smallest rank; negative when the higher rank
+  fitted worse), and `rank_saturated`, `TRUE` only when a higher rank's
+  `logLik` is within numerical precision of that best smaller-rank value, so
+  the extra axis adds no empirical support. A higher rank that fits clearly
+  worse is not flagged. A saturated rank also raises a new default-on warning
+  of class `gllvmTMB_select_lv_rank_saturated`. Saved results created before this
   diagnostic can still be printed (refs #1989).
 
 * `select_lv()` and `gllvmTMB()` gain `delta_restarts = TRUE`, an optional

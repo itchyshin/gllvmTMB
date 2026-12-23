@@ -143,8 +143,12 @@ simulate_site_trait <- function(n_sites = 50,
     K <- exp(-D / spatial_range)
     sigma2_spa <- rep_len(sigma2_spa, n_traits)
     for (t in seq_len(n_traits)) {
+      ## Draw first, so that a zero variance leaves the later draws unchanged.
+      z <- stats::rnorm(n_sites)
+      ## The jitter would add noise with SD 1e-4 to a zero-variance trait (#2129).
+      if (sigma2_spa[t] == 0) next
       L <- chol(sigma2_spa[t] * K + 1e-8 * diag(n_sites))
-      r_mat[, t] <- as.numeric(t(L) %*% stats::rnorm(n_sites))
+      r_mat[, t] <- as.numeric(t(L) %*% z)
     }
   }
 

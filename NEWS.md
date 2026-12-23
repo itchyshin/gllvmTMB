@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `simulate_site_trait()` now adds exactly zero spatial effect to a trait whose `sigma2_spa` is zero. It used to add noise with a standard deviation of 1e-4. The random numbers are still drawn, so all other effects keep the same values for a given `seed` (refs #2129).
+
 * `?gllvmTMBcontrol` now says that the BFGS fallback does not help zero-inflated families, and which `fit_health` fields to judge such a fit by (refs #1808, #1330).
 
 * `?gllvmTMB` now describes `weights` correctly for non-binomial rows. They multiply each row's log-likelihood, as in `glmmTMB()`, not as in `lme4::lmer()`. The help no longer suggests `1 / variance` for unequal Gaussian variances, says what `sigma_eps` estimates, and says that with a latent or random term the scale of the weights changes the loadings and variances, so weights should have mean 1. Fits are unchanged (refs #1718).

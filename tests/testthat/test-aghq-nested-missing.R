@@ -139,10 +139,9 @@ test_that("only observed rows decide whether a panel with gaps is admitted", {
 test_that("a fit that rests on few pairs of traits warns", {
   skip_on_cran()
   data <- nested_long(nested_panel(210, 60L, 6L, 2L))
-  # t1 is never recorded with t2 or t3. Level "61" is a site with no rows.
+  # t1 is never recorded with t2 or t3.
   site <- as.integer(data$site)
   data <- data[!(site <= 30 & data$trait == "t1") & !(site > 30 & data$trait %in% c("t2", "t3")), ]
-  data$site <- factor(data$site, levels = 1:61)
   formula <- y ~ 0 + trait + latent(0 + trait | site, d = 2)
   expect_warning(fit <- suppressMessages(gllvmTMB(formula, data, unit = "site", family = stats::poisson(),
     control = gllvmTMBcontrol(aghq = 9L, aghq_multistart = FALSE, se = FALSE))),

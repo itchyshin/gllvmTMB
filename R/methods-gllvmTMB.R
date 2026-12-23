@@ -1664,7 +1664,9 @@ nobs.gllvmTMB_multi <- function(object, ...) {
 #'   fits with no `ordinal_probit()` / `ordinal_logit()` traits. (Earlier
 #'   releases lumped the cutpoints into `"ran_pars"` as a categorisation
 #'   hack — see *NEWS*.)
-#' @param conf.int Whether to add `conf.low` / `conf.high` columns.
+#' @param conf.int Whether to add `conf.low` / `conf.high` columns. Limits
+#'   are computed for `effects = "fixed"` only; for `"ran_pars"` and
+#'   `"cutpoint"` both columns are `NA`, with a warning.
 #' @param conf.level Confidence level in (0, 1). Default 0.95.
 #' @param ... Currently unused.
 #'
@@ -1740,24 +1742,24 @@ tidy.gllvmTMB_multi <- function(
     ## the empty data.frame when the fit has no ordinal traits.
     fids_x <- x$tmb_data$family_id_vec
     if (is.null(fids_x) || !any(fids_x %in% c(14L, 20L))) {
-      return(data.frame(
+      return(.gllvmTMB_tidy_na_interval(data.frame(
         term = character(0),
         estimate = numeric(0),
         stringsAsFactors = FALSE
-      ))
+      ), conf.int, effects))
     }
     ## quiet = TRUE: these callers show cutpoint ESTIMATES only, with no
     ## `tau_se` column, so the missing-standard-error note would explain a
     ## column the reader is not looking at.
     cuts <- tryCatch(extract_cutpoints(x, quiet = TRUE), error = function(e) NULL)
     if (is.null(cuts) || nrow(cuts) == 0L) {
-      return(data.frame(
+      return(.gllvmTMB_tidy_na_interval(data.frame(
         term = character(0),
         estimate = numeric(0),
         stringsAsFactors = FALSE
-      ))
+      ), conf.int, effects))
     }
-    data.frame(
+    out <- data.frame(
       term = sprintf(
         "ordinal_cutpoint[%s, %s]",
         cuts$trait,
@@ -1766,6 +1768,7 @@ tidy.gllvmTMB_multi <- function(
       estimate = cuts$tau_estimate,
       stringsAsFactors = FALSE
     )
+    .gllvmTMB_tidy_na_interval(out, conf.int, effects)
   } else {
     rows <- list()
     if (x$use$diag_B) {
@@ -1883,8 +1886,25 @@ tidy.gllvmTMB_multi <- function(
     ## the dedicated `effect = "cutpoint"` class, since cutpoints are
     ## thresholds on the latent linear predictor — not variance
     ## components. Call `tidy(fit, "cutpoint")` to retrieve them.
-    do.call(rbind, rows)
+    .gllvmTMB_tidy_na_interval(do.call(rbind, rows), conf.int, effects)
   }
+}
+
+## Intervals are computed for fixed effects only. A request for another
+## effect class gets NA limits and a warning, not a silent drop (#2135).
+.gllvmTMB_tidy_na_interval <- function(out, conf.int, effects) {
+  if (!isTRUE(conf.int) || is.null(out)) {
+    return(out)
+  }
+  out$conf.low <- rep(NA_real_, nrow(out))
+  out$conf.high <- rep(NA_real_, nrow(out))
+  if (nrow(out)) {
+    cli::cli_warn(c(
+      "{.fn tidy} has no confidence intervals for {.code effects = \"{effects}\"}.",
+      "i" = "{.field conf.low} and {.field conf.high} are {.code NA}; the estimates are unchanged."
+    ), class = "gllvmTMB_tidy_interval_unavailable")
+  }
+  out
 }
 
 ## Masked response rows (missing = include) must not return finite draws.

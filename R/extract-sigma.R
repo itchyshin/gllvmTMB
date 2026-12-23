@@ -2249,7 +2249,7 @@ extract_Gamma <- function(
   ) {
     cli::cli_abort(c(
       "{.arg level} must be one non-empty character string.",
-      ">" = "Pass the name of one fitted {.fn kernel_*} tier, for example {.code level = \"cross\"}."
+      ">" = "Pass the name of one fitted covariance tier: the {.arg name} given to a {.fn kernel_*} term, {.code level = \"phy\"} for {.fn phylo_latent}, or {.code level = \"unit\"} for {.fn latent} on the {.arg unit} column."
     ))
   }
   row_traits <- .gamma_trait_arg(row_traits, "row_traits")
@@ -2681,7 +2681,7 @@ predict_cross_covariance <- function(
   if (missing(x) || is.null(x)) {
     cli::cli_abort(c(
       "{.arg {arg}} must be a non-empty character vector.",
-      ">" = "Pass the trait names as a character vector, for example {.code levels(fit$data$trait)[1:2]}."
+      ">" = "Pass the trait names as a character vector, for example {.code levels(fit$data[[fit$trait_col]])[1:2]}."
     ))
   }
   if (is.factor(x)) {
@@ -2690,7 +2690,7 @@ predict_cross_covariance <- function(
   if (!is.character(x) || length(x) == 0L || anyNA(x) || any(!nzchar(x))) {
     cli::cli_abort(c(
       "{.arg {arg}} must be a non-empty character vector.",
-      ">" = "Pass the trait names as a character vector, for example {.code levels(fit$data$trait)[1:2]}."
+      ">" = "Pass the trait names as a character vector, for example {.code levels(fit$data[[fit$trait_col]])[1:2]}."
     ))
   }
   if (anyDuplicated(x)) {
@@ -2898,7 +2898,7 @@ extract_coevolution_modules <- function(
   ) {
     cli::cli_abort(c(
       "{.arg level} must be one non-empty character string.",
-      ">" = "Pass the name of one fitted {.fn kernel_*} tier, for example {.code level = \"cross\"}."
+      ">" = "Pass the name of one fitted covariance tier: the {.arg name} given to a {.fn kernel_*} term, {.code level = \"phy\"} for {.fn phylo_latent}, or {.code level = \"unit\"} for {.fn latent} on the {.arg unit} column."
     ))
   }
   row_traits <- .gamma_trait_arg(row_traits, "row_traits")

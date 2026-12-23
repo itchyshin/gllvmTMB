@@ -1179,8 +1179,12 @@ gllvmTMB <- function(
       generated <- .lv_auto_rank_candidates(auto_terms, formula, ntraits)
       if (length(generated)) {
         if ((nb1_restarts || count_restarts) && any(vapply(generated, function(rank) any(rank > 1L), logical(1L)))) {
-          stop("The automatic rank grid includes a rank above one. Supply rank_candidates of zero or one for both NB1 kernel terms.",
-               call. = FALSE)
+          stop("The automatic rank grid includes a rank above one. ",
+               if (count_restarts) {
+                 "With count_restarts, supply rank_candidates of zero or one for both terms: two kernel_latent() terms for NB1, or phylo_latent() and latent() for zero-inflated NB2."
+               } else {
+                 "With nb1_restarts, supply rank_candidates of zero or one for both NB1 kernel terms."
+               }, call. = FALSE)
         }
         automatic_structured <- TRUE
         rank_candidates <- generated
@@ -1190,7 +1194,8 @@ gllvmTMB <- function(
   }
 
   if ((nb1_restarts || count_restarts) && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
-    stop("nb1_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+    stop(if (count_restarts) "count_restarts" else "nb1_restarts",
+         " requires candidate ranks with blocked CV.", call. = FALSE)
   }
   if (gaussian_restarts && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
     stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)

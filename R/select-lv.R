@@ -802,7 +802,8 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   }
   .lv_validate_count_restarts(count_restarts, nb1_restarts)
   if ((nb1_restarts || count_restarts) && is.null(ranks)) {
-    stop("nb1_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+    stop(if (count_restarts) "count_restarts" else "nb1_restarts",
+         " requires candidate ranks with blocked CV.", call. = FALSE)
   }
   if (!is.null(ranks)) {
     if (!missing(d_max) || missing(criterion)) {

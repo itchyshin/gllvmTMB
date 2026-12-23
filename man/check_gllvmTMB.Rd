@@ -296,6 +296,14 @@ values and the field did not change the likelihood. The fit then has
 deviation near 1 and refit before reading those estimates. If the rescaled
 fit still reports no field, the data may contain no detectable field.
 
+For an \code{ordinal_probit()} or \code{ordinal_logit()} trait whose response is a
+factor with unused top levels, an \verb{ordinal_unused_top_level_<trait>} row is
+\code{"WARN"}. The fit has fewer categories than the factor declares and
+estimates nothing for the unused levels, which no fitted parameter can
+show. Remove the unused levels with \code{droplevels()} or merge them into a
+neighbour. The row is not available for integer-coded responses, which do
+not say how many categories were intended.
+
 A \code{WARN} row, including \code{pdHess = FALSE}, means that Wald standard
 errors or curvature-based inference need more care; it is not by
 itself proof that the fitted mean, likelihood, or rotation-invariant

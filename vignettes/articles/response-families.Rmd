@@ -534,7 +534,10 @@ extract_cutpoints(fit_ord, quiet = TRUE)[, c("trait", "cutpoint_label",
 `vigor` was simulated the same way but its top category never appears after
 recoding; the fitted model has only three categories and `cutpoint_3` does
 not exist for it. `K` is a property of the observed data, not a declared
-setting.
+setting. These responses are integer codes, which do not say how many
+categories were intended, so the fit gives no warning. If the response is a
+factor whose top levels are unused, the fit warns and `check_gllvmTMB()` shows
+an `ordinal_unused_top_level_<trait>` row.
 
 ## Truncated counts condition on Y >= 1
 

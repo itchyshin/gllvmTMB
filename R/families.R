@@ -991,15 +991,19 @@ delta_beta <- function(link1 = "logit", link2 = "logit") {
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
 #'
-#' **Known limitation — unobserved top category.** For each ordinal trait the
-#' engine sets K from the largest observed integer response (masked rows do
-#' not count). If the highest category in your coding never appears, the fit
-#' uses a smaller K without a fit-time warning. Empty *intermediate* categories
-#' are warned at fit time instead. Before fitting, merge an unused top level
-#' into a neighbour or recode to consecutive integers `1..K` so every level
-#' you intend to model has at least one observation.
-#' The `boundary_ordinal_cutpoint` flag in [check_gllvmTMB()] covers a collapsed
-#' intermediate cutpoint only, so it does not catch an unused top level either.
+#' **Unobserved top category.** For each ordinal trait the engine sets K from
+#' the largest observed response (masked rows do not count). If the highest
+#' category in your coding never appears, the fit uses a smaller K and
+#' estimates nothing for that category. When the response is a factor, the fit
+#' warns (class `gllvmTMB_ordinal_unused_top_level`) and names the unused top
+#' levels, and [check_gllvmTMB()] shows an `ordinal_unused_top_level_<trait>`
+#' row. Integer codes do not say how many categories were intended, so for an
+#' integer response the smaller K is used without a warning: this remains a
+#' known limitation. Empty *intermediate* categories are warned at fit time for
+#' both. Before fitting, merge an unused top level into a neighbour or recode
+#' to consecutive integers `1..K` so every level you intend to model has at
+#' least one observation. The `boundary_ordinal_cutpoint` flag in
+#' [check_gllvmTMB()] covers a collapsed intermediate cutpoint only.
 #'
 #' @param link Always `"probit"`; provided for API symmetry with the
 #'   other family constructors.
@@ -1098,15 +1102,19 @@ ordinal_probit <- function(link = "probit") {
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
 #'
-#' **Known limitation — unobserved top category.** For each ordinal trait the
-#' engine sets K from the largest observed integer response (masked rows do
-#' not count). If the highest category in your coding never appears, the fit
-#' uses a smaller K without a fit-time warning. Empty *intermediate* categories
-#' are warned at fit time instead. Before fitting, merge an unused top level
-#' into a neighbour or recode to consecutive integers `1..K` so every level
-#' you intend to model has at least one observation.
-#' The `boundary_ordinal_cutpoint` flag in [check_gllvmTMB()] covers a collapsed
-#' intermediate cutpoint only, so it does not catch an unused top level either.
+#' **Unobserved top category.** For each ordinal trait the engine sets K from
+#' the largest observed response (masked rows do not count). If the highest
+#' category in your coding never appears, the fit uses a smaller K and
+#' estimates nothing for that category. When the response is a factor, the fit
+#' warns (class `gllvmTMB_ordinal_unused_top_level`) and names the unused top
+#' levels, and [check_gllvmTMB()] shows an `ordinal_unused_top_level_<trait>`
+#' row. Integer codes do not say how many categories were intended, so for an
+#' integer response the smaller K is used without a warning: this remains a
+#' known limitation. Empty *intermediate* categories are warned at fit time for
+#' both. Before fitting, merge an unused top level into a neighbour or recode
+#' to consecutive integers `1..K` so every level you intend to model has at
+#' least one observation. The `boundary_ordinal_cutpoint` flag in
+#' [check_gllvmTMB()] covers a collapsed intermediate cutpoint only.
 #'
 #' @param link Always `"logit"`; provided for API symmetry with the
 #'   other family constructors.

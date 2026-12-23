@@ -1878,6 +1878,14 @@
 #' deviation near 1 and refit before reading those estimates. If the rescaled
 #' fit still reports no field, the data may contain no detectable field.
 #'
+#' For an `ordinal_probit()` or `ordinal_logit()` trait whose response is a
+#' factor with unused top levels, an `ordinal_unused_top_level_<trait>` row is
+#' `"WARN"`. The fit has fewer categories than the factor declares and
+#' estimates nothing for the unused levels, which no fitted parameter can
+#' show. Remove the unused levels with `droplevels()` or merge them into a
+#' neighbour. The row is not available for integer-coded responses, which do
+#' not say how many categories were intended.
+#'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
 #' errors or curvature-based inference need more care; it is not by
 #' itself proof that the fitted mean, likelihood, or rotation-invariant
@@ -2558,6 +2566,22 @@ check_gllvmTMB <- function(
   }
   if (!is.null(ordinal_row)) {
     rows <- c(rows, list(ordinal_row))
+  }
+  ## Unused top level of a factor response (refs #1397). The fit has fewer
+  ## categories than the response declares; no fitted parameter shows it, so
+  ## the row reads what the fit recorded at fit time.
+  unused_top <- object$ordinal_unused_top
+  if (is.data.frame(unused_top)) {
+    for (i in seq_len(nrow(unused_top))) {
+      rows <- c(rows, list(.gllvmTMB_check_row(
+        paste0("ordinal_unused_top_level_", unused_top$trait[[i]]),
+        "WARN",
+        paste0("unused: ", unused_top$unused[[i]], "; fitted K = ", unused_top$K[[i]]),
+        "every level observed",
+        "the response factor has top levels with no observations for this trait, so the fit has fewer categories than the factor declares and estimates nothing for them",
+        "remove the unused levels with droplevels() or merge them into a neighbour, and report that the top category was not observed; ignore this row if the trait has fewer categories by design"
+      )))
+    }
   }
 
   psi_specs <- c(

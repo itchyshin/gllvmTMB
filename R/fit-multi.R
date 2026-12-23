@@ -5036,6 +5036,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   n_ordinal_cuts_per_trait  <- integer(n_traits)
   ordinal_offset_per_trait  <- integer(n_traits)
   ordinal_K_per_trait       <- integer(n_traits)
+  ## Ordinal traits whose factor response has unused top levels (refs #1397).
+  ordinal_unused_top        <- NULL
   ordinal_init_log_incs     <- numeric(0)
 
   ## multinomial (fid 16) metadata. C1a wires the TMB data with safe defaults so
@@ -5136,6 +5138,28 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
+      ## An unused TOP level is the same data problem, but it leaves no trace
+      ## in the fit: K is the largest observed code, so the model silently has
+      ## fewer categories than the response declares and every check passes.
+      ## A factor response carries its declared levels, so the case is
+      ## detectable there. Integer codes do not say how many categories were
+      ## intended, so it stays undetectable for them (refs #1397).
+      if (is.factor(y_raw) && nlevels(y_raw) > Kt) {
+        top_levels <- levels(y_raw)[seq.int(Kt + 1L, nlevels(y_raw))]
+        trait_label_t <- levels(data[[trait]])[t]
+        cli::cli_warn(c(
+          "{fam_label_t}: trait {t} ({trait_label_t}) has no observations in the top {cli::qty(length(top_levels))}level{?s} {.val {top_levels}} of the response factor.",
+          "x" = "The fit uses K = {Kt} categories for this trait. Nothing is estimated for the unused {cli::qty(length(top_levels))}level{?s}: no cutpoint, no probability and no prediction.",
+          "i" = "If several traits share one factor column and this trait has fewer categories by design, the fit is as intended.",
+          ">" = "Otherwise remove the unused {cli::qty(length(top_levels))}level{?s} with {.fn droplevels}, or merge {cli::qty(length(top_levels))}{?it/them} into a neighbour, and report that the top {cli::qty(length(top_levels))}categor{?y was/ies were} not observed."
+        ), class = "gllvmTMB_ordinal_unused_top_level")
+        ordinal_unused_top <- rbind(ordinal_unused_top, data.frame(
+          trait = trait_label_t,
+          K = Kt,
+          unused = paste(top_levels, collapse = ", "),
+          stringsAsFactors = FALSE
+        ))
+      }
       ordinal_K_per_trait[t]      <- Kt
       n_ordinal_cuts_per_trait[t] <- Kt - 2L
       ordinal_offset_per_trait[t] <- cum_offset
@@ -11686,6 +11710,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   }
   if (isTRUE(warn_tweedie_boundary)) .gllvmTMB_warn_tweedie_p_boundary(fit)
   fit <- .aghq_sync_report_training_eta(fit)
+  ## Read by check_gllvmTMB(): the fitted parameters cannot show this.
+  fit$ordinal_unused_top <- ordinal_unused_top
   fit
 }
 

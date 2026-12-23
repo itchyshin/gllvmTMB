@@ -14,7 +14,9 @@ Default \code{100L}. Must be larger than the number of fixed parameters
 of the fit (\code{length(fit$tmb_obj$par)}): the covariance of the
 score vector from \code{n_sim} replicates has rank at most \code{n_sim - 1},
 so a smaller \code{n_sim} cannot be inverted. The function stops with an
-error naming the parameter count otherwise. Cost is roughly
+error naming the parameter count otherwise. \code{n_sim} is checked only
+when the template can simulate, so at present every fit gives the
+"simulation not available" error first. Cost is roughly
 \code{n_sim} joint likelihood evaluations; budget 5-30 seconds on a
 Tier-1 fixture and proportionally longer for larger fits.}
 
@@ -131,15 +133,8 @@ fit <- gllvmTMB(
   data = dat, family = poisson(), trait = "trait", unit = "site"
 )
 
-# n_sim must be larger than the number of fitted parameters (8 here);
-# a smaller value stops with an error that names the count.
-tryCatch(
-  gllvmTMB_check_consistency(fit, n_sim = 5, seed = 1),
-  error = function(e) cat(conditionMessage(e), "\n")
-)
-
-# The template cannot yet simulate new responses (#1582), so with a
-# valid n_sim the check stops with a "simulation not available" error.
+# The template cannot yet simulate new responses (#1582), so the check
+# stops with a "simulation not available" error, whatever n_sim is.
 # Once simulation is available, `cc$diagnostics` gives the overall
 # verdict and `cc$flagged_parameters` the parameters whose estimated
 # bias exceeds the threshold.

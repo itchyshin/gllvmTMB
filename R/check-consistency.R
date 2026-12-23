@@ -76,7 +76,9 @@
 #'   of the fit (`length(fit$tmb_obj$par)`): the covariance of the
 #'   score vector from `n_sim` replicates has rank at most `n_sim - 1`,
 #'   so a smaller `n_sim` cannot be inverted. The function stops with an
-#'   error naming the parameter count otherwise. Cost is roughly
+#'   error naming the parameter count otherwise. `n_sim` is checked only
+#'   when the template can simulate, so at present every fit gives the
+#'   "simulation not available" error first. Cost is roughly
 #'   `n_sim` joint likelihood evaluations; budget 5-30 seconds on a
 #'   Tier-1 fixture and proportionally longer for larger fits.
 #' @param seed Optional integer seed for the simulation RNG. NULL
@@ -147,15 +149,8 @@
 #'   data = dat, family = poisson(), trait = "trait", unit = "site"
 #' )
 #'
-#' # n_sim must be larger than the number of fitted parameters (8 here);
-#' # a smaller value stops with an error that names the count.
-#' tryCatch(
-#'   gllvmTMB_check_consistency(fit, n_sim = 5, seed = 1),
-#'   error = function(e) cat(conditionMessage(e), "\n")
-#' )
-#'
-#' # The template cannot yet simulate new responses (#1582), so with a
-#' # valid n_sim the check stops with a "simulation not available" error.
+#' # The template cannot yet simulate new responses (#1582), so the check
+#' # stops with a "simulation not available" error, whatever n_sim is.
 #' # Once simulation is available, `cc$diagnostics` gives the overall
 #' # verdict and `cc$flagged_parameters` the parameters whose estimated
 #' # bias exceeds the threshold.
@@ -175,6 +170,15 @@ gllvmTMB_check_consistency <- function(
     .gllvmTMB_abort_not_multi_fit(fit)
   }
   .gllvmTMB_mspl_assert_inference(fit, "gllvmTMB_check_consistency")
+  .gllvmTMB_local_seed(seed)
+
+  ## A template without a SIMULATE block returns the observed data from
+  ## simulate(), so every replicate would re-score the same y (#1582).
+  ## Checked before n_sim: no n_sim value can help such a fit.
+  if (!.gllvmTMB_cc_simulation_available(fit)) {
+    .gllvmTMB_cc_abort_no_simulation()
+  }
+
   n_sim <- as.integer(n_sim)
   ## The score covariance from n_sim replicates has rank at most
   ## n_sim - 1, so it can only be inverted when n_sim exceeds the number of
@@ -197,13 +201,6 @@ gllvmTMB_check_consistency <- function(
       ),
       class = "gllvmTMB_check_consistency_n_sim_too_small"
     )
-  }
-  .gllvmTMB_local_seed(seed)
-
-  ## A template without a SIMULATE block returns the observed data from
-  ## simulate(), so every replicate would re-score the same y (#1582).
-  if (!.gllvmTMB_cc_simulation_available(fit)) {
-    .gllvmTMB_cc_abort_no_simulation()
   }
 
   ## TMB::checkConsistency emits a `Failed to invert information

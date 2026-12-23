@@ -101,10 +101,14 @@
 
 * `pedigree_to_A()` and `pedigree_to_Ainv_sparse()` now name how to build a
   valid three-column pedigree when the input is too narrow, and duplicate-ID
-  refusals from `pedigree_to_A()` name how to fix the table. Invalid
-  `gllvmTMB_check_consistency(n_sim = )` values now name an integer
-  replicate count larger than the fit's number of fixed parameters
-  (refs #1247, #1859).
+  refusals from `pedigree_to_A()` name how to fix the table (refs #1247).
+
+* `gllvmTMB_check_consistency()` now checks whether the template can simulate
+  before it checks `n_sim`. The template currently cannot, so every fit gives
+  the "simulation not available" error at once, instead of first asking for a
+  larger `n_sim`. The `n_sim` error names a replicate count larger than the
+  fit's number of fixed parameters, for when simulation is available
+  (refs #1859).
 
 * The note printed when the default between-unit Psi is skipped no longer names internal parameters (`theta_diag_B[t]`, `s_B`), and it names only the kind of trait that was skipped (for example "2 categorical-contrast traits") instead of listing binary, categorical-contrast and ordinal traits together. A fit that skips more than one kind keeps the combined wording. The warning for an explicit `indep()` on single-observation ordinal traits also drops the internal names. Which traits get a between-unit Psi is unchanged (refs #1580).
 * `engine = "julia"` can now fit NB1 (`nbinom1()`) and per-trait ordinal

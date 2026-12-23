@@ -93,6 +93,10 @@ agree on the observed unit count.}
 \item{fits}{A named list (names = \code{d}) of the fitted \code{\link[=gllvmTMB]{gllvmTMB()}}
 objects that succeeded; \code{NULL} for \code{d} that failed.}
 \item{selected_fit}{The fit at \code{selected_d}.}
+\item{engines}{The integration method of each fit (names = \code{d}), \code{NA}
+for \code{d} that failed. \code{select_lv()} warns, and the print method lists
+the methods, when they differ: criteria computed by the Laplace
+approximation and by quadrature (\code{aghq}) are not comparable.}
 }
 With \code{ranks}, the result contains the full candidate \code{table}, the
 \code{selected_ranks}, \code{selected_fit}, tie indices, and completeness flags.

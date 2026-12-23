@@ -110,6 +110,26 @@
   ifelse(is.finite(denom) & denom > 0, aic + (2 * npar * (npar + 1)) / denom, NA_real_)
 }
 
+## Each rank decides separately whether quadrature can serve it, so one sweep
+## can mix AGHQ and Laplace fits, or fits with different nodes or ridges.
+## AIC() and BIC() warn about that once per session; a sweep warns every time.
+## `engines` holds the .aghq_engine_label() of the ranks that were compared.
+## The advice is `aghq = FALSE`, not leaving `aghq` out, because the default
+## control can refit a single rank with AGHQ (`laplace_auto_refit`).
+.select_lv_warn_mixed_engine <- function(engines, selected_d) {
+  if (length(unique(engines)) < 2L) {
+    return(invisible(NULL))
+  }
+  by_rank <- sprintf("d = %s: %s", names(engines), engines)
+  cli::cli_warn(c(
+    "{.fn select_lv} compared ranks that were fitted by different integration methods, so their log-likelihoods and information criteria are not comparable.",
+    stats::setNames(by_rank, rep("*", length(by_rank))),
+    "i" = "The selected rank (d = {selected_d}) may reflect the change of method and not the data.",
+    ">" = "To fit every rank by the Laplace approximation, use {.code control = gllvmTMBcontrol(aghq = FALSE)}.",
+    ">" = "To keep quadrature, lower {.arg d_max} to the ranks that can use it, and set {.code aghq_ridge = Inf} if the ridge differs between ranks."
+  ), class = "gllvmTMB_select_lv_mixed_engine")
+}
+
 .select_lv_observed_units <- function(fit) {
   unit_ids <- fit$tmb_data$site_id
   mask <- fit$tmb_data$is_y_observed
@@ -700,6 +720,10 @@
 #'   \item{fits}{A named list (names = `d`) of the fitted [gllvmTMB()]
 #'     objects that succeeded; `NULL` for `d` that failed.}
 #'   \item{selected_fit}{The fit at `selected_d`.}
+#'   \item{engines}{The integration method of each fit (names = `d`), `NA`
+#'     for `d` that failed. `select_lv()` warns, and the print method lists
+#'     the methods, when they differ: criteria computed by the Laplace
+#'     approximation and by quadrature (`aghq`) are not comparable.}
 #' }
 #' With `ranks`, the result contains the full candidate `table`, the
 #' `selected_ranks`, `selected_fit`, tie indices, and completeness flags.
@@ -994,6 +1018,10 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     )
   }
   selected_d <- table$d[which.min(crit_col)]
+  engines <- vapply(fits, function(f) {
+    if (is.null(f)) NA_character_ else .aghq_engine_label(f)
+  }, character(1L))
+  .select_lv_warn_mixed_engine(engines[!is.na(crit_col)], selected_d)
 
   structure(
     list(
@@ -1003,6 +1031,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       d_max = d_max,
       fits = fits,
       selected_fit = fits[[as.character(selected_d)]],
+      engines = engines,
       formula = formula,
       call = match.call()
     ),
@@ -1045,6 +1074,11 @@ print.gllvmTMB_select_lv <- function(x, ...) {
     for (i in which(!is.na(tab$error))) {
       cat(sprintf("  d = %d: %s\n", tab$d[i], tab$error[i]))
     }
+  }
+  engines <- x$engines[!is.na(x$engines)]
+  if (length(unique(engines)) > 1L) {
+    cat("\nIntegration method by rank (criteria are not comparable across methods):\n")
+    cat(sprintf("  d = %s: %s\n", names(engines), engines), sep = "")
   }
   invisible(x)
 }

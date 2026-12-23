@@ -16,7 +16,7 @@ test_that("TAB fits rounded cover and agrees with independent beta references", 
   expect_true(any(y == 0) && any(y == 1))
   fit <- suppressMessages(fit_cover(data))
   expect_equal(fit$opt$convergence, 0L)
-  eta <- fitted(fit, type = "link")$est[1]
+  eta <- fitted(fit, type = "link")[1]
   phi <- fit$report$phi_beta[1]
   expect_lt(abs(plogis(eta) - 0.4), 0.08)
   expect_lt(abs(phi - 4), 1.5)
@@ -30,7 +30,7 @@ test_that("TAB fits rounded cover and agrees with independent beta references", 
   expect_equal(as.numeric(logLik(fit)), ll, tolerance = 1e-7)
   mean_ref <- p1 + integrate(function(x) x * dbeta(x, a, b),
                              delta, 1 - delta)$value
-  expect_equal(fitted(fit)$est, rep(mean_ref, length(y)), tolerance = 1e-7)
+  expect_equal(fitted(fit), rep(mean_ref, length(y)), tolerance = 1e-7)
   seed <- .Random.seed
   rq <- residuals(fit, scale = "uniform", seed = 94L)
   expect_identical(.Random.seed, seed)
@@ -79,7 +79,7 @@ test_that("TAB integrates with a mixed-family latent fit and missing responses",
     control = gllvmTMBcontrol(se = FALSE)
   ))
   expect_equal(fit$opt$convergence, 0L)
-  expect_true(all(is.finite(fitted(fit)$est)))
+  expect_true(all(is.finite(fitted(fit))))
   rq <- residuals(fit, seed = 92L)
   expect_length(rq$residual, nrow(data))
   expect_identical(which(is.na(rq$residual)), 3L)
@@ -110,7 +110,7 @@ test_that("ZITAB prediction and residuals account for both sources of zeros", {
   expect_equal(fit$opt$par, legacy$opt$par)
   expect_equal(logLik(fit), logLik(legacy))
   expect_equal(fit$opt$convergence, 0L)
-  eta <- fitted(fit, type = "link")$est[1]
+  eta <- fitted(fit, type = "link")[1]
   phi <- fit$report$phi_beta[1]
   pi <- fit$report$zi[1]
   expect_lt(abs(pi - 0.24), 0.1)
@@ -121,7 +121,7 @@ test_that("ZITAB prediction and residuals account for both sources of zeros", {
   adj_mean <- p1 + (1 - pi) * integrate(
     function(x) x * dbeta(x, a, b), delta, 1 - delta
   )$value
-  expect_equal(fitted(fit)$est, rep(adj_mean, n))
+  expect_equal(fitted(fit), rep(adj_mean, n))
   rq <- residuals(fit, scale = "uniform", seed = 57L)
   expect_equal(unique(rq$cdf_upper[y == 0]), p0)
   expect_equal(unique(rq$cdf_lower[y == 1]), 1 - p1)

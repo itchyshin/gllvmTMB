@@ -163,12 +163,11 @@
 ##     soft-deprecated standalone `unique()` alias is the SAME engine path
 ##     as `indep()` at this tier too (only the printed label differs, exactly
 ##     as at the unit tier) and is admitted alongside it.
-##     `common = TRUE` (the `scalar()` modifier) STAYS BLOCKED at this tier:
-##     the generic engine has no `common`-pooling map for `use_diag_species`/
-##     `use_diag_cluster2` (unlike the unit/unit_obs `diag_B_common`/
-##     `diag_W_common` map tricks), so a `common = TRUE` request would
-##     otherwise be silently admitted and silently ignored rather than
-##     actually pooling to one shared level -- refused explicitly instead.
+##     `common = TRUE` (the `scalar()` modifier) STAYS BLOCKED at this tier.
+##     Non-multinomial families pool that request (`diag_species_common` /
+##     `diag_cluster2_common` in fit-multi.R, the same TMB map as
+##     `diag_B_common` / `diag_W_common`). Multinomial keeps the Design 123
+##     refusal: one shared level across contrasts is not admitted.
 ##   * `unit_obs` (`site_species`) grouping stays BLOCKED (no change this
 ##     slice); augmented slopes and `latent()`/`dep()` at the cluster/
 ##     cluster2 tiers stay BLOCKED (no engine slot); the spatial mode axis
@@ -286,8 +285,8 @@
     "ADMITTED -- Design 123 Slice 4 (2026-08-16): standalone unique(0 + trait | <cluster_col>) is the SAME use_diag_species engine path as indep() at this tier (the .indep marker only changes the printed label, as at the unit tier) -- admitted alongside it.",
     "ADMITTED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster2_col>) via the cluster2 = argument routes through use_diag_cluster2 -- verified LITERALLY IDENTICAL engine math to use_diag_species (same per-trait independent-normal density, different DATA/PARAMETER slot; src/gllvmTMB.cpp), so admitted together with cluster.",
     "ADMITTED -- Design 123 Slice 4 (2026-08-16): standalone unique(0 + trait | <cluster2_col>) is the SAME use_diag_cluster2 engine path as indep() at this tier -- admitted alongside it.",
-    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster_col>, common = TRUE) (the scalar() modifier). The generic engine has no common-pooling map for use_diag_species (unlike the unit/unit_obs diag_B_common/diag_W_common map tricks); admitting it would silently ADMIT the term while silently IGNORING the common = TRUE request rather than actually pooling to one shared level, so it is refused explicitly instead, matching phylo_scalar()/animal_scalar()/kernel_scalar().",
-    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster2_col>, common = TRUE), same reasoning as the cluster-tier scalar refusal above (no common-pooling map for use_diag_cluster2 either).",
+    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster_col>, common = TRUE) (the scalar() modifier). Non-multinomial families pool this request (diag_species_common). Multinomial keeps the refusal: one shared level across contrasts is not admitted, matching phylo_scalar()/animal_scalar()/kernel_scalar().",
+    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster2_col>, common = TRUE). Non-multinomial families pool this request (diag_cluster2_common). Multinomial keeps the same refusal as the cluster-tier scalar row above.",
     "ADMITTED -- Design 123 Slice 3 (2026-08-16): intercept-only spatial_latent(0 + trait | coords, d = k) (loadings-only, default unique = FALSE) -- the shared-field cross-contrast SPDE ordination; A_proj row alignment verified (dev/multinomial-structured/gate-check-a-proj.R): the SPDE eta contribution is applied per EXPANDED row, and a mesh built on the post-expansion coordinate frame carries each site's projector row correctly repeated across its K-1 contrast rows.",
     "ADMITTED -- Design 123 Slice 3 (2026-08-16): spatial_indep(0 + trait | coords) (`.spatial_indep = TRUE`) -- per-contrast independent SPDE fields, no cross-contrast field correlation.",
     "ADMITTED -- Design 123 Slice 3 (2026-08-16): spatial_dep(0 + trait | coords) -- VERIFIED (R/brms-sugar.R desugar) to literally set `.spatial_latent = TRUE, d = n_traits, .dep = TRUE`, i.e. it IS spatial_latent(d = n_traits) under a documentary keyword (the package's own roxygen already states this identity); same `use_spde` engine slot, not a separate one.",
@@ -407,10 +406,10 @@
     ## standalone unique(0 + trait | g) alias via `cluster =`/`cluster2 =`,
     ## the SAME use_diag_species/use_diag_cluster2 engine route for both
     ## aliases (only the printed label differs, exactly as at the unit
-    ## tier). `common = TRUE` (the scalar() modifier) stays BLOCKED at this
-    ## tier: the generic engine has no common-pooling map for
-    ## use_diag_species/use_diag_cluster2, so admitting it would silently
-    ## ignore the request instead of actually pooling -- refused explicitly.
+    ## tier). `common = TRUE` (the scalar() modifier) stays BLOCKED here.
+    ## Non-multinomial families pool it (diag_species_common /
+    ## diag_cluster2_common). Multinomial still refuses one shared level
+    ## across contrasts.
     if (tier %in% c("cluster", "cluster2")) {
       if (isTRUE(extra$common)) {
         return(list(

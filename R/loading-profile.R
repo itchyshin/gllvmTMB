@@ -240,9 +240,10 @@ loading_profile <- function(fit,
     call_args <- c(list(formula = full_formula, data = fit$data), refit_args)
     call_args$lambda_constraint <- lc_test
     ## The rebuilt formula uses the rr()/diag() keywords; the notices about
-    ## them are about syntax the caller did not write.
+    ## them are about syntax the caller did not write. The fit being profiled
+    ## has already warned about exact copies of rows.
     fit_test <- tryCatch(
-      suppressMessages(do.call(gllvmTMB, call_args)),
+      .gllvmTMB_no_copy_warning(suppressMessages(do.call(gllvmTMB, call_args))),
       error = function(e) e
     )
     if (inherits(fit_test, "error"))

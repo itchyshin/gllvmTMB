@@ -1177,9 +1177,31 @@
 
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL,
-                                  max_candidates = Inf) {
+                                  max_candidates = Inf, gaussian_restarts = FALSE,
+                                  nb1_restarts = FALSE, count_restarts = FALSE, site_groups = NULL) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
+  if (!is.null(site_groups) && criterion != "bic_sites") {
+    stop("site_groups requires crossed kernels with criterion = 'bic_sites'.", call. = FALSE)
+  }
   family <- .gllvmTMB_resolve_family_constructors(family)
+  if (gaussian_restarts &&
+      (!inherits(family, "family") || !identical(family$family, "gaussian") ||
+       !identical(family$link, "identity"))) {
+    stop("Gaussian kernel restarts require an identity-link Gaussian response.", call. = FALSE)
+  }
+  zinb2_restarts <- count_restarts && inherits(family, "family") &&
+    identical(family$family, "zi_nbinom2") && identical(family$link, "log")
+  if (count_restarts && (criterion != "blocked_cv" ||
+      !(zinb2_restarts || (inherits(family, "family") &&
+       identical(family$family, "nbinom1") && identical(family$link, "log"))))) {
+    stop("count_restarts requires log-link NB1 or ZINB2 with blocked CV.", call. = FALSE)
+  }
+  nb1_restarts <- nb1_restarts || (count_restarts && !zinb2_restarts)
+  if (nb1_restarts &&
+      (criterion != "blocked_cv" || !inherits(family, "family") ||
+       !identical(family$family, "nbinom1") || !identical(family$link, "log"))) {
+    stop("NB1 kernel restarts require log-link NB1 with blocked CV.", call. = FALSE)
+  }
   if (inherits(family, "gllvmTMB_compoisson_rank_family")) {
     if ("animal_latent" %in% .gllvmTMB_scan_auto_d(formula)$source_latent_found) {
       stop("Animal rank selection requires Gaussian BIC.", call. = FALSE)
@@ -1345,10 +1367,30 @@
   } else if (!wide) {
     stop("Structured rank selection requires a wide traits() formula.", call. = FALSE)
   }
+  if (nb1_restarts || zinb2_restarts) {
+    explicit_intercept <- FALSE
+    .lv_map_terms(formula[[3L]], function(term) {
+      if (identical(term, 1)) explicit_intercept <<- TRUE
+      term
+    })
+    if (!explicit_intercept || !identical(attr(stats::terms(formula), "intercept"), 1L)) {
+      stop("Count kernel restarts require trait intercepts. Include an explicit 1 + before the kernel terms.",
+           call. = FALSE)
+    }
+  }
   if (!is.character(unit) || length(unit) != 1L || !unit %in% names(data) || anyNA(data[[unit]])) {
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
+  if (isTRUE(gaussian_restarts)) {
+    default_control <- is.null(dots$control) ||
+      identical(dots$control, gllvmTMBcontrol(se = dots$control$se))
+    if (!gaussian || criterion != "blocked_cv" || is.null(dots$known_sigma_eps) ||
+        anyDuplicated(data[[unit]]) || !default_control) {
+      stop("Gaussian kernel restarts require blocked CV with fixed residual SD and default optimizer controls.",
+           call. = FALSE)
+    }
+  }
   if (ordinal || delta) {
     dots$control <- dots$control %||% gllvmTMBcontrol()
     dots$control$.structured_rank_keep_diagonals <- TRUE
@@ -1384,6 +1426,9 @@
     stop("Supply exact named fit arguments for unweighted TMB maximum likelihood.", call. = FALSE)
   }
   settings <- dots$control
+  restart_budget <- if (nb1_restarts || zinb2_restarts) {
+    .lv_nb1_restart_budget(settings, if (zinb2_restarts) 3L else 4L)
+  }
   prior_keys <- c("prior_table", "loading_ridge", "fixed_effect_priors",
                   "kernel_psi_sd_prior", "residual_sd_prior")
   if (any(vapply(settings[intersect(names(settings), prior_keys)],
@@ -1641,9 +1686,22 @@
   if (crossed_terms && (nbinom1 || nbinom2 || beta_binomial) && !all(measured)) {
     stop("Crossed NB1, NB2 and beta-binomial rank selection requires complete responses.", call. = FALSE)
   }
+  if (!is.null(site_groups) && !crossed_terms) {
+    stop("site_groups requires crossed kernels with criterion = 'bic_sites'.", call. = FALSE)
+  }
   if (crossed_terms && criterion == "bic_sites") {
-    stop("Crossed kernels have no shared site count for BIC. Use 'bic' for measured-cell BIC or 'aic'.",
-         call. = FALSE)
+    if (is.null(site_groups)) {
+      stop("Crossed kernels have no shared site count for BIC. Supply site_groups or use 'bic' or 'aic'.",
+           call. = FALSE)
+    }
+    if (!(is.factor(site_groups) || is.character(site_groups) || is.numeric(site_groups)) ||
+        !is.null(dim(site_groups)) || length(site_groups) != nrow(data) ||
+        anyNA(as.character(site_groups)) || any(!nzchar(trimws(as.character(site_groups)))) ||
+        (is.numeric(site_groups) && any(!is.finite(site_groups)))) {
+      stop("site_groups must supply one valid group label per input row.", call. = FALSE)
+    }
+    sites <- length(unique(site_groups[rowSums(measured) > 0L]))
+    if (sites < 2L) stop("site_groups must identify at least two observed groups.", call. = FALSE)
   }
   repeated_poisson_cv <- poisson_cv && anyDuplicated(data[[unit]]) > 0L
   grouped_gaussian_cv <- gaussian && criterion == "blocked_cv" && !crossed_terms &&
@@ -1817,11 +1875,18 @@
       fixed_animal_ranks[[name]] <- as.integer(rank)
     }
   }
+  fixed_restart_ranks <- list()
   for (name in setdiff(names(terms), names(grid))) {
-    rank_expr <- terms[[name]]$matched[["d"]]
+    term <- terms[[name]]
+    rank_expr <- term$matched[["d"]]
     rank <- tryCatch(eval(rank_expr, environment(formula)), error = function(e) rank_expr)
     if (identical(rank, "auto")) {
       stop("Supply candidate ranks for the d = 'auto' source ", name, ".", call. = FALSE)
+    }
+    if (gaussian_restarts && identical(term$matched[[1L]], quote(kernel_latent))) {
+      rank <- if (is.null(rank_expr)) 1L else rank
+      fixed_grid <- .lv_rank_grid(stats::setNames(list(rank), name), terms[name], ntraits, 1L)
+      fixed_restart_ranks[[name]] <- fixed_grid[[name]][[1L]]
     }
   }
   crossed <- NULL
@@ -1837,12 +1902,15 @@
       stop("Crossed rank selection needs separately named kernel sources on distinct grouping columns.",
            call. = FALSE)
     }
-    sites <- NA_integer_
+    if (is.null(site_groups)) sites <- NA_integer_
     crossed <- .lv_crossed_gaussian_layout(formula, terms, grid, data, unit, dots, columns,
                                           poisson = poisson || nbinom1 || nbinom2 || beta_binomial)
   }
+  copy_state <- new.env(parent = emptyenv())
+  restart_attempts <- list()
   fit_candidate <- function(configuration, fit_data = data, fit_expected = expected, phy_kernel = NULL,
-                            fit_args = dots, occurrence = hurdle_occurrence, original = hurdle_y) {
+                            fit_args = dots, occurrence = hurdle_occurrence, original = hurdle_y,
+                            restart_fold = NULL) {
     if (!is.null(diagonal_ic_kernel)) {
       .lv_check_observed_rank_diagonals(measured, as.character(data[[unit]]), diagonal_ic_kernel,
                                        terms$tip$common, paste(diagonal_label, "rank comparison"))
@@ -1866,10 +1934,35 @@
       fit_args$control$warn_runaway <- FALSE
     }
     fit_model <- function(arguments) {
-      do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
-        family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments))
+      ## One warning about exact copies of rows for the whole selection.
+      .gllvmTMB_copy_warning_once(
+        do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
+          family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments)),
+        copy_state
+      )
     }
-    fit <- fit_model(fit_args)
+    fit <- if (isTRUE(gaussian_restarts)) {
+      result <- .lv_fit_two_kernel_gaussian_restarts(
+        fit_model, fit_args, fit_data[responses], c(configuration, fixed_restart_ranks)[names(terms)],
+        refit = nrow(fit_data) == nrow(data)
+      )
+      restart_attempts[[length(restart_attempts) + 1L]] <<-
+        list(ranks = configuration, fold = restart_fold,
+             observations = sum(!is.na(fit_data[responses])),
+             chosen_start = result$chosen_start, attempts = result$attempts)
+      if (is.null(result$fit)) stop("No eligible Gaussian kernel fit after three starts.", call. = FALSE)
+      result$fit
+    } else if ((nb1_restarts && all(unlist(configuration) == 1L)) ||
+               (zinb2_restarts && isTRUE(configuration$phy == 1L) && isTRUE(configuration$tip == 0L))) {
+      result <- .lv_fit_two_kernel_nb1_restarts(fit_model, fit_args, fit_data[responses],
+                                               fit_data[[unit]], fit_expected, restart_budget, names(terms),
+                                               zinb2 = zinb2_restarts)
+      restart_attempts[[length(restart_attempts) + 1L]] <<-
+        list(ranks = configuration, fold = restart_fold, observations = sum(!is.na(fit_data[responses])),
+             chosen_start = result$chosen_start, attempts = result$attempts)
+      if (is.null(result$fit)) stop("No eligible count kernel fit after bounded restarts.", call. = FALSE)
+      result$fit
+    } else fit_model(fit_args)
     if (beta_binomial && crossed_terms &&
         identical(fit$opt$convergence, 1L) &&
         grepl("singular convergence", fit$opt$message %||% "", fixed = TRUE) &&
@@ -2127,9 +2220,38 @@
     crossed_nb2_cv <- nbinom2_cv && !is.null(crossed)
     crossed_beta_binomial_cv <- beta_binomial && binomial_cv && !is.null(crossed)
     named_count_cv <- has_named_kernel && ((nbinom1_cv && !crossed_nb1_cv) || (nbinom2_cv && !crossed_nb2_cv) || repeated_poisson_cv)
+    if (zinb2_restarts &&
+        (!zi_count_cv || !any(!measured) || !setequal(names(terms), c("phy", "tip")) ||
+         !anyDuplicated(data[[unit]]) ||
+         !isTRUE(terms$phy$unique) || !isTRUE(terms$tip$unique) ||
+         isTRUE(terms$phy$common) || isTRUE(terms$tip$common) ||
+         !setequal(names(grid), c("phy", "tip")) ||
+         !all(vapply(grid, function(rank) all(rank %in% 0:1), logical(1L))))) {
+      stop("ZINB2 count restarts require masked repeated phylo_latent() and latent() with trait-specific diagonals and ranks zero or one.",
+           call. = FALSE)
+    }
+    if (nb1_restarts &&
+        (!named_count_cv || !any(!measured) || length(terms) != 2L || any(!names(terms) %in% names(grid)) ||
+         !anyDuplicated(data[[unit]]) ||
+         !all(vapply(terms, function(term) {
+           identical(term$matched[[1L]], quote(kernel_latent)) && term$unique && !term$common
+         }, logical(1L))) ||
+         !all(vapply(grid[names(terms)], function(rank) all(rank %in% 0:1), logical(1L))))) {
+      stop("NB1 kernel restarts require two named kernel_latent() terms with trait-specific variances, repeated measurements at their shared grouping, at least one missing response cell, and candidate ranks zero or one.",
+           call. = FALSE)
+    }
+    if (isTRUE(gaussian_restarts) &&
+        (!has_named_kernel || length(terms) != 2L || !is.null(crossed) ||
+         !all(names(terms) %in% c(names(grid), names(fixed_restart_ranks))) ||
+         any(as.matrix(grid) <= 0L) || any(unlist(fixed_restart_ranks) <= 0L) ||
+         !all(vapply(terms, function(term) {
+           identical(term$matched[[1L]], quote(kernel_latent)) && term$unique && !term$common
+         }, logical(1L))))) {
+      stop("Gaussian kernel restarts require two positive-rank latent sources with one measurement per shared group.",
+           call. = FALSE)
+    }
     if (has_named_kernel && (gaussian || poisson_cv || crossed_nb1_cv || crossed_nb2_cv || crossed_beta_binomial_cv) &&
         !named_count_cv) {
-
       kernels <- if (is.null(crossed)) {
         .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv,
                                   grouped_gaussian = grouped_gaussian_cv)
@@ -2181,7 +2303,8 @@
           fit_expected$family_id <- if (crossed_nb1_cv) 15L else if (crossed_nb2_cv) 5L else 2L
           fit_candidate(configuration, train_data, fit_expected)
         } else {
-          fit_candidate(configuration, train_data)
+          fit_candidate(configuration, train_data,
+                        restart_fold = if (isTRUE(gaussian_restarts)) unique(folds[!training]))
         }
         if (!isTRUE(result$converged)) {
           stop("Training fit did not converge. ", result$fit$opt$message, call. = FALSE)
@@ -2226,8 +2349,10 @@
         }
         full
       }
-      return(.lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol,
-                                     groups, audit_support = TRUE))
+      selection <- .lv_select_blocked_grid(grid, folds, measured, score, refit, tie_atol,
+                                          groups, audit_support = TRUE)
+      if (isTRUE(gaussian_restarts)) selection$restart_attempts <- restart_attempts
+      return(selection)
     }
     kernel <- if (named_count_cv) {
       .lv_named_blocked_kernels(formula, terms, grid, data, unit, dots, poisson = poisson_cv,
@@ -2407,7 +2532,8 @@
           fit_candidate(configuration, train_data, expected_train, train_kernel,
                         occurrence = train_occurrence, original = train_hurdle_y)
         } else {
-          fit_candidate(configuration, train_data, expected_train, train_kernel)
+          fit_candidate(configuration, train_data, expected_train, train_kernel,
+                        restart_fold = if (nb1_restarts || zinb2_restarts) unique(folds[!training]))
         }
         retry_default <- !isTRUE(result$converged) && !isTRUE(settings$optimizer_explicit) &&
           !length(settings$optArgs)
@@ -2496,7 +2622,7 @@
       } else if (censored_poisson_cv) {
         matrix(rowSums(measured) > 0L, ncol = 1L)
       } else measured
-      return(.lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
+      selection <- .lv_select_blocked_grid(grid, folds, fold_measurements, score, refit, tie_atol, groups,
                                      audit_support = named_count_cv || hurdle || masked_censored || masked_counts || masked_gamma || masked_beta ||
                                        masked_lognormal || masked_mixed || masked_amounts || masked_ordinal ||
                                        masked_student_cv,
@@ -2506,7 +2632,9 @@
                                        list(trials = trials, successes = responses)
                                      } else if (masked_amounts) {
                                        list(zeros = as.matrix(data[responses]) == 0)
-                                     }))
+                                     })
+      if (nb1_restarts || zinb2_restarts) selection$restart_attempts <- restart_attempts
+      return(selection)
     }
     score <- function(configuration, training) {
       train_data <- data
@@ -2682,6 +2810,378 @@
          call. = FALSE)
   }
   held
+}
+
+.lv_validate_count_restarts <- function(enabled, nb1_restarts) {
+  .lv_validate_nb1_restarts(nb1_restarts)
+  if (!is.logical(enabled) || length(enabled) != 1L || is.na(enabled)) {
+    stop("count_restarts must be TRUE or FALSE.", call. = FALSE)
+  }
+  if (enabled && nb1_restarts) {
+    stop("Supply only one of count_restarts and nb1_restarts.", call. = FALSE)
+  }
+}
+
+.lv_validate_nb1_restarts <- function(enabled) {
+  if (!is.logical(enabled) || length(enabled) != 1L || is.na(enabled)) {
+    stop("nb1_restarts must be TRUE or FALSE.", call. = FALSE)
+  }
+}
+
+.lv_nb1_restart_budget <- function(control, attempts = 4L) {
+  control <- control %||% gllvmTMBcontrol()
+  args <- control$optArgs %||% list()
+  named_subset <- function(x, allowed) {
+    is.list(x) && (!length(x) || (!is.null(names(x)) && !anyNA(names(x)) &&
+      !anyDuplicated(names(x)) && all(names(x) %in% allowed)))
+  }
+  if (!named_subset(args, "control")) {
+    stop("Count restart optArgs must be empty or contain one named control list.", call. = FALSE)
+  }
+  limits <- if ("control" %in% names(args)) args[["control"]] else list()
+  if (!named_subset(limits, c("iter.max", "eval.max"))) {
+    stop("Count restart optimizer control must be a list with uniquely named limits.", call. = FALSE)
+  }
+  # A different optimiser, user starts, or other altered controls have a
+  # different fitting policy and may evade the restart budget.
+  baseline <- gllvmTMBcontrol(se = control$se)
+  same <- setdiff(names(baseline), c("optArgs", "optimizer", "optimizer_explicit"))
+  if (!identical(control[same], baseline[same]) ||
+      !identical(control$optimizer, "nlminb")) {
+    stop("Count kernel restarts require default fit controls except for se and nlminb iteration and evaluation limits.",
+         call. = FALSE)
+  }
+  budget <- list(iter.max = limits$iter.max %||% 1500L, eval.max = limits$eval.max %||% 2000L)
+  valid <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) &&
+    x >= attempts && x <= .Machine$integer.max && x == floor(x)
+  if (!all(vapply(budget, valid, logical(1L)))) {
+    stop("Count kernel restarts require whole iteration and evaluation limits of at least ",
+         if (attempts == 4L) "four" else "three", ".",
+         call. = FALSE)
+  }
+  lapply(budget, function(x) as.integer(x %/% attempts))
+}
+
+.lv_count_pca <- function(transformed, groups) {
+  p <- ncol(transformed)
+  groups <- as.character(groups)
+  labels <- unique(groups)
+  if (p < 2L || length(labels) < 3L) {
+    return(list(message = "PCA requires at least three training groups and two traits."))
+  }
+  means <- vapply(labels, function(g) {
+    colMeans(transformed[groups == g, , drop = FALSE], na.rm = TRUE)
+  }, numeric(p))
+  if (!all(is.finite(means))) {
+    return(list(message = "Empty training group by trait cell."))
+  }
+  directions <- eigen(stats::cov(t(means)), symmetric = TRUE)
+  threshold <- 64 * .Machine$double.eps * max(1, abs(directions$values[1L]))
+  if (directions$values[2L] <= threshold ||
+      any(abs(diff(directions$values)[seq_len(min(2L, p - 1L))]) <= threshold)) {
+    return(list(message = "The training covariance has too few distinct principal directions."))
+  }
+  loadings <- .55 * directions$vectors[, 1:2, drop = FALSE]
+  for (j in 1:2) {
+    sign_index <- which(abs(loadings[, j]) > threshold)[1L]
+    if (loadings[sign_index, j] < 0) loadings[, j] <- -loadings[, j]
+  }
+  list(loadings = loadings)
+}
+
+.lv_nb1_pca_starts <- function(fit, responses, groups, terms) {
+  tmb <- fit$tmb_data
+  traits <- levels(fit$data[[fit$trait_col]])
+  p <- length(traits)
+  transformed <- log(as.matrix(responses[traits]) + .5)
+  pca <- .lv_count_pca(transformed, groups)
+  if (!is.null(pca$message)) return(pca)
+  loadings <- pca$loadings
+  theta <- fit$opt$par
+  blocks <- split(seq_along(theta), names(theta))
+  sources <- as.character(fit$kernel_levels$name)
+  observed <- as.logical(tmb$is_y_observed)
+  if (length(sources) != 2L || anyDuplicated(sources) ||
+      sum(observed) != sum(is.finite(transformed)) ||
+      length(blocks$b_fix) != p || length(blocks$theta_rr_kernel) != 2L*p ||
+      length(blocks$log_sd_kernel_diag) != 2L*p || length(blocks$log_phi_nbinom1) != p) {
+    return(list(message = "Unexpected NB1 native parameter layout."))
+  }
+  theta[blocks$b_fix] <- qr.solve(tmb$X_fix[observed, , drop = FALSE],
+                                 log(tmb$y[observed] + .5))
+  theta[blocks$log_sd_kernel_diag] <- log(.4)
+  theta[blocks$log_phi_nbinom1] <- 0
+  # PCA starts are assigned in model-term order, using fit slots by name.
+  order_fit <- match(terms, sources)
+  if (length(order_fit) != 2L || anyNA(order_fit)) {
+    return(list(message = "NB1 kernel slots did not match the two formula terms."))
+  }
+  start <- function(directions_in_order) {
+    out <- theta
+    out[blocks$theta_rr_kernel] <- as.numeric(loadings[, directions_in_order[order(order_fit)], drop = FALSE])
+    out
+  }
+  list(PC12 = start(c(1L, 2L)), PC21 = start(c(2L, 1L)))
+}
+
+.lv_zinb2_restart_diagonal <- function(blocks) {
+  intersect(c("theta_diag_B", "theta_diag_species", "log_sd_B_diag"), names(blocks))
+}
+
+.lv_check_zinb2_restart_layout <- function(fit, expected) {
+  blocks <- split(seq_along(fit$opt$par), names(fit$opt$par))
+  diagonal <- .lv_zinb2_restart_diagonal(blocks)
+  required <- c("b_fix", "logit_zi", "log_phi_nbinom2", "theta_rr_phy", "log_sd_phy_diag", diagonal)
+  if (!isTRUE(fit$tmb_data$d_phy == 1L) || !isTRUE(fit$use$indep_B) ||
+      length(diagonal) != 1L || !setequal(names(blocks), required) ||
+      !all(lengths(blocks[required]) == length(expected$traits))) {
+    stop("Unexpected ZINB2 restart ranks or parameter layout.", call. = FALSE)
+  }
+}
+
+.lv_zinb2_pca_starts <- function(fit, response, groups) {
+  traits <- levels(fit$data[[fit$trait_col]])
+  y <- as.matrix(response[traits])
+  p <- ncol(y)
+  pca <- .lv_count_pca(log(y + .5), groups)
+  if (!is.null(pca$message)) return(pca)
+  theta <- fit$opt$par
+  blocks <- split(seq_along(theta), names(theta))
+  diagonal <- .lv_zinb2_restart_diagonal(blocks)
+  required <- c("b_fix", "logit_zi", "log_phi_nbinom2", "theta_rr_phy", "log_sd_phy_diag", diagonal)
+  if (length(diagonal) != 1L || !setequal(names(blocks), required) ||
+      !all(lengths(blocks[required]) == p) ||
+      sum(as.logical(fit$tmb_data$is_y_observed)) != sum(!is.na(y))) {
+    return(list(message = "Unexpected ZINB2 native parameter layout."))
+  }
+  initialization <- vapply(seq_len(p), function(j) {
+    counts <- y[!is.na(y[, j]), j]
+    positives <- counts[counts > 0]
+    mu <- mean(positives)
+    q0 <- 1 / (1 + mean(counts))
+    zi <- min(max((mean(counts == 0) - q0) / max(1 - q0, 1e-6), .02), .8)
+    size <- if (length(positives) < 2L) 1 else
+      min(max(mu^2 / max(stats::var(positives) - mu, 1e-3 * mu), .2), 20)
+    c(log(mu), stats::qlogis(zi), log(size))
+  }, numeric(3L))
+  theta[blocks$b_fix] <- initialization[1L, ]
+  theta[blocks$logit_zi] <- initialization[2L, ]
+  theta[blocks$log_phi_nbinom2] <- initialization[3L, ]
+  theta[c(blocks$log_sd_phy_diag, blocks[[diagonal]])] <- log(.4)
+  start <- function(j) {
+    theta[blocks$theta_rr_phy] <- pca$loadings[, j]
+    theta
+  }
+  list(PC1 = start(1L), PC2 = start(2L))
+}
+
+.lv_fit_two_kernel_nb1_restarts <- function(fit_model, fit_args, response, groups, expected, budget, terms, zinb2 = FALSE) {
+  fit_at <- function(initial = NULL, theta = NULL) {
+    args <- fit_args
+    if (!is.null(initial)) initial$opt$par <- theta
+    args$control <- gllvmTMBcontrol(
+      se = fit_args$control$se %||% TRUE, aghq = FALSE, n_init = 1L, svd_start = FALSE,
+      optimizer = "nlminb", start_from = initial,
+      optArgs = list(control = c(budget, list(sing.tol = 1e-14)))
+    )
+    args$control$.internal_continuation <- FALSE
+    if (!zinb2) return(tryCatch(fit_model(args), error = identity))
+    args$control$optimizer_passes <- 1L
+    warnings <- character()
+    fit <- tryCatch(withCallingHandlers(fit_model(args), gllvmTMB_zi_nonconvergence = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }), error = identity)
+    attr(fit, "restart_warnings") <- warnings
+    fit
+  }
+  skipped <- function(message) {
+    list(budget = budget, optimizer = "nlminb", started = FALSE, loglik = NA_real_,
+         iterations = NA_integer_, objective_evaluations = NA_integer_,
+         eligible = FALSE, message = message)
+  }
+  receipt <- function(candidate) {
+    iterations <- objective_evaluations <- NA_integer_
+    evaluation <- tryCatch({
+      if (inherits(candidate, "error")) stop(conditionMessage(candidate), call. = FALSE)
+      history <- candidate$opt$pass_history
+      # The native one-pass history expands nlminb's function and gradient
+      # counts to two rows. eval.max limits the objective count, the first row.
+      if (isTRUE(candidate$opt$passes_requested == 1L) && nrow(history) == 2L) {
+        iterations <- history$iterations[1L]
+        objective_evaluations <- history$evaluations[1L]
+      }
+      bounded <- is.finite(iterations) && iterations <= budget$iter.max &&
+        is.finite(objective_evaluations) && objective_evaluations <= budget$eval.max
+      if (!bounded) stop("Native nlminb counts are unavailable or exceed the attempt budget.", call. = FALSE)
+      .lv_check_rank_cells(candidate, expected)
+      ll <- stats::logLik(candidate)
+      diagnostic <- if (zinb2) {
+        .lv_check_zinb2_restart_layout(candidate, expected)
+        .lv_zip_rank_diagnostic(candidate, expected, as.numeric(ll), nb2 = TRUE)
+      } else {
+        dispersion <- candidate$opt$par[names(candidate$opt$par) == "log_phi_nbinom1"]
+        .lv_nb1_rank_diagnostic(candidate$report$phi_nbinom1, dispersion,
+                               levels(candidate$data[[candidate$trait_col]])) %||%
+          .lv_native_laplace_rank_diagnostic(candidate, "NB1")
+      }
+      comparable <- isTRUE(attr(ll, "at_maximum")) &&
+        identical(tolower(attr(ll, "estimator")), "ml") && identical(attr(ll, "engine"), "Laplace")
+      list(loglik = as.numeric(ll), eligible = isTRUE(candidate$opt$convergence == 0L) &&
+             all(is.finite(candidate$opt$par)) && is.finite(ll) && comparable && is.null(diagnostic),
+           message = diagnostic %||% candidate$opt$message)
+    }, error = function(err) list(loglik = NA_real_, eligible = FALSE, message = conditionMessage(err)))
+    if (zinb2) evaluation$warnings <- attr(candidate, "restart_warnings")
+    c(list(budget = budget, optimizer = "nlminb", started = TRUE,
+           iterations = iterations, objective_evaluations = objective_evaluations), evaluation)
+  }
+
+  native <- fit_at()
+  attempts <- list(native = receipt(native))
+  best <- if (attempts$native$eligible) native
+  chosen <- if (attempts$native$eligible) "native"
+  best_ll <- if (attempts$native$eligible) attempts$native$loglik else -Inf
+  consider <- function(candidate, label) {
+    evidence <- receipt(candidate)
+    attempts[[label]] <<- evidence
+    if (evidence$eligible && evidence$loglik > best_ll + 1e-8) {
+      best <<- candidate
+      best_ll <<- evidence$loglik
+      chosen <<- label
+    }
+  }
+
+  starts <- if (inherits(native, "error")) {
+    list(message = "Native fit did not return a start template.")
+  } else tryCatch(if (zinb2) .lv_zinb2_pca_starts(native, response, groups) else
+                    .lv_nb1_pca_starts(native, response, groups, terms),
+                  error = function(err) list(message = conditionMessage(err)))
+  if (!is.null(starts$message)) {
+    labels <- if (zinb2) c("PC1", "PC2") else c("PC12", "PC21", "variance_release")
+    for (label in labels) {
+      attempts[[label]] <- skipped(starts$message)
+    }
+  } else {
+    objective <- function(fit, x) {
+      obj <- fit$tmb_obj
+      checkpoint <- .gllvmTMB_warm_restart_checkpoint(fit, obj)
+      on.exit(.gllvmTMB_restore_warm_restart_checkpoint(fit, obj, checkpoint))
+      tryCatch(obj$fn(x), error = function(err) Inf)
+    }
+    variance_start <- function(fit) {
+      theta <- fit$opt$par
+      near_zero <- which(names(theta) == "log_sd_kernel_diag" & theta < log(.05))
+      if (!length(near_zero)) return(list(theta = NULL))
+      endpoint <- objective(fit, theta)
+      if (!is.finite(endpoint)) return(list(message = "Could not evaluate the training variance baseline."))
+      proposals <- lapply(near_zero, function(i) {
+        x <- theta
+        x[i] <- log(.05)
+        x
+      })
+      values <- vapply(proposals, function(x) objective(fit, x), numeric(1L))
+      improving <- which(is.finite(values) & values < endpoint - 1e-8)
+      list(theta = if (length(improving)) proposals[[improving[which.min(values[improving])]]])
+    }
+    for (label in names(starts)) {
+      theta <- starts[[label]]
+      if (!all(is.finite(theta)) || !is.finite(objective(native, theta))) {
+        attempts[[label]] <- skipped("Nonfinite PCA start or training likelihood.")
+      } else {
+        consider(fit_at(native, theta), label)
+      }
+    }
+    if (zinb2) return(list(fit = best, chosen_start = chosen, attempts = attempts))
+    attempts$variance_release <- skipped("No eligible training fit to check for a variance release.")
+    if (!is.null(best)) {
+      release <- variance_start(best)
+      if (!is.null(release$theta)) {
+        consider(fit_at(best, release$theta), "variance_release")
+        release_check <- if (identical(chosen, "variance_release")) variance_start(best) else release
+        if (!is.null(release_check$theta) || !is.null(release_check$message)) {
+          attempts$variance_release$eligible <- FALSE
+          attempts$variance_release$message <- paste(attempts$variance_release$message,
+            release_check$message %||% "An improving training variance probe remains unresolved.")
+          best <- chosen <- NULL
+        }
+      } else if (!is.null(release$message)) {
+        attempts$variance_release <- skipped(release$message)
+        best <- chosen <- NULL
+      } else {
+        attempts$variance_release <- skipped("No single variance release improved the training likelihood.")
+      }
+    }
+  }
+  list(fit = best, chosen_start = chosen, attempts = attempts)
+}
+
+.lv_fit_two_kernel_gaussian_restarts <- function(fit_model, fit_args, response, ranks, refit) {
+  p <- ncol(response)
+  fit_at <- function(iterations, initial = NULL) {
+    args <- fit_args
+    args$control <- gllvmTMBcontrol(
+      se = fit_args$control$se %||% TRUE, aghq = FALSE, n_init = 1L, svd_start = FALSE,
+      optimizer = "nlminb", start_from = initial,
+      optArgs = list(control = list(iter.max = iterations, eval.max = 4L * iterations,
+                                     sing.tol = 1e-14))
+    )
+    args$control$.internal_continuation <- FALSE
+    if (refit && !is.null(initial)) {
+      args$control$optimizer <- "optim"
+      args$control$optArgs <- list(method = "BFGS",
+        control = list(maxit = iterations, reltol = 1e-13))
+    }
+    tryCatch(fit_model(args), error = identity)
+  }
+  pack <- function(rank, scale) {
+    loadings <- matrix(.05, p, rank)
+    loadings[upper.tri(loadings)] <- 0
+    diag(loadings) <- .5
+    c(diag(loadings), loadings[lower.tri(loadings)]) * scale
+  }
+  primary <- fit_at(210L)
+  template <- if (inherits(primary, "error")) fit_at(0L) else primary
+  restart <- function(scale) {
+    if (inherits(template, "error")) return(NULL)
+    initial <- template
+    theta <- initial$opt$par
+    parameter_names <- names(theta)
+    theta[parameter_names == "b_fix"] <- colMeans(response, na.rm = TRUE)
+    theta[parameter_names == "theta_rr_kernel"] <-
+      c(pack(ranks[[1L]], scale), pack(ranks[[2L]], 1 / scale))
+    if ("psi_kernel_variance" %in% parameter_names) {
+      theta[parameter_names == "psi_kernel_variance"] <- .25^2
+    } else {
+      theta[parameter_names == "log_sd_kernel_diag"] <- log(.25)
+    }
+    initial$opt$par <- theta
+    fit_at(145L, initial)
+  }
+  fits <- list(primary = primary, first_source_smaller = restart(.5),
+               first_source_larger = restart(2))
+  receipts <- lapply(seq_along(fits), function(i) {
+    fit <- fits[[i]]
+    budget <- c(210L, 145L, 145L)[[i]]
+    optimizer <- if (refit && i != 1L) "BFGS" else "nlminb"
+    if (is.null(fit)) {
+      return(list(budget = budget, optimizer = optimizer, started = FALSE, loglik = NA_real_,
+                  eligible = FALSE, message = conditionMessage(template)))
+    }
+    if (inherits(fit, "error")) {
+      return(list(budget = budget, optimizer = optimizer, started = TRUE, loglik = NA_real_,
+                  eligible = FALSE, message = conditionMessage(fit)))
+    }
+    diagnostic <- .lv_native_laplace_rank_diagnostic(fit, "Gaussian kernel restart")
+    loglik <- as.numeric(stats::logLik(fit))
+    list(budget = budget, optimizer = optimizer, started = TRUE, loglik = loglik,
+         eligible = isTRUE(fit$opt$convergence == 0L) && is.finite(loglik) && is.null(diagnostic),
+         message = diagnostic %||% fit$opt$message)
+  })
+  names(receipts) <- names(fits)
+  eligible <- Filter(function(receipt) receipt$eligible, receipts)
+  if (!length(eligible)) return(list(fit = NULL, chosen_start = NULL, attempts = receipts))
+  winner <- names(eligible)[[which.max(vapply(eligible, function(x) x$loglik, numeric(1L)))]]
+  list(fit = fits[[winner]], chosen_start = winner, attempts = receipts)
 }
 
 .lv_named_blocked_kernels <- function(formula, terms, grid, data, unit, dots,
@@ -3835,7 +4335,7 @@
   rows <- cells[, 1L]
   trait <- cells[, 2L]
   train <- training[rows]
-  cell_id <- function(row, trait) row + nrow(values) * (trait - 1L)
+  cell_id <- function(row, trait) unname(row + nrow(values) * (trait - 1L))
   if (anyNA(native_row) || anyNA(native_trait) || anyNA(native_group) ||
       !identical(unname(native_group), unname(groups[native_row])) ||
       !identical(sort(cell_id(native_row, native_trait)), sort(cell_id(rows[train], trait[train]))) ||

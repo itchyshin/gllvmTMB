@@ -40,11 +40,30 @@ factors, the pairs must determine 2p - 1 loadings.
 - Every trait needs at least two partners, and the matrix of derivatives of the
   covariances of observed pairs must have full rank, 3p - 1 with the variances.
 - With five traits, one missing pair is the limit. With six, counting pairs is not
-  enough: 184 of the 1,941 patterns with 11 or more pairs fail, all with exactly 11.
-- This is a local check at random loadings. It does not rule out several solutions, or
-  promise that a given dataset is informative.
-- One shared site is not enough information about a pair. The fit should be refused
-  below a minimum number of shared sites, set from the pilot.
+  enough: 180 of the 1,941 patterns with 11 or more pairs fail, all with exactly 11.
+  (Corrected: an earlier count of 184 came from a loose numerical tolerance.)
+- Passing this check does not make the answer unique. With six traits and 11 pairs, 45
+  patterns have two solutions. In one exact example both match every observed
+  covariance and variance, yet a missing covariance is -6 in one and -3 in the other
+  (`identification/recheck.py`).
+- Two partners per trait is necessary but not sufficient.
+
+Check before fitting (`.aghq_nested_pattern`):
+
+1. Refuse when a trait was recorded together with fewer than two others, and name every
+   such trait.
+2. Refuse when the derivative matrix has rank below 2p - 1 at fixed random loadings, and
+   list the pairs never seen together.
+3. Caution when the solution is not certified unique, when the factors rest on pairs with
+   fewer than 10 shared sites, or when some traits are essential: if their loadings are near
+   zero, the rest cannot be estimated. With five traits every trait is essential, on a
+   complete panel too, so nothing is said.
+
+Few shared sites give a caution and not a refusal, because complete panels have no minimum
+number of sites either. An independent check compared the rank and uniqueness steps with
+exact arithmetic for every pattern of five and six traits, and found no wrong answer.
+
+None of this promises that the data are informative enough.
 
 ## Tests
 
@@ -56,19 +75,6 @@ factors, the pairs must determine 2p - 1 loadings.
 5. An empty site adds zero.
 6. Patterns that cannot be estimated are refused, with a message naming the trait.
 
-## Validation study (rules to be agreed before it runs)
+## Validation study
 
-Eight traits, 100 and 300 sites, own loadings for every dataset; complete, 10% and 30%
-missing at random, and missingness that depends on an always-observed trait. Every
-dataset is fitted complete and with its cells removed, so comparisons are paired.
-
-- Intercepts: the change from the complete fit has mean zero within its Monte Carlo
-  error. This is where counting missing cells as zeros would show.
-- Covariances: median error within 1.15 times the complete fit's at 10% missing and
-  1.5 times at 30%.
-- Better optima from 20 random starts, failures and run time, as in the restart retest.
-- Reported without a rule: missingness that depends on the unseen count, to show what
-  goes wrong, and Laplace on the same data.
-
-About 21 to 40 core-hours, so one to two hours on 30 cores of Totoro. The thresholds
-are proposals and need Shinichi's agreement.
+The rules are in `PLAN.md`, fixed on 22 December before any study data were made.

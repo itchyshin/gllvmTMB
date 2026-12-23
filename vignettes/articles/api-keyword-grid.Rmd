@@ -295,20 +295,81 @@ top-level `mesh =` argument to `gllvmTMB()`. A source-valid formula still needs
 enough locations and spatial spread to identify range and covariance
 parameters.
 
+A fit is on the *no-field plateau* when it behaves as if the model had no
+spatial field, because the range and field scales never moved from their
+starting values.
+
 For a Gaussian model with a single `spatial_indep()` field, check
 `fit$convergence_status` before interpreting the range or field scales.
 If those estimates stay at their starting values and the likelihood is
 nearly identical to the fixed-effects-only Gaussian likelihood at the
-fitted residual variance, the fit can be on the no-field plateau. The
-fit diagnostics flag that outcome even if `fit$opt$convergence` is zero.
-The check covers unweighted maximum-likelihood fits in which the spatial
-field is the only random effect, with or without `common = TRUE`.
+fitted residual variance, the fit is on the no-field plateau. The fit
+diagnostics flag that outcome even if `fit$opt$convergence` is zero:
+`convergence_status` becomes `"not_converged"`, and `check_gllvmTMB()`
+adds a failing `spatial_no_field_plateau` row. The check covers unweighted
+maximum-likelihood fits in which the spatial field is the only random
+effect, with or without `common = TRUE`.
 
 The check has a limit. With a badly scaled response, the spatial scales can
 move and still end at a poor fit that reports convergence. Rescale the
 response to a standard deviation near 1, refit, and compare the
-log-likelihoods after allowing for the change of scale. If a rescaled fit
-still reports no field, the data may contain no detectable spatial field.
+log-likelihoods after allowing for the change of scale. Dividing every
+response by a constant `s` raises a Gaussian log-likelihood by
+`N * log(s)`, where `N` is the number of observed responses. To compare
+with the fit on the original scale, subtract `N * log(s)` from the
+log-likelihood of the rescaled fit. If a rescaled fit still reports no
+field, the data may contain no detectable spatial field.
+
+The example below simulates 16 sites with three traits, multiplies the
+response by 10,000, and fits the same model before and after rescaling.
+
+```{r spatial-rescale-example}
+library(gllvmTMB)
+
+set.seed(1)
+n <- 16
+sites <- data.frame(site = factor(1:n), x = runif(n, 0, 3), y = runif(n, 0, 3))
+dat <- merge(sites, data.frame(trait = factor(paste0("t", 1:3))))
+dat <- dat[order(dat$site, dat$trait), ]
+dat$value <- 0.8 * (sin(dat$x) + cos(dat$y)) + rnorm(nrow(dat), sd = 0.3)
+dat$value <- dat$value * 10000        # a badly scaled response
+
+fit_spatial <- function(data) {
+  mesh <- make_mesh(data, c("x", "y"), cutoff = 0.1)
+  gllvmTMB(
+    value ~ 0 + trait + spatial_indep(0 + trait | coords),
+    data = data, unit = "site", mesh = mesh, family = gaussian(),
+    control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+  )
+}
+
+bad <- fit_spatial(dat)
+bad$convergence_status
+subset(check_gllvmTMB(bad), component == "spatial_no_field_plateau",
+       select = c(component, status))
+
+s <- sd(dat$value)
+good <- fit_spatial(transform(dat, value = value / s))
+good$convergence_status
+
+# Compare on the original scale: subtract N * log(s) from the rescaled fit.
+n_obs <- nrow(dat)
+c(original_scale_fit = as.numeric(logLik(bad)),
+  rescaled_fit_adjusted = as.numeric(logLik(good)) - n_obs * log(s))
+
+# The rule itself, checked on a plain linear model with no spatial field:
+# the log-likelihood rises by N * log(s) when the response is divided by s.
+loglik_lm <- function(v) as.numeric(logLik(lm(v ~ 0 + trait, data = dat)))
+c(rise_in_loglik = loglik_lm(dat$value / s) - loglik_lm(dat$value),
+  n_log_s = n_obs * log(s))
+```
+
+In the run used for this page, the fit on the original scale reports
+`not_converged` and the `spatial_no_field_plateau` row fails. The rescaled
+fit reports `converged`. After the adjustment, its log-likelihood is about
+-470.7, against about -489.6 for the original-scale fit, so the rescaled
+fit is the better one. The last two numbers match, which confirms the
+`N * log(s)` rule.
 
 ## Dense kernels (the fifth grid row)
 

@@ -9693,7 +9693,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
         is.null(obj$residual_sd_prior),
       ridge = isTRUE(control$aghq_ridge_explicit) &&
-        !identical(as.numeric(control$aghq_ridge), Inf))
+        !identical(as.numeric(control$aghq_ridge), Inf),
+      traits = levels(data[[trait]]))
     nested_general <- if (nested_poisson) NULL else
       nested_admit(aghq_k_req, is.numeric(control$aghq) && isTRUE(control$aghq_explicit))
     ineligible <- if (nested_poisson || !is.null(nested_general$kernel)) {
@@ -9823,6 +9824,26 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         opt <- nested$opt
         aghq_info <- nested$info
         obj <- .aghq_poisson_report_backend(obj, nested$fn, opt$par)
+        n_empty <- tmb_data$n_sites - length(unique(tmb_data$site_id[tmb_data$is_y_observed == 1L]))
+        if (n_empty > 0L) {
+          cli::cli_inform(c(
+            "i" = "{n_empty} site{?s} {?has/have} no record at all and {?adds/add} nothing to this fit."
+          ), class = "gllvmTMB_aghq_empty_sites")
+        }
+        if (aghq_info$n_cells_missing > 0L) {
+          elsewhere <- if (n_empty > 0L) " at the other sites" else ""
+          cli::cli_inform(c(
+            "i" = "{aghq_info$n_cells_missing} of {aghq_info$n_cells_missing + sum(tmb_data$is_y_observed)} site-by-trait cells{elsewhere} have no record. They are treated as not recorded, not as zero.",
+            " " = "If a trait was looked for and not found, add a row with a count of 0."
+          ), class = "gllvmTMB_aghq_missing_cells")
+        }
+        if (!is.null(nested_general$caution)) {
+          cli::cli_warn(c(
+            "Read this fit with care: gaps in the data limit what it can estimate.",
+            "i" = "{nested_general$caution}",
+            ">" = "If you can, add sites where more of the traits were recorded together."
+          ), class = "gllvmTMB_aghq_sparse_pairs")
+        }
         if (!isTRUE(control$aghq_ridge_explicit)) {
           cli::cli_inform(
             "Nested AGHQ with free unique variances applies no loading ridge.",

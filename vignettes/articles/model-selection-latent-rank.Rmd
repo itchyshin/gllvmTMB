@@ -33,8 +33,8 @@ multi-trait data can be fitted with one, two, or more latent variables
 (LVs), how do AIC, BIC, fit health, and biological interpretability help
 decide which model to report?
 
-This is model-based rank selection — comparing penalised marginal
-likelihoods of fitted GLLVMs — not a PCA or NMDS scree rule that picks
+This is model-based rank selection: comparing penalised marginal
+likelihoods of fitted GLLVMs, not a PCA or NMDS scree rule that picks
 dimensions by variance explained. The LVs here are random effects of a
 fitted covariance model (below), not an eigen-decomposition of the raw
 data, so "how many LVs?" is answered by penalised likelihood and fit
@@ -400,7 +400,7 @@ The selected rank recovers the planted covariance pattern in this
 fixture. That statement is narrower than "AIC/BIC proved the true
 rank." It means the selected fitted model is a useful summary of this
 candidate set and this simulated data-generating mechanism. These are
-recovery numbers on a single deterministic fixture — a display of
+recovery numbers on a single deterministic fixture, a display of
 behaviour on this data-generating mechanism, not empirical coverage
 across replicate simulations.
 
@@ -483,6 +483,21 @@ kernel, an ordinary latent term, and a fixed observation SD.
 Poisson routes. The Poisson score approximates the joint held-block
 log density at the training estimates.
 
+Four terms recur in the crossed examples below.
+
+- *Measured-cell BIC* is BIC in which the sample size is the number of
+  measured response values, one per trait in each row. Missing values are
+  not counted.
+- *Blocked cross-validation (CV)* leaves out whole groups. Each fold refits
+  the model without one group and scores the held-out responses with the
+  refitted estimates. The rank pair with the highest total held score wins.
+- *Singular convergence* is the message the default optimizer, `nlminb`,
+  gives when it cannot find a direction that improves the fit. The fit may
+  sit on a flat region or a boundary instead of at the best point.
+- The *Poisson limit* is a fit whose extra spread has shrunk to zero, so the
+  counts vary no more than a Poisson count does. The likelihood then has no
+  finite best dispersion, and the selector marks that candidate ineligible.
+
 For NB2 counts with repeated measurements, use `family = nbinom2()`
 and `criterion = "blocked_cv"`. Use the same group column for `unit`
 and `cluster`, and give all rows in a group the same fold. The selector
@@ -499,8 +514,11 @@ The joint held score uses the trait-specific dispersions from that
 training fit. Inspect `grid$folds` for the score and diagnostic for
 each rank pair and fold.
 
-For both NB1 and NB2, mark unmeasured cells with `NA` and retain
-observed zeros. Keep the same folds for all candidates. Each held
+For both NB1 and NB2 with one grouping column shared by all kernels, mark
+unmeasured cells with `NA` and retain observed zeros. The crossed layouts
+below (a different grouping column for each kernel) need a complete count
+table for NB1, NB2 and beta-binomial responses, and R stops with an error
+if any response is missing. Keep the same folds for all candidates. Each held
 fold needs at least one measured count. The fold table gives the
 numbers of training and held cells alongside the scores.
 
@@ -538,10 +556,27 @@ For beta-binomial logit responses, use `family = betabinomial()`
 and `criterion = "blocked_cv"`. Write each trait as
 `cbind(successes, failures)` in `traits()` and give each group one fold.
 Each measured cell needs at least two trials. A missing success or failure
-omits both counts for that cell. Each training set needs at least two
-observed groups and both successes and failures per trait. The held score
+omits both counts for that cell. This applies when one grouping column is
+shared by all kernels. In the crossed layouts below (a different grouping
+column for each kernel), R stops with an error if any response is missing.
+Each training set needs at least two observed groups and both successes and
+failures per trait. The held score
 uses the measured held denominators and the training estimates of precision.
 Inspect `grid$folds` for counts, scores and messages.
+
+In the paired masked example, 40 groups each have two observation
+rows across five traits. With eight pairs omitted, each fold uses
+294 measured training pairs and 98 held pairs. Both packages scored
+all 16 candidate and fold combinations and chose ranks (0, 2) for the
+phylogenetic and ordinary terms, respectively. In each package, the
+fitting shortcut agrees with the explicit selector on the fold
+scores and selected fit.
+
+In a paired example with one observation per group, R scored 3 of 16
+required folds and Julia scored 4. Both withheld a winner and refit.
+Most failures reached the beta-binomial precision limit. Inspect
+`grid$folds$message` to see which traits and folds triggered the
+diagnostic.
 
 For Bernoulli logit responses, supply each trait as a plain 0/1 column
 in `traits()`. Both outcomes must occur among the observed cells
@@ -558,6 +593,13 @@ the two ranks answer different questions. This synthetic example has five
 traits measured on 24 units. We use a fixed phylogenetic kernel and an
 observation SD of 0.1. The phylogenetic rank-zero candidate retains each
 trait's phylogenetic variance, with zero covariance between traits.
+
+In this formula, the first rank belongs to `phylo_latent()` and the
+second belongs to `latent()`. The example displays them as `phy` and
+`tip`. Inspect `grid$terms` to see the mapping. In the automatic
+formula examples below, put `d = "auto"` on each term to search.
+A numeric `d` fixes that term. An unnamed candidate list follows
+the order of the rank-bearing terms in the formula.
 
 ```{r structured-gaussian-ranks}
 rank_data <- function(name) {
@@ -806,6 +848,97 @@ parameters fitted to the training groups, so the held responses do not
 influence those estimates. All 16 fold scores are available and the
 example selects (1,1). A failed required fold leaves the grid undecided.
 
+For this design, `gaussian_restarts = TRUE` tries up to three
+starts per fit with a shared optimizer budget of 210, 145 and 145
+iterations for the three starts. (Julia's restart gives each of its three
+starts 500 iterations, the same cap as an ordinary fit.) The training fit
+for each fold is chosen by its training likelihood among starts
+that pass the fit checks. Inspect the attempt records alongside
+the fold scores.
+
+```{r measured-two-named-kernels-restarts, eval=FALSE}
+kernel_restart_cv <- select_lv(
+  kernel_model, kernel_data, unit = "group", cluster = "group",
+  ranks = list(left = 1:2, right = 1:2), criterion = "blocked_cv",
+  folds = kernel_data$fold, known_sigma_eps = 0.25,
+  missing = miss_control(response = "include"), control = gllvmTMBcontrol(se = FALSE),
+  gaussian_restarts = TRUE
+)
+kernel_restart_cv$table
+kernel_restart_cv$restart_attempts[[1L]]
+kernel_restart_cv$selected_ranks
+```
+
+To return the selected fit directly, use the same `gaussian_restarts`
+option with `gllvmTMB()` and pass `rank_candidates`, `rank_criterion`
+and `rank_folds`. Supply a positive candidate rank vector for each
+term marked `d = "auto"`, since the generated grid also includes rank
+zero for terms with separate trait variances. Inspect the comparison
+in `fit$select_lv`.
+
+This option uses fixed positive observation SD, trait intercepts,
+one measurement per shared group and positive ranks for both kernels.
+Use the default optimizer controls. In R, the reciprocal starts in
+the final refit use BFGS.
+
+The restart is off by default (`gaussian_restarts = FALSE`). With the
+default, each fold gets one start. A fold that fails its checks then
+leaves the comparison without a winner. On this example
+both settings score all 16 folds in R and in Julia and select (1,1).
+The restart is what brings the held scores together. The largest
+paired held-score gap between R and Julia is 0.00041 with the restart
+and 4.0 without it. On the same data with the two omitted cells
+restored (100 cells), the gap is 0.030 with the restart and 4.1
+without it. These comparisons come from one fixture.
+
+The default does fail on other data. To see how often, we simulated 30
+datasets with this design: 20 groups, five traits, the same two kernels and
+observation SD, the same two omitted cells, and one or two latent axes drawn
+at random for each kernel. We ran the default and `gaussian_restarts` in both
+packages, on Julia 1.10.14. With the default, R returned no winner on 11 of the 30
+datasets, each time because a training fit stopped with singular convergence in
+at least one fold, and Julia returned no winner on 1. On the 19 datasets where both returned a winner, they chose
+different ranks on 8. (Julia 1.13.5 gave the same no-winner counts. With the
+default it chose a different rank on 2 datasets, so the two packages differed
+on 7 of the 19 instead of 8.) With the restart, R returned a winner on all 30 and
+changed its choice on 1 of the 19 datasets where its default had returned one.
+Julia's restart returned a winner on 29 of the 30, on both Julia versions. The
+one without a winner is dataset 14: at ranks (2,2) all three starts in one
+fold stopped at the 500-iteration cap. The two packages chose the same ranks on
+26 of the 29 datasets where both restarts returned a winner. An earlier version
+of the Julia restart gave its three starts only 210, 145 and 145 iterations,
+the caps R's restart still uses. It returned no winner on 19 of the 30 because
+at least one fold ended with "No eligible Gaussian kernel fit after three
+starts". Read these counts as one simulation design, not as a rate for your
+data.
+
+The Julia companion uses the same two kernels and candidate grid.
+The entries in `rank_candidates` come from the terms' `name`
+arguments. In this example both terms have `d = "auto"`, and
+`habitat` has one candidate.
+
+```{r measured-two-named-kernel-formula, eval=FALSE}
+kernel_formula <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = left, name = "ancestry", d = "auto", unique = TRUE) +
+  kernel_latent(group, K = right, name = "habitat", d = "auto", unique = TRUE)
+kernel_auto <- gllvmTMB(
+  kernel_formula, kernel_data, unit = "group", cluster = "group",
+  rank_candidates = list(ancestry = 1:2, habitat = 1L),
+  rank_criterion = "blocked_cv", rank_folds = kernel_data$fold,
+  known_sigma_eps = 0.25, gaussian_restarts = TRUE,
+  missing = miss_control(response = "include"),
+  control = gllvmTMBcontrol(se = FALSE)
+)
+kernel_auto$select_lv$terms
+kernel_auto$select_lv$table
+```
+
+To hold `habitat` fixed, set its `d = 1` and use
+`rank_candidates = list(ancestry = 1:2)`. The returned ranks list
+only the searched term. The fit still includes the fixed habitat
+covariance, and the restart option still requires both ranks to
+be positive.
+
 To include diagonal-only trait covariances for either source, use
 `ranks = list(left = 0:1, right = 0:1)`. This four-candidate grid selects (0,0) on the same
 measured fixture. Each source retains one trait variance per trait
@@ -852,8 +985,8 @@ cv$folds[c("left", "right", "fold", "n_train", "n_held", "log_score", "message")
 
 This fixture has 98 measured cells. Cell BIC and blocked CV both
 choose `left = 0, right = 0`, retaining separate trait variances for
-each source. AIC chooses `left = 1, right = 1`. Group BIC is unavailable
-because the sources define different groups.
+each source. AIC chooses `left = 1, right = 1`. For site-based BIC with crossed sources, pass the labels that define sites using
+`site_groups`.
 
 The fold table shows all 20 comparisons. A held left group contributes
 19 or 20 measured cells. Every right group has measured responses in the
@@ -861,13 +994,24 @@ corresponding training data. A missing required fold score leaves the
 blocked comparison without a winner. Intervals from a selected fit are
 conditional on its chosen ranks.
 
+The left groups define the held folds in both calls. In R,
+`folds = data$left` defines the held groups and `unit = "measurement"`
+identifies each input row. For the Julia blocked-CV call, use the left groups as `folds` and
+leave `site_groups` unset. The right source varies within each left
+group. For `bic_sites`, supply the labels that define sites for the BIC
+penalty. Use the measured-cell counts and fold labels to compare the
+same holdouts. Separate fitting can produce different means or covariances
+and therefore different held scores.
+
 ## Compare NB2 ranks for two crossed groups
 
 The five count responses follow a negative binomial model with a
 quadratic mean–variance relationship (NB2). The two kernels describe
 different groupings of the same twenty measurements. Keep the left
-rank at zero and compare zero and one for the right source. Rank zero
-keeps trait-specific variances because both sources include them.
+rank at zero and compare zero and one for the right source. At rank
+zero a source adds no shared trait axis, but it still gives each trait
+its own variance, because both sources are written with
+`unique = TRUE`.
 
 The package includes the counts and both labelled kernels.
 
@@ -914,16 +1058,21 @@ stopifnot(bic$complete, cv$complete,
 The two candidate grids are complete on this fixture. Both measured-cell
 BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
-inspect its message. The selector withholds a CV winner when a required
-fold fails.
+read its `message` in `cv$folds`. The selector withholds a CV winner while
+any required fold has no score. Rerun with
+`control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L, optimizer = "optim", optArgs = list(method = "BFGS"))`,
+as in the Poisson example below, or with different folds, and report which
+folds failed.
 
 ## Compare NB1 ranks for two crossed groups
 
 The five count responses follow a negative binomial model with a
 variance proportional to the mean (NB1). The two kernels describe
 different groupings of the same twenty measurements. Keep the left
-rank at zero and compare zero and one for the right source. Rank zero
-keeps trait-specific variances because both sources include them.
+rank at zero and compare zero and one for the right source. At rank
+zero a source adds no shared trait axis, but it still gives each trait
+its own variance, because both sources are written with
+`unique = TRUE`.
 
 The package includes the counts and both labelled kernels.
 
@@ -970,7 +1119,10 @@ stopifnot(bic$complete, cv$complete,
 The two candidate grids are complete on this fixture. Measured-cell BIC selects `(0, 0)`, and blocked CV selects `(0, 1)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
 inspect its message. The selector withholds a CV winner when a required
-fold fails. For example, a lower-dispersion fit can reach the Poisson limit.
+fold fails. For example, a fit with lower dispersion can reach the
+Poisson limit. Read the fold's `message`, rerun with
+`control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L, optimizer = "optim", optArgs = list(method = "BFGS"))`
+or with different folds, and report the fold that failed.
 
 ## Compare beta-binomial ranks for two crossed groups
 
@@ -1028,24 +1180,21 @@ stopifnot(bic$complete, cv$complete,
 The two candidate grids are complete on this fixture. Both measured-cell
 BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
-inspect its message. The selector withholds a CV winner when a required
-fold fails. Different trial counts or data can produce different fit diagnostics.
+read its `message` in `cv$folds`. The selector withholds a CV winner while
+any required fold has no score. If that happens, rerun with
+`control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L, optimizer = "optim", optArgs = list(method = "BFGS"))`,
+as in the Poisson example below, or with different folds, and report which
+folds failed. With other trial counts or other
+data, a fit can fail a different check, so read the message instead of
+expecting this fixture's result.
 
-Holding out right groups tests a different prediction task. Both
-packages score all eight right-group folds on this fixture and select
-`(0, 0)`. If a crossed beta-binomial fit stops with singular convergence
-under the default optimizer, R retries it once with BFGS on the same
-data. The retry applies to BIC candidates, training folds and the final
-refit. Explicit R optimizer settings turn it off. Inspect every fold when
-changing the grouping.
+A cell with only one trial is not a failed fold. Both packages stop with an
+error before any fold is scored: R asks for at least two trials per observed
+cell, and Julia raises an `ArgumentError` with the same requirement. A
+missing response is different, as the limits after the table explain.
 
-R and Julia agree on seven of the eight held scores and on the selected
-ranks. They differ on the second fold for ranks `(0, 1)`: R scores
--81.675 and the Julia default scores -82.352. On that training fold the
-Julia default stops at a log-likelihood 0.016 below the one R reaches,
-and still reports convergence. In Julia, run `using Optim`
-and pass `optimizer = Optim.BFGS()` to get the R score on this fold. When a rank choice is close, refit with
-another optimizer and compare the results.
+Holding out right groups tests a different prediction task. The code
+below scores one fold per right group.
 
 ```{r crossed-beta-binomial-right-groups, eval=FALSE}
 right_folds <- as.integer(data$right)
@@ -1060,6 +1209,21 @@ stopifnot(right_cv$complete, nrow(right_cv$folds) == 8L,
           identical(right_cv$folds, right_fit$select_lv$folds))
 right_cv$folds
 ```
+
+Both packages score all eight right-group folds on this fixture and select
+`(0, 0)`. If a crossed beta-binomial fit stops with singular convergence
+under the default optimizer, R retries it once with BFGS on the same
+data. The retry applies to BIC candidates, training folds and the final
+refit. Explicit R optimizer settings turn it off. Inspect every fold when
+changing the grouping.
+
+R and Julia agree on seven of the eight held scores and on the selected
+ranks. They differ on the second fold for ranks `(0, 1)`: R scores
+-81.675 and the Julia default scores -82.352. On that training fold the
+Julia default stops at a log-likelihood 0.016 below the one R reaches,
+and still reports convergence. In Julia, run `using Optim`
+and pass `optimizer = Optim.BFGS()` to get the R score on this fold. When a rank choice is close, refit with
+another optimizer and compare the results.
 
 ## Compare Poisson ranks for three crossed groups
 
@@ -1135,6 +1299,24 @@ long_model <- value ~ 0 + trait +
   kernel_latent(third, K = K_third, name = "third", d = 1, unique = TRUE)
 long_fit <- gllvmTMB(long_model, long, trait = "trait",
                     unit = "measurement", family = poisson(), control = control)
+```
+
+### Use explicit sites for BIC
+
+With site-based BIC, supply the right-group labels for the penalty.
+The left-group labels above still define the blocked-CV folds. On
+this fixture, site BIC selects `(0, 0, 0)` from the two candidates.
+
+```{r crossed-poisson-site-bic, eval=FALSE}
+site_control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+site_bic <- select_lv(model, data, unit = "measurement", family = poisson(),
+                      ranks = candidates, criterion = "bic_sites",
+                      site_groups = data$right, control = site_control)
+site_fit <- gllvmTMB(model, data, unit = "measurement", family = poisson(),
+                    rank_candidates = candidates, rank_criterion = "bic_sites",
+                    site_groups = data$right, control = site_control)
+stopifnot(site_bic$complete, identical(site_bic$table, site_fit$select_lv$table))
+site_bic$table
 ```
 
 ## Compare Poisson ranks for two named kernels
@@ -1309,6 +1491,72 @@ Julia. Blocked CV chooses (1,1) in R and (0,0) in Julia. The same
 training estimates produce the same held scores in both packages.
 The optimizers found different estimates for (1,1), especially in fold
 three. Inspect the fold scores and messages alongside the selected ranks.
+
+#### Try training-only restarts
+
+For these measured NB1 responses, you can try additional starts when
+both kernels have rank one. Each fit uses only training responses to
+form its starts and select an eligible training solution. Held counts
+enter only when the chosen training fit is scored. The other candidate
+ranks use the ordinary fit. Inspect the recorded attempts alongside the
+fold scores, especially when the leading losses are close. Keep the
+explicit `1 +` in the formula to fit one intercept per trait.
+
+The restart option requires repeated observations within the shared
+groups. With one observation per group, use the ordinary selector.
+In the 40-group check, both packages withheld a winner because
+required folds failed. Inspect the fold messages before interpreting
+the comparison.
+
+```{r repeated-nb1-rank-restarts, eval=FALSE}
+set.seed(4315)
+nb1_retry <- select_lv(
+  formula, nb1_data, ranks = ranks, criterion = "blocked_cv",
+  family = nbinom1(), unit = "group", cluster = "group",
+  folds = nb1_data$fold, missing = miss_control(response = "include"),
+  control = control, count_restarts = TRUE
+)
+nb1_retry$table
+nb1_retry$restart_attempts
+
+nb1_auto <- traits(t1, t2, t3, t4, t5) ~ 1 +
+  kernel_latent(group, K = K_left, name = "left", unique = TRUE, d = "auto") +
+  kernel_latent(group, K = K_right, name = "right", unique = TRUE, d = "auto")
+set.seed(4315)
+nb1_fit <- gllvmTMB(
+  nb1_auto, nb1_data, family = nbinom1(), unit = "group", cluster = "group",
+  rank_candidates = ranks, rank_criterion = "blocked_cv",
+  rank_folds = nb1_data$fold, missing = miss_control(response = "include"),
+  control = control, count_restarts = TRUE
+)
+stopifnot(identical(nb1_retry$table, nb1_fit$select_lv$table),
+          identical(nb1_retry$folds, nb1_fit$select_lv$folds))
+```
+
+The restart is off by default (`count_restarts = FALSE`). With the
+default, R and Julia choose different ranks from the same data: R
+chooses `(1, 1)` and Julia `(0, 0)`. A required fold that fails would
+leave either package without a winner. With the restart on, both
+choose `(1, 1)`. The largest paired held-score gap is 0.00018 with
+Julia 1.10.14 and 1.07 with Julia 1.13.5. On 1.13.5 the whole difference
+is one fold of the `(1, 1)` candidate, which scores 1.07 higher than in R
+and on 1.10.14. The default gap is 3.0.
+
+These figures come from runs with Julia's default settings. When Julia
+runs with bounds checking on (`--check-bounds=yes`, as in its test suite),
+the gaps are 0.00019 on 1.10.14 and 0.00018 on 1.13.5, and the one-fold
+jump on 1.13.5 does not appear.
+
+To check sensitivity to the observation mask, omit the third measured
+trait-two count in each fold. On that 392-count fixture, the default
+fits again choose `(1, 1)` in R and `(0, 0)` in Julia, with a largest
+paired held-score gap of 1.96. With the restart on, R and Julia (with
+its extra BFGS start) both select `(1, 1)` and return all 16 held
+scores. The largest paired held-score difference is 0.0594. This
+agreement is for these two masks of one fixture. It does not show that
+the restart should be the default, and it does not carry over to
+other data. Inspect the fold scores and the restart diagnostics when
+comparing the selected ranks across packages.
 
 ## Compare COM-Poisson ranks across clades
 
@@ -1893,6 +2141,64 @@ R blocked grid chose `(phy = 1, tip = 0)`. Julia chose
 `(phy = 1, tip = 1)`. Both scorers agreed when given the same
 fitted training parameters. One training fold reached a different
 optimizer solution and accounted for most of the held-score difference.
+
+#### Try training-only restarts for the masked comparison
+
+On this layout, `count_restarts` tries alternative starts when the
+relationship kernel has rank one and the independent group effect
+has rank zero. The fit chooses an eligible start by training
+likelihood, then scores its held counts. The other rank candidates
+use their ordinary fits. Inspect the attempt diagnostics alongside
+the fold scores. In the bounded R comparison, an unscaled curvature
+warning appeared on the selected start in fold one. At that fitted
+point, the prior-scaled conditional curvature passed the structured
+check. Check both diagnostics before interpreting a warning on
+other data.
+
+```{r structured-zinb2-count-restarts, eval=FALSE}
+set.seed(121479)
+zinb2_retry <- select_lv(
+  zinb2_model, zinb2_measured, unit = "group", cluster = "group",
+  ranks = zinb2_ranks, criterion = "blocked_cv", folds = zinb2_folds,
+  family = zi_nbinom2(), control = zinb2_control, count_restarts = TRUE
+)
+zinb2_retry$table
+zinb2_retry$restart_attempts
+
+set.seed(121479)
+zinb2_fit <- gllvmTMB(
+  zinb2_model, zinb2_measured, unit = "group", cluster = "group",
+  rank_candidates = zinb2_ranks, rank_criterion = "blocked_cv",
+  rank_folds = zinb2_folds, family = zi_nbinom2(),
+  control = zinb2_control, count_restarts = TRUE
+)
+stopifnot(identical(zinb2_retry$folds, zinb2_fit$select_lv$folds))
+```
+
+The restart is off by default (`count_restarts = FALSE`). With the default, R chooses
+`(phy = 1, tip = 0)` and Julia chooses `(phy = 1, tip = 1)` on this
+fixture. With the restart on, both choose `(phy = 1, tip = 0)`.
+A second mask omits the third row of trait 1 and the fourth row of
+trait 3 in each fold, which leaves 424 measured counts. The default
+fits again choose `(1, 0)` in R and `(1, 1)` in Julia. The restart fits
+both choose `(1, 0)`, and the largest paired held-score gap falls from
+2.515 to 1.603.
+
+These statements cover this one simulated fixture. Two separate checks
+use a second simulated data set with 24 groups.
+
+- Inner folds. Three inner folds use groups 1 to 18 (212 training and 106
+  held cells per fit). R and Julia both score all 12 fold scores and both
+  select `(phy = 0, tip = 1)`, with and without the restart. The largest
+  paired fold-score gap is 0.577 without the restart and 0.000023 with it.
+- Outer predictive score. The six reserved groups (106 cells) are scored once
+  from a single fit of `(phy = 0, tip = 1)` to the 318 training cells. The
+  score is -238.153 in R and -238.142 in Julia. Both policies select the same
+  ranks, so this score cannot tell the two policies apart. R reported an
+  unscaled curvature warning on that fit while the prior-scaled check passed.
+
+Agreement on the inner folds does not establish agreement on the outer
+score, and neither check changes the default.
 
 ## Compare ranks for zero-inflated binomial counts
 
@@ -2665,8 +2971,19 @@ delta_gamma_cv$folds[, c("phy", "tip", "fold", "n_train", "n_held", "log_score",
 delta_gamma_cv$selected_ranks
 ```
 
-All 16 held comparisons scored in the Linux check. R selected
-`phy = 1` and `tip = 0` by blocked CV on this fixture.
+With the default optimizers, both packages scored all 16 folds.
+R selected (1,0) and Julia selected (0,0) on this fixture.
+When the omissions moved to the third and fourth observations
+in each fold, both selected (1,0). Inspect the scores and messages
+for the individual folds when comparing near-tied candidates across
+packages.
+
+On this fixture, dropping any one fold from the score sum made the
+default R and Julia choices agree for the remaining three folds.
+The selected rank still depended on which fold was omitted.
+Use this calculation to see which held-out groups influence the
+choice. Report the full score and all required folds as the
+selection result.
 
 ## Compare ranks for Tweedie measurements
 
@@ -3094,6 +3411,125 @@ for each Poisson response. The held-block score uses the Gaussian
 residual SD from that training fit. Use `rank_criterion` and `rank_folds`
 with `gllvmTMB()` to return the selected fit directly. Inspect the
 measured cell counts and messages in `grid$folds`.
+
+## Which combinations the named-source selector accepts
+
+This table lists what the named-source selector accepted and refused
+when R and Julia were run on the same small datasets. Each row is a
+group of response families. Each column is a way of supplying the
+covariance sources. Each cell gives two answers separated by a slash:
+first the information scores (`aic`, `bic`, `bic_sites`), then
+`blocked_cv`. The answer is `Both` (works in R and Julia), `R` (R
+only), `Julia` (Julia only) or `Neither`.
+
+For example, "Both / Julia" in the first row and first column means that for
+Gaussian responses with an estimated SD and one named source, the information
+scores work in R and in Julia, while blocked cross-validation works in Julia
+only.
+
+"Works" means the call scores the candidate ranks. It does not promise
+a winner: a particular dataset can still fail a fit check and leave the
+comparison without one. Where a combination is not available in R, R
+either stops with a message or returns no winner and says the design
+cannot be fitted. Julia stops with an `ArgumentError`.
+
+| Response family | One named source | Two or more named sources, one grouping | Crossed groupings | Phylogeny plus ordinary pair |
+|---|---|---|---|---|
+| Gaussian, estimated SD | Both / Julia | Both / Both | Julia / Neither | Both / Julia |
+| Gaussian, fixed SD (`known_sigma_eps` in R, `sigma_eps_fixed` in Julia) | Both / Julia | Both / Both | two groupings: Both / R; three: Julia / Neither | Both / Julia |
+| Poisson | Both / Julia | Both / Both | Both / Both | Both / Julia |
+| NB2 | Both / Julia | Both / Both | Both / Both | Both / Both |
+| NB1 | Both / Julia | Both / Both | two groupings: Both / Both; three: Julia / Julia | Both / Both |
+| Beta-binomial | Both / Julia | Julia / Julia | two groupings: Both / Both; three: Julia / Julia | Both / Both |
+| Beta, binomial (logit, probit, cloglog), Bernoulli, ordinal (logit, probit), Gamma, Exponential, lognormal, Student-t, censored Poisson, truncated Poisson, truncated NB2, zero-inflated Poisson, NB2 and binomial | Both / Julia | Julia / Julia | Julia / Julia | Both / Both |
+| Hurdle Poisson, NB2 and Beta; mixed Gaussian, Poisson, NB2, Gamma or binomial traits | Julia / Julia | Julia / Julia | Julia / Julia | Both / Both |
+| Delta lognormal, delta Gamma, Tweedie | Neither | Neither | Neither | Both / Both |
+| COM-Poisson | Neither | Neither / R | Neither | Neither / Julia |
+| Links other than the family default; Gaussian with NB1 traits; Beta with Gamma traits | Neither | Neither | Neither | Neither |
+
+Read the table with these limits.
+
+- Each cell comes from one small simulated dataset per family, run once
+  in each language. The route is what the table records. A different
+  dataset can change whether a winner is returned, not which route is
+  taken.
+- Part of the table is checked by a test in each package, and part is
+  not. Each test reruns the same 34 small datasets and checks one family
+  from each row (Gaussian with estimated SD, Gaussian with fixed SD,
+  Poisson, NB2, NB1, beta-binomial, Gamma, zero-inflated Poisson, hurdle
+  Poisson, a Gaussian and Poisson mixture, delta Gamma, Tweedie,
+  COM-Poisson, Gamma with an inverse link, Gaussian with NB1 traits, and
+  Beta with Gamma traits). It checks every column and one case for each
+  distinct refusal message. It checks only whether the call is refused or
+  takes the route, not whether a winner comes back. The other families
+  in a row come from the one-time comparison and are not tested.
+- The first answer in each cell covers `aic`, `bic` and `bic_sites`
+  together. The R test runs all three on every cell that uses an
+  information score. `aic` and `bic` take the same route on every cell.
+  `bic_sites` differs in two places, both described below: crossed
+  kernels in a family outside the crossed list, and the `animal_latent`
+  route, which takes complete Gaussian BIC only. The Julia test runs each
+  cell with `bic` and repeats `aic` and `bic_sites` on 60 of the 80 cells
+  that use an information score. The other 20 (mostly crossed-kernel
+  Gaussian, beta-binomial, NB1 and mixed cells) took more than about
+  three seconds in a timing run and are tested with `bic` only. A one-off
+  probe of all 80 cells took the same route with all three scores.
+- The Julia test also runs 16 accepted-route cells that took 3 to 30
+  seconds each (crossed-kernel Gaussian, beta-binomial, NB1 and mixed
+  cells, and a few blocked CV cells). One accepted-route cell is not
+  run: COM-Poisson with the phylogeny-plus-ordinary pair and blocked CV
+  (about 40 seconds). A very small COM-Poisson example is tested in its
+  place. The R test also covers the `animal_latent` route.
+- Families that are in neither column are refused by name. R refuses
+  `multinomial()` and `truncated_nbinom1()`; Julia refuses `Multinomial()`
+  and `OrderedBeta()`. Each message reads "Named rank selection cannot
+  score" followed by the family and the score, and appeared for every
+  layout and both kinds of score we tried (one source, crossed and the
+  phylogeny-plus-ordinary pair). R has no ordered Beta family and Julia has
+  no zero-truncated NB1 family, so there is nothing to compare there.
+  Any other family outside the table gets the same message, which we
+  checked only for these three. Both tests pin it.
+- Crossed NB1, NB2 and beta-binomial counts with a missing response are
+  handled differently. R refuses them with "requires complete
+  responses". Julia accepts them and scores them. Most of what Julia
+  reports on these small datasets is not caused by the missing cell. With
+  no missing response, blocked CV already recorded failed folds and
+  returned no winner for NB2 (6 of 8 folds, with the information scores
+  flagged incomplete) and for beta-binomial (2 of 8), each with a
+  message that the fit's extra-spread parameter had shrunk to zero, so the model could not be told apart from a plain Poisson or binomial model. NB1 scored all 8 folds on the
+  complete data. We tried two positions for the missing cell. With the first
+  trait missing in the third column of the response matrix, NB1 failed 3 of 8
+  folds and returned no winner, and the NB2 and beta-binomial counts matched
+  the complete data. With the second trait missing in the seventh column, NB1
+  scored all 8 folds and returned a winner, NB2 failed 4 of 8 and
+  beta-binomial 2 of 8. Julia 1.10.14 and 1.13.5 gave the same counts. A
+  beta-binomial cell with a single trial is different: both packages stop
+  with an error before any fold is scored.
+- COM-Poisson takes blocked CV only. R needs exactly two fixed kernels at
+  one grouping and the default fitting controls, and refuses the
+  `phylo_latent()` plus `latent()` spelling. Julia needs a kernel source
+  plus one identity (ordinary) group source, which is the last column.
+  Two ordinary kernels at one grouping therefore work in R only, and a
+  kernel plus an identity kernel works in both.
+- In R, the phylogeny-plus-ordinary column is the pair
+  `phylo_latent(vcv = ...)` plus `latent()` at one grouping. Julia takes
+  the same pair as two `SourceCovariance` sources. The R `animal_latent`
+  spelling is a further R-only route that accepts complete Gaussian
+  BIC, and Gaussian with NB2 or Gaussian with Gamma and NB2 BIC or
+  blocked CV; every other family is refused.
+- The sweep over unnamed ordinary latent terms (`d_max` in R, `Kmax` in
+  Julia) is outside this table. It is the only route that offers AICc.
+  Julia's sweep now refuses the R names `d_max`, `K_max` and `method`
+  with a message that names `Kmax` or `criterion`.
+- Fold labels work differently. Julia needs `site_groups` for blocked
+  CV on dispersed, binomial, ordinal, zero-inflated, hurdle and grouped
+  Poisson responses. R accepts `site_groups` only for crossed kernels
+  with `criterion = "bic_sites"` and refuses it elsewhere.
+- For crossed kernels with `bic_sites`, R refuses unless you supply
+  `site_groups`, because crossed kernels have no shared site count.
+- A refusal from R that says `site_groups` requires crossed kernels can
+  also appear when the kernels are crossed but the family is outside the
+  crossed list. Read the family row of this table first.
 
 ## What To Report
 

@@ -14,7 +14,11 @@ select_lv(
   ranks = NULL,
   tie_atol = 1e-08,
   folds = NULL,
-  max_candidates = NULL
+  max_candidates = NULL,
+  nb1_restarts = FALSE,
+  count_restarts = FALSE,
+  gaussian_restarts = FALSE,
+  site_groups = NULL
 )
 
 \method{print}{gllvmTMB_select_lv}(x, ...)
@@ -38,6 +42,12 @@ Use a wide \code{traits()} formula for uncensored families and a long
 \item{...}{Further arguments forwarded to \code{\link[=gllvmTMB]{gllvmTMB()}} for every fit in
 the sweep (\verb{trait =}, \verb{unit =}, \verb{family =}, \verb{control =}, etc.). Must not
 include \code{REML = TRUE} or non-unit likelihood \verb{weights =} (see Details).
+In a named Gaussian \code{blocked_cv} grid, \code{gaussian_restarts = TRUE}
+enables a bounded restart policy for two positive-rank fixed kernel
+terms with trait-specific variances, trait intercepts, one row per
+shared group and fixed observation SD. Use default optimizer controls.
+The result includes \code{restart_attempts} with fold labels, optimizer
+budgets and fit diagnostics.
 The print method ignores these arguments.}
 
 \item{d_max}{Single positive integer: the largest rank to try. Fitting is
@@ -51,7 +61,7 @@ with observed responses in the BIC penalty. The sweep minimizes the
 criterion among converged fits with an available score and no
 confirmed non-positive-definite Hessian.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
-cells), \code{"bic_sites"} (observed units), or \code{"blocked_cv"} (joint
+cells), \code{"bic_sites"} (observed units or supplied site groups for crossed kernels), or \code{"blocked_cv"} (joint
 held-out log score for Gaussian, one-part lognormal, Poisson,
 right-censored or zero-truncated Poisson, NB1, NB2, Gamma, Beta,
 Bernoulli, grouped binomial or beta-binomial, ordinal probit or logit,
@@ -65,8 +75,6 @@ A named list can target a subset. Use \code{tip} for ordinary
 term using \code{d = "auto"} needs a candidate vector. Where supported,
 rank zero retains a diagonal trait covariance for a term with \code{unique = TRUE}.}
 
-\item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
-
 \item{tie_atol}{Absolute score tolerance for ties with \code{ranks}. Ties
 favor the lower total rank, then the ranks in model term order.}
 
@@ -77,6 +85,32 @@ zero-truncated Poisson, NB1, NB2, Gamma,
 Beta, Bernoulli, grouped binomial or beta-binomial, Student-t, ordinal, and mixed
 responses, all rows of each unit group must share a fold label.}
 
+\item{max_candidates}{Maximum candidate grid size. Positional searches default
+to 100 candidates.}
+
+\item{nb1_restarts}{Enable training-only optimizer restarts for log-link NB1
+blocked CV with missing response cells and two named fixed kernel terms at
+the same repeated unit. Include an explicit \verb{1 +} for trait intercepts.
+Use ranks zero or one and trait-specific variances. Only rank (1, 1)
+uses restarts, recorded in \code{restart_attempts}. For each fold and refit,
+the native, two PCA starts and one optional variance retry share the
+\code{nlminb} iteration and evaluation budgets.}
+
+\item{count_restarts}{Enable bounded training-only restarts for supported
+masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+For NB1, the restart applies to the joint rank-one candidate on two
+named kernels. For zero-inflated NB2, use a rank-one relationship
+kernel and a rank-zero ordinary group effect on the same grouping.
+Inspect the restart attempts alongside the fold scores. An ineligible
+required fold withholds the selected fit.}
+
+\item{gaussian_restarts}{Enable bounded training-only restarts for
+supported two-kernel Gaussian blocked-CV rank comparisons.}
+
+\item{site_groups}{For crossed kernels with \code{criterion = "bic_sites"}, one
+site label per input row. The BIC sample size counts distinct labels among
+rows with at least one measured response.}
+
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }
 \value{
@@ -85,7 +119,13 @@ With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \item{table}{A \code{data.frame} with one row per attempted \code{d}: \code{d},
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
 convergence flag), \code{pd_hessian}, \code{seconds}, and \code{error} (the error
-message when a fit failed, else \code{NA}). With \code{criterion = "bic_sites"},
+message when a fit failed, else \code{NA}). The legacy rank sweep also reports
+\code{logLik_gain} (increase in \code{logLik} over the best smaller \code{d} that
+fitted, \code{Inf} for the smallest \code{d} that fitted; a negative value means
+the higher rank fitted worse) and \code{rank_saturated} (\code{TRUE} only when
+the gain is within numerical precision of zero in either direction, so
+the extra axis adds no empirical support; a clearly worse higher rank
+is \code{FALSE}). With \code{criterion = "bic_sites"},
 the table also includes \code{n_sites} and \code{bic_sites}. Eligible fits must
 agree on the observed unit count.}
 \item{selected_d}{The chosen rank under \code{criterion}.}

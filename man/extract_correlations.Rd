@@ -161,6 +161,15 @@ an explicit Wald/Fisher-z fallback with a message rather than fake
 bootstrap support.
 }
 
+How well do these intervals work? In simulations of balanced Gaussian data
+(6 traits, 2 observations per unit, 100 or 300 units), nominal 95\% Fisher-z
+intervals covered 93-94\% for correlations of 0.50 to 0.66. Coverage fell to
+86-87\% at 0.72, 89\% at 0.76 and 79-82\% at 0.82. More units did not help,
+because the formula ignores the noise in the observations. Bootstrap
+intervals (200 refits) covered 91-96\% in the same simulations, so prefer
+them when you need an interval. Other families and designs were not
+measured.
+
 For T traits at one tier, there are T(T-1)/2 unique correlations.
 A fit with T = 6 and four covariance levels present has up to 60
 cross-trait correlations to report.

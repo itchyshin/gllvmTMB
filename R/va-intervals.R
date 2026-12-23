@@ -423,7 +423,7 @@
 #' @noRd
 .va_wald_beta_ci <- function(fit, level = 0.95) {
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
   }
   par <- raw$best$par
@@ -529,7 +529,7 @@
 #' @noRd
 .va_wald_loadings_ci <- function(fit, T = NULL, level = 0.95) {
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
   }
   par <- raw$best$par
@@ -959,7 +959,7 @@
 #' @keywords internal
 #' @noRd
 .va_bootstrap_beta_ci <- function(fit, ..., level = 0.95) {
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
   }
   boot <- if (inherits(fit, "va_bootstrap_replicates")) {
@@ -1009,7 +1009,7 @@
 #' @keywords internal
 #' @noRd
 .va_bootstrap_loadings_ci <- function(fit, ..., level = 0.95) {
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
   }
   boot <- if (inherits(fit, "va_bootstrap_replicates")) {
@@ -1415,7 +1415,7 @@
 .va_sandwich_beta_ci <- function(fit, level = 0.95, step = 1e-5,
                                  grad_tol = 1e-2) {
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
   }
   par <- raw$best$par
@@ -1502,7 +1502,7 @@
 .va_sandwich_loadings_ci <- function(fit, T = NULL, level = 0.95, step = 1e-5,
                                      grad_tol = 1e-2) {
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a single number in (0, 1).")
   }
   par <- raw$best$par

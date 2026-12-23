@@ -425,10 +425,10 @@
 ) {
   .temporal_assert_no_iid_inference(fit, ".phylo_signal_bootstrap_ci")
   .phylo_signal_check_has_phy(fit)
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a scalar in (0, 1); got {level}.")
   }
-  if (!is.numeric(nsim) || nsim < 1L) {
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1L) {
     cli::cli_abort("{.arg nsim} must be a positive integer; got {nsim}.")
   }
   nsim <- as.integer(nsim)

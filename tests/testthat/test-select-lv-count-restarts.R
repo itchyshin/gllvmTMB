@@ -2,7 +2,11 @@ test_that("count restarts reject conflicting flags and unsupported selection", {
   expect_error(select_lv(NULL, NULL, count_restarts = TRUE, nb1_restarts = TRUE), "only one")
   expect_error(gllvmTMB(NULL, NULL, count_restarts = TRUE, nb1_restarts = TRUE), "only one")
   expect_error(select_lv(NULL, NULL, count_restarts = NA), "TRUE or FALSE")
-  expect_error(select_lv(NULL, NULL, count_restarts = TRUE), "requires candidate ranks")
+  expect_error(select_lv(NULL, NULL, count_restarts = TRUE),
+               "^count_restarts requires candidate ranks")
+  expect_error(gllvmTMB(traits(x, y) ~ latent(group), data.frame(group = "a", x = 1, y = 2),
+                        unit = "group", count_restarts = TRUE),
+               "^count_restarts requires candidate ranks")
   expect_error(select_lv(traits(x, y) ~ latent(group), data.frame(group = "a"),
                          unit = "group", ranks = list(tip = 0:1),
                          count_restarts = TRUE, criterion = "blocked_cv"),
@@ -99,4 +103,17 @@ test_that("uneven ZINB2 replication reaches the ordinary whole-group fold check"
   )
   expect_error(check(explicit), "Assign every row of a unit group to the same fold")
   expect_error(check(implicit), "require trait intercepts.*explicit")
+})
+
+test_that("count restarts name both kinds of term when the automatic grid is too wide", {
+  data <- data.frame(group = c("a", "a", "b", "b"), t1 = c(1, NA, 1, 2), t2 = 2L,
+                     t3 = 3L, t4 = 4L, t5 = 5L)
+  K <- diag(2L)
+  dimnames(K) <- list(c("a", "b"), c("a", "b"))
+  model <- traits(t1,t2,t3,t4,t5) ~ 1 +
+    phylo_latent(0 + trait | group, vcv = K, d = "auto", unique = TRUE) +
+    latent(0 + trait | group, d = "auto", unique = TRUE)
+  expect_error(gllvmTMB(model, data, unit = "group", family = zi_nbinom2(), count_restarts = TRUE,
+                        rank_criterion = "blocked_cv", rank_folds = c(1L,1L,2L,2L)),
+               "automatic rank grid includes a rank above one. With count_restarts.*zero-inflated NB2")
 })

@@ -223,8 +223,11 @@ positive integer responses (y >= 1). The delta families fit one
 log-dispersion of the \emph{positive} component per trait
 (sigma_lognormal or phi_gamma).}
 
-\item{weights}{Optional numeric vector of length \code{nrow(data)}. Family-
-conditional semantics (lme4 / glmmTMB convention):
+\item{weights}{Optional numeric vector of length \code{nrow(data)}, or an
+expression evaluated in \code{data} (for example \code{weights = wt} when \code{wt} is a
+column). A column of \code{data} takes precedence over a variable of the same
+name in the calling environment. Family-conditional semantics
+(lme4 / glmmTMB convention):
 \itemize{
 \item For \strong{non-binomial} families, \code{weights} is interpreted as per-
 observation likelihood multipliers — each row's log-likelihood

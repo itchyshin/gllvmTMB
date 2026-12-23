@@ -1,6 +1,7 @@
 test_that("NB1 restart option is limited to the verified blocked rank route", {
   expect_error(select_lv(NULL, NULL, nb1_restarts = NA), "TRUE or FALSE")
-  expect_error(select_lv(NULL, NULL, nb1_restarts = TRUE), "requires candidate ranks")
+  expect_error(select_lv(NULL, NULL, nb1_restarts = TRUE),
+               "^nb1_restarts requires candidate ranks")
   expect_error(
     select_lv(traits(x, y) ~ latent(group), data.frame(group = "a"), unit = "group",
               ranks = list(tip = 1L), criterion = "bic", nb1_restarts = TRUE),
@@ -55,7 +56,10 @@ test_that("opt-in reports a wider automatic grid without truncating it", {
     kernel_latent(group, K = K, d = "auto", name = "right", unique = TRUE)
   expect_error(gllvmTMB(model, data, unit = "group", family = nbinom1(), nb1_restarts = TRUE,
                       rank_criterion = "blocked_cv", rank_folds = c(1L,1L,2L,2L)),
-               "automatic rank grid includes a rank above one")
+               "automatic rank grid includes a rank above one. With nb1_restarts")
+  expect_error(gllvmTMB(model, data, unit = "group", family = nbinom1(), count_restarts = TRUE,
+                        rank_criterion = "blocked_cv", rank_folds = c(1L,1L,2L,2L)),
+               "automatic rank grid includes a rank above one. With count_restarts.*for NB1")
 })
 
 test_that("NB1 restarts require explicit per-trait intercepts", {

@@ -995,6 +995,8 @@ delta_beta <- function(link1 = "logit", link2 = "logit") {
 #' are warned at fit time instead. Before fitting, merge an unused top level
 #' into a neighbour or recode to consecutive integers `1..K` so every level
 #' you intend to model has at least one observation.
+#' The `boundary_ordinal_cutpoint` flag in [check_gllvmTMB()] covers a collapsed
+#' intermediate cutpoint only, so it does not catch an unused top level either.
 #'
 #' @param link Always `"probit"`; provided for API symmetry with the
 #'   other family constructors.
@@ -1100,6 +1102,8 @@ ordinal_probit <- function(link = "probit") {
 #' are warned at fit time instead. Before fitting, merge an unused top level
 #' into a neighbour or recode to consecutive integers `1..K` so every level
 #' you intend to model has at least one observation.
+#' The `boundary_ordinal_cutpoint` flag in [check_gllvmTMB()] covers a collapsed
+#' intermediate cutpoint only, so it does not catch an unused top level either.
 #'
 #' @param link Always `"logit"`; provided for API symmetry with the
 #'   other family constructors.

@@ -834,8 +834,8 @@ if (requireNamespace("tidyr", quietly = TRUE)) {
 # Exact zero observation error with two named dense kernels.
 # Here the simulated covariance is entirely represented by the two kernel
 # tiers, each with a shared loading and trait-specific Psi variances.
-set.seed(19)
-n_kernel <- 12L
+set.seed(7)
+n_kernel <- 30L
 unit_id <- paste0("u", seq_len(n_kernel))
 K_phy <- 0.65 ^ abs(outer(seq_len(n_kernel), seq_len(n_kernel), "-"))
 K_tip <- diag(n_kernel)

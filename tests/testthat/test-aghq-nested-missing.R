@@ -159,6 +159,34 @@ test_that("a fit with gaps says they are not zeros", {
     family = stats::poisson(), control = gllvmTMBcontrol(aghq = 9L, aghq_multistart = FALSE, se = FALSE)))
   expect_message(fit(data[-(1:7), ]), "7 of 200 .* not as zero", class = "gllvmTMB_aghq_missing_cells")
   expect_no_message(fit(data), class = "gllvmTMB_aghq_missing_cells")
+  # A site without any record is named, and is not counted among the cells.
+  seen <- character()
+  withCallingHandlers(fit(within(data, y[site == "3" | (site == "9" & trait == "t2")] <- NA)),
+    message = function(m) { seen <<- c(seen, gsub("\\s+", " ", conditionMessage(m))); invokeRestart("muffleMessage") })
+  expect_true(any(grepl("1 site has no record at all and adds nothing", seen, fixed = TRUE)))
+  expect_true(any(grepl("1 of 195 site-by-trait cells at the other sites have no record", seen, fixed = TRUE)))
+})
+
+test_that("with gaps, AGHQ and Laplace agree when counts are large", {
+  skip_on_cran()
+  # Laplace is close to exact for large counts, and shares no optimiser code with AGHQ.
+  panel <- nested_panel(211, 80L, 5L, 2L)
+  data <- nested_long(panel)
+  set.seed(211)
+  data$y <- stats::rpois(400L, 20 * (data$y + 0.5))
+  data <- data[-sample(400L, 80L), ]
+  fit <- function(...) suppressWarnings(suppressMessages(gllvmTMB(
+    y ~ 0 + trait + latent(0 + trait | site, d = 2), data, unit = "site", family = stats::poisson(),
+    control = gllvmTMBcontrol(se = FALSE, ...))))
+  aghq <- fit(aghq = 9L)
+  laplace <- fit(aghq = FALSE)
+  expect_true(aghq$aghq$used)
+  expect_false(isTRUE(laplace$aghq$used))
+  expect_equal(as.numeric(logLik(aghq)), as.numeric(logLik(laplace)), tolerance = 1e-3)
+  b <- function(fit) unname(fit$opt$par[names(fit$opt$par) == "b_fix"])
+  expect_lt(max(abs(b(aghq) - b(laplace))), 0.05)
+  sigma <- function(fit) suppressMessages(extract_Sigma(fit, level = "unit"))$Sigma
+  expect_lt(max(abs(sigma(aghq) - sigma(laplace))), 0.1)
 })
 
 test_that("missing cells are declined outside Poisson with two factors", {
@@ -211,7 +239,12 @@ test_that("a pattern that can be estimated but needs care says so", {
   # Unseen pairs 12 and 13: without 4, 5 or 6 the rest cannot be estimated.
   expect_match(pattern(blocked(6L, without_pairs(6L, list(c(1, 2), c(1, 3)))))$caution,
                "relies on d, e, f\\.")
-  expect_match(pattern(blocked(5L, list(1:4, 2:5), size = 4L))$caution, "fewer than 10 sites")
+  expect_match(pattern(blocked(5L, list(1:4, 2:5), size = 4L))$caution,
+               "fewer than 10 sites; too few for a, b, c, d, e.", fixed = TRUE)
+  # Only the trait that was recorded at few sites is named.
+  rare <- matrix(FALSE, 40L, 5L)
+  rare[4:40, 5L] <- TRUE
+  expect_match(pattern(rare)$caution, "fewer than 10 sites; too few for e.", fixed = TRUE)
   # Ordinary scattered gaps are quiet.
   withr::local_seed(3)
   scatter <- matrix(stats::runif(800) < 0.3, 100L)

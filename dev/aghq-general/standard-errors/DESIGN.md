@@ -101,7 +101,7 @@ Status stays partial. In the saved 800-site fits, our quantities covered 94.4% t
 |---|---|---|---|---|
 | A, B, C | Poisson, 8 traits, 2 factors | 100, 300, 800 | 500 each | rule |
 | D | as B, 30% missing at random | 300 | 500 | rule |
-| E | binomial, 4 trials, 6 traits, 1 factor | 300 | 500 | rule |
+| E | binomial, 4 trials, 6 traits, 1 factor, variances as in saved cell 4 | 300 | 500 | rule |
 | F | as B, mean counts 0.2 to 0.5 | 300 | 300 | reported |
 | G | as B, half the unique SDs 0 to 0.1 | 300 | 300 | reported |
 
@@ -114,12 +114,13 @@ also split by true correlation, by zero SDs, and by which side was missed.
 coverage with each refusal counted as a miss. Errors and timeouts are refusals. **Rule, for means, variances and correlations
 in A to E.** Standard errors are clustered by dataset. All bounds are one-sided 95%.
 
-- PASS: the lower bound of (i) is above 93%, and SEs were given for at least 95% of means and variances and 90% of
-  correlations.
+- PASS: the lower bound of (i) is above 93%, and SEs were given for at least 95% of means, variances and correlations.
+  The verdict always shows (i) and (iii) side by side. Refusing the worst correlations raises (i): in the saved fits,
+  dropping those beyond 0.99 moved it from 92.8% to 94.6%.
 - FAIL: the upper bound of (i) is below 94%, or too few were given.
 - Otherwise, or if both hold, UNCLEAR: the warning label stays.
 
-The saved two-factor and 4-trial settings refused 0% to 3.6% of correlations, so 90% is reachable. Chances from 4,000
+The saved two-factor and 4-trial settings refused 0% to 3.6% of correlations, so 95% is reachable. Chances from 4,000
 simulated studies, coverage part only (means or variances / correlations):
 
 | True coverage | PASS | FAIL |
@@ -132,16 +133,27 @@ simulated studies, coverage part only (means or variances / correlations):
 A true 95% method passes all 15 checks 99.5% of the time. A true 94.5% method does so 72% of the time. So each quantity and
 setting gets its own verdict; one miss does not sink the rest.
 
-**Comparators.** (1) Laplace Wald on every dataset. (2) Profile, in A and F: refit once with one correlation fixed at its
-true value, and ask whether twice the loss is below 3.84. That gives profile coverage with no search for end points. Two
-pairs per dataset. (3) Parametric bootstrap on 40 datasets of A, 200 refits each, to compare SEs with the spread of refits.
-Forty cannot measure coverage.
+**Comparators.** (1) Laplace Wald on every dataset. (2) Parametric bootstrap on 20 datasets of A, 200 refits each, to
+compare SEs with the spread of refits. Twenty cannot measure coverage.
 
-**Cost (estimated; seconds per fit partly assumed).** I used 120 s (100 sites, Totoro), 350 s
-(300), 950 s (800, scaled up, not measured), 530 s (F), 400 s (G) and 30 s (E). Core-hours: A to E 250, F and G 78, SEs 20,
-profile check 25, bootstrap 55. **Total about 430.** That is about 2.2 hours on 200 cores, 2.9 on 150 and 4.3 on 100. It fits
-3 hours only at 150 cores or more, with little room at 150. Time ten fits of C and F first. If the estimate passes 3 hours,
-stop and report. First cut: the bootstrap, to 20 datasets.
+**Cost, corrected after review.** The first estimate (430 core-hours) used timings from a quiet machine. In the missing-cell
+study, with 100 fits running at once on Totoro, one fit took about 250 s at 100 sites and 850 s at 300 (measured). I assume
+2,500 s at 800 sites, 1,300 s for F, 1,000 s for G and 70 s for E.
+
+| Part | Core-hours |
+|---|---|
+| A to E | 630 |
+| F and G | 190 |
+| SEs, 6.5% of fit time | 55 |
+| Bootstrap, 20 datasets of A, 200 refits each from one start | 70 |
+| **Total** | **about 950** |
+
+That is about 5 hours on 200 cores and 6.5 on 150. **It is over the 3-hour line**, so it needs a timed pre-run and
+Shinichi's yes. With 300 datasets instead of 500 in C it is about 800 core-hours, or 4 hours on 200 cores.
+The profile check is left out: the engine cannot hold a correlation fixed, and that would be new code.
+
+**To fix before the pre-run:** the exact ranges of the true values in E, F and G, with the share of correlations expected to
+be refused; and a number for "nearly singular" (a ratio of largest to smallest eigenvalue).
 
 ## 5. Smallest first step
 One internal function, `.aghq_nested_se(fit)`, that returns the table with a reason for every empty SE. No user sees it.
@@ -151,7 +163,8 @@ Tests:
    engine (1%), with and without missing cells.
 2. SEs of Sigma do not change when factors are rotated, signs flipped or traits reordered.
 3. With all loadings and unique SDs held at zero, SEs of means equal those from `glm()`.
-4. A zero SD is held; one at 0.005 uses the small step; both agree with the objective.
+4. A zero SD is held; one at 0.005 uses the small step; both agree with the objective. SDs just above and just below 1e-4
+   show which rule was used.
 5. Each refusal in section 2 has a fixture and a message.
 6. `confint()`, `vcov()`, `tidy(conf.int = TRUE)` and the profile functions still refuse.
 7. Changing the value stored in a missing cell changes nothing.
@@ -163,7 +176,7 @@ Next: storing Sigma per start, then the timed pre-run, then your approval, then 
 2. **What to offer.** Recommend means, total variances and correlations. No communalities yet.
 3. **When to refuse a correlation.** Recommend beyond 0.99, never-seen pairs and two-answer fits. In sparse data keep the SE,
    and add a warning if F confirms the problem.
-4. **The study.** Recommend the settings, three-way rule and 500 datasets above, on 150 to 200 cores.
+4. **The study.** Recommend the settings and three-way rule above, about 5 hours on 200 cores, after a timed pre-run.
 
 ## Not covered
 Three factors, binomial with two factors, covariates, models with the wrong number of factors, and missing cells that depend

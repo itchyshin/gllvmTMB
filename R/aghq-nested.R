@@ -103,7 +103,7 @@
   } else if (!single) {
     "Keep one row for every site and trait, without weights, or drop {.arg aghq}."
   } else if (!is.null(pattern)) {
-    "Drop {.arg aghq} to keep the Laplace fit, but the same gaps limit what it can estimate."
+    "The same gaps limit what this Laplace fit can estimate. If you can, add sites where more of the traits were recorded together."
   } else if (!complete && d <= 3L && !(kernel$name == "poisson_log" && d == 2L)) {
     "Drop {.arg aghq} to keep the Laplace fit, which uses all your data. Only Poisson with {.code d = 2} accepts missing cells here."
   } else if (!free) {
@@ -165,7 +165,9 @@
   caution <- if (!.aghq_nested_one_answer(linked, d)) {
     "Different loadings could fit these data equally well, because some pairs of traits were never recorded together. Do not interpret single loadings, or covariances of those pairs."
   } else if (!enough(shared >= few_sites)) {
-    sprintf("The factors rest on pairs of traits recorded together at fewer than %d sites.", few_sites)
+    thin <- which(rowSums(shared >= few_sites) < d)
+    sprintf("The factors rest on pairs of traits recorded together at fewer than %d sites%s.",
+      few_sites, if (length(thin)) paste0("; too few for ", listed(thin)) else "")
   } else if (p > 2L * d + 1L) {
     ## With 2d + 1 traits every one is needed, on a complete panel too.
     alone <- which(!vapply(seq_len(p), function(j)

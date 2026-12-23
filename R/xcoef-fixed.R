@@ -41,6 +41,15 @@
       "i" = "Available fixed-effect columns include: {.val {head(x_names, 12)}}."
     ))
   }
+  ambiguous <- intersect(terms, x_names[duplicated(x_names)])
+  if (length(ambiguous)) {
+    cli::cli_abort(c(
+      "{.arg Xcoef_fixed} names must each match one fixed-effect column.",
+      "x" = "Name(s) shared by more than one column: {.val {ambiguous}}.",
+      "i" = "A factor contrast and another predictor can expand to the same name.",
+      ">" = "Rename one of the variables in {.arg data} and the formula, then refit."
+    ), class = "gllvmTMB_xcoef_fixed_ambiguous")
+  }
   vals <- as.numeric(Xcoef_fixed)
   if (any(!is.finite(vals))) {
     cli::cli_abort("{.arg Xcoef_fixed} values must be finite numbers.")

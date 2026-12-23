@@ -327,7 +327,8 @@ map to \code{unit} and \code{unit_obs} respectively. Not supported by
 
 \item{Xcoef_fixed}{Optional named numeric vector of fixed-effect
 coefficient constraints. Names must match the expanded fixed-effect
-design columns (\code{fit$X_fix_names}); values must currently be \code{0},
+design columns (\code{fit$X_fix_names}), and each must match only one column;
+values must currently be \code{0},
 pinning those coefficients exactly at structural zero. Use this when a
 predictor is meaningful for some responses but should be fixed at zero
 for others. Native TMB fits use a parameter map; admitted

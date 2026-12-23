@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `Xcoef_fixed` now stops when a name matches more than one fixed-effect column, for example when level `y` of factor `f` and a numeric predictor `fy` both expand to `fy`. The error names the repeated column and asks you to rename one variable. Before, the zero went to the first matching column and the other stayed free, without a message. Calls whose names each match one column are unchanged (refs #2136).
+
 * `tidy(conf.int = TRUE)` with `effects = "cutpoint"` or `"ran_pars"` now returns `conf.low` and `conf.high` columns filled with `NA` and warns that no interval is available. The request used to be ignored without a message. The estimates, and `effects = "fixed"`, are unchanged (refs #2135).
 
 * **Changed return value:** Wald intervals for communality, from `extract_communality(ci = TRUE, method = "wald")` and `confint(parm = "communality:...")`, no longer treat an unavailable link residual as zero. A trait whose residual is `NA`, for example one with two binomial links, now gets `NA` for the estimate and both limits, as `extract_communality()` already gave for the point estimate. An unsupported link stops with the named error from `link_residual_per_trait()`. Before, the interval described a different quantity, often close to 1. `link_residual = "none"`, the phylogenetic tier and all other intervals are unchanged (refs #2134).

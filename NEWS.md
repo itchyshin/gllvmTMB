@@ -36,6 +36,38 @@
 
 * The note printed when the default between-unit Psi is skipped no longer names internal parameters (`theta_diag_B[t]`, `s_B`), and it names only the kind of trait that was skipped (for example "2 categorical-contrast traits") instead of listing binary, categorical-contrast and ordinal traits together. A fit that skips more than one kind keeps the combined wording. The warning for an explicit `indep()` on single-observation ordinal traits also drops the internal names. Which traits get a between-unit Psi is unchanged (refs #1580).
 
+* `compare_loadings()` now reports `NA`, infinite or zero-column loadings with
+  its own messages, and still accepts logical matrices. For communality
+  intervals, `extract_communality()` does the same for an `NA` confidence level
+  and `confint()` for an `NA` or infinite bootstrap `nsim` (refs #2099).
+
+* The message for unavailable Wald intervals on a total covariance from
+  `confint()` now names `dep()` or `latent()` according to that tier's own term,
+  and suggests `profile_ci_total_variance()` only when the tier has a
+  unique-variance part (refs #2014).
+
+* Printing a column subset of an `anova()` table now shows the columns that were
+  kept instead of failing, and says when the row notes on its p-values were
+  dropped (refs #2012).
+
+* `simulate()` now warns when it receives an argument it does not use, such as
+  `family =`, instead of ignoring it silently. The extra argument is not
+  evaluated and the draws are unchanged (refs #2004).
+
+* `predict(newdata = )` and `simulate(newdata = )` now use the fitted random
+  effects when some or all of the unit-level or within-unit diagonal effects
+  are fixed, as for single-trial binomial traits. Before, the values were `NA`
+  when every trait was of that kind. In a mixed-family fit with only some such
+  traits they were wrong for every trait, sometimes with no warning. Please rerun
+  any `newdata` predictions or simulations from such fits. If the fitted
+  effects cannot be read, both functions now stop instead of using zeros
+  (refs #1982).
+
+* Fixed-effect calls written with a namespace, such as `splines::ns(x, 2)` or
+  `stats::poly(x, 2)`, no longer stop with "the condition has length > 1".
+  Unsupported helpers written that way, such as `mgcv::s()` and
+  `survival::strata()`, are refused by name (refs #1966).
+
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's

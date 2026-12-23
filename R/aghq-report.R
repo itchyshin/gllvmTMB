@@ -762,9 +762,23 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
 #' @export
 print.anova.gllvmTMB_multi <- function(x, digits = 4, ...) {
   cat("Likelihood-ratio comparison of gllvmTMB fits\n\n")
-  show <- as.data.frame(x)[, c("model", "d", "npar", "logLik", "deviance", "df", "LRT", "test", "p.value")]
+  full_cols <- c(
+    "model", "d", "npar", "logLik", "deviance", "df", "LRT", "test", "p.value"
+  )
+  ## A full table prints its standard columns (not `formula`). A table that
+  ## has lost some of them prints whatever the user kept.
+  show <- as.data.frame(x)
+  if (all(full_cols %in% names(show))) show <- show[, full_cols, drop = FALSE]
   print(show, row.names = FALSE, digits = digits)
   notes <- attr(x, "note")
+  ## Selecting columns drops the "note" attribute, and with it the caveats.
+  if (is.null(notes) && "p.value" %in% names(show) && any(!is.na(show$p.value))) {
+    cat("\n", paste(strwrap(paste(
+      "Row notes, including any approximation caveat on these p-values, were",
+      "dropped when columns were selected. Print the full anova() table to see",
+      "them."
+    )), collapse = "\n"), "\n", sep = "")
+  }
   has_notes <- !is.na(notes)
   if (any(has_notes)) {
     cat("\nNotes:\n")

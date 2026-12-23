@@ -457,7 +457,7 @@
     )
   }
   est <- unname(par[nm == "beta"])
-  z <- stats::qnorm(1 - (1 - level) / 2)
+  z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
 
   data.frame(
     term = beta_names,
@@ -581,7 +581,7 @@
   }
   cov_theta <- cov_full$covariance[theta_idx, theta_idx, drop = FALSE]
 
-  z <- stats::qnorm(1 - (1 - level) / 2)
+  z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
   upper_incl <- upper.tri(matrix(0, T, T), diag = TRUE)
   pair_idx <- which(upper_incl, arr.ind = TRUE)
 
@@ -1451,7 +1451,7 @@
     )
   }
   est <- unname(par[nm == "beta"])
-  z <- stats::qnorm(1 - (1 - level) / 2)
+  z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
 
   data.frame(
     term = beta_names,
@@ -1555,7 +1555,7 @@
   }
   cov_theta <- info$vcov_sandwich[theta_idx, theta_idx, drop = FALSE]
 
-  z <- stats::qnorm(1 - (1 - level) / 2)
+  z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
   upper_incl <- upper.tri(matrix(0, T, T), diag = TRUE)
   pair_idx <- which(upper_incl, arr.ind = TRUE)
 

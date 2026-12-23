@@ -2007,12 +2007,12 @@ tidy.gllvmTMB_multi <- function(
 #'   the stored latent modes at the fitted parameters. Forced to
 #'   `TRUE` when `newdata` is supplied (RE modes for unseen levels
 #'   cannot be redrawn).
-#' @param n Must not be used. A bare `n =` argument partially matches both
-#'   `nsim` and `newdata` in R; supplying it triggers a classed error that
-#'   names `nsim` as the supported spelling.
 #' @param ... Unused. Anything passed here (for example `family`) is ignored with
 #'   a warning of class `gllvmTMB_simulate_unused_arg`; `simulate()` always uses
 #'   the family fitted to each row.
+#' @param n Must not be used. A bare `n =` argument partially matches both
+#'   `nsim` and `newdata` in R; supplying it triggers a classed error that
+#'   names `nsim` as the supported spelling.
 #'
 #' @return A matrix of dimension `n_obs x nsim` (or `nrow(newdata) x nsim`
 #'   when `newdata` is supplied). **Per-row family coverage (#1079):** rows
@@ -2046,8 +2046,8 @@ simulate.gllvmTMB_multi <- function(
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
-  n = NULL,
-  ...
+  ...,
+  n = NULL
 ) {
   mc <- match.call(expand.dots = FALSE)
   n_given <- "n" %in% names(mc)

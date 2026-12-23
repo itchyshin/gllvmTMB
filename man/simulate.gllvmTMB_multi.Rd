@@ -10,8 +10,8 @@
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
-  n = NULL,
-  ...
+  ...,
+  n = NULL
 )
 }
 \arguments{
@@ -55,13 +55,13 @@ the stored latent modes at the fitted parameters. Forced to
 \code{TRUE} when \code{newdata} is supplied (RE modes for unseen levels
 cannot be redrawn).}
 
-\item{n}{Must not be used. A bare \verb{n =} argument partially matches both
-\code{nsim} and \code{newdata} in R; supplying it triggers a classed error that
-names \code{nsim} as the supported spelling.}
-
 \item{...}{Unused. Anything passed here (for example \code{family}) is ignored with
 a warning of class \code{gllvmTMB_simulate_unused_arg}; \code{simulate()} always uses
 the family fitted to each row.}
+
+\item{n}{Must not be used. A bare \verb{n =} argument partially matches both
+\code{nsim} and \code{newdata} in R; supplying it triggers a classed error that
+names \code{nsim} as the supported spelling.}
 }
 \value{
 A matrix of dimension \verb{n_obs x nsim} (or \verb{nrow(newdata) x nsim}

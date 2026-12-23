@@ -2218,7 +2218,11 @@ test_that("beta-binomial rank selection validates trial pairs and precision", {
     select_lv(formula, data, unit = "species", ranks = ranks,
               criterion = criterion, family = family, ...)
   }
-  expect_error(run(family = betabinomial(link = "cloglog")), "beta-binomial logit")
+  ## betabinomial() itself refuses cloglog (#2052); set the link afterwards so
+  ## that select_lv()'s own check is reached.
+  cloglog_family <- betabinomial()
+  cloglog_family$link <- "cloglog"
+  expect_error(run(family = cloglog_family), "beta-binomial logit")
   expect_error(run(criterion = "blocked_cv", ranks = list(tip = 0L)),
                "Beta-binomial blocked CV currently requires trait intercepts")
   expect_error(run(known_sigma_eps = 0.1), "Beta-binomial rank selection cannot use known_sigma_eps")
@@ -2321,7 +2325,9 @@ test_that("beta-binomial blocked CV retains folds with invalid training counts",
   expect_null(empty$selected_fit)
   expect_error(run(transform(d, y1 = replace(y1, 1L, 1L), n1 = replace(n1, 1L, 1L))),
                "at least two trials")
-  expect_error(run(family = betabinomial("cloglog")), "beta-binomial logit")
+  cloglog_family <- betabinomial()
+  cloglog_family$link <- "cloglog"
+  expect_error(run(family = cloglog_family), "beta-binomial logit")
   plain <- formula
   plain[[2L]] <- quote(traits(y1, y2))
   expect_error(run(model = plain), "beta-binomial rank selection requires cbind")

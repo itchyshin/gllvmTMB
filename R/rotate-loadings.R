@@ -417,6 +417,14 @@ extract_rotated_loadings_table <- function(
     )
   }
   denom <- sqrt(diag(sigma_out$Sigma))
+  if (anyNA(denom)) {
+    no_var <- rownames(sigma_out$Sigma)[is.na(denom)]
+    cli::cli_abort(c(
+      "Cannot standardize loadings because the total variance is unavailable for trait{?s} {.val {no_var}}.",
+      "i" = "The link residual is not defined there, for example because the trait has rows from more than one family, as in {.fn isdm_sources} fits.",
+      ">" = "Use the raw loadings: {.code loading_scale = \"raw\"}, or {.code standardize_loadings = FALSE} in {.fn plot}. In {.fn suggest_lambda_constraint}, use {.code convention = \"lower_triangular\"}."
+    ))
+  }
   if (any(!is.finite(denom) | denom <= 0)) {
     cli::cli_abort(
       "Cannot standardize loadings because at least one trait has non-positive total variance."

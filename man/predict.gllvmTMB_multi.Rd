@@ -41,6 +41,13 @@ a map or any effort-free comparison, set the offset variable to zero in
 offset is re-evaluated against \code{newdata}, so this is exact rather than
 an approximation.
 
+For \code{\link[=ordinal_probit]{ordinal_probit()}} / \code{\link[=ordinal_logit]{ordinal_logit()}} traits \code{"response"} is the
+\strong{expected category} \eqn{E[k] = \sum_k k \cdot P(\mathrm{category}\ k
+\mid \eta, \tau)} on the 1 to K scale, computed from the fitted
+cutpoints (see \code{\link[=extract_cutpoints]{extract_cutpoints()}}), not a probability. This holds
+with and without \code{newdata}, and \code{se.fit} is the delta-method standard
+error of that expected category.
+
 On a mixed-family fit the returned \code{est} column mixes scales by design
 (expected counts beside probabilities). The fit's family/source column
 is returned alongside it so each row's scale is identifiable.}
@@ -106,7 +113,8 @@ spelling); supplying both is an error. Near-miss \code{se_fit} (use \code{se.fit
 A data frame with the original row identifiers plus an \code{est}
 column on the requested link or response scale, and (if
 \code{se.fit = TRUE}) an \code{se.fit} column carrying the conditional
-delta-method standard error described above.
+delta-method standard error described above. An \code{est} column already in
+\code{newdata} is replaced, with a message.
 }
 \description{
 Returns the linear predictor or inverse-link response at each observation

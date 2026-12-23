@@ -92,6 +92,34 @@ Type gll_one_minus_exp_neg(Type x)
   return CppAD::CondExpLt(x, cut, series, direct);
 }
 
+// log P(Y >= C) for an integer censoring limit C >= 1 and mean exp(log_mu).
+// Equals log(pgamma(mu, C, 1)) on the Poisson-gamma identity. pgamma itself
+// underflows once C * log_mu is very negative and log() of that underflow is
+// NaN on the tape (#1748), so it is used only for mu >= C + 1. Below that the
+// upper tail is P(Y = C), on the log scale, times the positive series
+//   1 + mu/(C+1) + mu^2/((C+1)(C+2)) + ...
+// CppAD evaluates both CondExp branches, so each gets a mean clamped to its
+// own side of the switch and stays finite. The switch is not at C because the
+// Hessian of pgamma(mu, 1, 1) is NaN at mu = 1 (eta = 0, a common start).
+// The number of terms must come from C alone: a bound that reads mu is frozen
+// at the value mu had when the tape was built. Near the switch, where the
+// series is slowest, the first omitted term is below exp(-45).
+template <class Type>
+Type gll_log_pois_survival(Type log_mu, Type C)
+{
+  Type mu = exp(log_mu);
+  Type cut = C + Type(1.0);
+  Type mu_lo = CppAD::CondExpLt(mu, cut, mu, cut);
+  Type mu_hi = CppAD::CondExpLt(mu, cut, cut, mu);
+  int j_max = 40 + static_cast<int>(std::ceil(10.0 * std::sqrt(asDouble(C))));
+  Type series = Type(1.0);
+  for (int j = j_max; j >= 1; --j)
+    series = Type(1.0) + series * mu_lo / (C + Type(j));
+  Type lower = C * log_mu - mu_lo - lgamma(C + Type(1.0)) + log(series);
+  Type upper = log(pgamma(mu_hi, C, Type(1.0)));
+  return CppAD::CondExpLt(mu, cut, lower, upper);
+}
+
 // Gamma log-density in the mean-shape parametrisation (E(y) = mu = exp(eta),
 // shape k = exp(log_shape)), written so that no O(k log k) terms cancel
 // (#1377). Algebraically identical to dgamma(y, k, mu / k, true):
@@ -4146,14 +4174,12 @@ Type objective_function<Type>::operator()()
       //     is UNUSED on this branch (R sets it equal to C by convention).
       // Right-censored log-density via the Poisson-Gamma duality:
       //   log P(Y >= C | mu) = log pgamma(mu, shape = C, scale = 1)
-      // (the lower-tail regularized incomplete gamma at mu; TMB's pgamma
-      // is AD-differentiable through the D_incpl_gamma_shape atomic, so no
-      // hand-coded score/weight is needed here, unlike the Julia oracle's
-      // custom Newton core).
+      // evaluated by gll_log_pois_survival so the left tail stays finite
+      // (#1748). Uncensored rows stay on the eta-scale Poisson density.
       Type mu = exp(eta_o);
       Type C  = cens_limit(o);
       if (C > Type(0.0)) {
-        ll += log(pgamma(mu, C, Type(1.0)));
+        ll += gll_log_pois_survival(eta_o, C);
       } else {
         // Uncensored row: dpois(y, mu, log=T) on the eta scale (#1603).
         ll += y(o) * eta_o - mu - lgamma(y(o) + Type(1.0));
@@ -4355,6 +4381,27 @@ Type objective_function<Type>::operator()()
         error("gllvmTMB_multi: use_aghq does not yet support multinomial rows");
       if (site_id(o) < 0 || site_id(o) >= n_sites)
         error("gllvmTMB_multi: site_id out of range under use_aghq");
+    }
+    // Optional live adaptation (#2049). Absent on every ordinary tape, so
+    // those tapes stay constant-data and bit-identical. When the flag is 1,
+    // DATA_UPDATE re-reads the three adaptation arrays on each forward sweep.
+    // Values may change; shapes may not. Do not branch on the values.
+    int aghq_live_adapt = 0;
+    SEXP aghq_live_flag = getListElement(
+      TMB_OBJECTIVE_PTR->data, "aghq_live_adapt");
+    if (!Rf_isNull(aghq_live_flag)) {
+      if (Rf_length(aghq_live_flag) != 1 ||
+          !(Rf_isInteger(aghq_live_flag) || Rf_isReal(aghq_live_flag)))
+        error("gllvmTMB_multi: aghq_live_adapt must be scalar 0 or 1");
+      double live_flag = Rf_asReal(aghq_live_flag);
+      if (!(live_flag == 0.0 || live_flag == 1.0))
+        error("gllvmTMB_multi: aghq_live_adapt must be 0 or 1");
+      aghq_live_adapt = static_cast<int>(live_flag);
+    }
+    if (aghq_live_adapt == 1) {
+      DATA_UPDATE(aghq_mode);
+      DATA_UPDATE(aghq_Lt);
+      DATA_UPDATE(aghq_logdet);
     }
     Type half_log_2pi = Type(0.5) * log(Type(2.0) * M_PI);
     for (int s = 0; s < n_sites; s++) {

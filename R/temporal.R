@@ -130,6 +130,14 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
   if (n_marker != 1L) {
     .temporal_abort("Only one temporal covariance term is supported in a model.")
   }
+  if (length(marker) < 2L) {
+    example <- paste0(marker_name, "(0 + ", trait_col, " | series, time = occasion)")
+    .temporal_abort(c(
+      "{.fn {marker_name}} requires a covariance specification.",
+      "i" = "You wrote {.code {marker_name}()} with no formula argument.",
+      ">" = "Use {.code {example}}, with the names of your own columns."
+    ))
+  }
 
   ## Version 1 has one temporal intercept block only.  Do this check while
   ## the public marker is still present, so no later covariance desugaring can

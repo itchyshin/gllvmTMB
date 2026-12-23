@@ -134,3 +134,17 @@ test_that("profiling an SD whose interval reaches zero does not leak the nlminb 
   insp <- expect_no_warning(confint_inspect(fit, parm = "sd_B[1]"))
   expect_true("hits_lower_bound" %in% insp$diagnostics)
 })
+
+test_that("confint() looks for link_residual without evaluating the dots", {
+  skip_on_cran()
+  fitb <- make_binomial_fit_1588()
+  ci_plain <- suppressMessages(confint(fitb, method = "wald"))
+  ## names(list(...)) forced every dot argument; ...names() only reads names.
+  expect_warning(
+    ci_lr <- suppressMessages(confint(
+      fitb, method = "wald", link_residual = stop("dot argument was evaluated")
+    )),
+    class = "gllvmTMB_confint_link_residual_ignored"
+  )
+  expect_equal(ci_lr, ci_plain)
+})

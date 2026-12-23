@@ -18,7 +18,8 @@
 #'   `z_W`). Deprecated aliases `"B"` and `"W"` are accepted with a warning.
 #' @return An n-by-K numeric matrix with unit row names and `"LV1"`,
 #'   `"LV2"`, … column names; `NULL` when no reduced-rank term exists at the
-#'   requested level.
+#'   requested level. A fit whose only latent term is [spatial_latent()] is an
+#'   error, as in [extract_ordination()].
 #' @seealso [extract_ordination()], [ordination_uncertainty()], [getLV()],
 #'   [simulate_site_trait()]
 #' @export

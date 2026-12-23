@@ -193,8 +193,12 @@ metadata rows must leave prepared data and model matrices unchanged.
 In a wide formula, an ordinary fixed expression containing at least one
 `column_data` variable is preserved as written rather than expanded again by
 `trait`. The metadata already vary on the response-column axis. Thus
-`pathway` fits pathway-group means and `latitude:pathway` fits pathway-group
-latitude slopes. Expressions containing only row-data predictors retain the
+`~ 0 + pathway` fits pathway-group means and `latitude:pathway` fits
+pathway-group latitude slopes. The `0 +` is required: wide formulas follow the
+R intercept rule, so `~ pathway` means `0 + trait + pathway`. A main effect of
+a `column_data` field is constant within each response column, the trait
+intercepts already contain it, and `gllvmTMB()` stops with class
+`gllvmTMB_rank_deficient_design` and a message to write `~ 0 + pathway`. Expressions containing only row-data predictors retain the
 existing response-column-specific wide expansion unless wrapped in
 `shared()`.
 

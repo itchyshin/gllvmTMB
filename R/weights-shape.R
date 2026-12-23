@@ -204,7 +204,13 @@ normalise_weights <- function(
   } else {
     !as.vector(t(mask))
   }
-  w_long <- rep(as.numeric(weights), each = n_traits)[observed]
+  w_long <- rep(as.numeric(weights), each = n_traits)
+  if (!is.null(mask) && !drop_masked) {
+    ## A kept NA cell is masked out of the likelihood, so a non-finite weight
+    ## there is not an error; 1 is also a valid binomial trial count (#2051).
+    w_long[as.vector(t(mask)) & !is.finite(w_long)] <- 1
+  }
+  w_long <- w_long[observed]
   if (length(w_long) != n_obs) {
     cli::cli_abort(c(
       "Internal weights normalisation error.",

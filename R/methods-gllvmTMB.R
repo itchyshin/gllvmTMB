@@ -2928,9 +2928,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   pd <- if (is_mspl) {
     NA
   } else {
-    sdreport_ok &&
-      !is.null(object$sd_report$pdHess) &&
-      object$sd_report$pdHess
+    isTRUE(.gllvmTMB_pd_hessian(object))
   }
   flags$pd_hessian <- pd
   cat(sprintf(

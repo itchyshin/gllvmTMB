@@ -2475,6 +2475,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     !diag_is_unique_augmented
   use_diag_species <- any(kinds == "diag" & groupings == species &
                             !diag_claimed_by_B)
+  ## `indep(..., common = TRUE)` / `scalar()` on the cluster slot: one shared
+  ## trait variance (Sigma = sigma^2 I_T). Same TMB `map` as `diag_B_common`.
+  ## A diagonal already claimed by the unit tier stays on `diag_B_common`.
+  diag_species_common <- FALSE
+  if (!is.null(species)) {
+    idx_species_common <- which(
+      kinds == "diag" & groupings == species & !diag_claimed_by_B
+    )
+    diag_species_common <- length(idx_species_common) > 0L &&
+      isTRUE(parsed$covstructs[[idx_species_common[1L]]]$extra$common)
+  }
   ## ---- cluster2: a SECOND independent diagonal grouping slot ------------
   ## A renamed copy of the `cluster` (diag_species / q_sp) tier on a
   ## distinct grouping column, so a user can fit two crossed/nested plain
@@ -2485,6 +2496,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   cluster2_col <- if (is.null(cluster2)) NULL else as.character(cluster2)[1]
   use_diag_cluster2 <- !is.null(cluster2_col) &&
     any(kinds == "diag" & groupings == cluster2_col)
+  ## Same shared-variance request on the cluster2 slot. The predicate matches
+  ## `use_diag_cluster2`, so a term that does not activate this slot is not
+  ## pooled here.
+  diag_cluster2_common <- FALSE
+  if (isTRUE(use_diag_cluster2)) {
+    idx_cluster2_common <- which(kinds == "diag" & groupings == cluster2_col)
+    diag_cluster2_common <- length(idx_cluster2_common) > 0L &&
+      isTRUE(parsed$covstructs[[idx_cluster2_common[1L]]]$extra$common)
+  }
   use_propto <- any(kinds == "propto")
   use_equalto <- any(kinds == "equalto")
   use_spde   <- any(kinds == "spde")
@@ -4987,7 +5007,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       if (length(empty_cats) > 0L)
         cli::cli_warn(c(
           "{fam_label_t}: trait {t} has no observations in {cli::qty(length(empty_cats))}categor{?y/ies} {empty_cats} of 1..{Kt}.",
-          "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) and still pass convergence checks.",
+          "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
       ordinal_K_per_trait[t]      <- Kt
@@ -7645,10 +7665,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   if (!use_diag_species) {
     tmb_map$theta_diag_species <- factor(rep(NA_integer_, n_traits))
     tmb_map$q_sp               <- factor(rep(NA_integer_, length(tmb_params$q_sp)))
+  } else if (diag_species_common) {
+    ## One shared cluster-tier SD across traits. The vector stays length
+    ## n_traits so the C++ template is unchanged; TMB's map collapses it
+    ## to one estimable value. Same trick as theta_diag_B / theta_diag_W.
+    tmb_map$theta_diag_species <- factor(rep(1L, n_traits))
   }
   if (!use_diag_cluster2) {
     tmb_map$theta_diag_cluster2 <- factor(rep(NA_integer_, n_traits))
     tmb_map$r_c2                <- factor(rep(NA_integer_, length(tmb_params$r_c2)))
+  } else if (diag_cluster2_common) {
+    tmb_map$theta_diag_cluster2 <- factor(rep(1L, n_traits))
   }
   if (!use_equalto || exact_pair_marginal) {
     tmb_map$e_eq <- factor(rep(NA_integer_, length(tmb_params$e_eq)))
@@ -9199,17 +9226,28 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## optimisation to the default fit; restart 1 is still the default start,
   ## so the returned fit only changes when the svd start reaches a strictly
   ## lower objective. Jittered restarts (`n_init > 1`) follow it.
+  ## Under a `lambda_constraint` (a mapped `theta_rr_B`) the svd start fills
+  ## only the free slots; pinned loadings keep their values (#1585).
   svd_restart <- NULL
+  theta_rr_B_map <- tmb_map[["theta_rr_B"]]
+  theta_rr_B_fixed <- tmb_params$theta_rr_B
   if (!isFALSE(control$svd_start) && !is.null(svd_latent_start) &&
       identical(estimator, "ml") && !isTRUE(start_provenance$start_from) &&
-      is.null(start_method$method) && is.null(tmb_map[["theta_rr_B"]])) {
+      is.null(start_method$method)) {
     theta_idx <- which(names(obj$par) == "theta_rr_B")
     z_idx <- which(names(obj$env$par) == "z_B")
-    if (length(theta_idx) == length(svd_latent_start$theta) &&
+    theta_free <- if (is.null(theta_rr_B_map)) {
+      seq_along(svd_latent_start$theta)
+    } else {
+      match(seq_len(nlevels(theta_rr_B_map)), as.integer(theta_rr_B_map))
+    }
+    if (length(theta_idx) > 0L &&
+        length(theta_idx) == length(theta_free) &&
+        length(theta_rr_B_fixed) == length(svd_latent_start$theta) &&
         length(z_idx) == length(svd_latent_start$z) &&
         all(z_idx %in% obj$env$random)) {
       svd_par <- obj$par
-      svd_par[theta_idx] <- svd_latent_start$theta
+      svd_par[theta_idx] <- svd_latent_start$theta[theta_free]
       svd_restart <- list(par = svd_par, z_idx = z_idx,
                           z = as.vector(svd_latent_start$z))
     }
@@ -9225,7 +9263,24 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     n_jitter, length(obj$par), control$init_jitter
   )
   jitter_i <- 0L
+  pre_svd_env <- NULL
   for (i in seq_len(n_restarts)) {
+    ## Under a mapped theta_rr_B the svd start is an extra start: the later
+    ## jittered starts see the inner-optimiser state the default start left,
+    ## as they did before the svd start was admitted there (#1585).
+    if (!is.null(pre_svd_env)) {
+      obj$env$last.par <- pre_svd_env$last.par
+      obj$env$last.par.best <- pre_svd_env$last.par.best
+      obj$env$value.best <- pre_svd_env$value.best
+      pre_svd_env <- NULL
+    }
+    if (identical(start_labels[i], "svd") && !is.null(theta_rr_B_map)) {
+      pre_svd_env <- list(
+        last.par = obj$env$last.par,
+        last.par.best = obj$env$last.par.best,
+        value.best = obj$env$value.best
+      )
+    }
     par0 <- switch(
       start_labels[i],
       initial = obj$par,
@@ -9343,8 +9398,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     runaway_blocked <- FALSE
     if (success_i && identical(start_labels[i], "svd") && !is.null(best_opt)) {
       guard <- .gllvmTMB_svd_runaway_blocked(
-        opt_i$par[names(opt_i$par) == "theta_rr_B"],
-        best_opt$par[names(best_opt$par) == "theta_rr_B"],
+        .gllvmTMB_theta_unmap(opt_i$par[names(opt_i$par) == "theta_rr_B"],
+                              theta_rr_B_map, theta_rr_B_fixed),
+        .gllvmTMB_theta_unmap(best_opt$par[names(best_opt$par) == "theta_rr_B"],
+                              theta_rr_B_map, theta_rr_B_fixed),
         n_traits, d_B
       )
       runaway_blocked <- guard$blocked

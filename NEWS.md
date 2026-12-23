@@ -39,6 +39,18 @@
 
 * Documented a known limitation for `ordinal_probit()` and `ordinal_logit()`: when the highest ordinal category has no observations, K is taken from the largest observed code and no fit-time warning is given (unlike empty intermediate categories). Recode or merge unused top levels before fitting (refs #1397).
 
+* `check_gllvmTMB()` and `fit$fit_health` now flag an ordinal fit in which two adjacent cutpoints coincide, for example because an intermediate category was never observed. The flag, `boundary_ordinal_cutpoint`, is raised when a cutpoint log-increment falls below `log(sd_thresh)` (about -9.2), and it also covers the `mi()` cumulative-logit cutpoints. Such fits used to pass every check with an increment standard error near 9500. They now have `fit_health$convergence_status = "boundary"` and `converged = FALSE`, and the `boundary_flags` row shows WARN. Flagged fits are no longer eligible for the automatic warm restart, so estimates can differ slightly when the first optimiser run stopped with a gradient of 0.01 or more. An unobserved top category is still not detected (refs #1397).
+
+* `fit$fit_health$pd_hessian`, `sanity_multi()` and `check_gllvmTMB()` no longer report a positive-definite Hessian when TMB returns `pdHess = TRUE` but every fixed-effect variance is non-finite. They now agree with `vcov()` and `confint()`, which already refuse such a fit. These fits are also no longer eligible for the automatic warm restart (refs #1903).
+
+* `suggest_lambda_constraint(convention = "varimax_threshold")` and `"wald_retention"` (the default recommendation of `suggest_lambda_constraints()`) now warn when the suggested matrix leaves a trait with no estimated loading. Those conventions pin in the varimax frame, while `gllvmTMB()` holds loadings above the diagonal at 0, so a trait pinned at 0 on its own axis and left free only on a later axis got no shared loading at all, and the fit still reported `convergence = 0`. The warning names a column order that keeps every loading estimable when one exists. The returned matrix is unchanged. `confirmatory_lambda()` warns in the same case (refs #1585).
+
+* The data-informed svd restart now also runs when `lambda_constraint` fixes some unit-level loadings. It fills only the free loadings, pinned values are unchanged, and it is kept only when it converges to a lower objective, so such fits can now reach a better optimum with different estimates (refs #1585).
+
+* `indep(..., common = TRUE)` and `scalar()` on the `cluster` and `cluster2` slots now estimate one shared trait variance at that grouping. They were previously accepted and then fitted as one variance per trait, so existing fits of this form will give different estimates, a different log-likelihood and fewer degrees of freedom. `extract_Sigma()` returns the shared value on every diagonal entry. Default `indep()` at those slots still estimates a separate variance per trait, and multinomial traits still refuse `common = TRUE` there. For these pooled fits, `confint()` on `Sigma_cluster` or `Sigma_cluster2` returns `NA` for the Wald and profile bounds, because one parameter does not line up with the per-trait diagonal (refs #2083).
+
+* `vcov(fit, corr = TRUE)` returns the correlation matrix of the fixed-effect estimates. The argument was previously ignored and the covariance matrix came back. The default is unchanged, and coefficients held fixed through `Xcoef_fixed` stay `NA`. Variational fits (`integration = "va"`) do not support `corr` and still return the covariance matrix (refs #1943).
+
 # gllvmTMB 0.9.3
 
 * `select_lv()` previews rank comparison across named covariance sources.

@@ -670,7 +670,8 @@ ordiplot.gllvmTMB_multi <- function(
 #' observation level, or the default `latent()` Psi when each unit has one
 #' observation per trait), the package does not estimate
 #' \eqn{\sigma_\varepsilon}: it fixes it at 1/1000 of the standard deviation
-#' of all responses pooled on the raw scale. That fixed value is still part
+#' of all responses pooled on the raw scale, or at 1e-6 when that is larger.
+#' That fixed value is still part
 #' of the fitted variance, so it is counted. It is negligible when the traits
 #' share a scale, but not when trait scales differ widely or when lognormal
 #' responses are large. Non-Gaussian link-implicit residual shares are

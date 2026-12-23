@@ -1,5 +1,9 @@
 # gllvmTMB development
 
+* The `sigma_eps` auto-suppress note now says when the absolute floor of 1e-6
+  fixed `sigma_eps` instead of 1/1000 of sd(y), so a tiny-scale response is not
+  told the wrong rule. The pin value is unchanged (#2050).
+
 * `betabinomial()` accepts only the logit link. The beta-binomial likelihood uses a logit mean, so `link = "cloglog"` stops in the constructor and, if a family object still carries that link, in `gllvmTMB()`. Both messages name `link = "logit"`. Binomial models can still use cloglog (refs #2052).
 
 * `?simulate.gllvmTMB_multi` now says how right-censored `censored_poisson()` rows are simulated: each count is drawn from the uncensored Poisson and capped at the row's limit, so values below the limit are expected. The draws are unchanged (refs #1987).
@@ -142,10 +146,6 @@
 * `confint()` now offers parametric bootstrap percentile limits for direct Psi variances on complete-data exact-zero paired Gaussian fits. It preserves zero draws and reports failed refits. Coverage remains unverified.
 
 # gllvmTMB 0.9.2
-
-* The `sigma_eps` auto-suppress note now says when the absolute floor of 1e-6
-  fixed `sigma_eps` instead of 1/1000 of sd(y), so a tiny-scale response is not
-  told the wrong rule. The pin value is unchanged (#2050).
 
 * Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
   fitted trait intercept beside the induced slopes or factor contrasts on the

@@ -1658,6 +1658,23 @@ logLik.gllvmTMB_multi <- function(object, ...) {
   invisible(NULL)
 }
 
+## n for the BIC penalty (#1905): observed responses that enter the likelihood
+## with positive weight. `nobs()` keeps counting every observed response, so the
+## two differ only when an observed row has weight zero.
+.gllvmTMB_bic_n <- function(object) {
+  iyo <- object$tmb_data$is_y_observed
+  used <- if (is.null(iyo)) {
+    rep(TRUE, length(object$tmb_data$y))
+  } else {
+    iyo == 1L
+  }
+  w <- object$tmb_data$weights_i
+  if (!is.null(w) && length(w) == length(used)) {
+    used <- used & as.numeric(w) > 0
+  }
+  sum(used)
+}
+
 #' @rdname gllvmTMB_multi-methods
 #' @details
 #' `nobs()` returns the number of **likelihood-contributing** observations --
@@ -1667,6 +1684,12 @@ logLik.gllvmTMB_multi <- function(object, ...) {
 #' row is observed, so it equals `length(fit$tmb_data$y)`; under
 #' `response = "include"` the masked rows are excluded. Original-row counts
 #' live in `fit$missing_data`, never in `nobs()`.
+#'
+#' `nobs()` counts an observed row whose weight is zero. [BIC()] and the `bic`
+#' column of [select_lv()] do not: their sample size is the number of observed
+#' rows that enter the likelihood with positive weight, because a row with
+#' weight zero adds nothing to the likelihood. The two counts are equal for
+#' every fit without zero weights. `aicc` in [select_lv()] uses `nobs()`.
 #' @exportS3Method stats::nobs
 nobs.gllvmTMB_multi <- function(object, ...) {
   ## Prefer the shared-contract count (drmTMB-aligned likelihood_rows) when the
@@ -3047,10 +3070,9 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   ## the fit actually optimised. #1352: a gradient that errors or is not finite
   ## is reported (max |gr| = NA), never passed to `if()`, and `converged` comes
   ## from the same builder as `fit_health` so the two reports agree.
+  ## The gradient is projected onto the optimiser's limits, as in `fit_health`.
   g <- tryCatch(
-    .gllvmTMB_penalised_gradient(
-      object$tmb_obj, object$opt$par, object$aghq$ridge_tau %||% Inf
-    ),
+    .gllvmTMB_health_gradient(object)$gradient,
     error = function(e) NA_real_
   )
   grad_finite <- length(g) > 0L && all(is.finite(g))
@@ -5591,8 +5613,14 @@ deviance.gllvmTMB_multi <- function(object, ...) {
   latent_call <- as.call(list(
     quote(latent), bquote(.(cs$lhs) | .(cs$group)), d = fit$d_B, unique = FALSE
   ))
+  ## Keep the fitted formula's environment, as .reconstruct_multi_formula()
+  ## does: a term such as I(x^power) may refer to an object held only there.
   formula_full <- stats::as.formula(
-    paste(deparse(fit$formula), "+", deparse(latent_call))
+    paste(
+      paste(deparse(fit$formula), collapse = " "), "+",
+      paste(deparse(latent_call), collapse = " ")
+    ),
+    env = environment(fit$formula) %||% parent.frame()
   )
   list(
     formula   = formula_full,

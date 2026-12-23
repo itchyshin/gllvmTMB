@@ -269,8 +269,8 @@
         i = "Expected {.code \"Lambda:i,j\"} or {.code \"Lambda:i,j;k,l\"}; each pair must have two integers separated by a comma."
       ))
     }
-    i <- suppressWarnings(as.integer(trimws(parts[1L])))
-    k <- suppressWarnings(as.integer(trimws(parts[2L])))
+    i <- .confint_whole_index(parts[1L])
+    k <- .confint_whole_index(parts[2L])
     if (anyNA(c(i, k))) {
       cli::cli_abort(c(
         "Could not parse {.val {parm}} as a {.code Lambda} parm token.",
@@ -608,7 +608,7 @@
         i = "Bracketed index list is empty."
       ))
     }
-    ix <- suppressWarnings(as.integer(parts))
+    ix <- .confint_whole_index(parts)
     if (anyNA(ix)) {
       cli::cli_abort(c(
         "Could not parse {.val {parm}} as a {.code {prefix}} parm token.",
@@ -783,8 +783,8 @@
         i = "Each pair must have two integers separated by a comma; got {.val {p}}."
       ))
     }
-    i <- suppressWarnings(as.integer(bits[1L]))
-    j <- suppressWarnings(as.integer(bits[2L]))
+    i <- .confint_whole_index(bits[1L])
+    j <- .confint_whole_index(bits[2L])
     if (anyNA(c(i, j))) {
       cli::cli_abort(c(
         "Could not parse {.val {parm}} as a {.code rho} parm token.",
@@ -832,7 +832,10 @@
 ## -definite Hessian), which still surfaces as bare `NaN`. That is a separate
 ## defect, recorded rather than silently folded in.
 .confint_require_sdreport <- function(object, method, caller = "confint",
-                                      route = "profile") {
+                                      route = "profile",
+                                      call = rlang::call2(caller)) {
+  ## `call` heads the error: name the function the user knows, not this
+  ## internal helper (#1580).
   if (identical(method, "profile")) {
     return(invisible(NULL))
   }
@@ -870,7 +873,7 @@
         "i" = "This is a property of the fit -- {.fn standard_errors} will not
                help, because the numbers were already computed.",
         ">" = next_step
-      ), class = "gllvmTMB_confint_nonfinite_se")
+      ), class = "gllvmTMB_confint_nonfinite_se", call = call)
     }
     return(invisible(NULL))
   }
@@ -895,7 +898,8 @@
       "i" = paste0("Or use ", route_md, ", which does not need them.")
     )
   }
-  cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport")
+  cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport",
+                 call = call)
 }
 
 ## #1379: a finite covariance from a Hessian that is not positive-definite is
@@ -3476,4 +3480,16 @@ confint.gllvmTMB_multi <- function(
     td$conf.high[r] <- unname(res["upper"])
   }
   td
+}
+
+## Internal helper: coerce selector-token components to integers, returning
+## NA (not a truncated value) for anything that is not a whole number. A bare
+## as.integer("1.9") silently truncates to 1, which would make a typo such as
+## "Lambda:1.9,1" select Lambda[1, 1].
+.confint_whole_index <- function(x) {
+  v <- suppressWarnings(as.numeric(trimws(x)))
+  ok <- is.finite(v) & v == trunc(v) & abs(v) <= .Machine$integer.max
+  out <- rep(NA_integer_, length(v))
+  out[ok] <- as.integer(v[ok])
+  out
 }

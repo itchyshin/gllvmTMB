@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `predict(newdata = )` and `forecast_temporal()` now replace an `est` column that is already in `newdata` with the computed values, and say so in a message. Before, `out$est` returned the incoming column: `predict(type = "response")` even applied the inverse link to it, so passing one `predict()` result back as `newdata` gave wrong values without a message (refs #2132).
+
 * `?simulate.gllvmTMB_multi` now says how right-censored `censored_poisson()` rows are simulated: each count is drawn from the uncensored Poisson and capped at the row's limit, so values below the limit are expected. The draws are unchanged (refs #1987).
 
 * **Changed behaviour:** `confint(method = "bootstrap")` on fixed effects, and on a direct variance or dispersion parameter such as `sigma_eps`, now stops with an error of class `gllvmTMB_fixef_bootstrap_not_implemented`. It used to print a note, ignore `nsim` and `seed`, and return the Wald interval. Use `method = "wald"` or `method = "profile"` for these parameters. The bootstrap for covariance matrices, including `parm = "Sigma_unit"`, is unchanged (refs #2073).

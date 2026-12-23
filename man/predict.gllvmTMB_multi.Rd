@@ -106,7 +106,8 @@ spelling); supplying both is an error. Near-miss \code{se_fit} (use \code{se.fit
 A data frame with the original row identifiers plus an \code{est}
 column on the requested link or response scale, and (if
 \code{se.fit = TRUE}) an \code{se.fit} column carrying the conditional
-delta-method standard error described above.
+delta-method standard error described above. An \code{est} column already in
+\code{newdata} is replaced, with a message.
 }
 \description{
 Returns the linear predictor or inverse-link response at each observation

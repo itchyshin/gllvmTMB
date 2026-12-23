@@ -309,6 +309,19 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 
 ## Rows whose grouping factor levels are unseen in training are coerced to
 ## `NA` for index lookup; echo the user's supplied labels back on output.
+.gllvmTMB_drop_newdata_est <- function(nd) {
+  ## An incoming `est` would shadow the computed `est` in the returned table
+  ## (#2132), so the computed values replace it.
+  if ("est" %in% names(nd)) {
+    cli::cli_inform(
+      "The {.field est} column in {.arg newdata} is replaced by the computed values.",
+      class = "gllvmTMB_newdata_est_replaced"
+    )
+    nd <- nd[names(nd) != "est"]
+  }
+  nd
+}
+
 .gllvmTMB_echo_newdata_allow_unseen <- function(out, newdata, allow_unseen) {
   if (!length(allow_unseen) || !NROW(out)) {
     return(out)
@@ -3768,7 +3781,8 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #' @return A data frame with the original row identifiers plus an `est`
 #'   column on the requested link or response scale, and (if
 #'   `se.fit = TRUE`) an `se.fit` column carrying the conditional
-#'   delta-method standard error described above.
+#'   delta-method standard error described above. An `est` column already in
+#'   `newdata` is replaced, with a message.
 #' @export
 predict.gllvmTMB_multi <- function(
   object,
@@ -4460,7 +4474,9 @@ predict.gllvmTMB_multi <- function(
         ), class = "gllvmTMB_predict_newdata_re_dropped")
       }
     }
-    out <- data.frame(nd, est = eta, stringsAsFactors = FALSE)
+    out <- data.frame(
+      .gllvmTMB_drop_newdata_est(nd), est = eta, stringsAsFactors = FALSE
+    )
     out <- .gllvmTMB_echo_newdata_allow_unseen(
       out, newdata, allow_unseen_cols
     )

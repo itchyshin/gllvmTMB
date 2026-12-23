@@ -24,6 +24,8 @@
   Direct integration checks the likelihood on a small example. Standard
   errors and intervals are unavailable for this experimental point fit.
 
+* Documented a known limitation for `ordinal_probit()` and `ordinal_logit()`: when the highest ordinal category has no observations, K is taken from the largest observed code and no fit-time warning is given (unlike empty intermediate categories). Recode or merge unused top levels before fitting (refs #1397).
+
 # gllvmTMB 0.9.3
 
 * `select_lv()` previews rank comparison across named covariance sources.
@@ -48,6 +50,18 @@
   guide shows one simulated example for each family, so check your own fits and
   folds before relying on a selected rank.
 
+* `select_lv()` and `gllvmTMB()` (through `rank_candidates`) take four new
+  arguments for rank selection with named covariance sources:
+  `gaussian_restarts`, `count_restarts`, `nb1_restarts` and `site_groups`.
+  The three restart arguments are off by default, so no comparison changes
+  unless you turn one on. Each refits a candidate from extra starting values,
+  using only the training groups of each fold: `gaussian_restarts` for two
+  fixed kernels with Gaussian blocked cross-validation, `count_restarts` for
+  masked repeated NB1 and zero-inflated NB2 blocked cross-validation, and
+  `nb1_restarts` for masked NB1 with two named kernels. `site_groups` gives one
+  site label per row, so `criterion = "bic_sites"` can count sites when the
+  kernels are crossed; `select_lv()` refuses it elsewhere.
+
 * `simulate(newdata = ...)` draws Poisson counts for ordinary latent
   Poisson fits and matches new-data traits by their fitted labels (#2031).
 
@@ -56,10 +70,10 @@
   accepts in R and in the Julia package GLLVModels.jl, with each unavailable
   combination marked. It also states that the optional restarts
   (`gaussian_restarts`, `count_restarts`, `nb1_restarts`, `delta_restarts`) are
-  off by default,
-  that the default can withhold a winner or pick a different rank from Julia on
-  the shared examples, and how far the second-mask comparisons reach. The table
-  also records that R takes COM-Poisson blocked CV for two fixed kernels at one
+  off by default, that the default can pick a different rank from Julia on the
+  shared count examples and can withhold a winner on simulated Gaussian data,
+  and how far the second-mask comparisons reach. The table also records that R
+  takes COM-Poisson blocked CV for two fixed kernels at one
   grouping. No default changed.
 
 * The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its

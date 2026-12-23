@@ -275,8 +275,13 @@
     rank_criterion = NULL,
     rank_folds = NULL,
     max_candidates = NULL,
-    ## Rank-selection restart option; a refit at the selected ranks never uses it.
-    delta_restarts = NULL
+    ## These act only while ranks are compared, and gllvmTMB() refuses them
+    ## without candidate ranks.
+    nb1_restarts = NULL,
+    count_restarts = NULL,
+    gaussian_restarts = NULL,
+    delta_restarts = NULL,
+    site_groups = NULL
   )
 }
 

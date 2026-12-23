@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* When a phylogenetic term's species have the integer labels 1 to n and the tree or matrix has other names, the error now says how to line them up if the data came from `simulate_site_trait(Cphy = )`, where species `i` is row `i` of `Cphy`. `?simulate_site_trait` says the same. Which calls stop is unchanged (refs #1995).
+
 * The `sigma_eps` auto-suppress note now says when the absolute floor of 1e-6
   fixed `sigma_eps` instead of 1/1000 of sd(y), so a tiny-scale response is not
   told the wrong rule. The pin value is unchanged (#2050).

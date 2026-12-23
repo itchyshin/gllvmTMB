@@ -885,6 +885,10 @@
 ## levels with zero observations. Distinguish that case (actionable:
 ## droplevels()) from a genuine coverage gap in a species that IS observed
 ## (not fixable by droplevels -- the tree/vcv itself is incomplete).
+## `index_hint` ("tree" or "phylo_vcv") lets a phylogenetic caller add the
+## simulate_site_trait() relabelling advice (#1995). Callers that can be
+## reached by an animal or kernel term leave it NULL: the user passed no such
+## object there.
 .gllvm_is_sim_index_species_levels <- function(levs) {
   if (!length(levs)) {
     return(FALSE)
@@ -901,7 +905,8 @@
 
 .gllvm_abort_uncovered_species_levels <- function(levs, covered, data, species, what,
                                                   level_word = "species",
-                                                  mismatch_tail = NULL) {
+                                                  mismatch_tail = NULL,
+                                                  index_hint = NULL) {
   missing_levs <- setdiff(levs, covered)
   if (!length(missing_levs)) {
     return(invisible(NULL))
@@ -949,30 +954,39 @@
     }
     bullets <- c(bullets, "i" = observed_line)
   }
-  if (length(observed_missing) &&
-      length(intersect(levs, covered)) == 0L &&
+  if (!is.null(index_hint) && length(observed_missing) &&
+      !length(intersect(levs, covered)) &&
       .gllvm_is_sim_index_species_levels(levs)) {
     n <- length(levs)
-    vcv_names <- paste(head(covered, min(3L, length(covered))), collapse = ", ")
+    is_tree <- identical(index_hint, "tree")
+    shown <- paste(utils::head(covered, 3L), collapse = ", ")
     if (length(covered) > 3L) {
-      vcv_names <- paste0(vcv_names, ", ...")
+      shown <- paste0(shown, ", ...")
     }
+    ## cli reads braces as code; a label may contain them.
+    shown <- gsub("([{}])", "\\1\\1", shown)
     bullets <- c(
       bullets,
       "i" = sprintf(
-        "`%s` levels are the integer index \"1\"..\"%d\" but the supplied phylogeny names are: %s.",
-        species, n, vcv_names
+        "`%s` has the integer levels 1 to %d, but `%s` has the names %s.",
+        species, n, if (is_tree) "tree$tip.label" else "rownames(phylo_vcv)", shown
       ),
-      ">" = paste(
-        "`simulate_site_trait()` does not copy `rownames(Cphy)` onto `data$species`.",
-        "Align names before fitting, for example",
-        sprintf(
-          "`rownames(phylo_vcv) <- colnames(phylo_vcv) <- as.character(seq_len(%dL))`,",
-          n
-        ),
-        "or relabel `data$species` to match `rownames(phylo_vcv)` / `tree$tip.label`."
+      "i" = paste0(
+        "If these data came from `simulate_site_trait(Cphy = )`, species i is row i of `Cphy`",
+        if (is_tree) ", which is tip i of `tree$tip.label` when `Cphy = ape::vcv(tree)`." else "."
       )
     )
+    ## The assignment only works when there is one name per level.
+    if (length(covered) == n) {
+      bullets <- c(
+        bullets,
+        ">" = sprintf(
+          "Only in that case, use `%s <- as.character(seq_len(%dL))` before fitting. Otherwise relabel `%s` with the real species names.",
+          if (is_tree) "tree$tip.label" else "rownames(phylo_vcv) <- colnames(phylo_vcv)",
+          n, species
+        )
+      )
+    }
   }
   cli::cli_abort(bullets)
 }
@@ -1119,7 +1133,8 @@
     }
     .gllvm_abort_uncovered_species_levels(
       levs, phylo_tree$tip.label, data, group,
-      "{.arg tree} tip labels for {.fn phylo_slope}"
+      "{.arg tree} tip labels for {.fn phylo_slope}",
+      index_hint = "tree"
     )
     phy_prec <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
     tip_to_aug <- match(levs, rownames(phy_prec$precision))
@@ -5656,7 +5671,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ))
       levs <- levels(data[[species]])
       .gllvm_abort_uncovered_species_levels(
-        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels"
+        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels",
+        index_hint = "tree"
       )
       phy_prec <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
       Ainv_phy_rr      <- phy_prec$precision            # sparse dgCMatrix
@@ -5753,8 +5769,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           )
         )
       } else {
+        animal_term <- any(vapply(
+          parsed$covstructs,
+          function(cs) isTRUE(cs$extra$.animal_source), logical(1)
+        ))
         .gllvm_abort_uncovered_species_levels(
-          levs, rownames(phylo_vcv), data, species, "{.arg phylo_vcv} rownames"
+          levs, rownames(phylo_vcv), data, species, "{.arg phylo_vcv} rownames",
+          index_hint = if (animal_term) NULL else "phylo_vcv"
         )
       }
       Aphy <- phylo_vcv[levs, levs, drop = FALSE]
@@ -5944,7 +5965,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           ">" = "Pass an object read by {.fn ape::read.tree} or {.fn ape::read.nexus}."
         ))
       .gllvm_abort_uncovered_species_levels(
-        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels"
+        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels",
+        index_hint = "tree"
       )
       phy_prec_propto <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
       sparse_propto <- .resolve_sparse_propto_precision(phy_prec_propto$precision, levs)

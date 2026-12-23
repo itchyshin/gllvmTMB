@@ -761,6 +761,21 @@
 select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"),
                       ranks = NULL, tie_atol = 1e-8, folds = NULL,
                       max_candidates = NULL) {
+  usage <- "Call {.code select_lv(formula, data, d_max = ...)}; it refits the model at each rank."
+  if (!missing(formula) &&
+      inherits(formula, c("gllvmTMB_multi", "gllvmTMB"))) {
+    cli::cli_abort(c(
+      "{.fn select_lv} takes a formula, not a fitted model.",
+      ">" = usage
+    ), class = "gllvmTMB_select_lv_bad_args")
+  }
+  absent <- c("formula", "data")[c(missing(formula), missing(data))]
+  if (length(absent)) {
+    cli::cli_abort(c(
+      "{.fn select_lv} needs {.arg {absent}}.",
+      ">" = usage
+    ), class = "gllvmTMB_select_lv_bad_args")
+  }
   if (!is.null(ranks)) {
     if (!missing(d_max) || missing(criterion)) {
       cli::cli_abort("Supply an explicit {.arg criterion} with {.arg ranks} and omit {.arg d_max}.",
@@ -830,6 +845,12 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       "i" = "Ordinary information criteria require a maximized likelihood; this fit uses a weighted estimating criterion.",
       ">" = "Refit with unit likelihood weights before likelihood-based model comparison."
     ), class = "gllvmTMB_weighted_objective_no_information_criterion")
+  }
+  if (missing(d_max)) {
+    cli::cli_abort(c(
+      "{.fn select_lv} needs {.arg d_max}, the largest latent rank to try.",
+      ">" = usage
+    ), class = "gllvmTMB_select_lv_bad_args")
   }
   if (!is.numeric(d_max) || length(d_max) != 1L || is.na(d_max) ||
       d_max != as.integer(d_max) || d_max < 1L) {

@@ -2,6 +2,8 @@
 
 * **Changed results:** `temporal_indep()`, `temporal_dep()` and `temporal_latent()` terms in a formula now read their arguments as the function signatures say, including by position. Before, an unnamed argument was ignored, so `temporal_indep(0 + trait | series, time = t, "ou")` silently fitted AR1. Earlier fits written with an unnamed `"ou"` were AR1 and should be refitted. An unnamed time column and shortened argument names are now accepted, and an unknown argument now stops the fit instead of being ignored.
 
+* `select_lv()` called on a fitted model, or without `formula`, `data` or `d_max`, now stops with a message that names the argument and shows `select_lv(formula, data, d_max = ...)`. It used to give R's "argument is missing, with no default" (refs #2002).
+
 * `predictive_check(type = "stat_grouped")` now draws each simulated band on its own group. Bands could sit on another group's position when the group order differed from text order, for numeric ids and for factors, including the default grouping by trait when its levels are not alphabetical.
 
 * `bootstrap_Sigma()`, the other refits and `predict_missing(se_route = "boot")` now find objects used in the model formula where the original fit found them, for example `pw` in `I(x^pw)` defined inside your own function. Before, the refits failed, or silently used a same-named object from the global workspace.

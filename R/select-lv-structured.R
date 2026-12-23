@@ -2258,7 +2258,7 @@
          isTRUE(terms$phy$common) || isTRUE(terms$tip$common) ||
          !setequal(names(grid), c("phy", "tip")) ||
          !all(vapply(grid, function(rank) all(rank %in% 0:1), logical(1L))))) {
-      stop("Delta Gamma restarts require masked phylo_latent() and latent() with trait-specific diagonals and ranks zero or one.",
+      stop("Delta Gamma restarts require at least one missing response cell, phylo_latent() and latent() with trait-specific diagonals, and ranks zero or one.",
            call. = FALSE)
     }
     if (nb1_restarts &&

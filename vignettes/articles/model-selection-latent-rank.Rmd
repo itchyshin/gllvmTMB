@@ -2979,11 +2979,12 @@ The R and Julia choices differ because of one fold. In fold 4 of the
 first pattern, the default R fit of (1,0) stopped at a training log
 likelihood of -403.91, while the Julia fit reached -402.81. A higher
 training log likelihood means a better fit to the training data, so the
-R optimizer stopped early. That early stop gives a better score on the
-held-out cells, so the default R choice of (1,0) depends on it.
+R optimizer did not reach the best fit found. The lower fit gives a
+better score on the held-out cells, so the default R choice of (1,0)
+depends on it.
 
-To compare the packages when both fits reach the same training
-optimum, switch on the optional restart. It is off by default.
+To compare the packages when both fits reach nearly the same training
+log likelihood, switch on the optional restart. It is off by default.
 
 ```{r measured-delta-gamma-restart, eval=FALSE}
 delta_gamma_restart <- select_lv(
@@ -3064,17 +3065,17 @@ so two nearly equal fits can score the held-out cells differently.
 The restart changed the choice from (1,0) to (0,0) for R in the first
 pattern and for both packages in the second. In each case the restart
 reached a higher training log likelihood, and the held-out score at
-that better fit is worse than at the early stop. So the default choice
-of (1,0) rested on an optimizer that stopped early, not on better
-prediction. The restart is meant to put both packages at the same
-optimum so that their rank choices can be compared. It is not a way to
+that better fit is worse than at the default fit. So the default choice
+of (1,0) rested on a fit below the best one found, not on better
+prediction. The restart is meant to bring both packages to nearly the
+same training fit so that their rank choices can be compared. It is not a way to
 favour any rank.
 
 On the second pattern, the default agreement on (1,0) came from fits
-that both stopped early: in fold 4 both default fits stopped at a
-training log likelihood of -400.08, and the restart reached -398.81.
-Only the (1,0) candidate is restarted, so the other candidates may stop
-early in the same way.
+that were both below the best one found: in fold 4 both default fits
+stopped at a training log likelihood of -400.08, and the restart reached
+-398.81. Only the (1,0) candidate is restarted, so the other candidates
+may also stop below their best fit.
 
 This agreement is for these two patterns of one fixture. It does not
 show that the restart should be the default, and it does not carry over

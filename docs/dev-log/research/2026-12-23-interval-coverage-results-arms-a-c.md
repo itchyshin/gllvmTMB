@@ -1,6 +1,7 @@
 # Interval coverage, arms A and C: results (2026-12-23)
 
-**MEASURED, NOT certified.** No register, help or claim change.
+**MEASURED, NOT certified.** No register row changes. The same change adds a short paragraph to the `extract_correlations()` help.
+Pass rules: `2026-12-23-interval-coverage-plan-arms-a-c.md`.
 
 ## Arm A (row CI-08): intervals on the unit-tier Sigma
 
@@ -23,7 +24,7 @@ Profile-likelihood intervals for total variance miss more often above than below
 
 ## Arm C (row EXT-38): `ordination_uncertainty()` scores
 
-1,000 replicates per cell, sign-aligned scores (primary), Monte Carlo SE clustered by replicate (0.05 to 0.12 points).
+Latent rank 2 only. 1,000 replicates per cell, sign-aligned scores (primary), Monte Carlo SE clustered by replicate (0.05 to 0.12 points).
 
 | Quantity | n100 | n300 |
 |---|---|---|
@@ -37,15 +38,21 @@ With Procrustes alignment (secondary, not judged): ellipse 93.87 and 94.50, marg
 The interval uses SE = 1/sqrt(n - 3) with n the number of units, as if the unit-level correlation had been observed directly. The spread of
 atanh(estimate) across replicates is 1.06 to 1.55 times that SE. With the observed spread in its place (same intervals otherwise), coverage is
 93.8 to 95.8% in every cell. The estimates of r are within 0.003 of the truth on average. So the shortfall comes from the SE, and more units do
-not remove it (the ratio does not fall from n = 100 to n = 300). No fit had an estimated |r| of 0.95 or more.
+not remove it (from n = 100 to n = 300 the ratio changes by 0.06 or less). None of the three scored correlations had an estimate of 0.95 or
+more in any fit.
+
+This study used a single noise level (residual SD 0.5), so it did not test the noise explanation itself. The explanation rests on a separate
+calculation, the large-sample SE from the expected information of the fitted model. It reproduces the observed spread to within about 5%, and
+with residual SD near zero it gives a ratio of 1 or less, that is, no shortfall.
 
 `extract_correlations()` returns no interval by default (`method = "none"`); Fisher-z is opt-in and its help already calls it a heuristic. These
 results put a size on that limit for this setting.
 
 ## Limits
 
-Gaussian responses only, 6 traits, 2 observations per unit, balanced data, latent rank 1 or 2, one set of loadings per rank, B = 200 bootstrap.
-Nothing here speaks to other families, unbalanced data or other numbers of traits.
+Gaussian responses only, 6 traits, 2 observations per unit, residual SD 0.5, balanced data, one set of loadings per rank. Arm A used latent rank
+1 or 2 and B = 200 bootstrap refits; arm C used rank 2 only. Three trait pairs were scored. Nothing here speaks to other families, unbalanced
+data, other numbers of traits or other trait pairs.
 
 ## Note on register row CI-09 (not edited)
 

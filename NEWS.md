@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `confint()` on a fit made with `gllvmTMBcontrol(se = FALSE)` now stops with a typed error for both the default profile path and `method = "wald"`. The default used to return unbounded or missing limits with no error. After `fit <- standard_errors(fit)`, the usual profile intervals are unchanged (refs #2047).
+
 * Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
 
 * `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).
@@ -2192,9 +2194,9 @@ bridge remains experimental and is not required for the main workflow.
   plots with nothing marking it.
 
   `confint(method = "wald")` now **raises a typed error**
-  (`gllvmTMB_confint_no_sdreport`) naming both remedies:
-  `fit <- standard_errors(fit)`, or `method = "profile"`, which does not need
-  standard errors. This covers both Wald routes — the fixed-effects path and
+  (`gllvmTMB_confint_no_sdreport`) naming
+  `fit <- standard_errors(fit)`. The default profile path now raises the same
+  error when `sd_report` is missing (refs #2047). This covers both Wald routes — the fixed-effects path and
   the variance-component target path (`parm = "sigma_eps"` and friends). The
   extractor-style consumers `getREsd()`, `getLV(se = TRUE)` and
   `predict(se.fit = TRUE)` already behaved this way.

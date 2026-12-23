@@ -817,15 +817,16 @@
 
 ## Internal helper: turn a confint-style level into the two column
 ## names `<lo>%` and `<hi>%` (matches the matrix shape used elsewhere).
-## Shared gate for every `confint()` route that builds an interval from
-## `sd_report`. A Wald interval is estimate +/- z * SE, so with no `sd_report`
-## every bound is NA -- and returning that matrix is worse than failing: an
-## all-NA interval is not a degraded answer, it is a NON-answer that looks like
-## one and flows onward into tables and plots with nothing marking it (D-33).
+## Shared gate for `confint()` routes that need a fitted `sd_report`.
+## A Wald interval is estimate +/- z * SE, so with no `sd_report` every bound
+## is NA. Default profile `confint()` can also return silent unbounded or
+## missing limits when standard errors were skipped (#2047). Returning either
+## matrix is worse than failing: an all-NA or unbounded interval is a
+## NON-answer that looks like one (D-33).
 ##
-## Profile routes do not read `sd_report`, so they are deliberately NOT gated;
-## the error below advertises that alternative, and it was verified to work on
-## an `se = FALSE` fit rather than merely offered.
+## Profile limits do not read the Hessian, so a fit that HAS `sd_report` still
+## takes the profile route when the Hessian is not positive-definite. The
+## missing-`sd_report` abort applies to profile as well as Wald.
 ##
 ## Scope, stated honestly: this closes the NULL-`sd_report` case. It does NOT
 ## cover a `sd_report` that exists but yields non-finite SEs (a non-positive
@@ -833,14 +834,11 @@
 ## defect, recorded rather than silently folded in.
 .confint_require_sdreport <- function(object, method, caller = "confint",
                                       route = "profile") {
-  if (identical(method, "profile")) {
-    return(invisible(NULL))
-  }
-  ## `route` is the Hessian-free method the error offers. It must be one the
-  ## CALLER accepts: extract_repeatability() has withdrawn "profile", so it
-  ## passes "bootstrap". `vcov()` has no method argument (#1580), so it
-  ## passes NULL and the hint is omitted. Pasted into the template (not
-  ## interpolated as a value) so the {.code} markup is rendered.
+  ## `route` is the Hessian-free method the non-finite-SE error offers. It
+  ## must be one the CALLER accepts: extract_repeatability() has withdrawn
+  ## "profile", so it passes "bootstrap". `vcov()` has no method argument
+  ## (#1580), so it passes NULL and the hint is omitted. Pasted into the
+  ## template (not interpolated as a value) so the {.code} markup is rendered.
   offer_route <- !is.null(route) && nzchar(route)
   route_md <- if (offer_route) {
     paste0("{.code method = \"", route, "\"}")
@@ -848,54 +846,64 @@
     NULL
   }
 
+  if (is.null(object$sd_report)) {
+    ## Plain prose, not cli markup: this string is interpolated as a VALUE, and
+    ## cli does not evaluate inline markup inside interpolated values -- the
+    ## braces would print literally.
+    reason <- object$sdreport_error %||%
+      "no standard errors were computed for this fit"
+    no_se_msg <- c(
+      "{.fn {caller}} needs standard errors, and this fit has none.",
+      "x" = "This fit has no {.field sd_report}: {reason}",
+      ">" = if (.gllvmTMB_standard_errors_refused(object)) {
+        paste0("Standard errors cannot be computed for this fit.",
+               .gllvmTMB_no_standard_errors_advice(object))
+      } else {
+        "Compute them without refitting: {.code fit <- standard_errors(fit)}"
+      }
+    )
+    ## Do not advertise profile here: without `sd_report` the default profile
+    ## path is gated too (#2047). Bootstrap remains a Hessian-free alternative
+    ## where the caller accepts it.
+    if (offer_route && !identical(route, "profile")) {
+      no_se_msg <- c(
+        no_se_msg,
+        "i" = paste0("Or use ", route_md, ", which does not need them.")
+      )
+    }
+    cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport")
+  }
+
+  ## Profile limits do not use the Hessian. Once `sd_report` exists, keep the
+  ## profile route open even if the reported standard errors are unusable.
+  if (identical(method, "profile")) {
+    return(invisible(NULL))
+  }
+
   ## Second way to have no usable standard errors: sd_report EXISTS but its
   ## fixed-effect covariance is entirely non-finite -- the signature of a
-  ## Hessian that is not positive-definite. The missing-sd_report gate below
+  ## Hessian that is not positive-definite. The missing-sd_report gate above
   ## never fires for it, so without this the interval comes back all-NaN,
   ## silently. That is the same defect one level down, and fixing `summary()`
   ## without fixing this is exactly the half-fix that had to be corrected once
   ## already in this file.
-  if (!is.null(object$sd_report)) {
-    cv <- tryCatch(object$sd_report$cov.fixed, error = function(e) NULL)
-    if (!is.null(cv) && length(cv) > 0L && !any(is.finite(diag(as.matrix(cv))))) {
-      next_step <- if (offer_route) {
-        paste0("Diagnose it with {.run gllvmTMB_diagnose(fit)}, or use ",
-               route_md, ", which does not use the Hessian.")
-      } else {
-        "Diagnose it with {.run gllvmTMB_diagnose(fit)}."
-      }
-      cli::cli_abort(c(
-        "{.fn {caller}} cannot proceed: the standard errors are all non-finite.",
-        "x" = "This usually means the Hessian is not positive-definite.",
-        "i" = "This is a property of the fit -- {.fn standard_errors} will not
-               help, because the numbers were already computed.",
-        ">" = next_step
-      ), class = "gllvmTMB_confint_nonfinite_se")
-    }
-    return(invisible(NULL))
-  }
-  ## Plain prose, not cli markup: this string is interpolated as a VALUE, and
-  ## cli does not evaluate inline markup inside interpolated values -- the
-  ## braces would print literally.
-  reason <- object$sdreport_error %||%
-    "no standard errors were computed for this fit"
-  no_se_msg <- c(
-    "{.fn {caller}} needs standard errors, and this fit has none.",
-    "x" = "This fit has no {.field sd_report}: {reason}",
-    ">" = if (.gllvmTMB_standard_errors_refused(object)) {
-      paste0("Standard errors cannot be computed for this fit.",
-             .gllvmTMB_no_standard_errors_advice(object))
+  cv <- tryCatch(object$sd_report$cov.fixed, error = function(e) NULL)
+  if (!is.null(cv) && length(cv) > 0L && !any(is.finite(diag(as.matrix(cv))))) {
+    next_step <- if (offer_route) {
+      paste0("Diagnose it with {.run gllvmTMB_diagnose(fit)}, or use ",
+             route_md, ", which does not use the Hessian.")
     } else {
-      "Compute them without refitting: {.code fit <- standard_errors(fit)}"
+      "Diagnose it with {.run gllvmTMB_diagnose(fit)}."
     }
-  )
-  if (offer_route) {
-    no_se_msg <- c(
-      no_se_msg,
-      "i" = paste0("Or use ", route_md, ", which does not need them.")
-    )
+    cli::cli_abort(c(
+      "{.fn {caller}} cannot proceed: the standard errors are all non-finite.",
+      "x" = "This usually means the Hessian is not positive-definite.",
+      "i" = "This is a property of the fit -- {.fn standard_errors} will not
+             help, because the numbers were already computed.",
+      ">" = next_step
+    ), class = "gllvmTMB_confint_nonfinite_se")
   }
-  cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport")
+  invisible(NULL)
 }
 
 ## #1379: a finite covariance from a Hessian that is not positive-definite is
@@ -2119,6 +2127,13 @@ confint.gllvmTMB_multi <- function(
     match.arg(method)
   }
 
+  ## Wald and the default profile path both need `sd_report`. Without it,
+  ## Wald already aborted, while profile returned silent unbounded or NA
+  ## limits (#2047). Bootstrap refits the model and is not gated here.
+  if (method %in% c("wald", "profile")) {
+    .confint_require_sdreport(object, method)
+  }
+
   ## ---- Sigma matrix path ---------------------------------------------------
   if (.is_sigma_parm(parm)) {
     return(.confint_sigma(
@@ -2162,6 +2177,7 @@ confint.gllvmTMB_multi <- function(
     }
     if (!all(is_b_fix)) {
       if (method == "profile") {
+        .confint_require_sdreport(object, method)
         return(.confint_profile_targets(
           object,
           parm = parm,

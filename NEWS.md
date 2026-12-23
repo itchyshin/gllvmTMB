@@ -14,8 +14,8 @@
   dropped (refs #2012).
 
 * `simulate()` now warns when it receives an argument it does not use, such as
-  `family =`, instead of ignoring it silently. The draws are unchanged
-  (refs #2004).
+  `family =`, instead of ignoring it silently. The extra argument is not
+  evaluated and the draws are unchanged (refs #2004).
 
 * `predict(newdata = )` and `simulate(newdata = )` now use the fitted random
   effects when some or all of the unit-level or within-unit diagonal effects

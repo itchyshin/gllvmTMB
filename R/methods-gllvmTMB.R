@@ -1913,7 +1913,8 @@ simulate.gllvmTMB_multi <- function(
   condition_on_RE = FALSE,
   ...
 ) {
-  .gllvmTMB_simulate_warn_unused(list(...))
+  ## Count and name the extra arguments without evaluating them.
+  .gllvmTMB_simulate_warn_unused(...length(), ...names())
   nsim_value <- suppressWarnings(as.numeric(nsim))
   if (
     length(nsim) != 1L ||
@@ -2076,11 +2077,12 @@ simulate.gllvmTMB_multi <- function(
 #' Warn about arguments that `simulate()` received in `...` and ignored (#2004).
 #' @keywords internal
 #' @noRd
-.gllvmTMB_simulate_warn_unused <- function(dots) {
-  if (length(dots) == 0L) return(invisible(NULL))
-  nm <- names(dots)
-  if (is.null(nm)) nm <- rep("", length(dots))
-  items <- ifelse(nzchar(nm), nm, "<unnamed>")
+.gllvmTMB_simulate_warn_unused <- function(n, nm) {
+  if (n == 0L) return(invisible(NULL))
+  if (is.null(nm)) nm <- rep("", n)
+  ## Before R 4.1.3, `...names()` did not match `names(list(...))` exactly, so
+  ## a missing name is also read as unnamed.
+  items <- ifelse(is.na(nm) | !nzchar(nm), "<unnamed>", nm)
   bullets <- vapply(items, function(item) {
     sprintf("`%s` is not an argument of simulate() and was ignored.", item)
   }, character(1))

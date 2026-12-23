@@ -54,11 +54,8 @@ test_that("a phylo_indep slope fit with correlation 1 is a boundary fit (#1831)"
   expect_gt(fit$report$cor_b_mat[1, 2], 0.995)
   expect_true("cor_b_mat" %in% fit$fit_health$boundary_params$name)
   ## The likelihood is flat near correlation 1, so round-off decides whether
-  ## nlminb() stops with code 0. In covr's -O0 build it stops with code 1, which
-  ## reads "not_converged" whatever the correlation is.
-  if (!identical(Sys.getenv("R_COVR"), "true")) {
-    expect_identical(fit$opt$convergence, 0L)
-  }
+  ## nlminb() stops with code 0 or 1, and the code can differ between machines
+  ## and builds. Code 1 reads "not_converged" whatever the correlation is.
   expect_identical(
     fit$convergence_status,
     if (fit$opt$convergence == 0L) "boundary" else "not_converged"

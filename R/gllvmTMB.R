@@ -3224,8 +3224,13 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   }
 #'
 #'   The two free-variance routes need a single ordinary `latent()` block with
-#'   its default unique variances, one observed record per site and trait, unit
-#'   weights, and unconstrained parameters. They return point estimates only:
+#'   its default unique variances, at most one record per site and trait, unit
+#'   weights, and unconstrained parameters. Only Poisson with two factors may
+#'   have missing cells, as absent rows or `NA`. A missing cell means that the
+#'   trait was not recorded at that site. If it was looked for and not found,
+#'   the count is zero and needs its own row. Two factors also need enough
+#'   pairs of traits recorded together; the Laplace fit is returned, with the
+#'   reason, when there are too few. They return point estimates only:
 #'   standard errors and intervals are unavailable (the estimates, covariances,
 #'   correlations and predictions remain usable), and recovery evidence is
 #'   limited to small simulated panels. The nested route refuses a finite

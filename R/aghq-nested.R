@@ -1,6 +1,7 @@
 ## Nested adaptive Gauss-Hermite quadrature for one site-level latent() block
-## with free unique variances, d = 1 to 3 shared scores, one row per site and
-## trait.
+## with free unique variances, d = 1 to 3 shared scores, at most one row per
+## site and trait. A cell that was not observed integrates to one, so it is left
+## out of the product; admitted for Poisson with d = 2 only.
 ##
 ##   L_i = integral phi_d(z) prod_j g(a_ij + lambda_j' z; y_ij, sigma_j) dz
 ##   g(eta; y, sigma) = integral f(y | eta + sigma u) phi(u) du
@@ -49,13 +50,16 @@
 ## numeric node count the user never asked for. `ridge` is TRUE when the user
 ## named a finite loading ridge, which this engine does not have.
 .aghq_nested_admission <- function(k, explicit, d, data, map, par_names, random,
-                                   structure_ok, ridge = FALSE) {
+                                   structure_ok, ridge = FALSE, traits = NULL) {
   if (!structure_ok || !explicit || !identical(sort(random), c("s_B", "z_B")) || k < 2L) return(NULL)
   p <- data$n_traits
   n <- data$n_sites
-  complete <- all(data$is_y_observed == 1L & data$weights_i == 1) &&
-    all(data$diag_B_skip == 0L) && length(data$y) == n * p &&
-    !anyDuplicated(data$site_id + n * data$trait_id)
+  ## Rows without a response do not enter the likelihood, so only the others count.
+  rows <- which(data$is_y_observed == 1L)
+  cell <- 1L + data$site_id[rows] + n * data$trait_id[rows]
+  single <- all(data$weights_i[rows] == 1) && all(data$diag_B_skip == 0L) &&
+    !anyDuplicated(cell)
+  complete <- length(cell) == n * p
   n_loading <- p * d - d * (d - 1L) / 2L
   free <- is.null(map[["b_fix"]]) && is.null(map[["theta_rr_B"]]) &&
     is.null(map[["theta_diag_B"]]) &&
@@ -66,10 +70,14 @@
   kernel <- .aghq_nested_kernel_for(data$family_id_vec, data$link_id_vec)
   ## Fewest traits for which p(p + 1)/2 covariances cover the parameters.
   fewest <- c(3L, 5L, 6L)
+  few_trials <- min(data$n_trials[rows]) < kernel$min_size
+  pattern <- NULL
   reason <- if (is.null(kernel)) {
     "nested quadrature with free unique variances covers Poisson (log) and binomial (logit) only"
-  } else if (!complete) {
-    "nested quadrature needs one unweighted, observed row for every site and trait"
+  } else if (!single) {
+    "nested quadrature needs at most one unweighted row for every site and trait"
+  } else if (!complete && d <= 3L && !(kernel$name == "poisson_log" && d == 2L)) {
+    "nested quadrature covers missing cells only for Poisson (log) with two factors"
   } else if (!free) {
     "nested quadrature does not support fixed or constrained coefficients, loadings or variances"
   } else if (ridge) {
@@ -78,27 +86,120 @@
     "nested quadrature with free unique variances covers ranks 1 to 3"
   } else if (p < fewest[d]) {
     sprintf("rank %d with free unique variances needs at least %d traits", d, fewest[d])
-  } else if (min(data$n_trials) < kernel$min_size) {
+  } else if (few_trials) {
     "free unique variances need at least two trials in every cell"
   } else if (k < 9L) {
     "nested quadrature with free unique variances needs `aghq` of at least 9"
+  } else if (!complete) {
+    seen <- matrix(FALSE, n, p)
+    seen[cell] <- TRUE
+    pattern <- .aghq_nested_pattern(seen, d, traits %||% seq_len(p))
+    pattern$reason
   }
-  if (is.null(reason)) return(list(kernel = kernel))
+  if (is.null(reason)) return(list(kernel = kernel, caution = pattern$caution))
   ## What the user can do about it, printed with the reason.
   action <- if (is.null(kernel)) {
     "Drop {.arg aghq} to keep the Laplace fit; it supports this family and link."
-  } else if (!complete) {
-    "Keep only sites that have an observed row for every trait, or drop {.arg aghq}."
+  } else if (!single) {
+    "Keep one row for every site and trait, without weights, or drop {.arg aghq}."
+  } else if (!is.null(pattern)) {
+    "The same gaps limit what this Laplace fit can estimate. If you can, add sites where more of the traits were recorded together."
+  } else if (!complete && d <= 3L && !(kernel$name == "poisson_log" && d == 2L)) {
+    "Drop {.arg aghq} to keep the Laplace fit, which uses all your data. Only Poisson with {.code d = 2} accepts missing cells here."
   } else if (!free) {
     "Remove the constraint, or drop {.arg aghq}."
   } else if (ridge) {
     "Use {.code loading_ridge = Inf} with {.arg aghq} for an unpenalised AGHQ fit, or drop {.arg aghq} to keep the ridge."
-  } else if (d <= 3L && p >= fewest[d] && min(data$n_trials) >= kernel$min_size) {
+  } else if (d <= 3L && p >= fewest[d] && !few_trials) {
     "Use {.code aghq = 9} or more, or drop {.arg aghq}."
   } else {
     "Drop {.arg aghq} to keep the Laplace fit."
   }
   list(reason = reason, action = action)
+}
+
+## Can the factors be estimated from the pairs of traits seen together? `seen`
+## is sites by traits. The unique variances take up the diagonal of the
+## covariance, so the loadings must come from the pairs. Returns `reason` when
+## they cannot, and `caution` when they can but the answer needs care. The rank
+## test uses fixed random loadings. It cannot tell how informative the data are.
+.aghq_nested_pattern <- function(seen, d, traits, few_sites = 10L) {
+  p <- ncol(seen)
+  shared <- crossprod(seen)
+  diag(shared) <- 0
+  listed <- function(which) paste(traits[which], collapse = ", ")
+  draws <- .aghq_nested_fixed_draws(lapply(1:3, function(i) matrix(stats::rnorm(p * d), p)))
+  ## Rank of the derivatives of the linked pairs' covariances in the loadings.
+  enough <- function(linked, use = rep(TRUE, p)) {
+    pair <- which(linked & upper.tri(linked) & outer(use, use), arr.ind = TRUE)
+    needed <- sum(use) * d - d * (d - 1) / 2
+    if (nrow(pair) < needed) return(FALSE)
+    row <- seq_len(nrow(pair))
+    for (L in draws) {
+      J <- matrix(0, nrow(pair), p * d)
+      for (a in seq_len(d)) {
+        J[cbind(row, pair[, 1L] + p * (a - 1L))] <- L[pair[, 2L], a]
+        J[cbind(row, pair[, 2L] + p * (a - 1L))] <- L[pair[, 1L], a]
+      }
+      s <- svd(J, nu = 0L, nv = 0L)$d
+      if (sum(s > 1e-8 * s[1L]) >= needed) return(TRUE)
+    }
+    FALSE
+  }
+  linked <- shared > 0
+  short <- which(rowSums(linked) < d)
+  if (length(short)) {
+    return(list(reason = sprintf(
+      "%d factors need every trait to be recorded together with at least %d others; too few for %s",
+      d, d, listed(short))))
+  }
+  if (!enough(linked)) {
+    unseen <- which(!linked & upper.tri(linked), arr.ind = TRUE)
+    pairs <- paste(traits[unseen[, 1L]], traits[unseen[, 2L]], sep = " and ")
+    more <- length(pairs) - 5L
+    return(list(reason = sprintf(
+      "too few pairs of traits were recorded together to estimate %d factors; never together: %s%s",
+      d, paste(utils::head(pairs, 5L), collapse = "; "),
+      if (more > 0L) sprintf("; and %d more", more) else "")))
+  }
+  caution <- if (!.aghq_nested_one_answer(linked, d)) {
+    "Different loadings could fit these data equally well, because some pairs of traits were never recorded together. Do not interpret single loadings, or covariances of those pairs."
+  } else if (!enough(shared >= few_sites)) {
+    thin <- which(rowSums(shared >= few_sites) < d)
+    sprintf("The factors rest on pairs of traits recorded together at fewer than %d sites%s.",
+      few_sites, if (length(thin)) paste0("; too few for ", listed(thin)) else "")
+  } else if (p > 2L * d + 1L) {
+    ## With 2d + 1 traits every one is needed, on a complete panel too.
+    alone <- which(!vapply(seq_len(p), function(j)
+      .aghq_nested_one_answer(linked[-j, -j], d) || enough(linked, seq_len(p) != j), logical(1L)))
+    if (length(alone)) sprintf(
+      "The fit relies on %s. If one of these has loadings near zero, the factors cannot be estimated.",
+      listed(alone))
+  }
+  list(reason = NULL, caution = caution)
+}
+
+## Enough, not necessary, for a single answer with d = 2: five traits with at
+## most one unlinked pair, then traits joined one at a time by d links or more.
+.aghq_nested_one_answer <- function(linked, d) {
+  p <- ncol(linked)
+  if (p < 5L) return(FALSE)
+  for (first in seq_len(p)) {
+    core <- first
+    while (length(core) < 5L) {
+      count <- rowSums(linked[, core, drop = FALSE])
+      count[core] <- -1
+      core <- c(core, which.max(count))
+    }
+    if (sum(linked[core, core]) / 2 < 9L) next
+    repeat {
+      more <- setdiff(which(rowSums(linked[, core, drop = FALSE]) >= d), core)
+      if (!length(more)) break
+      core <- c(core, more)
+    }
+    if (length(core) == p) return(TRUE)
+  }
+  FALSE
 }
 
 .aghq_nested_log_sum <- function(M) {
@@ -165,9 +266,29 @@
        d_sigma = rowSums(P * D1 * U))
 }
 
-## Integral for a chunk of sites. Y, A (linear predictor without latent terms)
-## and N (binomial size) are sites by traits; Lam is traits by d.
-.aghq_nested_sites <- function(Y, A, N, Lam, sd, kernel, rule, grid, gradient) {
+## The scalar rule for whole matrices of cells. `seen` is NULL on a complete
+## panel. Otherwise only the seen cells are evaluated and the rest contribute
+## zero: their linear predictor may overflow, and one failed cell fails the call.
+.aghq_nested_cells <- function(Y, eta, N, sd, seen, kernel, nodes, logw, moments) {
+  sigma <- rep(sd, each = nrow(Y))
+  if (is.null(seen)) {
+    return(.aghq_nested_cell(as.vector(Y), as.vector(eta), as.vector(N), sigma,
+                             kernel, nodes, logw, moments))
+  }
+  at <- which(seen)
+  if (!length(at)) {
+    zero <- numeric(length(seen))
+    return(list(log_g = zero, d1 = zero, weight = zero, d_sigma = zero))
+  }
+  cell <- .aghq_nested_cell(Y[at], eta[at], N[at], sigma[at], kernel, nodes, logw, moments)
+  if (is.null(cell)) return(NULL)
+  lapply(cell, function(x) replace(numeric(length(seen)), at, x))
+}
+
+## Integral for a chunk of sites. Y, A (linear predictor without latent terms),
+## N (binomial size) and `seen` are sites by traits; Lam is traits by d.
+.aghq_nested_sites <- function(Y, A, N, Lam, sd, kernel, rule, grid, gradient,
+                               seen = NULL) {
   n <- nrow(Y)
   p <- ncol(Y)
   d <- ncol(Lam)
@@ -177,10 +298,10 @@
   ## its curvature. Both are moments of the scalar rule.
   at <- function(Z, i) {
     m <- length(i)
-    cell <- .aghq_nested_cell(as.vector(Y[i, ]),
-                              as.vector(A[i, , drop = FALSE] + tcrossprod(Z, Lam)),
-                              as.vector(N[i, ]), rep(sd, each = m),
-                              kernel, nodes, rule$logw, moments = TRUE)
+    cell <- .aghq_nested_cells(Y[i, , drop = FALSE],
+                               A[i, , drop = FALSE] + tcrossprod(Z, Lam),
+                               N[i, , drop = FALSE], sd, seen[i, , drop = FALSE],
+                               kernel, nodes, rule$logw, moments = TRUE)
     if (is.null(cell)) return(NULL)
     list(slope = matrix(cell$d1, m, p) %*% Lam - Z,
          ## Nonnegative in exact arithmetic by log-concavity of g.
@@ -233,9 +354,9 @@
   dim(points) <- c(n * K, d)
   row <- rep(seq_len(n), K)
   eta <- A[row, , drop = FALSE] + tcrossprod(points, Lam)
-  cell <- .aghq_nested_cell(as.vector(Y[row, , drop = FALSE]), as.vector(eta),
-                            as.vector(N[row, , drop = FALSE]), rep(sd, each = n * K),
-                            kernel, nodes, rule$logw, moments = gradient)
+  cell <- .aghq_nested_cells(Y[row, , drop = FALSE], eta, N[row, , drop = FALSE],
+                             sd, seen[row, , drop = FALSE],
+                             kernel, nodes, rule$logw, moments = gradient)
   if (is.null(cell)) return(NULL)
   M <- matrix(rowSums(matrix(cell$log_g, n * K, p)) - rowSums(points^2) / 2, n, K) -
     d * log(2 * pi) / 2 + rep(grid$logw, each = n)
@@ -260,12 +381,16 @@
 .aghq_nested_problem <- function(data, par_names, d, k, kernel) {
   n <- data$n_sites
   p <- data$n_traits
-  cell <- 1L + data$site_id + n * data$trait_id
+  ## Rows without a response are dropped before anything else reads them.
+  rows <- if (is.null(data$is_y_observed)) seq_along(data$y) else
+    which(data$is_y_observed == 1L)
+  cell <- 1L + data$site_id[rows] + n * data$trait_id[rows]
   as_panel <- function(x) { out <- matrix(0, n, p); out[cell] <- x; out }
-  Y <- as_panel(data$y)
-  N <- as_panel(data$n_trials)
-  offset <- data$offset_vec
-  X <- as.matrix(data$X_fix)
+  Y <- as_panel(data$y[rows])
+  N <- as_panel(data$n_trials[rows])
+  seen <- if (length(cell) < n * p) as_panel(1) == 1
+  offset <- data$offset_vec[rows]
+  X <- as.matrix(data$X_fix)[rows, , drop = FALSE]
   fixed <- which(par_names == "b_fix")
   loading <- which(par_names == "theta_rr_B")
   diagonal <- which(par_names == "theta_diag_B")
@@ -288,7 +413,7 @@
     sd <- abs(par[diagonal])
     parts <- lapply(chunks, function(i) .aghq_nested_sites(
       Y[i, , drop = FALSE], A[i, , drop = FALSE], N[i, , drop = FALSE],
-      Lam, sd, kernel, rule, grid, gradient))
+      Lam, sd, kernel, rule, grid, gradient, seen[i, , drop = FALSE]))
     if (any(vapply(parts, is.null, logical(1L)))) return(bad)
     value <- -sum(vapply(parts, function(x) sum(x$site), numeric(1L)))
     if (!is.finite(value)) return(bad)
@@ -306,7 +431,9 @@
     out
   }
   list(evaluate = evaluate, fixed = fixed, loading = loading,
-       diagonal = diagonal, slot = slot, n_traits = p, d = d)
+       diagonal = diagonal, slot = slot, n_traits = p, d = d,
+       ## A site with no record at all adds nothing, so it is not counted.
+       n_missing = p * length(unique(data$site_id[rows])) - length(cell))
 }
 
 ## Central differences of the reported objective, which re-solves every mode.
@@ -397,6 +524,16 @@
 ## log-likelihood, which most random starts found. The draws are the same in
 ## every call and leave the user's random stream and generator alone.
 .aghq_nested_random_starts <- function(problem, base, count = 3L) {
+  .aghq_nested_fixed_draws(lapply(seq_len(count), function(i) {
+    base[problem$loading] <- stats::rnorm(length(problem$loading), 0, 0.6)
+    base[problem$diagonal] <- stats::runif(length(problem$diagonal), 0.1, 0.8)
+    base
+  }))
+}
+
+## Evaluates `draws` with a fixed seed, then puts back the user's random stream
+## and generator.
+.aghq_nested_fixed_draws <- function(draws) {
   kind <- RNGkind()[1:2]   # the sampler kind is not changed below
   seed <- get0(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
   on.exit({
@@ -405,11 +542,7 @@
       assign(".Random.seed", seed, envir = .GlobalEnv)
   })
   set.seed(1L, kind = "Mersenne-Twister", normal.kind = "Inversion")
-  lapply(seq_len(count), function(i) {
-    base[problem$loading] <- stats::rnorm(length(problem$loading), 0, 0.6)
-    base[problem$diagonal] <- stats::runif(length(problem$diagonal), 0.1, 0.8)
-    base
-  })
+  force(draws)
 }
 
 ## One start. The slope in a unique SD is zero at zero and small just above it,
@@ -516,7 +649,7 @@
     ## aghq_psi_profile() refuses this route by name.
     route = "nested",
     nested_poisson = TRUE, nested_general = TRUE, kernel = kernel$name, d = d,
-    ridge_tau = Inf, penalised = FALSE,
+    ridge_tau = Inf, penalised = FALSE, n_cells_missing = problem$n_missing,
     optimizer = "L-BFGS-B", converged = converged, stop_reason = stop_reason,
     grad_max = check$grad_max, grad_tol = tol,
     node_change = node_change,

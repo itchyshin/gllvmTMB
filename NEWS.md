@@ -10,6 +10,18 @@
 
 * `chibar2_pvalue()` now returns a finite p-value for very large `q` (1030 or more) instead of `Inf` or `NaN`. Results for ordinary `q` are unchanged.
 
+* `vcov(fit, corr = TRUE)` now gives `NA` in the row and column of a coefficient whose estimated variance is zero or negative. It used to show 1 on the diagonal, with `NaN` elsewhere in the row and a warning (refs #1943).
+
+* Starting values for models with several latent axes now keep every loading when two leading traits have almost identical loadings. This applies to the loading rotation and to the SVD restart; a small nonzero loading could be dropped before. Only starting values are affected.
+
+* `loading_profile()` now stops, with class `gllvmTMB_loading_profile_fixed_entry`, when `entries` names a fixed loading (pinned by `lambda_constraint` or fixed at zero by the model). It used to replace the fixed value with each grid value and so profile a different model. `entries = NULL` still skips fixed loadings.
+
+* Wald intervals for phylogenetic signal are now `NA` when the model cannot be evaluated on either side of an estimate. The derivative used to be taken as zero, which could give a falsely narrow interval. When only one side fails, a one-sided difference is used.
+
+* Hurdle negative binomial (GLLVModels.jl `fit_hurdle_nb_gllvm()`) is recorded as a known parity gap, not a supported mapping: Julia fits one shared NB2 size, `truncated_nbinom2()` fits one per trait, and the Laplace curvature differs. A skipped test, `test-parity-jonly-hurdle-nb-known-gap.R`, carries the reason (#2063).
+
+* A regression test matches GLLVModels.jl's hurdle Poisson fit using separate `binomial()` and `truncated_poisson()` fits. It checks the joint log-likelihood and the shared covariance, and the mapping covers only this case: one latent factor on the positive counts, a separate presence intercept for each trait, and Laplace integration (#2063).
+
 * Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
 
 * `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).

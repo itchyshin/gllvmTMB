@@ -100,6 +100,9 @@ simulate_site_trait <- function(n_sites = 50,
                                 seed = NULL) {
   .gllvmTMB_local_seed(seed)
 
+  .check_design_count(n_sites, "n_sites")
+  .check_design_count(n_species, "n_species")
+  .check_design_count(n_traits, "n_traits")
   if (!is.numeric(n_predictors) || length(n_predictors) != 1L ||
       is.na(n_predictors) || n_predictors < 0 ||
       n_predictors != round(n_predictors)) {
@@ -147,8 +150,12 @@ simulate_site_trait <- function(n_sites = 50,
     K <- exp(-D / spatial_range)
     sigma2_spa <- rep_len(sigma2_spa, n_traits)
     for (t in seq_len(n_traits)) {
+      ## Draw first, so that a zero variance leaves the later draws unchanged.
+      z <- stats::rnorm(n_sites)
+      ## The jitter would add noise with SD 1e-4 to a zero-variance trait (#2129).
+      if (sigma2_spa[t] == 0) next
       L <- chol(sigma2_spa[t] * K + 1e-8 * diag(n_sites))
-      r_mat[, t] <- as.numeric(t(L) %*% stats::rnorm(n_sites))
+      r_mat[, t] <- as.numeric(t(L) %*% z)
     }
   }
 

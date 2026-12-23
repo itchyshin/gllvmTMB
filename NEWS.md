@@ -16,6 +16,17 @@
 * **Changed return value:** when the Hessian is not positive-definite (`pdHess = FALSE`), `confint(method = "wald")` for a parameter named by its `profile_targets()` label, such as `sigma_eps` or `Lambda_B_packed[2]`, now gives `NA` limits with a warning, as the fixed effects already do. It used to return finite limits without a warning. `confint(method = "profile")` for fixed effects and these parameters keeps its numbers and now warns (class `gllvmTMB_profile_nonpd_hessian`) that the fit should be checked (refs #1944).
 
 * **Changed status:** a random-slope fit (`phylo_*()`, `animal_*()` or `spatial_*()` with `1 + x`) that has an estimated correlation beyond 0.995 in absolute value between two of its random coefficients is now reported as a boundary fit: the correlation is named in `fit$fit_health$boundary_params` and `check_gllvmTMB()` gives a `WARN` row. If the optimiser converged, `convergence_status` is `"boundary"`; it used to be `"degenerate"` or `"converged"`. Estimates are unchanged (refs #1831).
+* `simulate_unit_trait()` and `simulate_site_trait()` now stop with a message that names the argument when the requested design has no rows, for example `n_sites = 0`. They used to fail with an unclear base R error (refs #2131).
+
+* `simulate_unit_trait()` now accepts one residual variance per trait in `sigma2_eps` and uses each trait's own value. It used to apply the first value to every trait, while the returned `truth` listed the whole vector. Any length other than 1 or `n_traits` is now an error. Results for a single value are unchanged (refs #2130).
+
+* `simulate_site_trait()` now adds exactly zero spatial effect to a trait whose `sigma2_spa` is zero. It used to add noise with a standard deviation of 1e-4. The random numbers are still drawn, so all other effects keep the same values for a given `seed` (refs #2129).
+
+* `?gllvmTMBcontrol` now says that the BFGS fallback does not help zero-inflated families, and which `fit_health` fields to judge such a fit by (refs #1808, #1330).
+
+* `?gllvmTMB` now describes `weights` correctly for non-binomial rows. They multiply each row's log-likelihood, as in `glmmTMB()`, not as in `lme4::lmer()`. The help no longer suggests `1 / variance` for unequal Gaussian variances, says what `sigma_eps` estimates, and says that with a latent or random term the scale of the weights changes the loadings and variances, so weights should have mean 1. Fits are unchanged (refs #1718).
+
+* **Changed behaviour:** `gllvmTMB()` now stops, with class `gllvmTMB_phylo_insufficient_species`, when a phylogenetic, animal or kernel term is fitted to data with only one species (or individual, or kernel level). The message names the term you wrote. With one level the shared effect is a constant for each trait and cannot be told apart from the trait intercepts, yet the fit used to report convergence (refs #1937).
 
 * `?simulate.gllvmTMB_multi` now says how right-censored `censored_poisson()` rows are simulated: each count is drawn from the uncensored Poisson and capped at the row's limit, so values below the limit are expected. The draws are unchanged (refs #1987).
 

@@ -248,14 +248,22 @@
 #'   expression evaluated in `data` (for example `weights = wt` when `wt` is a
 #'   column). A column of `data` takes precedence over a variable of the same
 #'   name in the calling environment. Family-conditional semantics
-#'   (lme4 / glmmTMB convention):
+#'   (glmmTMB convention):
 #'   * For **non-binomial** families, `weights` is interpreted as per-
 #'     observation likelihood multipliers — each row's log-likelihood
 #'     contribution is multiplied by `weights[i]`. This matches the
-#'     `weights` argument of `lme4::lmer()`, `glmmTMB::glmmTMB()` and
-#'     `stats::glm()`. Use this for relative-abundance weighting
-#'     (`sqrt(p_si)`), inverse-variance weighting (`1 / var_i` for
-#'     heteroscedastic Gaussian fits), or to down-weight outliers.
+#'     `weights` argument of `glmmTMB::glmmTMB()`. Use this for
+#'     relative-abundance weighting (`sqrt(p_si)`) or to down-weight
+#'     outliers.
+#'     These are not precision weights: do not pass `1 / var_i` to handle
+#'     unequal Gaussian residual variances. For Gaussian rows without
+#'     latent or random terms, `sigma_eps^2` is the weighted mean of the
+#'     squared residuals, `sum(w * r^2) / sum(w)`, not the residual
+#'     variance of an observation with weight 1.
+#'     With any latent or random term, the overall scale of the weights
+#'     changes the estimated loadings and variances, because the weights
+#'     multiply the data term but not the random-effect term. Scale the
+#'     weights to mean 1.
 #'     Must be non-negative and finite; `weights[i] = 0` zeroes that
 #'     row's contribution to the joint NLL.
 #'     Non-unit likelihood weights define a weighted estimating objective,
@@ -1834,6 +1842,9 @@ gllvmTMB <- function(
       .column_coef_rewrite_estimated_phylo(formula[[3L]], column_coef_spec)
     }
   }
+  ## Keep the keywords as written: desugaring maps them onto shared engine
+  ## terms, and a refusal must name the one the user typed (#1937).
+  structured_keywords <- .structured_keywords_written(formula)
   formula <- desugar_brms_sugar(
     formula,
     trait_col = trait,
@@ -1868,6 +1879,7 @@ gllvmTMB <- function(
   ## spatial = "off"; that path is removed in 0.2.0 because the
   ## single-response sdmTMB() engine is no longer bundled.
   parsed <- parse_multi_formula(formula, trait_col = trait)
+  parsed$structured_keywords <- structured_keywords
   if (isTRUE(temporal_spec$active)) {
     has_stable_unit_component <- any(vapply(parsed$covstructs, function(cs) {
       identical(all.vars(cs$group), site)
@@ -3437,6 +3449,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' 2. If that fails to converge cleanly, switch the optimiser to
 #'    `optim` with `BFGS`:
 #'    `gllvmTMBcontrol(optimizer = "optim", optArgs = list(method = "BFGS"))`.
+#'    This fallback does not help zero-inflated families. Judge such a fit by
+#'    `fit$fit_health$convergence_status`, `max_gradient` and
+#'    `min_random_curvature` (a large gradient or a curvature near zero means
+#'    the fit is not a maximum), not by `converged` alone, which is also
+#'    `FALSE` for a sound fit with a parameter at its boundary.
 #' 3. `start_method = list(method = "res", jitter.sd = 0.2)` is
 #'    **soft-deprecated as of 0.6.0** and warns once per session. It still
 #'    fits: it decomposes the fixed-effect residual matrix into starting

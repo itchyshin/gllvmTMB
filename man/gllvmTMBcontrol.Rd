@@ -560,6 +560,11 @@ with the lowest \code{-logLik}.
 \item If that fails to converge cleanly, switch the optimiser to
 \code{optim} with \code{BFGS}:
 \code{gllvmTMBcontrol(optimizer = "optim", optArgs = list(method = "BFGS"))}.
+This fallback does not help zero-inflated families. Judge such a fit by
+\code{fit$fit_health$convergence_status}, \code{max_gradient} and
+\code{min_random_curvature} (a large gradient or a curvature near zero means
+the fit is not a maximum), not by \code{converged} alone, which is also
+\code{FALSE} for a sound fit with a parameter at its boundary.
 \item \code{start_method = list(method = "res", jitter.sd = 0.2)} is
 \strong{soft-deprecated as of 0.6.0} and warns once per session. It still
 fits: it decomposes the fixed-effect residual matrix into starting

@@ -113,6 +113,44 @@ test_that("a deleted row and a missing response give the same fit", {
   expect_lt(abs(truth - as.numeric(logLik(deleted))), 2e-3)
 })
 
+test_that("only observed rows decide whether a panel with gaps is admitted", {
+  # Six traits, 30 sites, three cells not observed, one of them listed twice.
+  panel <- nested_panel(209, 30L, 6L, 2L)
+  again <- c(seq_len(180L), 5L)
+  data <- panel$data
+  for (name in c("site_id", "trait_id", "y", "n_trials", "offset_vec")) data[[name]] <- data[[name]][again]
+  data$X_fix <- data$X_fix[again, ]
+  data <- c(data, list(is_y_observed = replace(rep(1L, 181L), c(9L, 40L, 181L), 0L),
+    weights_i = rep(1, 181L), diag_B_skip = integer(6L),
+    family_id_vec = rep(2L, 181L), link_id_vec = integer(181L)))
+  admit <- function(data, d = 2L) {
+    par <- rep(c("b_fix", "theta_rr_B", "theta_diag_B"), c(6L, 6L * d - d * (d - 1L) / 2L, 6L))
+    .aghq_nested_admission(9L, TRUE, d, data, list(), par, c("z_B", "s_B"), TRUE)
+  }
+  expect_identical(admit(data)$kernel$name, "poisson_log")
+  # A weight on a row without a response has no effect; on an observed row it does.
+  expect_null(admit(replace(data, "weights_i", list(replace(data$weights_i, 9L, 3))))$reason)
+  expect_match(admit(replace(data, "weights_i", list(replace(data$weights_i, 8L, 3))))$reason, "unweighted")
+  expect_match(admit(replace(data, "is_y_observed", list(rep(1L, 181L))))$reason, "at most one")
+  # Rank four is refused for its rank, not for the gaps.
+  expect_match(admit(data, 4L)$reason, "ranks 1 to 3")
+})
+
+test_that("a fit that rests on few pairs of traits warns", {
+  skip_on_cran()
+  data <- nested_long(nested_panel(210, 60L, 6L, 2L))
+  # t1 is never recorded with t2 or t3. Level "61" is a site with no rows.
+  site <- as.integer(data$site)
+  data <- data[!(site <= 30 & data$trait == "t1") & !(site > 30 & data$trait %in% c("t2", "t3")), ]
+  data$site <- factor(data$site, levels = 1:61)
+  formula <- y ~ 0 + trait + latent(0 + trait | site, d = 2)
+  expect_warning(fit <- suppressMessages(gllvmTMB(formula, data, unit = "site", family = stats::poisson(),
+    control = gllvmTMBcontrol(aghq = 9L, aghq_multistart = FALSE, se = FALSE))),
+    "relies on t4, t5, t6", class = "gllvmTMB_aghq_sparse_pairs")
+  expect_true(fit$aghq$used)
+  expect_identical(fit$aghq$n_cells_missing, 90L)
+})
+
 test_that("a fit with gaps says they are not zeros", {
   skip_on_cran()
   data <- nested_long(nested_panel(208, 40L, 5L, 2L))

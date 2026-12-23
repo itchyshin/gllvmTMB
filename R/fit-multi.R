@@ -9581,7 +9581,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         obj <- .aghq_poisson_report_backend(obj, nested$fn, opt$par)
         if (aghq_info$n_cells_missing > 0L) {
           cli::cli_inform(c(
-            "i" = "{aghq_info$n_cells_missing} of {n_sites * n_traits} site-by-trait cells have no record. They are treated as not recorded, not as zero.",
+            "i" = "{aghq_info$n_cells_missing} of {aghq_info$n_cells_missing + sum(tmb_data$is_y_observed)} site-by-trait cells have no record. They are treated as not recorded, not as zero.",
             " " = "If a trait was looked for and not found, add a row with a count of 0."
           ), class = "gllvmTMB_aghq_missing_cells")
         }

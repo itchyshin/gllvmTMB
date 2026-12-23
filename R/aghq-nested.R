@@ -76,7 +76,7 @@
     "nested quadrature with free unique variances covers Poisson (log) and binomial (logit) only"
   } else if (!single) {
     "nested quadrature needs at most one unweighted row for every site and trait"
-  } else if (!complete && !(kernel$name == "poisson_log" && d == 2L)) {
+  } else if (!complete && d <= 3L && !(kernel$name == "poisson_log" && d == 2L)) {
     "nested quadrature covers missing cells only for Poisson (log) with two factors"
   } else if (!free) {
     "nested quadrature does not support fixed or constrained coefficients, loadings or variances"
@@ -104,7 +104,7 @@
     "Keep one row for every site and trait, without weights, or drop {.arg aghq}."
   } else if (!is.null(pattern)) {
     "Drop {.arg aghq} to keep the Laplace fit, but the same gaps limit what it can estimate."
-  } else if (!complete && !(kernel$name == "poisson_log" && d == 2L)) {
+  } else if (!complete && d <= 3L && !(kernel$name == "poisson_log" && d == 2L)) {
     "Drop {.arg aghq} to keep the Laplace fit, which uses all your data. Only Poisson with {.code d = 2} accepts missing cells here."
   } else if (!free) {
     "Remove the constraint, or drop {.arg aghq}."
@@ -430,7 +430,8 @@
   }
   list(evaluate = evaluate, fixed = fixed, loading = loading,
        diagonal = diagonal, slot = slot, n_traits = p, d = d,
-       n_missing = n * p - length(cell))
+       ## A site with no record at all adds nothing, so it is not counted.
+       n_missing = p * length(unique(data$site_id[rows])) - length(cell))
 }
 
 ## Central differences of the reported objective, which re-solves every mode.

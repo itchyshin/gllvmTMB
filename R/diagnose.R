@@ -343,7 +343,8 @@
   extra <- rbind(
     extra,
     .gllvmTMB_dispersion_ceiling_params(object),
-    .gllvmTMB_single_level_params(object)
+    .gllvmTMB_single_level_params(object),
+    .gllvmTMB_slope_correlation_params(object)
   )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
@@ -501,8 +502,7 @@
   sd_thresh = 1e-4,
   sd_rel_thresh = 1e-3,
   phi_gamma_ceiling_thresh = 1e8,
-  ordinal_log_increment_floor = log(sd_thresh),
-  cor_thresh = 0.995
+  ordinal_log_increment_floor = log(sd_thresh)
 ) {
   flags <- character(0)
   rep <- object$report
@@ -596,22 +596,6 @@
       any(is.finite(ord_inc) & ord_inc < ordinal_log_increment_floor)) {
     flags <- c(flags, "boundary_ordinal_cutpoint")
   }
-  ## Slope correlation at -1 or 1 (#1831): `cor_b*` are the phylogenetic and
-  ## animal slope engines, `cor_spde_*` the spatial ones. Vectors hold one
-  ## intercept-slope correlation; matrices hold every pair of coefficients,
-  ## with zeros where the model fixes them. The cut-off is the one the Julia
-  ## twin uses (`corr_tol`).
-  for (nm in intersect(
-    c("cor_b", "cor_b_mat", "cor_spde_b", "cor_spde_field"), names(rep)
-  )) {
-    rho <- rep[[nm]]
-    if (is.matrix(rho)) {
-      rho <- rho[upper.tri(rho)]
-    }
-    if (any(is.finite(rho) & abs(rho) > cor_thresh)) {
-      flags <- c(flags, paste0("boundary_", nm))
-    }
-  }
   unique(flags)
 }
 
@@ -679,6 +663,29 @@
 .gllvmTMB_single_level_params <- function(object) {
   if (!isTRUE(object$use$rr_B) || !isTRUE(object$n_sites == 1L)) return(NULL)
   data.frame(name = "unit", kind = "single_level", stringsAsFactors = FALSE)
+}
+
+## Slope correlation at -1 or 1 (#1831): `cor_b*` are the phylogenetic and
+## animal slope engines, `cor_spde_*` the spatial ones. Vectors hold one
+## intercept-slope correlation; matrices hold every pair of coefficients, with
+## zeros where the model fixes them. The cut-off is the one the Julia twin uses
+## (`corr_tol`).
+.gllvmTMB_slope_correlation_params <- function(object, cor_thresh = 0.995) {
+  rep <- object$report
+  out <- character(0)
+  for (nm in intersect(
+    c("cor_b", "cor_b_mat", "cor_spde_b", "cor_spde_field"), names(rep)
+  )) {
+    rho <- rep[[nm]]
+    if (is.matrix(rho)) {
+      rho <- rho[upper.tri(rho)]
+    }
+    if (any(is.finite(rho) & abs(rho) > cor_thresh)) {
+      out <- c(out, nm)
+    }
+  }
+  if (!length(out)) return(NULL)
+  data.frame(name = out, kind = "other", stringsAsFactors = FALSE)
 }
 
 .gllvmTMB_gamma_shape_at_ceiling <- function(object, ceiling) {
@@ -2358,6 +2365,11 @@ check_gllvmTMB <- function(
   flags <- setdiff(flags, "boundary_phi_gamma")
   if (.gllvmTMB_gamma_shape_at_ceiling(object, phi_gamma_ceiling_thresh)) {
     flags <- c(flags, "boundary_phi_gamma")
+  }
+  ## Not in `boundary_flags`, which also decides the warm restart (#1831).
+  slope_cor <- .gllvmTMB_slope_correlation_params(object)$name
+  if (length(slope_cor) > 0L) {
+    flags <- c(flags, paste0("boundary_", slope_cor))
   }
   if (length(flags) == 0L) {
     rows <- c(

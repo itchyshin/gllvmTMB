@@ -3070,10 +3070,9 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   ## the fit actually optimised. #1352: a gradient that errors or is not finite
   ## is reported (max |gr| = NA), never passed to `if()`, and `converged` comes
   ## from the same builder as `fit_health` so the two reports agree.
+  ## The gradient is projected onto the optimiser's limits, as in `fit_health`.
   g <- tryCatch(
-    .gllvmTMB_penalised_gradient(
-      object$tmb_obj, object$opt$par, object$aghq$ridge_tau %||% Inf
-    ),
+    .gllvmTMB_health_gradient(object)$gradient,
     error = function(e) NA_real_
   )
   grad_finite <- length(g) > 0L && all(is.finite(g))

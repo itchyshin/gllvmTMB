@@ -120,7 +120,8 @@ One common reason with binary responses is that \code{\link[=gllvmTMB]{gllvmTMB(
 some Laplace fits by quadrature with a loading ridge (see
 \code{laplace_auto_refit} in \code{\link[=gllvmTMBcontrol]{gllvmTMBcontrol()}}). Such a fit cannot be
 compared with Laplace fits. Turning the refit off is not a fix, because
-the same candidates can then fail the loading check.
+it keeps the inaccurate Laplace fit, which with binary responses can
+then fail the loading check.
 A required fold failure withholds the
 blocked CV choice. If the full-data refit fails after blocked CV,
 \code{selected_ranks} remains available and \code{refit_message} explains the

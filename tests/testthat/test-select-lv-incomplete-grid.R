@@ -44,7 +44,8 @@ test_that("a provisional rank choice warns once with each reason", {
   expect_match(run$text, "tip = 3: could not be fitted or checked: injected {failure}", fixed = TRUE)
   expect_match(run$text, "tip = 4: the optimizer did not converge", fixed = TRUE)
   expect_match(run$text, "tip = 5: failed a model check: Loading screen failed.", fixed = TRUE)
-  expect_match(run$text, "You can use the returned fit", fixed = TRUE)
+  expect_match(run$text, "Run `check_gllvmTMB()` on the returned fit before you use it", fixed = TRUE)
+  expect_match(run$text, "Where a reason can be fixed, fix it and search again", fixed = TRUE)
   expect_match(run$text, "`fit$select_lv$table`", fixed = TRUE)
   expect_no_match(run$text, "laplace_auto_refit")
   expect_true(run$value$provisional)
@@ -70,7 +71,9 @@ test_that("a rank search with nothing to compare warns once that nothing was cho
   expect_match(run$text, "No rank was chosen", fixed = TRUE)
   expect_match(run$text, "tip = 1; tip = 2: ", fixed = TRUE)
   expect_match(run$text, "number of responses", fixed = TRUE)
-  expect_no_match(run$text, "You can use the returned fit")
+  expect_no_match(run$text, "returned fit")
+  expect_match(run$text, "Every candidate is listed in the table of the `select_lv()` result", fixed = TRUE)
+  expect_match(run$text, "in the rank_selection field of the error", fixed = TRUE)
   expect_null(run$value$selected_fit)
   single <- search_grid(data.frame(tip = 1L), function(ranks) stop("injected failure"))
   expect_match(single$text, "No rank was chosen: the only candidate did not pass", fixed = TRUE)
@@ -84,7 +87,9 @@ test_that("the warning names the automatic refit and the table keeps its text", 
   })
   expect_length(run$conditions, 1L)
   expect_match(run$text, "tip = 2; tip = 3: automatically refitted by quadrature with a loading ridge", fixed = TRUE)
-  expect_match(run$text, "laplace_auto_refit = FALSE` is not a fix", fixed = TRUE)
+  expect_match(run$text, "laplace_auto_refit = FALSE` is not a fix: it keeps the inaccurate Laplace fit", fixed = TRUE)
+  expect_match(run$text, "which with binary responses can then fail the loading check", fixed = TRUE)
+  expect_no_match(run$text, "Where a reason can be fixed", fixed = TRUE)
   expect_identical(run$value$table$message, c(NA, original, original))
   expect_named(run$value, c("table", "criterion", "winner", "ties", "complete", "provisional",
                             "selected_fit", "selected_ranks"))
@@ -209,6 +214,8 @@ test_that("a real binary search with a refitted candidate explains the refit", {
   ours <- vapply(run$conditions, inherits, logical(1L), what = c(provisional_class, none_class))
   expect_identical(sum(ours), 1L)
   expect_match(run$text[ours], "automatically refitted", fixed = TRUE)
+  # The advice in this warning, to refit without a ridge, would contradict ours.
+  expect_false(any(grepl("penalised MAP point", run$text, fixed = TRUE)))
   expect_identical(sum(run$value$table$message %in%
     "Fit did not return a comparable unpenalized Laplace likelihood."), refits)
 })
@@ -219,4 +226,44 @@ test_that("one candidate left out for another reason is counted in the singular"
   warned <- tryCatch(.lv_warn_incomplete_grid(table["tip"], table, rep(FALSE, 5L), 1L), warning = identity)
   expect_s3_class(warned, "gllvmTMB_select_lv_provisional")
   expect_match(gsub("\\s+", " ", conditionMessage(warned)), "1 more candidate was left out", fixed = TRUE)
+})
+
+test_that("the binomial screen gives a short reason and points to the trait", {
+  screen <- "Binomial prevalence, loading and saturation screen did not pass."
+  run <- search_grid(data.frame(tip = 1:3), function(ranks) {
+    row <- ok_row(ranks)
+    if (ranks$tip > 1L) row$diagnostic <- paste(screen, strrep("long detail ", 30L), "trait", ranks$tip)
+    row
+  })
+  expect_match(run$text, paste("tip = 2; tip = 3: the check for extreme prevalence, loadings or fitted",
+                               "probabilities did not pass. The message column of the table names the trait."), fixed = TRUE)
+  expect_no_match(run$text, "long detail")
+  expect_true(all(startsWith(run$value$table$message[2:3], screen)))
+})
+
+test_that("a refitted Poisson candidate can be compared when the refit is off", {
+  skip_on_cran()
+  skip_if_not_installed("tidyr")
+  set.seed(6L)
+  n <- 40L
+  p <- 4L
+  loadings <- matrix(rnorm(p, 0, 2.5), p)
+  y <- matrix(rpois(n * p, exp(tcrossprod(matrix(rnorm(n), n), loadings) - 1.5)), n,
+              dimnames = list(NULL, paste0("t", 1:p)))
+  search <- function(refit) {
+    suppressMessages(search_warnings(
+      select_lv(traits(t1, t2, t3, t4) ~ 1 + latent(0 + trait | site, unique = FALSE),
+                data.frame(site = factor(1:n), y), unit = "site", ranks = list(tip = 1:2),
+                criterion = "bic", family = poisson(),
+                control = gllvmTMBcontrol(se = FALSE, laplace_auto_refit = refit))
+    ))
+  }
+  run <- search(TRUE)
+  skip_if(!any(grepl("automatically refitted", run$text, fixed = TRUE)),
+          "No candidate was refitted by quadrature on this platform.")
+  expect_length(run$conditions, 1L)
+  expect_match(run$text, "which with binary responses can then fail the loading check", fixed = TRUE)
+  plain <- search(FALSE)
+  expect_identical(plain$value$table$status, c("ok", "ok"))
+  expect_false(any(vapply(plain$conditions, inherits, logical(1L), what = c(provisional_class, none_class))))
 })

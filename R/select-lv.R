@@ -727,7 +727,8 @@
 #' some Laplace fits by quadrature with a loading ridge (see
 #' `laplace_auto_refit` in [gllvmTMBcontrol()]). Such a fit cannot be
 #' compared with Laplace fits. Turning the refit off is not a fix, because
-#' the same candidates can then fail the loading check.
+#' it keeps the inaccurate Laplace fit, which with binary responses can
+#' then fail the loading check.
 #' A required fold failure withholds the
 #' blocked CV choice. If the full-data refit fails after blocked CV,
 #' `selected_ranks` remains available and `refit_message` explains the

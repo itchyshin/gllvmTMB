@@ -200,8 +200,13 @@
   prefix[refitted] <- paste("automatically refitted by quadrature with a loading ridge, because the Laplace",
                             "approximation was inaccurate. Such a fit cannot be compared with Laplace fits")
   detail[refitted | table$status == "incomparable"] <- NA
+  # This message is long, and would be cut before the name of the trait.
+  screened <- startsWith(detail, "Binomial prevalence, loading and saturation screen did not pass.") %in% TRUE
+  prefix[screened] <- paste("the check for extreme prevalence, loadings or fitted probabilities did not pass.",
+                            "The message column of the table names the trait")
+  detail[screened] <- NA
   # Messages that differ only in their numbers give one reason.
-  key <- paste(refitted, table$status, gsub("[0-9.]+", "#", detail))
+  key <- paste(refitted, screened, table$status, gsub("[0-9.]+", "#", detail))
   left_out <- left_out[order(!refitted[left_out])]
   groups <- split(left_out, factor(key[left_out], unique(key[left_out])))
   reasons <- vapply(utils::head(groups, 3L), function(rows) {
@@ -218,18 +223,18 @@
   n_other <- length(unlist(groups[-(1:3)]))
   if (n_other) reasons <- c(reasons, paste(n_other, if (n_other == 1L) "more candidate was" else "more candidates were", "left out for other reasons."))
   reasons <- stats::setNames(reasons, rep("x", length(reasons)))
-  own_rank <- "choose a rank from what you know about the system and fit it with {.fn gllvmTMB}. Then run {.fn check_gllvmTMB} on the fit."
+  own_rank <- "choose a rank from what you know about the system, fit it with {.fn gllvmTMB} and run {.fn check_gllvmTMB} on the fit."
   advice <- c(
     ">" = if (all(refitted[left_out])) {
-      paste0("You can ", own_rank)
+      paste(if (is.null(winner)) "You can" else "Or", own_rank)
     } else {
-      paste("You can fix what the reasons name and search again, or", own_rank)
+      paste("Where a reason can be fixed, fix it and search again. Otherwise,", own_rank)
     },
-    if (any(refitted)) c("i" = "{.code laplace_auto_refit = FALSE} is not a fix: the same candidates can then fail the loading check."),
+    if (any(refitted)) c("i" = "{.code laplace_auto_refit = FALSE} is not a fix: it keeps the inaccurate Laplace fit, which with binary responses can then fail the loading check."),
     "i" = if (is.null(winner)) {
-      "The {.field table} of the {.fn select_lv} result lists every candidate."
+      "Every candidate is listed in the {.field table} of the {.fn select_lv} result (from {.fn gllvmTMB}: in the {.field rank_selection} field of the error)."
     } else {
-      "All candidates are in the {.field table} of the result ({.code fit$select_lv$table} from {.fn gllvmTMB})."
+      "Every candidate is listed in the {.field table} of the result (from {.fn gllvmTMB}: {.code fit$select_lv$table})."
     }
   )
   if (is.null(winner)) {
@@ -251,7 +256,7 @@
         "The choice, {label[winner]}, is among the other {n_left} candidates only."
       },
       reasons,
-      "i" = "You can use the returned fit as a model with that rank, but do not report it as the best of all the candidates.",
+      ">" = "Run {.fn check_gllvmTMB} on the returned fit before you use it, and do not report its rank as the best of all the candidates.",
       advice
     ), class = "gllvmTMB_select_lv_provisional")
   }
@@ -1992,6 +1997,8 @@
         fit <- restarted
       }
     }
+    # Before logLik(), which would warn about a fit that is not used.
+    if (isTRUE(fit$laplace_auto_refit$triggered)) .lv_stop_not_laplace(fit)
     ll <- stats::logLik(fit)
     if (!isTRUE(attr(ll, "at_maximum")) || !identical(tolower(attr(ll, "estimator")), "ml") ||
         !identical(attr(ll, "engine"), "Laplace")) {

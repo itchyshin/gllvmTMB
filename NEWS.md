@@ -9,6 +9,18 @@
 * `predict(newdata = )` now re-adds the unit-level diagonal random-regression tier (`diag_B_slope`, the per-trait intercept and slope deviations of `unique(1 + x | unit)` and of the default `latent(1 + x | unit, d = K)`) instead of omitting it with a warning. With the shared `rr_B_slope` tier below, a default `latent(1 + x | unit, d = K)` fit now reproduces its fitted linear predictor on training rows to within floating-point rounding. A row whose slope covariate is missing is `NA`, and a row whose unit was not in the training data gets no contribution from the tier; if `newdata` lacks the slope column the tier is still named in the warning (refs #1138).
 
 * `predict(newdata = )` now re-adds the unit-level latent random-regression tier (`rr_B_slope`, from `latent(1 + x | unit, d = K)`) instead of omitting it with a warning. On training rows of a fit with `unique = FALSE` it reproduces the fitted linear predictor to within floating-point rounding. A row whose slope covariate is missing is `NA`, and a row whose unit was not in the training data gets no contribution from the tier; if `newdata` lacks the slope column the tier is still named in the warning (refs #1138).
+* `gllvmTMB(weights = wt)` now works when `wt` is a column of `data`, as in `glmmTMB()`. The expression is evaluated in `data` first, so a column now takes precedence over a variable of the same name in the calling environment (refs #1920).
+* Refusal messages for temporal models in `gllvmTMB()` and in `predict(newdata = )` now name the keyword you wrote (`temporal_indep()`, `temporal_dep()` or `temporal_latent()`) instead of always `temporal_latent()` (refs #1921, #1922).
+
+* A long formula written the wrong way round, such as `0 + trait ~ x`, now stops with an error that says to put the response column on the left of `~`, in `gllvmTMB()` and `screen_gllvmTMB()`. It used to report "All response rows are missing" (refs #2001).
+
+* A namespace-qualified covariance keyword on the formula RHS (for example `gllvmTMB::phylo_latent(...)`) now stops with a message to write the unqualified keyword instead of failing with an opaque `the condition has length > 1` parser error (refs #2056).
+
+* `gllvmTMB(missing = "include")` now stops with a message pointing to `miss_control(response = "include")` instead of "$ operator is invalid for atomic vectors". A hand-built list that lacks `response`, `predictor` or `engine` is refused too, so build it with `miss_control()`; `missing = NULL` still means the default (refs #1912).
+
+* `gllvmTMB()` now names the wrong argument when a covariance keyword or a family is passed by position after the formula, for example "`unit_obs` must be a single column name", instead of failing with an opaque coercion error (refs #1906).
+
+* `weights = wt` now works in `gllvmTMB()` (long and `traits()` data), `screen_gllvmTMB()` and `ridge_path()` when `wt` is a column of `data`, as in `glmmTMB()`. The expression is evaluated in `data` first, so a column now takes precedence over a variable of the same name in the calling environment (refs #1920, #1940).
 
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 

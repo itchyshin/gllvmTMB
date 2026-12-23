@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `extract_Sigma(level = "spatial")` on a fit with `spatial_indep(common = TRUE)`, `spatial_scalar()` or `spatial_unique()` now stops with a message that names that term and says where the field scale and the range are in `fit$report`, as it already did for `spatial_indep()`. It used to say only that the fit has no `spatial_latent()` term (refs #1934).
+
 * **Changed return value:** when the Hessian is not positive-definite (`pdHess = FALSE`), `confint(method = "wald")` for a parameter named by its `profile_targets()` label, such as `sigma_eps` or `Lambda_B_packed[2]`, now gives `NA` limits with a warning, as the fixed effects already do. It used to return finite limits without a warning. `confint(method = "profile")` for fixed effects and these parameters keeps its numbers and now warns (class `gllvmTMB_profile_nonpd_hessian`) that the fit should be checked (refs #1944).
 
 * **Changed status:** a random-slope fit (`phylo_*()`, `animal_*()` or `spatial_*()` with `1 + x`) that has an estimated correlation beyond 0.995 in absolute value between two of its random coefficients is now reported as a boundary fit: the correlation is named in `fit$fit_health$boundary_params` and `check_gllvmTMB()` gives a `WARN` row. If the optimiser converged, `convergence_status` is `"boundary"`; it used to be `"degenerate"` or `"converged"`. Estimates are unchanged (refs #1831).

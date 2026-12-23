@@ -74,7 +74,11 @@ test_that("loading_profile() errors on bad entry matrix", {
 
 test_that("loading_profile() rejects legacy level B with deprecation", {
   fit <- .cov1125x4g_gauss()
-  withr::local_options(list(lifecycle_verbosity = "quiet"))
+  ## The warning is given once per session; an earlier file may have used it.
+  withr::local_options(list(
+    lifecycle_verbosity = "quiet",
+    gllvmTMB.warned_level_B = NULL
+  ))
   expect_warning(
     pf <- loading_profile(fit, level = "B", entries = matrix(c(1L, 1L), ncol = 2L), n_grid = 3L),
     class = "lifecycle_warning_deprecated"

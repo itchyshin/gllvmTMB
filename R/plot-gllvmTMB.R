@@ -560,6 +560,13 @@ plot.gllvmTMB_multi <- function(
   } else {
     tab_W[tab_W$triangle == "diagonal", , drop = FALSE]
   }
+  if (nrow(diag_tab) == 0L) {
+    cli::cli_abort(c(
+      "No correlation is available to plot.",
+      "i" = "The total variance of every trait is unavailable or zero, for example because each trait has rows from more than one family, as in {.fn isdm_sources} fits.",
+      ">" = "For the latent scale, use {.code plot_correlations(fit, link_residual = \"none\")}."
+    ))
+  }
   diag_tab$level <- "diagonal"
   diag_tab$estimate <- 1
 

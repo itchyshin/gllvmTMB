@@ -534,6 +534,11 @@ link_residual_per_trait <- function(fit) {
   out
 }
 
+## TRUE when the per-trait link residual changes diag(Sigma). NA counts: an
+## unavailable residual makes that diagonal entry NA, also when no other trait
+## has a non-zero residual (#2134).
+.has_link_residual <- function(x) anyNA(x) || any(x != 0)
+
 ## Off-diagonal block of the multinomial softmax link residual.
 ##
 ## A `multinomial()` trait over K categories is fitted as K-1 baseline-category
@@ -772,7 +777,10 @@ link_residual_per_trait <- function(fit) {
 #'   link-residual additions (\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top +
 #'   \boldsymbol\Psi} where a latent decomposition is present; Eq. 4). For
 #'   Gaussian or lognormal-only fits this argument is effectively a no-op (their
-#'   implied \eqn{\sigma^2_d = 0}).
+#'   implied \eqn{\sigma^2_d = 0}). A trait whose rows come from more than one
+#'   family, such as a count and a detection source in [isdm_sources()], has no
+#'   single link residual: `"auto"` then gives `NA` for its variance and
+#'   correlations, with a warning. Use `"none"` for such fits.
 #' @param .skip_warn Internal flag (default `FALSE`). When `TRUE`,
 #'   suppresses the once-per-session deprecation message that the
 #'   internal `.normalise_level()` helper emits for legacy `level`
@@ -1983,10 +1991,9 @@ extract_Sigma <- function(
   names(link_resid_per_trait) <- trait_names
   if (link_residual == "auto") {
     link_resid_per_trait <- link_residual_per_trait(fit)
-    nonzero <- link_resid_per_trait != 0
     ## Only part = "total" adds this residual. part = "shared" / "unique"
     ## used to print the note anyway (#1580).
-    if (identical(part, "total") && any(nonzero, na.rm = TRUE)) {
+    if (identical(part, "total") && .has_link_residual(link_resid_per_trait)) {
       ## Map family_id back to a label for the report.
       fam_lookup <- function(fid) {
         switch(
@@ -2072,7 +2079,7 @@ extract_Sigma <- function(
   } else {
     ## "total": LLt + diag(Psi) + (optional) per-trait link-implicit residual
     Sigma <- LLt + diag(Sd, nrow = T)
-    if (any(link_resid_per_trait != 0, na.rm = TRUE)) {
+    if (.has_link_residual(link_resid_per_trait)) {
       diag(Sigma) <- diag(Sigma) + link_resid_per_trait
     }
     ## Multinomial off-diagonal coupling: the per-trait path above adds the

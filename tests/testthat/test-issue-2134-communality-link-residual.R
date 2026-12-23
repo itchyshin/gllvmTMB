@@ -63,3 +63,68 @@ test_that("an unsupported link stops the Wald communality helper by name", {
     class = "gllvmTMB_link_residual_unsupported_link"
   )
 })
+
+## Every trait has Poisson and cloglog rows, so every link residual is NA.
+test_that("point, Wald and bootstrap agree when every link residual is NA", {
+  skip_on_cran()
+  set.seed(11)
+  n <- 60L
+  z <- stats::rnorm(n)
+  d <- expand.grid(
+    cell = factor(seq_len(n)), trait = factor(c("sp1", "sp2", "sp3")),
+    src = c("gbif", "survey"), stringsAsFactors = FALSE
+  )
+  eta <- 0.2 + c(1, 0.8, -0.7)[as.integer(d$trait)] * z[as.integer(d$cell)]
+  d$isdm_source <- d$src
+  d$value <- ifelse(
+    d$src == "gbif", stats::rpois(nrow(d), exp(eta)),
+    stats::rbinom(nrow(d), 1L, -expm1(-exp(eta)))
+  )
+  d$src <- factor(d$src)
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + trait:src + latent(0 + trait | cell, d = 1),
+    data = d, trait = "trait", unit = "cell",
+    family = isdm_sources(
+      gbif = stats::poisson(), survey = stats::binomial("cloglog")
+    )
+  )))
+  quiet <- function(x) suppressWarnings(suppressMessages(x))
+  expect_true(all(is.na(quiet(link_residual_per_trait(fit)))))
+
+  none <- quiet(extract_Sigma(fit, link_residual = "none"))
+  expect_true(all(is.finite(none$Sigma)))
+  off <- upper.tri(none$Sigma)
+  auto <- quiet(extract_Sigma(fit))
+  expect_true(all(is.na(diag(auto$Sigma))))
+  expect_equal(auto$Sigma[off], none$Sigma[off])
+  expect_true(all(is.na(auto$R)))
+
+  comm <- function(...) quiet(extract_communality(fit, ...))
+  expect_true(all(is.na(comm())))
+  wald <- comm(ci = TRUE, method = "wald")
+  boot <- comm(ci = TRUE, method = "bootstrap", nsim = 2, seed = 1)
+  cols <- c("c2", "lower", "upper")
+  expect_true(all(is.na(wald[cols])))
+  expect_true(all(is.na(boot[cols])))
+  expect_true(all(is.finite(comm(link_residual = "none"))))
+
+  ## The warning "Returning NA" is now true.
+  seen <- capture_warnings(cov <- getResidualCov(fit))
+  expect_match(seen, "Returning NA", fixed = TRUE, all = FALSE)
+  expect_true(all(is.na(diag(cov))))
+  expect_true(all(is.na(quiet(getResidualCor(fit)))))
+  omega <- quiet(extract_Omega(fit, tiers = "unit"))
+  expect_true(all(is.na(diag(omega$Omega))))
+  expect_true(all(is.na(quiet(extract_correlations(fit))$correlation)))
+  expect_error(
+    quiet(plot(fit, type = "ordination", standardize_loadings = TRUE)),
+    "total variance is unavailable"
+  )
+  expect_s3_class(quiet(plot(fit, type = "ordination")), "ggplot")
+  expect_error(
+    quiet(plot(fit, type = "correlation")), "No correlation is available"
+  )
+  expect_s3_class(
+    quiet(plot_correlations(fit, link_residual = "none")), "ggplot"
+  )
+})

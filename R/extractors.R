@@ -195,7 +195,8 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
 #' @param link_residual For non-Gaussian fits: `"auto"` (default) adds each
 #'   trait's family/link implicit residual to the denominator; `"none"`
 #'   returns communalities on the fitted model covariance scale without
-#'   link-residual additions.
+#'   link-residual additions. With `"auto"`, a trait with no single link
+#'   residual, as in [isdm_sources()] fits, gets `NA`.
 #' @param ci Logical. When `TRUE`, returns a tidy data frame with
 #'   confidence-interval columns; when `FALSE` (the default), returns a
 #'   plain named numeric vector for backward compatibility.

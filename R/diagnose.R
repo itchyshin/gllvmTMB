@@ -2901,10 +2901,11 @@ check_gllvmTMB <- function(
   out
 }
 
-## TRUE when extract_Sigma()'s default adds a non-zero per-trait link residual.
+## TRUE when extract_Sigma()'s default adds a non-zero or NA per-trait link
+## residual.
 .gllvmTMB_diag_has_link_residual <- function(object) {
   lr <- tryCatch(link_residual_per_trait(object), error = function(e) NULL)
-  any(lr != 0, na.rm = TRUE)
+  .has_link_residual(lr)
 }
 
 #' Diagnose a fitted model and suggest next actions

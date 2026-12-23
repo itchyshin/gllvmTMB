@@ -52,7 +52,10 @@ the fitted model covariance on the \strong{latent scale} without
 link-residual additions (\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top +
 \boldsymbol\Psi} where a latent decomposition is present; Eq. 4). For
 Gaussian or lognormal-only fits this argument is effectively a no-op (their
-implied \eqn{\sigma^2_d = 0}).}
+implied \eqn{\sigma^2_d = 0}). A trait whose rows come from more than one
+family, such as a count and a detection source in \code{\link[=isdm_sources]{isdm_sources()}}, has no
+single link residual: \code{"auto"} then gives \code{NA} for its variance and
+correlations, with a warning. Use \code{"none"} for such fits.}
 
 \item{.skip_warn}{Internal flag (default \code{FALSE}). When \code{TRUE},
 suppresses the once-per-session deprecation message that the

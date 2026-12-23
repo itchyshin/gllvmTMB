@@ -422,6 +422,8 @@ getLV <- function(
 #' both include the per-trait link residual on the diagonal, as
 #' `extract_Sigma(link_residual = "auto")` and [extract_correlations()] do;
 #' use `extract_Sigma(link_residual = "none")` for the latent-scale matrix.
+#' A trait with no single link residual, as in [isdm_sources()] fits, gets `NA`
+#' for its variance and correlations.
 #' The canonical snake_case
 #' spellings in this package are [extract_residual_cov()] and
 #' [extract_residual_cor()], which forward here.

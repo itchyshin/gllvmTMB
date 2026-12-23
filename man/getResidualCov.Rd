@@ -28,6 +28,8 @@ returns the corresponding correlation matrix. For non-Gaussian traits
 both include the per-trait link residual on the diagonal, as
 \code{extract_Sigma(link_residual = "auto")} and \code{\link[=extract_correlations]{extract_correlations()}} do;
 use \code{extract_Sigma(link_residual = "none")} for the latent-scale matrix.
+A trait with no single link residual, as in \code{\link[=isdm_sources]{isdm_sources()}} fits, gets \code{NA}
+for its variance and correlations.
 The canonical snake_case
 spellings in this package are \code{\link[=extract_residual_cov]{extract_residual_cov()}} and
 \code{\link[=extract_residual_cor]{extract_residual_cor()}}, which forward here.

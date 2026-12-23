@@ -134,6 +134,10 @@ predictive_check <- function(
     trait = trait,
     condition_on_RE = condition_on_RE
   )
+  ## A masked response holds a sentinel 0, not data, and simulate() gives NA
+  ## there: leave the row out of the observed side as well (#1941).
+  masked <- .gllvmTMB_is_y_observed(object)[draws$row_data$.row] == 0L
+  draws$observed[masked] <- NA_real_
 
   plot <- switch(
     type,

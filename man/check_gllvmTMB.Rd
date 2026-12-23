@@ -224,7 +224,9 @@ dispersion estimate at or above this value is reported as a
 \verb{boundary_phi_betabinom_<trait>} warning. For the truncated NB2 and
 beta-binomial this is the Poisson / binomial limit, where the extra
 dispersion is no longer identified; for \code{nbinom1()} it is a degenerate
-heavy-tailed limit.}
+heavy-tailed limit. The Poisson limit of \code{nbinom1()} is a dispersion near
+zero. It is not flagged, here or in \code{fit$fit_health$convergence_status}, so
+check for a dispersion estimate near zero yourself.}
 
 \item{df_student_ceiling_thresh}{Numeric scalar. A \code{student()} degrees-of-freedom
 estimate at or above this value is reported as a

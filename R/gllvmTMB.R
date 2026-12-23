@@ -114,6 +114,8 @@
 #'   Joined fields are available to fixed effects but cannot be coefficient
 #'   bases, grouping columns, or covariance sources. In wide input, key this
 #'   table by the synthetic column name `trait` and omit the `trait` argument.
+#'   A main effect of such a field needs `0 +`, as in
+#'   `traits(...) ~ 0 + pathway`, because trait intercepts already contain it.
 #' @param trait Name of the column holding the trait factor (the
 #'   "trait" dimension of the unit × trait response matrix). Default
 #'   `"trait"`.
@@ -246,14 +248,22 @@
 #'   expression evaluated in `data` (for example `weights = wt` when `wt` is a
 #'   column). A column of `data` takes precedence over a variable of the same
 #'   name in the calling environment. Family-conditional semantics
-#'   (lme4 / glmmTMB convention):
+#'   (glmmTMB convention):
 #'   * For **non-binomial** families, `weights` is interpreted as per-
 #'     observation likelihood multipliers — each row's log-likelihood
 #'     contribution is multiplied by `weights[i]`. This matches the
-#'     `weights` argument of `lme4::lmer()`, `glmmTMB::glmmTMB()` and
-#'     `stats::glm()`. Use this for relative-abundance weighting
-#'     (`sqrt(p_si)`), inverse-variance weighting (`1 / var_i` for
-#'     heteroscedastic Gaussian fits), or to down-weight outliers.
+#'     `weights` argument of `glmmTMB::glmmTMB()`. Use this for
+#'     relative-abundance weighting (`sqrt(p_si)`) or to down-weight
+#'     outliers.
+#'     These are not precision weights: do not pass `1 / var_i` to handle
+#'     unequal Gaussian residual variances. For Gaussian rows without
+#'     latent or random terms, `sigma_eps^2` is the weighted mean of the
+#'     squared residuals, `sum(w * r^2) / sum(w)`, not the residual
+#'     variance of an observation with weight 1.
+#'     With any latent or random term, the overall scale of the weights
+#'     changes the estimated loadings and variances, because the weights
+#'     multiply the data term but not the random-effect term. Scale the
+#'     weights to mean 1.
 #'     Must be non-negative and finite; `weights[i] = 0` zeroes that
 #'     row's contribution to the joint NLL.
 #'     Non-unit likelihood weights define a weighted estimating objective,
@@ -367,7 +377,8 @@
 #'   `engine = "julia"`, which aborts (class `gllvmTMB_julia_unsupported_arg`).
 #' @param Xcoef_fixed Optional named numeric vector of fixed-effect
 #'   coefficient constraints. Names must match the expanded fixed-effect
-#'   design columns (`fit$X_fix_names`); values must currently be `0`,
+#'   design columns (`fit$X_fix_names`), and each must match only one column;
+#'   values must currently be `0`,
 #'   pinning those coefficients exactly at structural zero. Use this when a
 #'   predictor is meaningful for some responses but should be fixed at zero
 #'   for others. Native TMB fits use a parameter map; admitted
@@ -774,8 +785,8 @@
 #' # Exact zero observation error with two named dense kernels.
 #' # Here the simulated covariance is entirely represented by the two kernel
 #' # tiers, each with a shared loading and trait-specific Psi variances.
-#' set.seed(19)
-#' n_kernel <- 12L
+#' set.seed(7)
+#' n_kernel <- 30L
 #' unit_id <- paste0("u", seq_len(n_kernel))
 #' K_phy <- 0.65 ^ abs(outer(seq_len(n_kernel), seq_len(n_kernel), "-"))
 #' K_tip <- diag(n_kernel)
@@ -1307,6 +1318,15 @@ gllvmTMB <- function(
       rewrite$data_long,
       ".gllvmTMB_traits_source_row"
     ) <- rewrite$source_row
+    ## Units that have a row in the wide data but no stacked cell (#1952).
+    wide_unit <- unit %||% site %||% "site"
+    all_na_units <- setdiff(
+      .empty_factor_levels(rewrite$data_long[[wide_unit]]),
+      .empty_factor_levels(data[[wide_unit]])
+    )
+    if (length(all_na_units)) {
+      attr(rewrite$data_long, "gllvmTMB_all_na_units") <- all_na_units
+    }
     recurse_args <- list(
       formula = rewrite$formula_long,
       data = rewrite$data_long,
@@ -1719,6 +1739,7 @@ gllvmTMB <- function(
       unwrap = TRUE
     )
   }
+  .column_data_assert_not_trait_aliased(formula, trait, column_vars)
   column_coef_spec <- .parse_column_coef_formula(
     formula = formula,
     trait_col = trait,
@@ -1822,6 +1843,9 @@ gllvmTMB <- function(
       .column_coef_rewrite_estimated_phylo(formula[[3L]], column_coef_spec)
     }
   }
+  ## Keep the keywords as written: desugaring maps them onto shared engine
+  ## terms, and a refusal must name the one the user typed (#1937).
+  structured_keywords <- .structured_keywords_written(formula)
   formula <- desugar_brms_sugar(
     formula,
     trait_col = trait,
@@ -1856,6 +1880,7 @@ gllvmTMB <- function(
   ## spatial = "off"; that path is removed in 0.2.0 because the
   ## single-response sdmTMB() engine is no longer bundled.
   parsed <- parse_multi_formula(formula, trait_col = trait)
+  parsed$structured_keywords <- structured_keywords
   if (isTRUE(temporal_spec$active)) {
     has_stable_unit_component <- any(vapply(parsed$covstructs, function(cs) {
       identical(all.vars(cs$group), site)
@@ -2038,9 +2063,20 @@ gllvmTMB <- function(
       ci_level       = ci_level,
       ci_nboot       = ci_nboot,
       ci_seed        = ci_seed,
+      julia_bridge   = isTRUE(control$julia_bridge),
       call           = match.call()
     ))
   }
+  ## Refuse unit levels that were already empty in the supplied data (#1952).
+  ## Any level still empty here lost its rows because every response is NA.
+  ## Only a latent() / indep() / dep() term on the unit gives such a level a
+  ## score, so a model without one (for example phylogenetic terms only, with
+  ## the levels taken from the tree) is left alone.
+  has_unit_tier <- any(vapply(parsed$covstructs, function(cs) {
+    cs$kind %in% c("rr", "diag") && identical(deparse(cs$group), site)
+  }, logical(1)))
+  if (has_unit_tier) .abort_empty_unit_levels(data_original, site)
+  attr(data, "gllvmTMB_all_na_units") <- .empty_factor_levels(data[[site]])
   fit_once <- function(.control) gllvmTMB_multi_fit(
     parsed,
     data,
@@ -2852,6 +2888,22 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
         fixed_formula, data, trait_col = trait_col
       )
     }
+    ## Include keeps the NA-response rows, so a non-finite weight on one of
+    ## them used to reach .validate_observed_weights and was reported as an
+    ## observed cell (#2051). Drop mode never validates those rows. Replace
+    ## only the non-finite weights on missing-response rows; an NA weight on
+    ## an observed row is left in place and still aborts. The value is 1, not
+    ## 0, so that it is also a valid binomial trial count and leaves unit
+    ## weights unit; the row itself is masked out of the likelihood.
+    if (!is.null(weights) && is.null(dim(weights)) &&
+        is.numeric(weights) && length(weights) == n_row &&
+        any(response_missing)) {
+      bad <- response_missing & !is.finite(weights)
+      if (any(bad)) {
+        weights <- as.numeric(weights)
+        weights[bad] <- 1
+      }
+    }
     return(list(
       data = data,
       weights = weights,
@@ -3377,7 +3429,13 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param allow_nongaussian_reml Permit `REML = TRUE` for non-Gaussian families.
 #'   Default `FALSE`; the restricted likelihood is defined by a Gaussian
 #'   marginalisation, so this is an escape hatch, not an endorsement.
-#' @param ... Reserved for future use. Currently ignored with a warning.
+#' @param julia_bridge If `TRUE`, `engine = "julia"` also accepts NB1 and
+#'   per-trait ordinal models with fixed-effect covariates. These are
+#'   experimental point fits without confidence intervals. The default `FALSE`
+#'   refuses them. Ignored when `engine = "tmb"`.
+#' @param ... Reserved for future use. Currently ignored with a warning,
+#'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
+#' @param opt Not a setting. Supplying it is an error that points to `optArgs`.
 #'
 #' @return A `gllvmTMBcontrol` list.
 #'
@@ -3392,6 +3450,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' 2. If that fails to converge cleanly, switch the optimiser to
 #'    `optim` with `BFGS`:
 #'    `gllvmTMBcontrol(optimizer = "optim", optArgs = list(method = "BFGS"))`.
+#'    This fallback does not help zero-inflated families. Judge such a fit by
+#'    `fit$fit_health$convergence_status`, `max_gradient` and
+#'    `min_random_curvature` (a large gradient or a curvature near zero means
+#'    the fit is not a maximum), not by `converged` alone, which is also
+#'    `FALSE` for a sound fit with a parameter at its boundary.
 #' 3. `start_method = list(method = "res", jitter.sd = 0.2)` is
 #'    **soft-deprecated as of 0.6.0** and warns once per session. It still
 #'    fits: it decomposes the fixed-effect residual matrix into starting
@@ -3650,8 +3713,22 @@ gllvmTMBcontrol <- function(
   svd_start = TRUE,
   va_polish = TRUE,
   priors = NULL,
-  ...
+  ## Appended after every pre-existing argument so that adding it does not
+  ## shift the position of any argument a caller may pass positionally.
+  julia_bridge = FALSE,
+  ...,
+  ## Not a setting. R matches `opt =` to several arguments and stops before
+  ## the body runs, so the misspelling of `optArgs` gets its own name after
+  ## the dots, where it can be refused with a useful message (#1954).
+  opt
 ) {
+  if (!missing(opt)) {
+    cli::cli_abort(c(
+      "{.arg opt} is not a setting of {.fn gllvmTMBcontrol}.",
+      "i" = "Pass native optimiser settings through {.arg optArgs}, and choose the solver with {.arg optimizer} ({.val nlminb} or {.val optim}).",
+      ">" = "For example: {.code gllvmTMBcontrol(optArgs = list(control = list(iter.max = 200, eval.max = 250)))}."
+    ), class = "gllvmTMB_control_opt_typo")
+  }
   ## Did the CALLER name `aghq_ridge`, or is this the package default? The
   ## distinction is load-bearing and must be captured before any other
   ## statement can touch the promise.
@@ -3731,6 +3808,7 @@ gllvmTMBcontrol <- function(
   allow_nongaussian_reml <- .gllvmTMB_as_flag(
     allow_nongaussian_reml, "allow_nongaussian_reml"
   )
+  julia_bridge <- .gllvmTMB_as_flag(julia_bridge, "julia_bridge")
   aghq_iter_cap <- .gllvmTMB_as_count(aghq_iter_cap, "aghq_iter_cap")
   aghq_n_adapt <- .gllvmTMB_as_count(aghq_n_adapt, "aghq_n_adapt")
   aghq_escalate_patience <- .gllvmTMB_as_count(
@@ -3833,6 +3911,12 @@ gllvmTMBcontrol <- function(
       ">" = "Use {.code init_jitter = 0} to disable jitter between restarts."
     ))
   }
+  if (isTRUE(list(...)[["REML"]])) {
+    cli::cli_abort(c(
+      "{.arg REML} is not an argument of {.fn gllvmTMBcontrol}.",
+      ">" = "Pass it to {.fn gllvmTMB} directly: {.code gllvmTMB(..., REML = TRUE)}."
+    ), class = "gllvmTMB_control_reml")
+  }
   if (...length() > 0L) {
     cli::cli_warn(
       "Extra arguments to {.fun gllvmTMBcontrol} are ignored in this version."
@@ -3881,7 +3965,8 @@ gllvmTMBcontrol <- function(
     warn_runaway = warn_runaway,
     laplace_warn_thresh = laplace_warn_thresh,
     laplace_auto_refit = laplace_auto_refit,
-    allow_nongaussian_reml = allow_nongaussian_reml
+    allow_nongaussian_reml = allow_nongaussian_reml,
+    julia_bridge = julia_bridge
   )
   if (!is.null(priors)) {
     control$prior_table <- priors

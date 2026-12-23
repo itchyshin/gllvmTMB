@@ -184,3 +184,35 @@ test_that("simulate_unit_trait(): a gllvmTMB fit recovers between-unit Lambda_B"
   }
   expect_gt(off_cor, 0.90)
 })
+
+test_that("simulate_unit_trait(): sigma2_eps is used per trait (#2130)", {
+  sim <- function(sigma2_eps) {
+    s <- simulate_unit_trait(
+      n_units = 200, n_obs_per_unit = 2, n_traits = 2, alpha = c(0, 0),
+      sigma2_eps = sigma2_eps, seed = 1
+    )
+    expect_identical(s$truth$sigma2_eps, sigma2_eps)
+    unname(c(tapply(s$data$value, s$data$trait, stats::sd)))
+  }
+  zero_first <- sim(c(0, 4))
+  expect_identical(zero_first[[1L]], 0)
+  expect_equal(zero_first[[2L]], 2, tolerance = 0.1)
+  expect_identical(sim(c(4, 0))[[2L]], 0)
+})
+
+test_that("simulate_unit_trait(): one sigma2_eps equals the repeated value (#2130)", {
+  one <- simulate_unit_trait(n_units = 5, n_traits = 3, sigma2_eps = 0.7, seed = 2)
+  three <- simulate_unit_trait(n_units = 5, n_traits = 3, sigma2_eps = rep(0.7, 3), seed = 2)
+  expect_identical(one$data, three$data)
+})
+
+test_that("simulate_unit_trait(): sigma2_eps of another length is refused (#2130)", {
+  expect_error(simulate_unit_trait(n_traits = 2, sigma2_eps = c(1, 2, 3)), "sigma2_eps")
+  expect_error(simulate_unit_trait(n_traits = 2, sigma2_eps = numeric(0)), "sigma2_eps")
+})
+
+test_that("simulate_unit_trait(): a design with no rows names the argument (#2131)", {
+  expect_error(simulate_unit_trait(n_units = 0), "n_units.*at least 1")
+  expect_error(simulate_unit_trait(n_obs_per_unit = 0), "n_obs_per_unit.*at least 1")
+  expect_error(simulate_unit_trait(n_traits = 0), "n_traits.*at least 1")
+})

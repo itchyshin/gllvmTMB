@@ -633,7 +633,8 @@ tweedie <- function(link = "log", p = NULL) {
 #' to satisfy \code{Y >= C} for some censoring limit \code{C} (e.g. a
 #' detection ceiling). Supply the response as \code{cbind(y, censored) ~
 #' ...}, where column 1 is the observed count (uncensored rows) or the
-#' censoring limit \code{C} (censored rows), and column 2 is a strict
+#' censoring limit \code{C} (censored rows; a whole number of at least 1),
+#' and column 2 is a strict
 #' \code{\{0, 1\}} right-censoring indicator per row. A plain \code{y ~
 #' ...} response is also accepted and treats every row as uncensored
 #' (identical to \code{\link{poisson}()}). Left-censoring and
@@ -916,17 +917,19 @@ delta_poisson_link_lognormal <- function(link1 = "log", link2 = "log") {
 #' betabinomial(link = "logit")
 #' @rdname families
 betabinomial <- function(link = "logit") {
+  # The compiled likelihood (family id 8) forms the mean with invlogit.
+  # Recognise cloglog so an unquoted name still reaches this refusal,
+  # rather than being offered as a link the fitter can fit.
   link_name <- .gllvm_link(substitute(link), link, c("logit", "cloglog"),
                            "betabinomial()")$name
-  if (!link_name %in% c("logit", "cloglog")) {
+  if (!identical(link_name, "logit")) {
     cli::cli_abort(c(
-      "{.fn betabinomial} supports only logit and cloglog links.",
+      "{.fn betabinomial} supports only the logit link.",
       "i" = "Received {.val {link_name}}.",
-      ">" = "Pass {.code link = \"logit\"} (the default) or {.code link = \"cloglog\"}."
+      ">" = "Pass {.code link = \"logit\"} (the default)."
     ))
   }
-  .gllvm_family("betabinomial", link_name, link_name,
-                c("logit", "cloglog"))
+  .gllvm_family("betabinomial", "logit", "logit", "logit")
 }
 
 

@@ -210,10 +210,11 @@
 ## ever TRUE for the single-block `rr_B`-only fits this gap applies to, so
 ## no further structural check is needed.
 ##
-## `predict()` and conditional `simulate()` now reconstruct their own
-## predictors from the final stored modes. Other consumers of `report$eta`
-## must still account for this gap. The legacy warning helper remains below
-## for existing internal callers and its characterization tests.
+## `predict()` and conditional `simulate()` reconstruct the training-row
+## predictor from the final stored modes. After fitting, `gllvmTMB_multi_fit()`
+## rewrites the stored `fit$report$eta` onto that same conditional scale so
+## in-sample `predict()`, residuals, and other `report$eta` consumers agree
+## (#1925). A raw `obj$report()` on the AGHQ tape is still base-only.
 # Recover the conditional modes at the final AGHQ parameter estimate.  The
 # final quadrature tape stores them as units by axes; some newer fit objects
 # also carry the transposed form explicitly for ordination extractors.
@@ -237,6 +238,7 @@
   eta <- as.numeric(object$report$eta)
   if (!isTRUE(object$aghq$used) || isTRUE(object$aghq$nested_poisson)) return(eta)
   mode <- .aghq_conditional_modes(object)
+  if (isTRUE(object$aghq$report_eta_includes_z_B)) return(eta)
   site <- object$tmb_data$site_id + 1L
   trait <- object$tmb_data$trait_id + 1L
   loadings <- object$report$Lambda_B
@@ -249,6 +251,33 @@
                    class = "gllvmTMB_aghq_modes_unavailable")
   }
   eta + rowSums(loadings[trait, , drop = FALSE] * mode[site, , drop = FALSE])
+}
+
+## Align stored `report$eta` with the training-row conditional predictor that
+## `predict()` and `.aghq_conditional_training_eta()` use (#1925). Idempotent.
+## A report taken from the tape again, for example at perturbed parameters, is
+## base-only: reset `aghq$report_eta_includes_z_B` when storing one. The nested
+## Poisson route already reports the full predictor. Invalid modes must not
+## lose a finished fit, so they leave the base-only predictor with a warning.
+.aghq_sync_report_training_eta <- function(fit) {
+  if (!isTRUE(fit$aghq$used) || isTRUE(fit$aghq$nested_poisson) ||
+      isTRUE(fit$aghq$report_eta_includes_z_B)) {
+    return(fit)
+  }
+  eta <- tryCatch(
+    .aghq_conditional_training_eta(fit),
+    gllvmTMB_aghq_modes_unavailable = function(e) NULL
+  )
+  if (is.null(eta)) {
+    cli::cli_warn(c(
+      "This AGHQ fit has no valid latent modes, so {.code fit$report$eta} omits the between-unit latent contribution.",
+      ">" = "Refit the model, or use {.code predict(fit, re_form = ~0)} for fixed-effects-only predictions."
+    ), class = "gllvmTMB_aghq_report_eta_base_only")
+    return(fit)
+  }
+  fit$report$eta <- eta
+  fit$aghq$report_eta_includes_z_B <- TRUE
+  fit
 }
 
 .aghq_warn_re_gap <- function(object, fn_label) {

@@ -257,6 +257,66 @@ test_that("Heteroscedastic Gaussian: weights move sigma_eps", {
 })
 
 # ----------------------------------------------------------------------
+# Test 4b (#1718): Gaussian weights are likelihood multipliers, not lmer()
+# precision weights. The two tests pin what ?gllvmTMB says about them.
+make_1718 <- function(n_sites, lambda) {
+  set.seed(1718)
+  df <- expand.grid(
+    trait = factor(c("t1", "t2", "t3")), site = factor(seq_len(n_sites))
+  )
+  v <- stats::runif(nrow(df), 0.5, 5)
+  z <- stats::rnorm(n_sites)
+  df$value <- lambda[df$trait] * z[df$site] +
+    stats::rnorm(nrow(df), sd = sqrt(v))
+  df$w <- 1 / v
+  df
+}
+
+test_that("without a latent term sigma_eps^2 is the weighted mean squared residual (#1718)", {
+  df <- make_1718(100L, c(0, 0, 0))
+  fit_scaled <- function(scale) {
+    df$w <- df$w * scale
+    suppressMessages(suppressWarnings(gllvmTMB::gllvmTMB(
+      value ~ 0 + trait, data = df, weights = df$w, silent = TRUE
+    )))
+  }
+  fit <- fit_scaled(1)
+  fit_lm <- stats::lm(value ~ 0 + trait, data = df, weights = w)
+  ## Same coefficients as lm(), so the same residuals.
+  r <- stats::residuals(fit_lm)
+  sigma2 <- fit$tmb_obj$report()$sigma_eps^2
+  expect_equal(sigma2, sum(df$w * r^2) / sum(df$w), tolerance = 1e-4)
+  ## lm() and lmer() report the variance of a weight-1 observation instead.
+  expect_gt(sigma2, 1.5 * summary(fit_lm)$sigma^2)
+  ## The scale of the weights does not matter here.
+  expect_equal(fit_scaled(4)$tmb_obj$report()$sigma_eps^2, sigma2, tolerance = 1e-4)
+})
+
+test_that("with a latent term the loadings move with the weight scale (#1718)", {
+  skip_on_cran()
+  df <- make_1718(400L, c(0.8, 0.6, -0.5))
+  loading_ss <- function(scale) {
+    df$w <- df$w / mean(df$w) * scale
+    fit <- suppressMessages(suppressWarnings(gllvmTMB::gllvmTMB(
+      value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
+      data = df, weights = df$w, silent = TRUE
+    )))
+    expect_equal(fit$opt$convergence, 0L)
+    sum(fit$report$Lambda_B^2)
+  }
+  expect_gt(loading_ss(4), 1.5 * loading_ss(1))
+})
+
+test_that("the weights help does not recommend inverse-variance weights (#1718)", {
+  rd <- test_path("..", "..", "man", "gllvmTMB.Rd")
+  skip_if_not(file.exists(rd))
+  help_text <- paste(readLines(rd), collapse = " ")
+  expect_no_match(help_text, "lme4::lmer", fixed = TRUE)
+  expect_no_match(help_text, "inverse-variance weighting", fixed = TRUE)
+  expect_match(help_text, "These are not precision weights", fixed = TRUE)
+})
+
+# ----------------------------------------------------------------------
 # Test 5: binomial trial-count semantics preserved.
 # weights = n_trials must continue to work as the alternative-API trial
 # count, bit-for-bit equivalent to cbind(succ, fail). The new likelihood-

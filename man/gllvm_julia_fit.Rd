@@ -85,7 +85,8 @@ fixed-effect X remain loud gates.}
 
 \item{ci_seed}{Seed passed to the Julia bootstrap CI route.}
 
-\item{...}{Passed to \code{\link[=gllvm_julia_setup]{gllvm_julia_setup()}} (\code{jl_path}, \code{julia_home}).}
+\item{...}{Passed to \code{\link[=gllvm_julia_setup]{gllvm_julia_setup()}} (\code{jl_path}, \code{julia_home},
+\code{julia_project}).}
 }
 \value{
 A list of class \code{gllvmTMB_julia} with the bridge contract fields

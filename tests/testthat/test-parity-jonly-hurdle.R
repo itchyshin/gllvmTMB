@@ -22,7 +22,9 @@ test_that("separate occurrence and truncated Poisson fits match Julia's hurdle f
   )
   positive <- gllvmTMB(
     y ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
-    data = dat[dat$present == 1L, ],
+    # Sites with no positive count contribute nothing to this part, and this
+    # package refuses empty unit levels, so drop them.
+    data = droplevels(dat[dat$present == 1L, ]),
     trait = "trait",
     unit = "site",
     family = truncated_poisson(),

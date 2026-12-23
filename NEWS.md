@@ -139,6 +139,15 @@
   The diagnostic reports likelihood differences without confidence intervals.
 
 
+* A Gaussian `spatial_indep()` fit whose range and field scales never left their
+  starting values, with a likelihood equal to the model without a spatial field,
+  now reports `convergence_status = "not_converged"`. `check_gllvmTMB()` adds a
+  failing `spatial_no_field_plateau` row. Estimates and the log-likelihood do not
+  change. The check covers unweighted ML fits with an identity link in which the
+  spatial field, with separate or shared (`common = TRUE`) trait variances, is
+  the only random effect. It does not detect a poor fit whose spatial scales did
+  move.
+
 * Explicit AGHQ node counts now support a single ordinary rank-one
   `latent(..., unique = TRUE)` block in complete Poisson log-link panels
   with at least three traits, unit weights, and unconstrained parameters.

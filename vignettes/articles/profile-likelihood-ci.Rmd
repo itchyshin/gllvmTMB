@@ -179,7 +179,11 @@ boundary. Current profile helpers use these conventions:
   corresponding endpoint;
 * an infinite endpoint means the threshold was not crossed before the
   parameter limit;
-* `NA` means the profile failed or did not provide enough usable evaluations.
+* `NA` means the profile failed, did not provide enough usable evaluations,
+  or fell below the fitted objective before it reached the cutoff. In the last
+  case the fit is not the lowest point along that parameter, which usually
+  means the parameter is not identified separately from another one. The
+  warning from `confint()` says which case applies to each limit.
 
 The direct wrapper uses the standard one-degree-of-freedom likelihood-ratio
 cutoff. Variance-component boundaries are non-regular, and this implementation

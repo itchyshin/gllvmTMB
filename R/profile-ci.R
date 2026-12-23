@@ -222,6 +222,28 @@
     }
     p_sub <- pars[idx]
     v_sub <- vals[idx]
+    ## BELOW THE FIT -- the trace fell below the fitted objective on this
+    ## side, so the fit is not the lowest point along this parameter and the
+    ## cutoff, which is measured from the fit, has no meaning here. A later
+    ## climb back through the cutoff is not a confidence limit: on a ridge
+    ## (a parameter not identified separately from another one) the Laplace
+    ## objective can drop into a second basin and return a spurious finite
+    ## crossing far from the estimate. The bound is unknown.
+    ##
+    ## Only the stretch from the estimate out to the first point above the
+    ## cutoff is judged, so a trace that reaches the cutoff first keeps its
+    ## bound. The margin is 5% of the cutoff (0.096 at level 0.95), far above
+    ## the 1e-6 to 1e-4 by which an ordinary converged fit misses its optimum.
+    outward <- order(abs(p_sub - mle_par))
+    first_above <- which(v_sub[outward] > thresh)
+    inner <- if (length(first_above)) {
+      outward[seq_len(first_above[[1L]])]
+    } else {
+      outward
+    }
+    if (any(is.finite(v_sub[inner]) & v_sub[inner] < mle_val - 0.05 * crit)) {
+      return(list(value = NA_real_, status = "below_fit"))
+    }
     e_sub <- v_sub - thresh
     pos <- which(e_sub > 0) # outside CI
     neg <- which(e_sub <= 0) # inside CI
@@ -311,6 +333,32 @@
   )
 }
 
+## How each bound of one profile ended: "crossed", "asymptotic", "truncated",
+## "below_fit" or "failed". This is a plain condition, so it does nothing
+## unless a caller listens for it; `tmbprofile_wrapper()` keeps its return
+## value. `confint()` listens, to say why a limit is `NA`.
+.profile_signal_bound_status <- function(lower, upper) {
+  signalCondition(structure(
+    class = c("gllvmTMB_profile_bound_status", "condition"),
+    list(message = "profile bound status", call = NULL,
+         lower = lower, upper = upper)
+  ))
+  invisible(NULL)
+}
+
+## Evaluate one `tmbprofile_wrapper()` call and return its value with the
+## status of each bound.
+.profile_with_bound_status <- function(expr) {
+  status <- c(lower = NA_character_, upper = NA_character_)
+  value <- withCallingHandlers(
+    expr,
+    gllvmTMB_profile_bound_status = function(cnd) {
+      status[] <<- c(cnd$lower, cnd$upper)
+    }
+  )
+  list(value = value, status = status)
+}
+
 ## ---- One-shot profile CI for a single parameter or lincomb ----------------
 
 #' Profile-likelihood CI for one parameter or linear combination
@@ -382,11 +430,20 @@
 #' asymptoting profile's outward slope decays toward zero, a truncated
 #' one's does not -- and the truncated case returns `NA`.
 #'
-#' `NA` therefore covers both genuine profile failure (e.g. `tmbprofile()`
-#' threw an error or returned too few points) and a bound that could not
-#' be determined within the search budget. `.profile_bounds()` reports
-#' which via its `lower_status`/`upper_status` fields
-#' (`"crossed"`, `"asymptotic"`, `"truncated"`, `"failed"`).
+#' A third case also returns `NA`: the trace **fell below the fitted
+#' objective** on that side, by more than 5% of the cutoff, before it reached
+#' the cutoff. The fit is then not the lowest point along this parameter, the
+#' cutoff measured from it has no meaning, and a later climb back through the
+#' cutoff is not a confidence limit. This happens when the parameter is not
+#' identified separately from another one, so that the likelihood is flat
+#' along a ridge, or when the fit stopped at a local optimum.
+#'
+#' `NA` therefore covers genuine profile failure (e.g. `tmbprofile()`
+#' threw an error or returned too few points), a bound that could not
+#' be determined within the search budget, and a trace that fell below the
+#' fit. `.profile_bounds()` reports which via its
+#' `lower_status`/`upper_status` fields
+#' (`"crossed"`, `"asymptotic"`, `"truncated"`, `"below_fit"`, `"failed"`).
 #'
 #' @keywords internal
 #' @export
@@ -461,6 +518,7 @@ tmbprofile_wrapper <- function(
   }
 
   if (is.null(prof) || nrow(prof) < 3L) {
+    .profile_signal_bound_status("failed", "failed")
     return(c(estimate = transform(mle_par), lower = NA_real_, upper = NA_real_))
   }
   bounds <- .profile_bounds(
@@ -469,6 +527,7 @@ tmbprofile_wrapper <- function(
     mle_par = mle_par,
     crit = crit
   )
+  .profile_signal_bound_status(bounds$lower_status, bounds$upper_status)
   c(
     estimate = transform(mle_par),
     lower = if (is.na(bounds$lower)) NA_real_ else transform(bounds$lower),

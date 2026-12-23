@@ -556,6 +556,7 @@ profile_ci_communality <- function(
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
+  .gllvmTMB_refuse_nested_inference(fit, "profile_ci_communality")
   .temporal_assert_no_iid_inference(fit, "profile_ci_communality")
   tier <- match.arg(tier)
   tier <- .normalise_level(tier, arg_name = "tier")
@@ -1190,6 +1191,7 @@ profile_ci_correlation <- function(
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
+  .gllvmTMB_refuse_nested_inference(fit, "profile_ci_correlation")
   .temporal_assert_no_iid_inference(fit, "profile_ci_correlation")
   tier <- match.arg(tier)
   tier <- .normalise_level(tier, arg_name = "tier")

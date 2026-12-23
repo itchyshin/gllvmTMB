@@ -758,14 +758,24 @@
   components
 }
 
+.gllvmTMB_refuse_nested_inference <- function(object, caller) {
+  if (isTRUE(object$aghq$nested_poisson)) {
+    ## Callers such as "predict(se.fit = TRUE)" already carry their brackets.
+    if (!grepl("(", caller, fixed = TRUE)) caller <- paste0(caller, "()")
+    route <- if (startsWith(object$aghq$kernel %||% "poisson", "poisson")) "Poisson" else "binomial"
+    cli::cli_abort(c(
+      "{.code {caller}} is unavailable for nested {route} AGHQ point fits.",
+      "i" = "This route has no standard errors yet. Its estimates, covariances, correlations and predictions can still be used.",
+      ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based inference."
+    ), class = c("gllvmTMB_aghq_inference_unsupported",
+                 "gllvmTMB_nested_poisson_inference_unsupported"))
+  }
+  invisible(TRUE)
+}
+
 .gllvmTMB_require_unweighted_inference <- function(object, caller, prior_curvature = FALSE) {
   .gllvmTMB_fixed_prior_inference(object, caller, prior_curvature)
-  if (isTRUE(object$aghq$nested_poisson)) {
-    cli::cli_abort(c(
-      "{.fn {caller}} is unavailable for nested Poisson AGHQ point fits.",
-      ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based inference."
-    ), class = "gllvmTMB_nested_poisson_inference_unsupported")
-  }
+  .gllvmTMB_refuse_nested_inference(object, caller)
   if (!isTRUE(object$likelihood_weights$active)) return(invisible(TRUE))
   cli::cli_abort(c(
     "{.fn {caller}} is not available for a non-unit weighted objective.",
@@ -9404,7 +9414,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Gradients are exact because the quadrature lives in the template and the
   ## adaptation points enter as DATA_.
   aghq_info <- list(
-    used = FALSE, k = NA_integer_, blocks = character(0),
+    used = FALSE, k = NA_integer_, route = "none", blocks = character(0),
     ## The LAPLACE path can now be penalised too (the ridge was unbundled at
     ## 4dc351ed), so `ridge_tau`/`penalised` are recorded on BOTH engines and
     ## every reporting surface reads the same two fields regardless of route.
@@ -9436,8 +9446,23 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       sum(names(opt$par) == "theta_rr_B") == n_traits &&
       sum(names(opt$par) == "theta_diag_B") == n_traits &&
       all(names(opt$par) %in% c("b_fix", "theta_rr_B", "theta_diag_B"))
-    ineligible <- if (nested_poisson) {
+    ## Every other nested case with free unique variances (R/aghq-nested.R).
+    ## The rank-one Poisson route above keeps its own solver.
+    nested_admit <- function(k, explicit) .aghq_nested_admission(
+      k, explicit, d_B,
+      tmb_data, tmb_map, names(opt$par), random,
+      structure_ok = isTRUE(use_rr_B) && isTRUE(use_diag_B) &&
+        !isTRUE(use_lv_B) && !isTRUE(use_mi_predictor) && !isTRUE(REML) &&
+        is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
+        is.null(obj$residual_sd_prior),
+      ridge = isTRUE(control$aghq_ridge_explicit) &&
+        !identical(as.numeric(control$aghq_ridge), Inf))
+    nested_general <- if (nested_poisson) NULL else
+      nested_admit(aghq_k_req, is.numeric(control$aghq) && isTRUE(control$aghq_explicit))
+    ineligible <- if (nested_poisson || !is.null(nested_general$kernel)) {
       NULL
+    } else if (!is.null(nested_general$reason) && is.numeric(control$aghq)) {
+      nested_general$reason
     } else if (aghq_k_req < 2L) {
       ## k = 1 IS the Laplace rule (single node at the mode), so a fit through
       ## it can only reproduce the Laplace answer -- and it reproduces it
@@ -9513,7 +9538,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ## irrelevant or actively misleading -- reproduced verbatim on a
         ## fit that ALREADY used `unique = FALSE` and still got told to use
         ## it. Pick the action line from the actual reason instead.
-        aghq_action <- if (grepl("^Stage 1a requires z_B", ineligible)) {
+        ## `aghq = "auto"` or `TRUE` never selects the nested engine. When it
+        ## would serve the model, say what to type; ask the admission rule
+        ## itself, with the node count the message recommends.
+        nested_by_number <- !is.numeric(control$aghq) && !nested_poisson &&
+          !is.null(nested_admit(9L, TRUE)$kernel)
+        aghq_action <- if (!is.null(nested_general$action)) {
+          nested_general$action
+        } else if (nested_by_number) {
+          "Only nested AGHQ with free unique variances can serve this model, and it runs only when you give a number. Type {.code aghq = 9} (or more) to use it, or drop {.arg aghq} to keep the Laplace fit."
+        } else if (grepl("^Stage 1a requires z_B", ineligible)) {
           "Ordinary {.fn latent} carries a per-trait Psi by default, which puts {.code s_B} in the random vector; AGHQ Stage 1a is loadings-only. Use {.code latent(..., unique = FALSE)} to make the model eligible, or drop {.arg aghq}."
         } else if (grepl("^(multinomial rows|zero-inflated rows|mi\\(\\) predictors|predictor-informed latent scores)", ineligible)) {
           "This model class is not yet supported by AGHQ. Drop {.arg aghq} (the default {.code integration = \"laplace\"} fits it)."
@@ -9524,7 +9558,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "{.arg aghq} was requested but AGHQ did not run; this is a plain Laplace fit.",
           "i" = "Reason: {ineligible}.",
           ">" = aghq_action
-        ), .frequency = "once", .frequency_id = "gllvmTMB-aghq-ineligible")
+        ), class = "gllvmTMB_aghq_ineligible",
+        .frequency = "once", .frequency_id = paste0("gllvmTMB-aghq-ineligible",
+          if (!is.null(nested_general$reason)) nested_general$reason,
+          if (nested_by_number) "-by-number"))
       }
     } else if (nested_poisson) {
       nested <- .aghq_poisson_unique_fit(tmb_data, opt, aghq_k_req, control)
@@ -9537,6 +9574,37 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         # Populate the TMB report at the quadrature estimates. The conditional
         # random-effect report uses the joint mode, not marginal quadrature.
         obj <- .aghq_poisson_report_backend(obj, nested$fn, opt$par)
+      }
+    } else if (!is.null(nested_general$kernel)) {
+      nested <- tryCatch(.aghq_nested_fit(tmb_data, opt, d_B, aghq_k_req,
+                                          nested_general$kernel, control),
+                         error = function(e) NULL)
+      if (is.null(nested)) {
+        aghq_info$reason <- "laplace: nested quadrature failed from every start"
+        cli::cli_warn("Nested AGHQ failed from every start; returning the Laplace fit.")
+      } else {
+        opt <- nested$opt
+        aghq_info <- nested$info
+        obj <- .aghq_poisson_report_backend(obj, nested$fn, opt$par)
+        if (!isTRUE(control$aghq_ridge_explicit)) {
+          cli::cli_inform(
+            "Nested AGHQ with free unique variances applies no loading ridge.",
+            .frequency = "once", .frequency_id = "gllvmTMB-aghq-nested-no-ridge")
+        }
+        if (!isTRUE(abs(aghq_info$node_change) <= 0.01)) {
+          cli::cli_warn(c(
+            "{.code aghq = {aghq_k_req}} is too few nodes for this fit.",
+            "i" = "With {aghq_k_req + 6L} nodes the log-likelihood changes by {signif(aghq_info$node_change, 2)}.",
+            ">" = "Refit with {.code aghq = {aghq_k_req + 6L}} and check that the estimates are stable."
+          ), class = "gllvmTMB_aghq_too_few_nodes")
+        }
+        if (!aghq_info$converged) {
+          cli::cli_warn(c(
+            "Nested AGHQ did not converge; the estimates may be unreliable.",
+            "i" = "{aghq_info$stop_reason}.",
+            ">" = "Try more traits or sites, a lower rank, or {.code aghq = FALSE}."
+          ), class = "gllvmTMB_aghq_not_converged")
+        }
       }
     } else {
       grid <- .gllvmTMB_aghq_grid(d_B, aghq_k_req)
@@ -10166,7 +10234,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         aghq_stop = aghq_stop, aghq_err = aghq_err, aghq_passes = aghq_passes,
         aghq_mode_shift = aghq_mode_shift, aghq_trace = aghq_trace,
         g_cur = g_cur, g_rel_cur = g_rel_cur,
-        converged = isTRUE(grepl("^converged", aghq_stop))
+        converged = isTRUE(grepl("^converged", aghq_stop)),
+        direct = !is.null(direct)
       )
       }
       ## SELECT ON THE FINAL OBJECTIVE. Penalised when a ridge is in force, because
@@ -10239,6 +10308,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         aghq_info <- list(
           used = TRUE,
           k = as.integer(aghq_k_req),
+          ## The rank-two Bernoulli solver replaces the template loop when it
+          ## verifies; otherwise the template route ran.
+          route = if (isTRUE(.r$direct)) "bernoulli_rank2" else "template",
           blocks = "z_B",
           ## Conditional modes of the unit scores z_B (d_B x n_sites, the
           ## layout of the z_B parameter block) at the final fixed parameters.
@@ -10480,8 +10552,19 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     )
     NULL
   } else if (isTRUE(aghq_info$nested_poisson)) {
-    sdreport_error <- "Standard errors are unavailable for nested Poisson AGHQ."
-    if (!isFALSE(control$se)) cli::cli_warn(sdreport_error)
+    sdreport_error <- if (isTRUE(aghq_info$nested_general)) {
+      "Standard errors are unavailable for nested AGHQ."
+    } else {
+      "Standard errors are unavailable for nested Poisson AGHQ."
+    }
+    ## Said once per session: every fit on this route would repeat it.
+    if (!isFALSE(control$se)) {
+      cli::cli_warn(c(
+        "Nested AGHQ has no standard errors yet; the estimates, covariances, correlations and predictions remain usable.",
+        ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based standard errors, or set {.code se = FALSE} to silence this."
+      ), class = "gllvmTMB_aghq_no_standard_errors",
+      .frequency = "once", .frequency_id = "gllvmTMB-aghq-nested-no-se")
+    }
     NULL
   } else if (isFALSE(control$se)) {
     sdreport_error <- "standard-error calculation skipped by gllvmTMBcontrol(se = FALSE)"
@@ -10648,7 +10731,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       random       = random,
       ## AGHQ provenance (Stage 1a). `used = FALSE` means the fit is the
       ## ordinary Laplace fit and `reason` says why.
-      aghq         = aghq_info,
+      aghq         = .aghq_core_info(aghq_info),
       trait_col    = trait,
       unit_col     = site,
       unit_obs_col = unit_obs,

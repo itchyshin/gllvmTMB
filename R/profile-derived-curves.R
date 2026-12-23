@@ -623,6 +623,7 @@ profile_communality <- function(
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
+  .gllvmTMB_refuse_nested_inference(fit, "profile_communality")
   tier <- match.arg(tier)
   tier_user <- if (tier %in% c("B", "W")) {
     if (tier == "B") "unit" else "unit_obs"
@@ -782,6 +783,7 @@ profile_correlation <- function(
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
+  .gllvmTMB_refuse_nested_inference(fit, "profile_correlation")
   tier <- match.arg(tier)
   tier_user <- switch(tier,
     B    = "unit",

@@ -34,7 +34,8 @@ issue_2083_long <- function() {
 
 issue_2083_fit <- function(formula, data, ...) {
   withr::local_envvar(c(OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1"))
-  TMB::openmp(1)
+  ## Name the DLL: an earlier file may have loaded another TMB package.
+  TMB::openmp(1, DLL = "gllvmTMB")
   gllvmTMB(
     formula,
     data = data,

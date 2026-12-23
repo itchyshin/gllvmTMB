@@ -2068,11 +2068,14 @@
     } else if (delta_restart && !is.null(restart_fold) &&
                isTRUE(configuration$phy == 1L) && isTRUE(configuration$tip == 0L)) {
       fit_rank <- function(ranks, arguments) {
-        do.call(gllvmTMB, c(list(
-          formula = .lv_rank_formula(formula, fit_terms, c(ranks, fixed_animal_ranks), phy_kernel,
-                                     censored_cv = censored_poisson_cv),
-          data = fit_data, unit = unit, family = family, REML = FALSE, estimator = "ml", engine = "tmb"
-        ), arguments))
+        .gllvmTMB_copy_warning_once(
+          do.call(gllvmTMB, c(list(
+            formula = .lv_rank_formula(formula, fit_terms, c(ranks, fixed_animal_ranks), phy_kernel,
+                                       censored_cv = censored_poisson_cv),
+            data = fit_data, unit = unit, family = family, REML = FALSE, estimator = "ml", engine = "tmb"
+          ), arguments)),
+          copy_state
+        )
       }
       result <- .lv_fit_delta_gamma_restarts(fit_model, fit_rank, fit_args, fit_expected, phy_kernel)
       restart_attempts[[length(restart_attempts) + 1L]] <<-

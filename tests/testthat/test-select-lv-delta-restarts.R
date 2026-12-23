@@ -194,3 +194,21 @@ test_that("the replacement rule and the fold 3 choices are pinned", {
   expect_lt(abs(cell(original) - 552.0614626), 1e-4)
   expect_lt(abs(cell(alternate) - 552.0733052), 1e-4)
 })
+
+test_that("delta restarts give the copied-row warning once for the whole selection", {
+  skip_on_cran()
+  fixture <- delta_restart_fixture("original")
+  # Report a copied row in every check, so each fit that skips the once-only
+  # wrapper adds a warning.
+  local_mocked_bindings(.gllvmTMB_exact_copy_rows = function(...) 2L)
+  n_warnings <- 0L
+  selected <- withCallingHandlers(
+    suppressMessages(delta_restart_select(fixture, delta_restarts = TRUE, ranks = list(phy = 1L, tip = 0L))),
+    gllvmTMB_exact_copy_rows = function(w) {
+      n_warnings <<- n_warnings + 1L
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_gt(length(selected$restart_attempts), 0L)
+  expect_identical(n_warnings, 1L)
+})

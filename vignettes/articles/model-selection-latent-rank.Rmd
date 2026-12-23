@@ -849,7 +849,9 @@ influence those estimates. All 16 fold scores are available and the
 example selects (1,1). A failed required fold leaves the grid undecided.
 
 For this design, `gaussian_restarts = TRUE` tries up to three
-starts per fit with a shared optimizer budget. The training fit
+starts per fit with a shared optimizer budget of 210, 145 and 145
+iterations for the three starts. (Julia's restart gives each of its three
+starts 500 iterations, the same cap as an ordinary fit.) The training fit
 for each fold is chosen by its training likelihood among starts
 that pass the fit checks. Inspect the attempt records alongside
 the fold scores.
@@ -900,11 +902,15 @@ different ranks on 8. (Julia 1.13.5 gave the same no-winner counts. With the
 default it chose a different rank on 2 datasets, so the two packages differed
 on 7 of the 19 instead of 8.) With the restart, R returned a winner on all 30 and
 changed its choice on 1 of the 19 datasets where its default had returned one.
-Julia's restart did worse on these data: it returned no winner on 19 of the 30,
-each time because at least one fold ended with "No eligible Gaussian kernel fit
-after three starts". The two packages chose the same ranks on 10 of the 11
-datasets where both restarts returned a winner. Read these counts as one
-simulation design, not as a rate for your data.
+Julia's restart returned a winner on 29 of the 30, on both Julia versions. The
+one without a winner is dataset 14: at ranks (2,2) all three starts in one
+fold stopped at the 500-iteration cap. The two packages chose the same ranks on
+26 of the 29 datasets where both restarts returned a winner. An earlier version
+of the Julia restart gave its three starts only 210, 145 and 145 iterations,
+the caps R's restart still uses. It returned no winner on 19 of the 30 because
+at least one fold ended with "No eligible Gaussian kernel fit after three
+starts". Read these counts as one simulation design, not as a rate for your
+data.
 
 The Julia companion uses the same two kernels and candidate grid.
 The entries in `rank_candidates` come from the terms' `name`

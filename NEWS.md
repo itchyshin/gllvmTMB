@@ -21,6 +21,21 @@
 * `gllvmTMB()` now names the wrong argument when a covariance keyword or a family is passed by position after the formula, for example "`unit_obs` must be a single column name", instead of failing with an opaque coercion error (refs #1906).
 
 * `weights = wt` now works in `gllvmTMB()` (long and `traits()` data), `screen_gllvmTMB()` and `ridge_path()` when `wt` is a column of `data`, as in `glmmTMB()`. The expression is evaluated in `data` first, so a column now takes precedence over a variable of the same name in the calling environment (refs #1920, #1940).
+* **Changed return value:** `fitted()` on a native `gllvmTMB()` fit now returns a numeric vector of fitted values in training-data row order, as `stats::fitted()` methods usually do, instead of a data frame. `fitted(fit)$est` no longer works: use `fitted(fit)`, or `predict(fit)` for the table with row identifiers. With `se.fit = TRUE` the standard errors are in the `"se.fit"` attribute. The fitted values and `predict()` are unchanged (refs #1919).
+
+* `getLoadings(rotate = "none")` now prints its rotation hint once per dataset, loading shape and level in an R session, instead of on every call. A second model on the same data with the same loading shape does not repeat the hint, even if its predictors differ. The loadings are unchanged (refs #1953).
+
+* `?gllvmTMBcontrol` now says which gradient `aghq_grad_tol` and `aghq_grad_tol_rel` check: the one with the quadrature points held fixed in the ordinary adaptation loop, and the full AGHQ objective's gradient after a cap-1 stall recovery or in the direct solver. Fits are unchanged (refs #1776).
+
+* Help for `extract_Sigma()`, `extract_repeatability()`, `bootstrap_Sigma()` and `extract_residual_split()` now uses the scale names of de Villemereuil et al. (2016). `link_residual = "none"` gives latent-scale summaries. `link_residual = "auto"` gives liability-scale summaries for binomial, ordinal and multinomial traits; for Poisson, negative binomial, Gamma, Tweedie and Beta traits it adds a distribution-specific variance approximation. No number changes (refs #1276).
+
+* `pedigree_to_A()` and `pedigree_to_Ainv_sparse()` now name how to build a
+  valid three-column pedigree when the input is too narrow, and duplicate-ID
+  refusals from `pedigree_to_A()` name how to fix the table. Invalid
+  `gllvmTMB_check_consistency(n_sim = )` values now name a usable integer
+  replicate count (refs #1247).
+
+* The note printed when the default between-unit Psi is skipped no longer names internal parameters (`theta_diag_B[t]`, `s_B`), and it names only the kind of trait that was skipped (for example "2 categorical-contrast traits") instead of listing binary, categorical-contrast and ordinal traits together. A fit that skips more than one kind keeps the combined wording. The warning for an explicit `indep()` on single-observation ordinal traits also drops the internal names. Which traits get a between-unit Psi is unchanged (refs #1580).
 
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 

@@ -59,13 +59,13 @@ run_one <- function(scenario, replicate) {
   output$ok <- fit$opt$convergence == 0L && is.finite(gradient) && gradient <= 1e-3
   phi <- fit$report$phi_beta[1L]
   pi <- fit$report$zi[1L]
-  eta <- fitted(fit, type = "link")$est[1L]
+  eta <- fitted(fit, type = "link")[1L]
   a <- plogis(eta) * phi
   b <- plogis(-eta) * phi
   output$estimate_pi <- pi
   output$estimate_p0 <- pi + (1 - pi) * pbeta(delta, a, b)
   output$estimate_p1 <- (1 - pi) * pbeta(1 - delta, a, b, lower.tail = FALSE)
-  output$estimate_mean <- fitted(fit)$est[1L]
+  output$estimate_mean <- fitted(fit)[1L]
   output$message <- paste(c(paste("optimizer", fit$opt$convergence, "gradient", gradient),
                             warnings), collapse = " | ")
   output

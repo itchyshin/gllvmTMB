@@ -32,8 +32,6 @@
 
 * `BIC()` and the `bic` column of `select_lv()` now take their sample size from the observed rows that enter the likelihood with positive weight. `nobs()` is unchanged: it counts every observed response, including a row with weight zero, and does not count a masked response. No current fit changes value, because the two counts differ only for an observed row with weight zero, and a fit with such a row on a non-binomial trait is still refused by `logLik()` and `BIC()` as a weighted objective. `aicc` in `select_lv()` keeps `nobs()` (refs #1905).
 
-* Internal: the health record of the variational prototype now stores the scaled limit used for the agreement of its starts, and the seed-12 test compares against that limit instead of a fixed 1e-6. The test still requires all four starts to be healthy, and it runs on CI again (refs #1851, #1725, #1740).
-
 * Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
 
 * `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).

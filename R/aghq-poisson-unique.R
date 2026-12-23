@@ -143,12 +143,14 @@
   opt$passes_requested <- NULL
   opt$passes_accepted <- NULL
   list(opt = opt, fn = fn, info = list(
-    used = TRUE, k = as.integer(k), blocks = c("z_B", "s_B"),
+    used = TRUE, k = as.integer(k), route = "poisson_rank1",
+    blocks = c("z_B", "s_B"),
     nested_poisson = TRUE, ridge_tau = ridge, penalised = is.finite(ridge),
     optimizer = "L-BFGS-B", converged = TRUE, n_starts = length(starts),
     start_used = best, par_shift = max(abs(opt$par - start)),
     reason = "nested quadrature for rank-one Poisson shared and unique effects",
-    stop_reason = fit$message))
+    ## `converged` is TRUE by construction here: the route does not measure it.
+    stop_reason = paste0(fit$message, " (converged is TRUE by construction, not measured)")))
 }
 
 .aghq_poisson_report_backend <- function(obj, fn, par) {

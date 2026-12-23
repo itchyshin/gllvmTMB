@@ -48,6 +48,13 @@
 #' aghq_psi_profile(fit_wide, "a", c(0.02, 0.1))
 #' @export
 aghq_psi_profile <- function(fit, trait, variance) {
+  if (inherits(fit, "gllvmTMB_multi") && isTRUE(fit$aghq$nested_general)) {
+    cli::cli_abort(c(
+      "This diagnostic is not available for the general nested AGHQ route.",
+      "i" = "It profiles the rank-one Poisson route only.",
+      ">" = "The estimates remain usable. For a profile, refit with {.code gllvmTMBcontrol(aghq = FALSE)}."
+    ), class = "gllvmTMB_aghq_psi_profile_fit")
+  }
   if (!inherits(fit, "gllvmTMB_multi") || !isTRUE(fit$aghq$nested_poisson) ||
       !isTRUE(fit$aghq$converged) || !identical(fit$aghq$ridge_tau, Inf)) {
     cli::cli_abort(c(

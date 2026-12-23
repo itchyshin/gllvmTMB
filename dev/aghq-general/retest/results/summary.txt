@@ -1,0 +1,58 @@
+steps 1200 of 1200 ; exit codes
+     
+        0
+  new 600
+  old 600
+largest R against Julia value difference 2.273737e-13 
+V1 MET new engine: better optimum exists 0 , not labelled 0 ; old engine: 1 , 1 
+V2 MET largest worsening 8.17829e-09 ; improved by over 1e-4: 1 
+V3 MET errors or timeouts old 0 new 0 ; unconverged old 0 new 0 
+V4 MET median ratio 1.5 middle 90% 1.32 1.7 ; median seconds 83.4455 124.042 
+largest change at 15 nodes, new minus old: -0.1573255 1.978408e-07 ; 9 against 15 nodes: 0.01346646 
+starts_agree
+       old
+setting FALSE TRUE
+     s1     2   98
+     s2     1   99
+     s3     1   99
+     s4     0  100
+     s5     2   98
+     s6     1   99
+       new
+setting FALSE TRUE
+     s1     2   98
+     s2     1   99
+     s3     5   95
+     s4     0  100
+     s5     3   97
+     s6     2   98
+      id      old_gain      new_gain    old_gain15    new_gain15 old_agree
+ s1-r095 -1.805414e-05 -1.805847e-05 -1.366780e-05 -1.358607e-05     FALSE
+ s1-r097 -1.699505e-09 -1.699505e-09 -2.249749e-09 -2.296588e-09     FALSE
+ s2-r003 -2.900875e-06 -2.900877e-06  3.601954e-06  3.602189e-06     FALSE
+ s3-r037 -9.538007e-08 -9.538019e-08 -7.697918e-08 -7.687186e-08      TRUE
+ s3-r067 -2.429271e-07 -2.429509e-07 -4.466360e-07 -4.381884e-07      TRUE
+ s3-r086 -4.194552e-06 -4.194542e-06  1.752461e-06  1.751220e-06     FALSE
+ s3-r098 -2.596896e-07 -2.596805e-07 -4.113612e-07 -4.211939e-07      TRUE
+ s3-r100 -4.315189e-08 -4.315189e-08 -2.004856e-08 -2.004856e-08      TRUE
+ s5-r043 -1.518856e-10 -1.518856e-10 -8.196821e-11 -8.196821e-11     FALSE
+ s5-r059  3.490072e-09  2.991783e-09  3.838750e-09  3.089099e-09      TRUE
+ s5-r091 -2.064985e-08 -2.064985e-08 -1.103217e-09 -9.364385e-10     FALSE
+ s6-r018  1.561454e-01 -5.724979e-06  1.573127e-01 -1.279544e-05      TRUE
+ s6-r094  2.121396e-10 -8.071765e-11 -5.595666e-10 -4.555432e-10     FALSE
+ new_agree n_best    sigma_gap
+     FALSE      7 2.280456e-03
+     FALSE     11 1.513920e-05
+     FALSE     16 7.607476e-04
+     FALSE     14 1.454507e-04
+     FALSE     11 2.519248e-04
+     FALSE     15 1.776312e-03
+     FALSE      9 2.329321e-04
+     FALSE     20 8.805128e-05
+     FALSE     15 5.730941e-06
+     FALSE     20 2.561029e-05
+     FALSE      7 1.966507e-04
+     FALSE     14 2.039528e-03
+     FALSE     14 1.028447e-05
+wide search (no rule): better optimum than new 0 , not labelled 0 ; than old 1 , 1 
+     id new_gain agree

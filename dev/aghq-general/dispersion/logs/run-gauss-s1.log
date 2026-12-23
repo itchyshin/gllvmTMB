@@ -1,0 +1,13 @@
+free fit: nll 1533.422 conv 0 evals 20 time 10s
+refined-grid check: fit grid 1533.4215 refined 1533.4193 diff 2.22e-03
+disp1 0.5: nll 1533.422 sigma1 0.606 conv 0 (9s)
+disp1 0.25: nll 1533.781 sigma1 0.731 conv 0 (24s)
+disp1 1: nll 1542.368 sigma1 0.002 conv 0 (17s)
+disp1 2: nll 1660.841 sigma1 0.002 conv 0 (11s)
+disp1 0.1: nll 1538.458 sigma1 0.491 conv 0 (43s)
+  disp1_fixed disp1_mle      dev   sigma1 sigma1_mle conv
+1        0.10    0.6353  20.1711 0.490862     0.4624    0
+2        0.25    0.6353   0.1215 0.730803     0.4624    0
+3        0.50    0.6353   0.0000 0.606158     0.4624    0
+4        1.00    0.6353  17.8942 0.002479     0.4624    0
+5        2.00    0.6353 254.8314 0.002479     0.4624    0

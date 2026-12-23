@@ -1,0 +1,1228 @@
+diff --git a/R/aghq-nested.R b/R/aghq-nested.R
+index a728ec7e4..5b4811706 100644
+--- a/R/aghq-nested.R
++++ b/R/aghq-nested.R
+@@ -475,10 +475,12 @@
+   finite <- values[is.finite(values)]
+   list(opt = opt, fn = fn, info = list(
+     used = TRUE, k = as.integer(k), blocks = c("z_B", "s_B"),
+-    ## Marks every nested route for the methods that read it. `ridge_tau` is
+-    ## NA, not Inf, so aghq_psi_profile() (rank-one Poisson only) refuses.
++    ## Marks every nested route for the methods that read it. No ridge is
++    ## applied, so `ridge_tau` is Inf like every other unpenalised fit;
++    ## aghq_psi_profile() refuses this route by name.
++    route = "nested",
+     nested_poisson = TRUE, nested_general = TRUE, kernel = kernel$name, d = d,
+-    ridge_tau = NA_real_, penalised = FALSE,
++    ridge_tau = Inf, penalised = FALSE,
+     optimizer = "L-BFGS-B", converged = converged, stop_reason = stop_reason,
+     grad_max = check$grad_max, grad_tol = tol,
+     node_change = node_change,
+diff --git a/R/aghq-poisson-unique.R b/R/aghq-poisson-unique.R
+index 4351dea3d..267a19314 100644
+--- a/R/aghq-poisson-unique.R
++++ b/R/aghq-poisson-unique.R
+@@ -143,12 +143,14 @@
+   opt$passes_requested <- NULL
+   opt$passes_accepted <- NULL
+   list(opt = opt, fn = fn, info = list(
+-    used = TRUE, k = as.integer(k), blocks = c("z_B", "s_B"),
++    used = TRUE, k = as.integer(k), route = "poisson_rank1",
++    blocks = c("z_B", "s_B"),
+     nested_poisson = TRUE, ridge_tau = ridge, penalised = is.finite(ridge),
+     optimizer = "L-BFGS-B", converged = TRUE, n_starts = length(starts),
+     start_used = best, par_shift = max(abs(opt$par - start)),
+     reason = "nested quadrature for rank-one Poisson shared and unique effects",
+-    stop_reason = fit$message))
++    ## `converged` is TRUE by construction here: the route does not measure it.
++    stop_reason = paste0(fit$message, " (converged is TRUE by construction, not measured)")))
+ }
+ 
+ .aghq_poisson_report_backend <- function(obj, fn, par) {
+diff --git a/R/aghq-psi-profile.R b/R/aghq-psi-profile.R
+index b1efd1fb3..dc7950d80 100644
+--- a/R/aghq-psi-profile.R
++++ b/R/aghq-psi-profile.R
+@@ -48,6 +48,13 @@
+ #' aghq_psi_profile(fit_wide, "a", c(0.02, 0.1))
+ #' @export
+ aghq_psi_profile <- function(fit, trait, variance) {
++  if (inherits(fit, "gllvmTMB_multi") && isTRUE(fit$aghq$nested_general)) {
++    cli::cli_abort(c(
++      "This diagnostic is not available for the general nested AGHQ route.",
++      "i" = "It profiles the rank-one Poisson route only.",
++      ">" = "The estimates remain usable. For a profile, refit with {.code gllvmTMBcontrol(aghq = FALSE)}."
++    ), class = "gllvmTMB_aghq_psi_profile_fit")
++  }
+   if (!inherits(fit, "gllvmTMB_multi") || !isTRUE(fit$aghq$nested_poisson) ||
+       !isTRUE(fit$aghq$converged) || !identical(fit$aghq$ridge_tau, Inf)) {
+     cli::cli_abort(c(
+diff --git a/R/aghq-report.R b/R/aghq-report.R
+index bfbc16997..814846bbb 100644
+--- a/R/aghq-report.R
++++ b/R/aghq-report.R
+@@ -7,39 +7,89 @@
+ ## fit that predates AGHQ entirely, `fit$aghq` is simply absent (NULL).
+ ## Every helper below treats NULL and `used = FALSE` identically: "Laplace".
+ 
++## The fields every `fit$aghq` carries, on every route and on the Laplace fit.
++## A route may add its own fields after these. `converged` is NA where the
++## route does not measure it; `ridge_tau` is Inf when there is no ridge.
++## Double brackets throughout: `$` would partly match `k` to `kernel`.
++.aghq_core_info <- function(info) {
++  info <- info %||% list()
++  used <- isTRUE(info[["used"]])
++  core <- list(
++    used = used,
++    k = info[["k"]] %||% NA_integer_,
++    route = info[["route"]] %||% if (used) "template" else "none",
++    blocks = info[["blocks"]] %||% character(0),
++    ridge_tau = info[["ridge_tau"]] %||% Inf,
++    penalised = isTRUE(info[["penalised"]]),
++    optimizer = info[["optimizer"]] %||% NA_character_,
++    converged = info[["converged"]] %||% NA,
++    stop_reason = info[["stop_reason"]] %||% NA_character_,
++    reason = info[["reason"]] %||% NA_character_,
++    n_starts = info[["n_starts"]] %||% NA_integer_,
++    start_used = info[["start_used"]] %||% NA_integer_
++  )
++  c(core, info[setdiff(names(info), names(core))])
++}
++
++## The route of a stored AGHQ fit, also for a fit saved before `route` existed.
++.aghq_route <- function(fit) {
++  info <- fit$aghq
++  if (is.null(info) || !isTRUE(info[["used"]])) return("none")
++  route <- info[["route"]]
++  if (!is.null(route)) return(route)
++  if (isTRUE(info[["nested_general"]])) "nested"
++  else if (isTRUE(info[["nested_poisson"]])) "poisson_rank1"
++  else "template"
++}
++
++## A convergence record the route itself measured, or NULL. The rank-one
++## Poisson route sets `converged` to TRUE by construction, so it has none.
++.aghq_measured_record <- function(fit) {
++  info <- fit$aghq
++  if (!isTRUE(info[["used"]]) || identical(.aghq_route(fit), "poisson_rank1")) {
++    return(NULL)
++  }
++  converged <- info[["converged"]]
++  if (length(converged) != 1L || is.na(converged)) return(NULL)
++  list(converged = isTRUE(converged),
++       stop_reason = as.character(info[["stop_reason"]] %||% NA_character_)[1L])
++}
++
++## How many unique SDs sit at zero, out of how many; NULL without unique SDs.
++.aghq_unique_sd_at_zero <- function(fit) {
++  par <- fit$opt$par
++  index <- which(names(par) == "theta_diag_B")
++  if (!length(index)) return(NULL)
++  n_zero <- fit$aghq[["n_boundary"]] %||% sum(exp(par[index]) < 1e-4)
++  c(zero = as.integer(n_zero), total = length(index))
++}
++
+ ## A short human-readable label for the engine that produced `fit`. Used by
+ ## print.gllvmTMB_multi(), summary.gllvmTMB_multi() (both in
+-## R/methods-gllvmTMB.R) and attached to the logLik() object so AIC()/BIC()
+-## can detect a cross-engine comparison.
+-##
+-## Deliberately reads only `fit$aghq$used`, `$k`, and `$reason` -- not
+-## `$blocks`/`$passes`/`$mode_shift` -- because those are provenance detail
+-## for `gllvmTMB_diagnose()`, not the one-line summary this label is for.
++## R/methods-gllvmTMB.R), anova() and attached to the logLik() object so
++## AIC()/BIC() can detect a cross-engine comparison. It names the route
++## (what the quadrature covers) and the loading ridge when there is one.
+ .aghq_engine_label <- function(fit) {
+   info <- fit$aghq
+   if (is.null(info) || !isTRUE(info$used)) {
+     return("Laplace")
+   }
+-  k <- info$k
+-  ## The node count isn't a separate field in `fit$aghq`; it's embedded in
+-  ## `$reason`'s "d = <d>, k = <k>, <nodes> node(s)" clause (R/fit-multi.R,
+-  ## the `aghq_info <- list(... reason = sprintf("quadrature on z_B (d = %d, k
+-  ## = %d, %d node%s); ...")` assignment). Parse it rather than recompute k^d,
+-  ## since d is not itself stored on `fit$aghq` either.
+-  n_nodes <- NA_integer_
+-  reason <- info$reason
+-  if (is.character(reason) && length(reason) == 1L) {
+-    m <- regmatches(reason, regexpr("[0-9]+(?=\\s*nodes?\\b)", reason, perl = TRUE))
+-    if (length(m) == 1L && nzchar(m)) {
+-      n_nodes <- suppressWarnings(as.integer(m))
+-    }
++  k <- info[["k"]]
++  what <- if (.aghq_route(fit) %in% c("nested", "poisson_rank1")) {
++    "free unique variances"
++  } else {
++    "loadings only"
++  }
++  tau <- info[["ridge_tau"]]
++  ridge <- if (is.numeric(tau) && length(tau) == 1L && is.finite(tau) && tau > 0) {
++    sprintf(", ridge tau = %s", format(tau))
++  } else {
++    ""
+   }
+-  if (!is.null(k) && !is.na(k) && !is.na(n_nodes)) {
+-    sprintf("AGHQ (k = %d, %d nodes)", as.integer(k), n_nodes)
+-  } else if (!is.null(k) && !is.na(k)) {
+-    sprintf("AGHQ (k = %d)", as.integer(k))
++  if (!is.null(k) && !is.na(k)) {
++    sprintf("AGHQ (k = %d, %s%s)", as.integer(k), what, ridge)
+   } else {
+-    "AGHQ"
++    sprintf("AGHQ (%s%s)", what, ridge)
+   }
+ }
+ 
+diff --git a/R/diagnose.R b/R/diagnose.R
+index 885cedf7c..882856321 100644
+--- a/R/diagnose.R
++++ b/R/diagnose.R
+@@ -221,7 +221,12 @@
+     max(se, na.rm = TRUE)
+   }
+   restart_history <- object$restart_history %||% data.frame()
+-  selected_restart <- if (
++  ## `restart_history` records the Laplace warm start. Its restart number is
++  ## not the AGHQ start, which is in `fit$aghq$start_used`.
++  aghq_fit <- isTRUE(object$aghq$used)
++  selected_restart <- if (aghq_fit) {
++    NA_integer_
++  } else if (
+     nrow(restart_history) > 0L &&
+       "selected" %in% names(restart_history) &&
+       any(restart_history$selected)
+@@ -298,7 +303,9 @@
+   converged <- identical(convergence_status, "converged")
+ 
+   health <- list(
+-    optimizer = if (nrow(restart_history) > 0L) {
++    optimizer = if (aghq_fit) {
++      object$aghq$optimizer %||% NA_character_
++    } else if (nrow(restart_history) > 0L) {
+       restart_history$optimizer[which.max(restart_history$selected)]
+     } else {
+       NA_character_
+@@ -1982,8 +1989,11 @@ check_gllvmTMB <- function(
+   is_mspl <- .gllvmTMB_is_mspl(object)
+   health <- object$fit_health %||% .gllvmTMB_build_fit_health(object)
+   hessian_rank <- .gllvmTMB_hessian_rank(object)
++  ## An AGHQ route that measured its own convergence is judged on that record;
++  ## the Laplace-style rows below would read the wrong objective.
++  aghq_record <- if (is_mspl) NULL else .aghq_measured_record(object)
+   rows <- list(
+-    .gllvmTMB_check_row(
++    if (is.null(aghq_record)) .gllvmTMB_check_row(
+       "optimizer_convergence",
+       if (isTRUE(health$convergence == 0L)) "PASS" else "FAIL",
+       health$convergence,
+@@ -1994,14 +2004,28 @@ check_gllvmTMB <- function(
+         health$message %||% "optimizer did not report clean convergence"
+       },
+       "try multiple starts, stronger starts, rescaling, or an alternative optimizer"
++    ) else .gllvmTMB_check_row(
++      "optimizer_convergence",
++      if (aghq_record$converged) "PASS" else "FAIL",
++      health$convergence,
++      "0",
++      paste0("AGHQ record: ", aghq_record$stop_reason),
++      "raise aghq, add traits or sites, lower the rank, or refit with gllvmTMBcontrol(aghq = FALSE)"
+     ),
+-    .gllvmTMB_check_row(
++    if (is.null(aghq_record)) .gllvmTMB_check_row(
+       "convergence_status",
+       if (identical(health$convergence_status, "converged")) "PASS" else "WARN",
+       health$convergence_status %||% NA_character_,
+       "converged",
+       "first match of not_converged, boundary, degenerate; a warning, not an error",
+       "see fit$fit_health$boundary_params and the gradient, Hessian and boundary rows"
++    ) else .gllvmTMB_check_row(
++      "convergence_status",
++      if (aghq_record$converged) "PASS" else "WARN",
++      if (aghq_record$converged) "converged" else "not_converged",
++      "converged",
++      "taken from the AGHQ route's own convergence record",
++      "see fit$aghq$stop_reason"
+     ),
+     .gllvmTMB_check_row(
+       "max_gradient",
+@@ -2147,7 +2171,15 @@ check_gllvmTMB <- function(
+         "number of optimizer starts recorded on the fit",
+         "refit with current gllvmTMB if provenance is missing"
+       ),
+-      .gllvmTMB_check_row(
++      if (isTRUE(object$aghq$used)) .gllvmTMB_check_row(
++        "aghq_start",
++        if (is.finite(object$aghq$start_used %||% NA_real_)) "PASS" else "INFO",
++        object$aghq$start_used %||% NA_integer_,
++        "finite start id",
++        sprintf("AGHQ start with the best final objective, of %s run",
++                object$aghq$n_starts %||% NA_integer_),
++        "restart_history above is the Laplace warm start, not the AGHQ start"
++      ) else .gllvmTMB_check_row(
+         "selected_restart",
+         if (is.finite(health$selected_restart)) "PASS" else "WARN",
+         health$selected_restart,
+@@ -2191,7 +2223,11 @@ check_gllvmTMB <- function(
+           flag,
+           "none",
+           "near-boundary loading or variance component detected",
+-          "consider lower rank, simpler covariance, or stronger starts"
++          if (is.null(.aghq_measured_record(object))) {
++            "consider lower rank, simpler covariance, or stronger starts"
++          } else {
++            "consider lower rank or simpler covariance"
++          }
+         ))
+       )
+     }
+@@ -2656,6 +2692,36 @@ check_gllvmTMB <- function(
+     }
+   }
+ 
++  ## An AGHQ route with no standard errors: the Hessian rows do not apply.
++  if (!is_mspl && isTRUE(object$aghq$nested_poisson) && is.null(object$sd_report)) {
++    no_se <- c("sdreport", "pd_hessian", "hessian_rank", "max_fixed_se")
++    rows <- lapply(rows, function(row) {
++      if (row$component %in% no_se) {
++        row$status <- "INFO"
++        row$value <- "withheld"
++        row$threshold <- "not applicable"
++        row$message <- "this AGHQ route has no standard errors; the estimates remain usable"
++        row$action <- "refit with gllvmTMBcontrol(aghq = FALSE) for Laplace-based inference"
++      }
++      row
++    })
++  }
++  unique_zero <- if (isTRUE(object$aghq$used)) .aghq_unique_sd_at_zero(object)
++  if (!is.null(unique_zero)) {
++    rows <- c(rows, list(.gllvmTMB_check_row(
++      "aghq_unique_sd_at_zero",
++      "INFO",
++      sprintf("%d of %d", unique_zero[["zero"]], unique_zero[["total"]]),
++      "none",
++      "unique SDs estimated at zero (the shared factors carry all of that trait's variation)",
++      if (unique_zero[["zero"]] > 0L) {
++        "a zero unique SD is a boundary estimate, not a failed fit"
++      } else {
++        "no unique SD is at zero"
++      }
++    )))
++  }
++
+   out <- do.call(rbind, rows)
+   rownames(out) <- NULL
+   out
+@@ -2878,7 +2944,17 @@ gllvmTMB_diagnose <- function(
+     hints <- c(hints, paste(binomial_screen$message[[1L]],
+                            binomial_screen$action[[1L]]))
+   }
+-  if (!isTRUE(san$converged)) {
++  aghq_rec <- san$aghq_record
++  if (!is.null(aghq_rec) && !isTRUE(san$converged)) {
++    hints <- c(
++      hints,
++      paste0(
++        "AGHQ did not converge: ", aghq_rec$stop_reason, ". ",
++        "More starts will not help; raise `aghq`, add traits or sites, lower ",
++        "the rank, or refit with `gllvmTMBcontrol(aghq = FALSE)`."
++      )
++    )
++  } else if (is.null(aghq_rec) && !isTRUE(san$converged)) {
+     hints <- c(
+       hints,
+       paste(
+@@ -2890,7 +2966,7 @@ gllvmTMB_diagnose <- function(
+       )
+     )
+   }
+-  if (!is_mspl && !isTRUE(object$likelihood_weights$active) &&
++  if (!is_mspl && is.null(aghq_rec) && !isTRUE(object$likelihood_weights$active) &&
+       isTRUE(object$use$rr_B) && !isTRUE(object$aghq$penalised) &&
+       any(object$tmb_data$family_id_vec == 1L) &&
+       (!isTRUE(san$converged) || identical(san$pd_hessian, FALSE))) {
+@@ -2901,7 +2977,17 @@ gllvmTMB_diagnose <- function(
+       "posterior SDs and compare prior scales before interpretation."
+     ))
+   }
+-  if (isTRUE(san$max_gradient >= gradient_thresh)) {
++  if (!is.null(aghq_rec) && !is.null(san$unique_sd_at_zero) &&
++      san$unique_sd_at_zero[["zero"]] > 0L) {
++    hints <- c(
++      hints,
++      sprintf(
++        "%d of %d unique SDs are at zero: the shared factors carry all of those traits' variation. This is a boundary estimate, not a failed fit.",
++        san$unique_sd_at_zero[["zero"]], san$unique_sd_at_zero[["total"]]
++      )
++    )
++  }
++  if (is.null(aghq_rec) && isTRUE(san$max_gradient >= gradient_thresh)) {
+     hints <- c(
+       hints,
+       paste(
+@@ -2915,7 +3001,7 @@ gllvmTMB_diagnose <- function(
+       )
+     )
+   }
+-  if (!isTRUE(san$pd_hessian)) {
++  if (!isTRUE(san$pd_hessian) && !(!is.null(aghq_rec) && is.na(san$pd_hessian))) {
+     hints <- c(
+       hints,
+       if (is_mspl) {
+@@ -2970,6 +3056,12 @@ gllvmTMB_diagnose <- function(
+     ,
+     drop = FALSE
+   ]
++  ## The AGHQ hint above already covers unique SDs at zero.
++  if (!is.null(aghq_rec) && !is.null(san$unique_sd_at_zero) &&
++      san$unique_sd_at_zero[["zero"]] > 0L) {
++    chk_warn <- chk_warn[!(chk_warn$value == "near_zero_sd_B" |
++                             chk_warn$component == "near_zero_psi_unit"), , drop = FALSE]
++  }
+   if (nrow(chk_warn) > 0L) {
+     for (i in seq_len(nrow(chk_warn))) {
+       row <- chk_warn[i, , drop = FALSE]
+diff --git a/R/extract-cutpoints.R b/R/extract-cutpoints.R
+index 9b15fcdb7..546f1073f 100644
+--- a/R/extract-cutpoints.R
++++ b/R/extract-cutpoints.R
+@@ -143,8 +143,13 @@ extract_cutpoints <- function(fit, quiet = FALSE) {
+   if (is.null(fit$sd_report) && length(taus) > 0L && !isTRUE(quiet)) {
+     cli::cli_inform(c(
+       "i" = "{.field tau_se} is {.code NA}: this fit has no {.field sd_report}.",
+-      ">" = "Compute standard errors without refitting:
++      ">" = if (.gllvmTMB_standard_errors_refused(fit)) {
++        paste0("Standard errors cannot be computed for this fit.",
++             .gllvmTMB_no_standard_errors_advice(fit))
++      } else {
++        "Compute standard errors without refitting:
+              {.code fit <- standard_errors(fit)}"
++      }
+     ))
+   }
+   if (!is.null(fit$sd_report)) {
+diff --git a/R/extractors.R b/R/extractors.R
+index d8f87c714..ba644bda5 100644
+--- a/R/extractors.R
++++ b/R/extractors.R
+@@ -694,7 +694,7 @@ extract_ordination <- function(
+     paste0(what, " is not available on an AGHQ fit."),
+     "i" = "Quadrature integrates the unit scores out, so the fit has no joint covariance for them. The point scores from {.fn getLV} and {.fn extract_ordination} are conditional modes.",
+     ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} (or {.code laplace_auto_refit = FALSE}) for score uncertainty."
+-  ), class = class)
++  ), class = c("gllvmTMB_aghq_inference_unsupported", class))
+ }
+ 
+ ## `fallback` is the AGHQ route's stored conditional modes (d x n): that tape
+diff --git a/R/fit-multi.R b/R/fit-multi.R
+index 4a1f04838..94a35ce0b 100644
+--- a/R/fit-multi.R
++++ b/R/fit-multi.R
+@@ -760,13 +760,15 @@
+ 
+ .gllvmTMB_refuse_nested_inference <- function(object, caller) {
+   if (isTRUE(object$aghq$nested_poisson)) {
+-    caller <- sub("()", "", caller, fixed = TRUE)
++    ## Callers such as "predict(se.fit = TRUE)" already carry their brackets.
++    if (!grepl("(", caller, fixed = TRUE)) caller <- paste0(caller, "()")
+     route <- if (startsWith(object$aghq$kernel %||% "poisson", "poisson")) "Poisson" else "binomial"
+     cli::cli_abort(c(
+-      "{.fn {caller}} is unavailable for nested {route} AGHQ point fits.",
++      "{.code {caller}} is unavailable for nested {route} AGHQ point fits.",
+       "i" = "This route has no standard errors yet. Its estimates, covariances, correlations and predictions can still be used.",
+       ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based inference."
+-    ), class = "gllvmTMB_nested_poisson_inference_unsupported")
++    ), class = c("gllvmTMB_aghq_inference_unsupported",
++                 "gllvmTMB_nested_poisson_inference_unsupported"))
+   }
+   invisible(TRUE)
+ }
+@@ -9376,7 +9378,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+   ## Gradients are exact because the quadrature lives in the template and the
+   ## adaptation points enter as DATA_.
+   aghq_info <- list(
+-    used = FALSE, k = NA_integer_, blocks = character(0),
++    used = FALSE, k = NA_integer_, route = "none", blocks = character(0),
+     ## The LAPLACE path can now be penalised too (the ridge was unbundled at
+     ## 4dc351ed), so `ridge_tau`/`penalised` are recorded on BOTH engines and
+     ## every reporting surface reads the same two fields regardless of route.
+@@ -9410,8 +9412,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+       all(names(opt$par) %in% c("b_fix", "theta_rr_B", "theta_diag_B"))
+     ## Every other nested case with free unique variances (R/aghq-nested.R).
+     ## The rank-one Poisson route above keeps its own solver.
+-    nested_general <- if (nested_poisson) NULL else .aghq_nested_admission(
+-      aghq_k_req, is.numeric(control$aghq) && isTRUE(control$aghq_explicit), d_B,
++    nested_admit <- function(k, explicit) .aghq_nested_admission(
++      k, explicit, d_B,
+       tmb_data, tmb_map, names(opt$par), random,
+       structure_ok = isTRUE(use_rr_B) && isTRUE(use_diag_B) &&
+         !isTRUE(use_lv_B) && !isTRUE(use_mi_predictor) && !isTRUE(REML) &&
+@@ -9419,6 +9421,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+         is.null(obj$residual_sd_prior),
+       ridge = isTRUE(control$aghq_ridge_explicit) &&
+         !identical(as.numeric(control$aghq_ridge), Inf))
++    nested_general <- if (nested_poisson) NULL else
++      nested_admit(aghq_k_req, is.numeric(control$aghq) && isTRUE(control$aghq_explicit))
+     ineligible <- if (nested_poisson || !is.null(nested_general$kernel)) {
+       NULL
+     } else if (!is.null(nested_general$reason) && is.numeric(control$aghq)) {
+@@ -9498,8 +9502,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+         ## irrelevant or actively misleading -- reproduced verbatim on a
+         ## fit that ALREADY used `unique = FALSE` and still got told to use
+         ## it. Pick the action line from the actual reason instead.
++        ## `aghq = "auto"` or `TRUE` never selects the nested engine. When it
++        ## would serve the model, say what to type; ask the admission rule
++        ## itself, with the node count the message recommends.
++        nested_by_number <- !is.numeric(control$aghq) && !nested_poisson &&
++          !is.null(nested_admit(9L, TRUE)$kernel)
+         aghq_action <- if (!is.null(nested_general$action)) {
+           nested_general$action
++        } else if (nested_by_number) {
++          "Only nested AGHQ with free unique variances can serve this model, and it runs only when you give a number. Type {.code aghq = 9} (or more) to use it, or drop {.arg aghq} to keep the Laplace fit."
+         } else if (grepl("^Stage 1a requires z_B", ineligible)) {
+           "Ordinary {.fn latent} carries a per-trait Psi by default, which puts {.code s_B} in the random vector; AGHQ Stage 1a is loadings-only. Use {.code latent(..., unique = FALSE)} to make the model eligible, or drop {.arg aghq}."
+         } else if (grepl("^(multinomial rows|zero-inflated rows|mi\\(\\) predictors|predictor-informed latent scores)", ineligible)) {
+@@ -9511,8 +9522,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+           "{.arg aghq} was requested but AGHQ did not run; this is a plain Laplace fit.",
+           "i" = "Reason: {ineligible}.",
+           ">" = aghq_action
+-        ), .frequency = "once", .frequency_id = paste0("gllvmTMB-aghq-ineligible",
+-          if (!is.null(nested_general$reason)) nested_general$reason))
++        ), class = "gllvmTMB_aghq_ineligible",
++        .frequency = "once", .frequency_id = paste0("gllvmTMB-aghq-ineligible",
++          if (!is.null(nested_general$reason)) nested_general$reason,
++          if (nested_by_number) "-by-number"))
+       }
+     } else if (nested_poisson) {
+       nested <- .aghq_poisson_unique_fit(tmb_data, opt, aghq_k_req, control)
+@@ -10185,7 +10198,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+         aghq_stop = aghq_stop, aghq_err = aghq_err, aghq_passes = aghq_passes,
+         aghq_mode_shift = aghq_mode_shift, aghq_trace = aghq_trace,
+         g_cur = g_cur, g_rel_cur = g_rel_cur,
+-        converged = isTRUE(grepl("^converged", aghq_stop))
++        converged = isTRUE(grepl("^converged", aghq_stop)),
++        direct = !is.null(direct)
+       )
+       }
+       ## SELECT ON THE FINAL OBJECTIVE. Penalised when a ridge is in force, because
+@@ -10258,6 +10272,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+         aghq_info <- list(
+           used = TRUE,
+           k = as.integer(aghq_k_req),
++          ## The rank-two Bernoulli solver replaces the template loop when it
++          ## verifies; otherwise the template route ran.
++          route = if (isTRUE(.r$direct)) "bernoulli_rank2" else "template",
+           blocks = "z_B",
+           ## Conditional modes of the unit scores z_B (d_B x n_sites, the
+           ## layout of the z_B parameter block) at the final fixed parameters.
+@@ -10504,7 +10521,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+     } else {
+       "Standard errors are unavailable for nested Poisson AGHQ."
+     }
+-    if (!isFALSE(control$se)) cli::cli_warn(sdreport_error)
++    ## Said once per session: every fit on this route would repeat it.
++    if (!isFALSE(control$se)) {
++      cli::cli_warn(c(
++        "Nested AGHQ has no standard errors yet; the estimates, covariances, correlations and predictions remain usable.",
++        ">" = "Refit with {.code gllvmTMBcontrol(aghq = FALSE)} for Laplace-based standard errors, or set {.code se = FALSE} to silence this."
++      ), class = "gllvmTMB_aghq_no_standard_errors",
++      .frequency = "once", .frequency_id = "gllvmTMB-aghq-nested-no-se")
++    }
+     NULL
+   } else if (isFALSE(control$se)) {
+     sdreport_error <- "standard-error calculation skipped by gllvmTMBcontrol(se = FALSE)"
+@@ -10671,7 +10695,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
+       random       = random,
+       ## AGHQ provenance (Stage 1a). `used = FALSE` means the fit is the
+       ## ordinary Laplace fit and `reason` says why.
+-      aghq         = aghq_info,
++      aghq         = .aghq_core_info(aghq_info),
+       trait_col    = trait,
+       unit_col     = site,
+       unit_obs_col = unit_obs,
+diff --git a/R/gllvmTMB.R b/R/gllvmTMB.R
+index e857aed41..484d270d7 100644
+--- a/R/gllvmTMB.R
++++ b/R/gllvmTMB.R
+@@ -3102,13 +3102,31 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
+ #'   random part must be a single ordinary `latent()` block on the unit tier.
+ #'   Check `fit$aghq$used` and `fit$aghq$converged`; a non-converged AGHQ fit
+ #'   warns that its estimates may be unreliable.
+-#'   For Poisson log-link models, an explicit node count of at least two
+-#'   also admits a single ordinary rank-one `latent(..., unique = TRUE)`
+-#'   block with at least three traits, one observed record per site and trait,
+-#'   unit weights, and unconstrained model parameters. Nested quadrature
+-#'   estimates the trait-specific variances alongside the shared loadings.
+-#'   This route returns point estimates. Standard errors and intervals are
+-#'   unavailable, and recovery evidence is limited to small simulated panels.
++#'   The route that runs depends on the model; `fit$aghq$route` names it
++#'   (`"template"`, `"bernoulli_rank2"`, `"poisson_rank1"` or `"nested"`, and
++#'   `"none"` for a Laplace fit). Only a node count you type selects the last
++#'   two: `"auto"` and `TRUE` never do.
++#'
++#'   \tabular{llllllll}{
++#'     Route \tab Families \tab Ranks \tab Traits at least \tab Unique variances \tab Ridge \tab Standard errors \tab Nodes at least \cr
++#'     loadings only \tab families the gate admits \tab 1 or more \tab none \tab none (`unique = FALSE`) \tab `aghq_ridge`, default 2 \tab Wald, nodes held fixed \tab 2 \cr
++#'     rank-two Bernoulli \tab one trial, logit \tab 2 \tab none \tab none (`unique = FALSE`) \tab `aghq_ridge = Inf` only \tab Wald, nodes held fixed \tab 4 \cr
++#'     rank-one Poisson \tab Poisson, log \tab 1 \tab 3 \tab free \tab `aghq_ridge`, default 2 \tab none \tab 2 \cr
++#'     nested \tab Poisson (log) ranks 2 to 3; binomial (logit, 2 or more trials) ranks 1 to 3 \tab 1 to 3 \tab 3, 5, 6 for ranks 1, 2, 3 \tab free \tab none \tab none \tab 9 \cr
++#'   }
++#'
++#'   The two free-variance routes need a single ordinary `latent()` block with
++#'   its default unique variances, one observed record per site and trait, unit
++#'   weights, and unconstrained parameters. They return point estimates only:
++#'   standard errors and intervals are unavailable (the estimates, covariances,
++#'   correlations and predictions remain usable), and recovery evidence is
++#'   limited to small simulated panels. The nested route refuses a finite
++#'   ridge and returns the Laplace fit with a warning. On both free-variance
++#'   routes, predictions, scores and [getLV()] are conditional modes at the
++#'   AGHQ estimates (the joint mode of the scores and unique effects), not
++#'   posterior means.
++#'   The nested route is slow: rank three took 2 to 7 minutes on panels of 25
++#'   to 80 sites.
+ #' @param aghq_iter_cap Optimiser iteration budget for the first adaptation
+ #'   pass. Default `1L`. Later passes escalate when continuation is enabled.
+ #' @param aghq_n_adapt Maximum number of adaptation passes. Default `400L`.
+@@ -3116,8 +3134,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
+ #'   `Inf` disables it. Default `2`. Naming a numeric value explicitly also
+ #'   makes the `Laplace + ridge` control reachable without quadrature.
+ #'   The default does not penalise an ordinary Laplace fit unless the caller
+-#'   explicitly names `aghq_ridge`. AGHQ itself is opt-in, but once enabled it
+-#'   uses the default `tau = 2` penalised MAP route unless `Inf` is requested.
++#'   explicitly names `aghq_ridge`. AGHQ itself is opt-in. Once enabled, the
++#'   loadings-only and rank-one Poisson routes use the default `tau = 2`
++#'   penalised MAP fit unless `Inf` is requested. The nested route applies no
++#'   ridge, and a finite ridge named explicitly sends that model back to
++#'   Laplace (see `aghq`). `fit$aghq$ridge_tau` is `Inf` when there is none.
+ #'   `"auto"` is an **opt-in experimental** route for pure single-trial
+ #'   Bernoulli models with one ordinary unit-tier `latent()` block. It uses an
+ #'   unpenalised 9-node multi-start AGHQ pilot, then
+@@ -3397,6 +3418,17 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
+ #' # The same fixed loading MAP penalty, named independently of integration.
+ #' gllvmTMBcontrol(loading_ridge = 2)
+ #'
++#' \donttest{
++#' # Nested AGHQ: binomial, rank one, free unique variances (a node count is needed).
++#' set.seed(1); z <- rnorm(60)
++#' d <- data.frame(site = factor(rep(1:60, 5)), trait = factor(rep(1:5, each = 60)))
++#' d$y <- rbinom(300, 8, plogis(c(1, -1, 0.8, 0.5, -0.6)[d$trait] * z[d$site]))
++#' fit <- gllvmTMB(cbind(y, 8 - y) ~ 0 + trait + latent(0 + trait | site, d = 1),
++#'   data = d, family = binomial(), unit = "site",
++#'   control = gllvmTMBcontrol(aghq = 9, se = FALSE))
++#' fit$aghq$route
++#' }
++#'
+ #' # A half-normal prior on selected named-kernel Psi SDs. The scale is in
+ #' # response units; each row selects one kernel and trait.
+ #' psi_prior <- data.frame(kernel = "tip", trait = "leaf", scale = 0.5)
+diff --git a/R/methods-gllvmTMB.R b/R/methods-gllvmTMB.R
+index b2706f124..2fe6ae4b4 100644
+--- a/R/methods-gllvmTMB.R
++++ b/R/methods-gllvmTMB.R
+@@ -1249,6 +1249,11 @@ summary.gllvmTMB_multi <- function(object, ...) {
+   } else {
+     list(available = TRUE, reason = NULL)
+   }
++  ## Where standard_errors() would refuse, the summary must not point to it.
++  if (isFALSE(out$se_status$available)) {
++    out$se_status$refused <- .gllvmTMB_standard_errors_refused(object)
++    out$se_status$advice <- .gllvmTMB_no_standard_errors_advice(object)
++  }
+ 
+   if (!is.null(object$source_strength)) out$source_strength <- .structured_rho_metadata(object)
+   class(out) <- "summary.gllvmTMB_multi"
+@@ -1343,7 +1348,14 @@ print.summary.gllvmTMB_multi <- function(x, digits = 3, ...) {
+         sep = ""
+       )
+     } else if (isFALSE(x$se_status$available)) {
+-      if (isTRUE(x$se_status$non_finite)) {
++      if (isTRUE(x$se_status$refused)) {
++        cat(
++          "\n  Std.Err is empty: ", sub("[.]$", "", x$se_status$reason), ".",
++          "\n  Standard errors cannot be computed for this fit; the estimates remain usable.",
++          if (nzchar(x$se_status$advice)) paste0("\n ", x$se_status$advice), "\n",
++          sep = ""
++        )
++      } else if (isTRUE(x$se_status$non_finite)) {
+         cat(
+           "\n  Std.Err is empty: ", x$se_status$reason, ".",
+           "\n  This is a property of the fit, not a missing step -- ",
+@@ -1508,7 +1520,7 @@ logLik.gllvmTMB_multi <- function(object, ...) {
+   attr(ll, "at_maximum") <- TRUE
+   ## Which integration engine produced this value (Arc 0 AGHQ). "Laplace" on
+   ## a fit that predates AGHQ (fit$aghq is NULL) or explicitly used it
+-  ## (fit$aghq$used == FALSE); "AGHQ (k = ..., N nodes)" otherwise. AIC()/
++  ## (fit$aghq$used == FALSE); the AGHQ node count, route and ridge otherwise. AIC()/
+   ## BIC() (R/aghq-report.R) read this indirectly via .aghq_engine_label()
+   ## to warn once when a comparison mixes engines.
+   attr(ll, "engine") <- .aghq_engine_label(object)
+@@ -2874,14 +2886,32 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
+   )
+   grad_finite <- length(g) > 0L && all(is.finite(g))
+   flags$max_gradient <- if (grad_finite) max(abs(g)) else NA_real_
+-  flags$converged <- isTRUE(
+-    .gllvmTMB_build_fit_health(object)$converged && grad_finite
+-  )
++  ## An AGHQ route that measured its own convergence is judged on that record.
++  aghq_record <- if (is_mspl) NULL else .aghq_measured_record(object)
++  flags$converged <- if (is.null(aghq_record)) {
++    isTRUE(.gllvmTMB_build_fit_health(object)$converged && grad_finite)
++  } else {
++    aghq_record$converged
++  }
++  flags$aghq_record <- aghq_record
+   cat(sprintf(
+     "%-44s %s\n",
+-    "Converged (optimiser, objective, gradient):",
++    if (is.null(aghq_record)) {
++      "Converged (optimiser, objective, gradient):"
++    } else {
++      "Converged (AGHQ record):"
++    },
+     if (flags$converged) "PASS" else "FAIL"
+   ))
++  if (!is.null(aghq_record)) {
++    cat(sprintf("%-44s %s\n", "AGHQ stop reason:", aghq_record$stop_reason))
++    unique_zero <- .aghq_unique_sd_at_zero(object)
++    if (!is.null(unique_zero)) {
++      flags$unique_sd_at_zero <- unique_zero
++      cat(sprintf("%-44s %d of %d\n", "Unique SDs at zero:",
++                  unique_zero[["zero"]], unique_zero[["total"]]))
++    }
++  }
+   if (grad_finite) {
+     cat(sprintf(
+       "%-44s %s (max |gr| = %.3g%s)\n",
+@@ -2912,12 +2942,16 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
+       object$sd_report$pdHess
+   }
+   flags$pd_hessian <- pd
++  no_se_route <- !is.null(aghq_record) && !sdreport_ok
++  if (no_se_route) flags$pd_hessian <- NA
+   cat(sprintf(
+     "%-44s %s\n",
+     "Hessian positive-definite:",
+-    if (is_mspl) "WITHHELD (MSPL point estimate)" else if (pd) "PASS" else "WARN"
++    if (is_mspl) "WITHHELD (MSPL point estimate)" else if (no_se_route) {
++      "NOT APPLICABLE (no standard errors on this AGHQ route)"
++    } else if (pd) "PASS" else "WARN"
+   ))
+-  if (!sdreport_ok && !is_mspl) {
++  if (!sdreport_ok && !is_mspl && !no_se_route) {
+     cat(sprintf(
+       "%-44s WARN (%s)\n",
+       "sdreport available:",
+@@ -2951,7 +2985,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
+     cat(sprintf(
+       "%-44s %s (max SE = %.3g)\n",
+       sprintf("Max fixed-effect SE < %g:", se_thresh),
+-      if (!is.na(flags$max_se) && flags$max_se < se_thresh) "PASS" else "WARN",
++      if (no_se_route) "NOT APPLICABLE" else if (!is.na(flags$max_se) && flags$max_se < se_thresh) "PASS" else "WARN",
+       flags$max_se
+     ))
+   }
+@@ -5563,7 +5597,8 @@ predict_missing <- function(
+       "Missing-response uncertainty is not available for AGHQ fits.",
+       "i" = "The available uncertainty routes have not been validated for AGHQ fits.",
+       ">" = "Use {.code se = FALSE} for point predictions, or refit with Laplace."
+-    ), class = "gllvmTMB_aghq_missing_se_unsupported")
++    ), class = c("gllvmTMB_aghq_inference_unsupported",
++                 "gllvmTMB_aghq_missing_se_unsupported"))
+   }
+ 
+   md <- object$missing_data
+diff --git a/R/standard-errors.R b/R/standard-errors.R
+index ef16ff370..c9f5bb8e7 100644
+--- a/R/standard-errors.R
++++ b/R/standard-errors.R
+@@ -196,3 +196,25 @@ standard_errors <- function(fit) {
+   fit$fit_health[keep] <- old_health[keep]
+   fit
+ }
++
++## TRUE when `standard_errors(fit)` would refuse, so no message may send the
++## user there (nested AGHQ, weighted objectives, MSPL).
++## What to do instead, by cause; "" where no refit gives standard errors.
++.gllvmTMB_no_standard_errors_advice <- function(fit) {
++  if (isTRUE(fit$aghq$nested_poisson)) {
++    " Refit with gllvmTMBcontrol(aghq = FALSE) for Laplace-based standard errors."
++  } else if (isTRUE(fit$likelihood_weights$active)) {
++    " Refit with unit likelihood weights for ordinary standard errors."
++  } else {
++    ""
++  }
++}
++
++.gllvmTMB_standard_errors_refused <- function(fit) {
++  inherits(tryCatch({
++    .gllvmTMB_mspl_assert_inference(fit, "standard_errors")
++    .gllvmTMB_require_unweighted_inference(fit, "standard_errors()",
++                                           prior_curvature = TRUE)
++    NULL
++  }, error = function(e) e), "error")
++}
+diff --git a/R/z-confint-gllvmTMB.R b/R/z-confint-gllvmTMB.R
+index f320a6664..84cc22326 100644
+--- a/R/z-confint-gllvmTMB.R
++++ b/R/z-confint-gllvmTMB.R
+@@ -869,7 +869,12 @@
+   no_se_msg <- c(
+     "{.fn {caller}} needs standard errors, and this fit has none.",
+     "x" = "This fit has no {.field sd_report}: {reason}",
+-    ">" = "Compute them without refitting: {.code fit <- standard_errors(fit)}"
++    ">" = if (.gllvmTMB_standard_errors_refused(object)) {
++      paste0("Standard errors cannot be computed for this fit.",
++             .gllvmTMB_no_standard_errors_advice(object))
++    } else {
++      "Compute them without refitting: {.code fit <- standard_errors(fit)}"
++    }
+   )
+   if (offer_route) {
+     no_se_msg <- c(
+diff --git a/man/gllvmTMBcontrol.Rd b/man/gllvmTMBcontrol.Rd
+index af4c47448..c5f281a2c 100644
+--- a/man/gllvmTMBcontrol.Rd
++++ b/man/gllvmTMBcontrol.Rd
+@@ -267,13 +267,31 @@ claim is made for quadrature-fitted models, and eligibility is narrow — the
+ random part must be a single ordinary \code{latent()} block on the unit tier.
+ Check \code{fit$aghq$used} and \code{fit$aghq$converged}; a non-converged AGHQ fit
+ warns that its estimates may be unreliable.
+-For Poisson log-link models, an explicit node count of at least two
+-also admits a single ordinary rank-one \code{latent(..., unique = TRUE)}
+-block with at least three traits, one observed record per site and trait,
+-unit weights, and unconstrained model parameters. Nested quadrature
+-estimates the trait-specific variances alongside the shared loadings.
+-This route returns point estimates. Standard errors and intervals are
+-unavailable, and recovery evidence is limited to small simulated panels.}
++The route that runs depends on the model; \code{fit$aghq$route} names it
++(\code{"template"}, \code{"bernoulli_rank2"}, \code{"poisson_rank1"} or \code{"nested"}, and
++\code{"none"} for a Laplace fit). Only a node count you type selects the last
++two: \code{"auto"} and \code{TRUE} never do.
++
++\tabular{llllllll}{
++Route \tab Families \tab Ranks \tab Traits at least \tab Unique variances \tab Ridge \tab Standard errors \tab Nodes at least \cr
++loadings only \tab families the gate admits \tab 1 or more \tab none \tab none (\code{unique = FALSE}) \tab \code{aghq_ridge}, default 2 \tab Wald, nodes held fixed \tab 2 \cr
++rank-two Bernoulli \tab one trial, logit \tab 2 \tab none \tab none (\code{unique = FALSE}) \tab \code{aghq_ridge = Inf} only \tab Wald, nodes held fixed \tab 4 \cr
++rank-one Poisson \tab Poisson, log \tab 1 \tab 3 \tab free \tab \code{aghq_ridge}, default 2 \tab none \tab 2 \cr
++nested \tab Poisson (log) ranks 2 to 3; binomial (logit, 2 or more trials) ranks 1 to 3 \tab 1 to 3 \tab 3, 5, 6 for ranks 1, 2, 3 \tab free \tab none \tab none \tab 9 \cr
++}
++
++The two free-variance routes need a single ordinary \code{latent()} block with
++its default unique variances, one observed record per site and trait, unit
++weights, and unconstrained parameters. They return point estimates only:
++standard errors and intervals are unavailable (the estimates, covariances,
++correlations and predictions remain usable), and recovery evidence is
++limited to small simulated panels. The nested route refuses a finite
++ridge and returns the Laplace fit with a warning. On both free-variance
++routes, predictions, scores and \code{\link[=getLV]{getLV()}} are conditional modes at the
++AGHQ estimates (the joint mode of the scores and unique effects), not
++posterior means.
++The nested route is slow: rank three took 2 to 7 minutes on panels of 25
++to 80 sites.}
+ 
+ \item{aghq_iter_cap}{Optimiser iteration budget for the first adaptation
+ pass. Default \code{1L}. Later passes escalate when continuation is enabled.}
+@@ -284,8 +302,11 @@ pass. Default \code{1L}. Later passes escalate when continuation is enabled.}
+ \code{Inf} disables it. Default \code{2}. Naming a numeric value explicitly also
+ makes the \code{Laplace + ridge} control reachable without quadrature.
+ The default does not penalise an ordinary Laplace fit unless the caller
+-explicitly names \code{aghq_ridge}. AGHQ itself is opt-in, but once enabled it
+-uses the default \code{tau = 2} penalised MAP route unless \code{Inf} is requested.
++explicitly names \code{aghq_ridge}. AGHQ itself is opt-in. Once enabled, the
++loadings-only and rank-one Poisson routes use the default \code{tau = 2}
++penalised MAP fit unless \code{Inf} is requested. The nested route applies no
++ridge, and a finite ridge named explicitly sends that model back to
++Laplace (see \code{aghq}). \code{fit$aghq$ridge_tau} is \code{Inf} when there is none.
+ \code{"auto"} is an \strong{opt-in experimental} route for pure single-trial
+ Bernoulli models with one ordinary unit-tier \code{latent()} block. It uses an
+ unpenalised 9-node multi-start AGHQ pilot, then
+@@ -609,6 +630,17 @@ gllvmTMBcontrol(aghq_ridge = "auto")
+ # The same fixed loading MAP penalty, named independently of integration.
+ gllvmTMBcontrol(loading_ridge = 2)
+ 
++\donttest{
++# Nested AGHQ: binomial, rank one, free unique variances (a node count is needed).
++set.seed(1); z <- rnorm(60)
++d <- data.frame(site = factor(rep(1:60, 5)), trait = factor(rep(1:5, each = 60)))
++d$y <- rbinom(300, 8, plogis(c(1, -1, 0.8, 0.5, -0.6)[d$trait] * z[d$site]))
++fit <- gllvmTMB(cbind(y, 8 - y) ~ 0 + trait + latent(0 + trait | site, d = 1),
++  data = d, family = binomial(), unit = "site",
++  control = gllvmTMBcontrol(aghq = 9, se = FALSE))
++fit$aghq$route
++}
++
+ # A half-normal prior on selected named-kernel Psi SDs. The scale is in
+ # response units; each row selects one kernel and trait.
+ psi_prior <- data.frame(kernel = "tip", trait = "leaf", scale = 0.5)
+diff --git a/tests/testthat/test-aghq-alignment.R b/tests/testthat/test-aghq-alignment.R
+new file mode 100644
+index 000000000..74b3451f9
+--- /dev/null
++++ b/tests/testthat/test-aghq-alignment.R
+@@ -0,0 +1,277 @@
++## The nested AGHQ engine lines up with Laplace and the other AGHQ routes.
++## One test per agreed change; fits are shared and built once.
++
++align_long <- function(panel) {
++  n <- nrow(panel$Y)
++  p <- ncol(panel$Y)
++  data.frame(y = as.vector(panel$Y), size = panel$size,
++             trait = factor(rep(paste0("t", seq_len(p)), each = n)),
++             site = factor(rep(seq_len(n), p)))
++}
++align_fit <- function(data, d, family = "binomial", aghq = 9L, unique = TRUE, ...) {
++  rhs <- sprintf("latent(0 + trait | site, d = %d%s)", d,
++                 if (unique) "" else ", unique = FALSE")
++  formula <- stats::as.formula(paste(
++    if (family == "poisson") "y" else "cbind(y, size - y)", "~ 0 + trait +", rhs))
++  environment(formula) <- environment()
++  fam <- if (family == "poisson") stats::poisson() else stats::binomial()
++  ## Conditions are collected, not shown, so the caller can inspect them.
++  seen <- list()
++  fit <- withCallingHandlers(
++    gllvmTMB(formula, data, unit = "site", family = fam,
++             control = gllvmTMBcontrol(aghq = aghq, ...)),
++    warning = function(w) {
++      seen[[length(seen) + 1L]] <<- w
++      invokeRestart("muffleWarning")
++    },
++    message = function(m) invokeRestart("muffleMessage"))
++  attr(fit, "conditions") <- seen
++  fit
++}
++
++align_cache <- new.env()
++align_get <- function(name) {
++  if (is.null(align_cache[[name]])) {
++    align_cache[[name]] <- switch(name,
++      nested = align_fit(align_long(nested_panel(51, 40L, 5L, 1L, "binomial")),
++                         1L, se = FALSE),
++      poisson1 = align_fit(align_long(nested_panel(52, 40L, 4L, 1L, "poisson")),
++                           1L, "poisson", se = FALSE),
++      laplace = {
++        panel <- nested_panel(53, 30L, 4L, 1L, "binomial")
++        align_fit(align_long(panel), 1L, aghq = FALSE, se = FALSE)
++      },
++      template = {
++        panel <- nested_panel(54, 30L, 4L, 1L, "binomial")
++        align_fit(align_long(panel), 1L, aghq = 5L, unique = FALSE, se = FALSE)
++      })
++  }
++  align_cache[[name]]
++}
++
++test_that("item 1: every route and the Laplace fit share one fit$aghq core", {
++  skip_on_cran()
++  core <- c("used", "k", "route", "blocks", "ridge_tau", "penalised", "optimizer",
++            "converged", "stop_reason", "reason", "n_starts", "start_used")
++  routes <- c(nested = "nested", poisson1 = "poisson_rank1",
++              laplace = "none", template = "template")
++  for (name in names(routes)) {
++    fit <- align_get(name)
++    expect_true(all(core %in% names(fit$aghq)), info = name)
++    expect_identical(fit$aghq$route, routes[[name]], info = name)
++  }
++  expect_identical(align_get("laplace")$aghq$ridge_tau, Inf)
++  expect_true(is.na(align_get("laplace")$aghq$converged))
++  expect_identical(align_get("nested")$aghq$ridge_tau, Inf)
++  expect_true(align_get("nested")$aghq$nested_poisson)
++  expect_true(align_get("nested")$aghq$nested_general)
++  one <- align_get("poisson1")$aghq
++  expect_true(one$converged)
++  expect_match(one$stop_reason, "by construction")
++  expect_true(one$penalised)
++  # The rank-two Bernoulli solver names itself when it runs.
++  set.seed(2)
++  n <- 30L
++  z <- matrix(stats::rnorm(n * 2L), n)
++  L <- matrix(c(1, -0.8, 0.6, 0.5, -0.4, 0.7, 0, 0.9, -0.5, 0.6, 0.8, -0.3), 6L)
++  y <- stats::rbinom(n * 6L, 1L, stats::plogis(as.vector(z %*% t(L))))
++  data <- data.frame(y = y, trait = factor(rep(paste0("t", 1:6), each = n)),
++                     site = factor(rep(seq_len(n), 6L)))
++  bern <- suppressMessages(suppressWarnings(gllvmTMB(
++    y ~ 0 + trait + latent(0 + trait | site, d = 2, unique = FALSE), data,
++    unit = "site", family = stats::binomial(),
++    control = gllvmTMBcontrol(aghq = 5L, aghq_ridge = Inf, se = FALSE))))
++  expect_identical(bern$aghq$route, "bernoulli_rank2")
++  expect_true(all(core %in% names(bern$aghq)))
++})
++
++test_that("item 2: aghq_psi_profile() refuses the general nested route by name", {
++  skip_on_cran()
++  fit <- align_get("nested")
++  expect_error(aghq_psi_profile(fit, "t1", c(0.1, 0.3)),
++               "general nested AGHQ route", class = "gllvmTMB_aghq_psi_profile_fit")
++})
++
++test_that("item 3: no message sends the user to standard_errors() when it refuses", {
++  skip_on_cran()
++  fit <- align_get("nested")
++  expect_error(standard_errors(fit), class = "gllvmTMB_aghq_inference_unsupported")
++  shown <- paste(utils::capture.output(print(summary(fit))), collapse = "\n")
++  expect_match(shown, "estimates remain usable")
++  expect_no_match(shown, "standard_errors", fixed = TRUE)
++  expect_no_match(shown, "Compute them without refitting", fixed = TRUE)
++  expect_true(summary(fit)$se_status$refused)
++  err <- tryCatch(.confint_require_sdreport(fit, "wald"), error = function(e) e)
++  expect_s3_class(err, "gllvmTMB_confint_no_sdreport")
++  expect_no_match(conditionMessage(err), "standard_errors", fixed = TRUE)
++  # A Laplace fit without standard errors still gets the pointer.
++  laplace <- align_get("laplace")
++  expect_false(summary(laplace)$se_status$refused)
++})
++
++test_that("item 4: diagnose and check use the AGHQ record", {
++  skip_on_cran()
++  fit <- align_get("nested")
++  shown <- paste(utils::capture.output(
++    out <- gllvmTMB_diagnose(fit, verbose = TRUE), type = "message"), collapse = "\n")
++  text <- paste(c(utils::capture.output(gllvmTMB_diagnose(fit), type = "output"),
++                  shown, out$hints), collapse = "\n")
++  expect_match(text, "Converged \\(AGHQ record\\)")
++  expect_match(text, "converged: central-difference gradient")
++  expect_match(text, "[0-9]+ of 5 unique SDs? (are )?at zero")
++  expect_false(any(grepl("n_init|Hessian is not positive|Optimiser did NOT", out$hints)))
++  expect_true(out$sanity$converged)
++  chk <- check_gllvmTMB(fit)
++  row <- function(name) chk[chk$component == name, ]
++  expect_identical(row("optimizer_convergence")$status, "PASS")
++  expect_match(row("optimizer_convergence")$message, "AGHQ record: converged")
++  expect_identical(row("pd_hessian")$status, "INFO")
++  expect_identical(row("sdreport")$status, "INFO")
++  expect_match(row("aghq_unique_sd_at_zero")$value, "of 5$")
++  # The rank-one Poisson route has no standard errors either, so it reads the same.
++  chk1 <- check_gllvmTMB(align_get("poisson1"))
++  expect_identical(unique(chk1$status[chk1$component %in%
++    c("sdreport", "pd_hessian", "hessian_rank", "max_fixed_se")]), "INFO")
++  # A record that says not converged is reported, with no advice to add starts.
++  bad <- fit
++  bad$aghq$converged <- FALSE
++  bad$aghq$stop_reason <- "not converged: central-difference gradient 0.5"
++  out_bad <- suppressMessages(gllvmTMB_diagnose(bad, verbose = FALSE))
++  expect_true(any(grepl("AGHQ did not converge: not converged: central", out_bad$hints)))
++  expect_false(any(grepl("n_init", out_bad$hints)))
++  expect_identical(check_gllvmTMB(bad)$status[1], "FAIL")
++  # Laplace output keeps its own rows.
++  lap <- check_gllvmTMB(align_get("laplace"))
++  expect_false("aghq_unique_sd_at_zero" %in% lap$component)
++  expect_identical(lap$message[lap$component == "optimizer_convergence"],
++                   "optimizer reported convergence")
++})
++
++test_that("item 5: fit_health does not report the Laplace restart as the AGHQ start", {
++  skip_on_cran()
++  fit <- align_get("nested")
++  expect_gt(nrow(fit$restart_history), 0L)
++  expect_true(is.na(fit$fit_health$selected_restart))
++  expect_identical(fit$aghq$start_used, 1L)
++  rows <- check_gllvmTMB(fit)
++  expect_false("selected_restart" %in% rows$component)
++  expect_identical(rows$value[rows$component == "aghq_start"],
++                   as.character(fit$aghq$start_used))
++  laplace <- align_get("laplace")
++  expect_true(is.finite(laplace$fit_health$selected_restart))
++})
++
++test_that("item 6: refusals carry a route-neutral class in front", {
++  skip_on_cran()
++  fit <- align_get("nested")
++  err <- tryCatch(standard_errors(fit), error = function(e) e)
++  expect_identical(class(err)[1:2], c("gllvmTMB_aghq_inference_unsupported",
++                                      "gllvmTMB_nested_poisson_inference_unsupported"))
++  expect_error(vcov(fit), class = "gllvmTMB_aghq_inference_unsupported")
++  expect_error(confint(fit), class = "gllvmTMB_aghq_inference_unsupported")
++  expect_error(ordination_uncertainty(fit),
++               class = "gllvmTMB_aghq_inference_unsupported")
++})
++
++test_that("item 7: the engine label shows the route and the ridge", {
++  skip_on_cran()
++  nested <- align_get("nested")
++  expect_identical(.aghq_engine_label(nested), "AGHQ (k = 9, free unique variances)")
++  expect_identical(attr(logLik(nested), "engine"), "AGHQ (k = 9, free unique variances)")
++  expect_match(paste(utils::capture.output(print(nested)), collapse = "\n"),
++               "engine = AGHQ (k = 9, free unique variances)", fixed = TRUE)
++  expect_match(paste(utils::capture.output(print(summary(nested))), collapse = "\n"),
++               "engine = AGHQ (k = 9, free unique variances)", fixed = TRUE)
++  template <- align_get("template")
++  expect_identical(.aghq_engine_label(template),
++                   "AGHQ (k = 5, loadings only, ridge tau = 2)")
++  free <- template
++  free$aghq$ridge_tau <- Inf
++  expect_identical(.aghq_engine_label(free), "AGHQ (k = 5, loadings only)")
++  expect_identical(.aghq_engine_label(align_get("poisson1")),
++                   "AGHQ (k = 9, free unique variances, ridge tau = 2)")
++  expect_identical(.aghq_engine_label(align_get("laplace")), "Laplace")
++  # anova() refuses to mix routes, and names them.
++  err <- tryCatch(anova(nested, template), error = function(e) e)
++  expect_s3_class(err, "gllvmTMB_anova_not_comparable")
++  expect_match(conditionMessage(err), "free unique variances")
++})
++
++test_that("item 8: the no-standard-errors notice is given once per session", {
++  skip_on_cran()
++  rlang::reset_warning_verbosity("gllvmTMB-aghq-nested-no-se")
++  panel <- nested_panel(55, 30L, 4L, 1L, "binomial")
++  data <- align_long(panel)
++  classed <- function(fit) {
++    Filter(function(w) inherits(w, "gllvmTMB_aghq_no_standard_errors"),
++           attr(fit, "conditions"))
++  }
++  first <- align_fit(data, 1L)
++  notice <- classed(first)
++  expect_length(notice, 1L)
++  expect_match(conditionMessage(notice[[1L]]), "estimates, covariances, correlations and predictions remain usable")
++  second <- align_fit(data, 1L)
++  expect_length(classed(second), 0L)
++  # se = FALSE never gives it.
++  rlang::reset_warning_verbosity("gllvmTMB-aghq-nested-no-se")
++  expect_length(classed(align_fit(data, 1L, se = FALSE)), 0L)
++})
++
++test_that("item 9: aghq = 'auto' on a nested-only model says to type a number", {
++  skip_on_cran()
++  rlang::reset_warning_verbosity("gllvmTMB-aghq-ineligible")
++  rlang::reset_warning_verbosity("gllvmTMB-aghq-ineligible-by-number")
++  rlang::reset_warning_verbosity(
++    "gllvmTMB-aghq-ineligibleStage 1a requires z_B as the only random block (random = z_B, s_B)")
++  data <- align_long(nested_panel(56, 30L, 4L, 1L, "binomial"))
++  fit <- align_fit(data, 1L, aghq = "auto", se = FALSE)
++  expect_false(fit$aghq$used)
++  expect_identical(fit$aghq$route, "none")
++  warned <- vapply(attr(fit, "conditions"), conditionMessage, character(1))
++  said <- warned[grepl("AGHQ did not run", warned)]
++  expect_length(said, 1L)
++  expect_match(said, "aghq = 9", fixed = TRUE)
++  expect_no_match(said, "unique = FALSE", fixed = TRUE)
++})
++
++test_that("item 10: the help documents the four routes", {
++  path <- testthat::test_path("..", "..", "man", "gllvmTMBcontrol.Rd")
++  skip_if_not(file.exists(path))
++  rd <- paste(readLines(path, warn = FALSE), collapse = "\n")
++  expect_match(rd, "\\tabular{llllllll}", fixed = TRUE)
++  for (route in c("loadings only", "rank-two Bernoulli", "rank-one Poisson", "nested")) {
++    expect_match(rd, route, fixed = TRUE)
++  }
++  flat <- gsub("\\s+", " ", rd)
++  expect_match(flat, "conditional modes at the AGHQ estimates", fixed = TRUE)
++  expect_match(flat, "not posterior means", fixed = TRUE)
++  expect_match(rd, "\\donttest{", fixed = TRUE)
++  expect_no_match(flat, "once enabled it uses the default", fixed = TRUE)
++})
++
++test_that("the advice after a refusal fits its cause", {
++  expect_match(.gllvmTMB_no_standard_errors_advice(list(aghq = list(nested_poisson = TRUE))),
++               "aghq = FALSE")
++  weighted <- .gllvmTMB_no_standard_errors_advice(list(likelihood_weights = list(active = TRUE)))
++  expect_match(weighted, "unit likelihood weights")
++  expect_no_match(weighted, "aghq")
++  expect_identical(.gllvmTMB_no_standard_errors_advice(list()), "")
++})
++
++test_that("a zero unique SD on an AGHQ fit is explained once", {
++  skip_on_cran()
++  fit <- align_get("nested")
++  zero <- .aghq_unique_sd_at_zero(fit)
++  skip_if(is.null(zero) || zero[["zero"]] == 0L, "no unique SD at zero in this fixture")
++  hints <- paste(gllvmTMB_diagnose(fit, verbose = FALSE)$hints, collapse = " ")
++  expect_match(hints, "boundary estimate, not a failed fit")
++  expect_no_match(hints, "stronger starts|near_zero_sd_B")
++})
++
++test_that("a refusal names the call once, with or without arguments", {
++  fit <- list(aghq = list(nested_poisson = TRUE, kernel = "binomial_logit"))
++  expect_error(.gllvmTMB_refuse_nested_inference(fit, "predict(se.fit = TRUE)"),
++               "`predict(se.fit = TRUE)` is unavailable", fixed = TRUE)
++  expect_error(.gllvmTMB_refuse_nested_inference(fit, "confint"),
++               "`confint()` is unavailable", fixed = TRUE)
++})
+diff --git a/tests/testthat/test-aghq-conditional-prediction.R b/tests/testthat/test-aghq-conditional-prediction.R
+index 1fca7286e..f36810aa8 100644
+--- a/tests/testthat/test-aghq-conditional-prediction.R
++++ b/tests/testthat/test-aghq-conditional-prediction.R
+@@ -39,7 +39,14 @@ test_that("AGHQ conditional predictions use the final integration modes", {
+   reference <- fit
+   reference$aghq$used <- FALSE
+   reference$report$eta <- expected
+-  expect_equal(residuals(fit, seed = 2002), residuals(reference, seed = 2002))
++  ## The attached check table now reads the AGHQ record for a fit that used it,
++  ## so it differs from the Laplace reading of `reference`; compare the residuals.
++  drop_check <- function(x) {
++    attr(x, "gllvmTMB_diagnostic") <- NULL
++    x
++  }
++  expect_equal(drop_check(residuals(fit, seed = 2002)),
++               drop_check(residuals(reference, seed = 2002)))
+   path <- tempfile(fileext = ".rds"); saveRDS(fit, path)
+   expect_equal(predict(readRDS(path), type = "link")$est, expected, tolerance = 1e-7)
+   fit$tmb_obj$env$data$aghq_mode <- NULL
+diff --git a/tests/testthat/test-aghq-report-estimator-level-helpers.R b/tests/testthat/test-aghq-report-estimator-level-helpers.R
+index 8190f5d8e..8ea14e442 100644
+--- a/tests/testthat/test-aghq-report-estimator-level-helpers.R
++++ b/tests/testthat/test-aghq-report-estimator-level-helpers.R
+@@ -85,38 +85,35 @@ test_that(".aghq_engine_label() says Laplace for absent, NULL or unused aghq", {
+   expect_equal(.aghq_engine_label(list(aghq = list(used = NA))), "Laplace")
+ })
+ 
+-test_that(".aghq_engine_label() builds the AGHQ label from k and the parsed node count", {
+-  expect_equal(.aghq_engine_label(list(aghq = list(used = TRUE))), "AGHQ")
++test_that(".aghq_engine_label() builds the AGHQ label from k, the route and the ridge", {
++  expect_equal(.aghq_engine_label(list(aghq = list(used = TRUE))), "AGHQ (loadings only)")
+   expect_equal(
+     .aghq_engine_label(list(aghq = list(used = TRUE, k = 5L))),
+-    "AGHQ (k = 5)"
++    "AGHQ (k = 5, loadings only)"
+   )
+   expect_equal(
+     .aghq_engine_label(list(aghq = .ahp_aghq(5L, 5L))),
+-    "AGHQ (k = 5, 5 nodes)"
++    "AGHQ (k = 5, loadings only)"
+   )
++  ## The node count no longer enters the label; the route and ridge do.
+   expect_equal(
+-    .aghq_engine_label(list(aghq = .ahp_aghq(3L, 9L))),
+-    "AGHQ (k = 3, 9 nodes)"
++    .aghq_engine_label(list(aghq = list(used = TRUE, k = 9L, route = "nested"))),
++    "AGHQ (k = 9, free unique variances)"
+   )
+-  ## A missing k drops the whole detail even when a node count is parseable.
+   expect_equal(
+-    .aghq_engine_label(list(aghq = list(used = TRUE, k = NA_integer_, reason = "9 nodes"))),
+-    "AGHQ"
++    .aghq_engine_label(list(aghq = list(used = TRUE, k = 9L, route = "poisson_rank1",
++                                        ridge_tau = 2))),
++    "AGHQ (k = 9, free unique variances, ridge tau = 2)"
+   )
+-  ## A reason with no node clause falls back to the k-only label.
++  ## A fit stored before `route` existed is read from its nested flags.
+   expect_equal(
+-    .aghq_engine_label(list(aghq = list(used = TRUE, k = 7L, reason = "no clause here"))),
+-    "AGHQ (k = 7)"
++    .aghq_engine_label(list(aghq = list(used = TRUE, k = 9L, nested_poisson = TRUE))),
++    "AGHQ (k = 9, free unique variances)"
+   )
+-})
+-
+-test_that(".aghq_engine_label() always writes 'nodes', even for one node", {
+-  ## Cosmetic, suspected wart: the sprintf has no singular form, so a
+-  ## one-node fit reads "1 nodes". Pinned as the code produces it.
++  ## A missing k drops the k part.
+   expect_equal(
+-    .aghq_engine_label(list(aghq = list(used = TRUE, k = 3L, reason = "d = 2, k = 3, 1 node"))),
+-    "AGHQ (k = 3, 1 nodes)"
++    .aghq_engine_label(list(aghq = list(used = TRUE, k = NA_integer_, reason = "9 nodes"))),
++    "AGHQ (loadings only)"
+   )
+ })
+ 
+@@ -147,7 +144,7 @@ test_that(".aghq_check_engine_consistency() warns on a Laplace/AGHQ mix, then on
+   objs <- list(.ahp_mock(), .ahp_mock(aghq = .ahp_aghq(5L, 5L)))
+   expect_warning(
+     res <- .aghq_check_engine_consistency(objs),
+-    "different integration engines: Laplace, AGHQ \\(k = 5, 5 nodes\\)"
++    "different integration engines: Laplace, AGHQ \\(k = 5, loadings only\\)"
+   )
+   expect_null(res)
+   ## .frequency = "once": the second identical clash is silent.

@@ -267,6 +267,9 @@
 #' @noRd
 .phylo_signal_wald_ci <- function(fit, trait_idx = NULL, level = 0.95) {
   .phylo_signal_check_has_phy(fit)
+  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
+  .confint_require_sdreport(fit, "wald", caller = "extract_phylo_signal",
+                            route = "bootstrap")
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport")) {
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
@@ -279,9 +282,6 @@
       "Fit's {.code sd_report$cov.fixed} is missing; cannot compute Wald CI."
     )
   }
-  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
-  .confint_require_sdreport(fit, "wald", caller = "extract_phylo_signal",
-                            route = "bootstrap")
   .wald_warn_nonpd_hessian(fit, "phylogenetic-signal")
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)

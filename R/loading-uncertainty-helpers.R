@@ -87,7 +87,7 @@
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
       i = "Refit so {.code fit$sd_report} is populated."
-    ))
+    ), call = rlang::caller_env())
   ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
   .confint_require_sdreport(fit, "wald", caller = "loading_ci")
   .wald_warn_nonpd_hessian(fit, "loading")

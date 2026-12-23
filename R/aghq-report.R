@@ -549,6 +549,45 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   invisible(NULL)
 }
 
+## `fit$formula` stores fixed effects only. For anova()'s `formula` column,
+## append each active covariance term, with its rank where it has one, so nested
+## rank comparisons are distinguishable.
+.gllvmTMB_anova_formula_display <- function(fit) {
+  fixed <- paste(deparse(fit$formula), collapse = " ")
+  use <- fit$use
+  labels <- unname(.resolve_covstruct_labels(
+    use, cluster_col = fit$cluster_col %||% fit$species_col
+  ))
+  ## The engine fits dep() as a full-rank latent(): keep only the dep() name.
+  dep_of <- c(
+    dep_B = "latent_unit", dep_W = "latent_unit_obs",
+    phylo_dep = "phylo_latent", spatial_dep = "spatial_latent"
+  )
+  is_dep <- vapply(names(dep_of), function(f) isTRUE(use[[f]]), logical(1L))
+  labels <- setdiff(labels, dep_of[is_dep])
+  ranks <- list(
+    latent_unit = fit$d_B, latent_unit_obs = fit$d_W,
+    phylo_latent = fit$d_phy, spatial_latent = fit$d_spde_lv,
+    rr_B_slope = fit$d_B_slope,
+    phylo_latent_slope = fit$tmb_data$d_phy_slope,
+    spde_latent_slope = fit$tmb_data$d_spde_slope
+  )
+  ## Several named kernels carry one rank each, in `kernel_levels`.
+  kernels <- fit$kernel_levels
+  if (is.data.frame(kernels)) {
+    labels[labels == "kernel"] <- paste(
+      sprintf("kernel(%s, d = %d)", kernels$name, kernels$rank),
+      collapse = " + "
+    )
+    ranks$phylo_latent <- NULL
+  }
+  labels <- vapply(labels, function(label) {
+    d <- ranks[[label]]
+    if (is.null(d)) label else sprintf("%s(d = %d)", label, as.integer(d))
+  }, character(1L), USE.NAMES = FALSE)
+  paste(c(fixed, labels), collapse = " + ")
+}
+
 ## Classify one adjacent pair (already ordered by ascending npar) as an
 ## interior fixed-effect step, a single-dimension rank step, or a compound
 ## step this implementation refuses. Returns a list describing the step;
@@ -789,7 +828,7 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
 
   out <- data.frame(
     model = paste0("Model ", seq_len(n_rows)),
-    formula = vapply(objs, function(f) paste(deparse(f$formula), collapse = " "), character(1L)),
+    formula = vapply(objs, .gllvmTMB_anova_formula_display, character(1L)),
     d = d_B_v,
     npar = npar_v,
     logLik = loglik_v,

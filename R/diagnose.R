@@ -474,7 +474,8 @@
   sd_thresh = 1e-4,
   sd_rel_thresh = 1e-3,
   phi_gamma_ceiling_thresh = 1e8,
-  ordinal_log_increment_floor = log(sd_thresh)
+  ordinal_log_increment_floor = log(sd_thresh),
+  cor_thresh = 0.995
 ) {
   flags <- character(0)
   rep <- object$report
@@ -567,6 +568,22 @@
   if (length(ord_inc) > 0L &&
       any(is.finite(ord_inc) & ord_inc < ordinal_log_increment_floor)) {
     flags <- c(flags, "boundary_ordinal_cutpoint")
+  }
+  ## Slope correlation at -1 or 1 (#1831): `cor_b*` are the phylogenetic and
+  ## animal slope engines, `cor_spde_*` the spatial ones. Vectors hold one
+  ## intercept-slope correlation; matrices hold every pair of coefficients,
+  ## with zeros where the model fixes them. The cut-off is the one the Julia
+  ## twin uses (`corr_tol`).
+  for (nm in intersect(
+    c("cor_b", "cor_b_mat", "cor_spde_b", "cor_spde_field"), names(rep)
+  )) {
+    rho <- rep[[nm]]
+    if (is.matrix(rho)) {
+      rho <- rho[upper.tri(rho)]
+    }
+    if (any(is.finite(rho) & abs(rho) > cor_thresh)) {
+      flags <- c(flags, paste0("boundary_", nm))
+    }
   }
   unique(flags)
 }

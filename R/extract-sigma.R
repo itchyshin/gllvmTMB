@@ -1834,13 +1834,23 @@ extract_Sigma <- function(
       class = "gllvmTMB_Sigma_phy_slope"
     ))
   } else if (identical(level, "spde")) {
-    spde_indep_intercept <- isTRUE(fit$use$spatial_indep) &&
+    ## spatial_indep(), its `common = TRUE` form (also spatial_scalar()) and
+    ## spatial_unique() are all per-trait fields with no loading matrix (#1934).
+    spde_indep_intercept <- isTRUE(fit$use$spde) &&
       !isTRUE(fit$use$spatial_latent)
     rho_indep <- identical(fit$source_strength$source,"spatial") &&
       isTRUE(fit$tmb_data$spde_lv_k==0L)
     if (spde_indep_intercept && !rho_indep) {
+      common <- isTRUE(fit$use$spatial_scalar)
+      term <- if (common) {
+        "{.code spatial_indep(common = TRUE)} (also written {.fn spatial_scalar})"
+      } else if (isTRUE(fit$use$spatial_indep)) {
+        "{.fn spatial_indep}"
+      } else {
+        "{.fn spatial_unique}"
+      }
       cli::cli_abort(c(
-        "Fit has intercept-only {.fn spatial_indep} at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}.",
+        paste0("Fit has intercept-only ", term, " at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}."),
         "i" = paste0(
           "For this term, the per-trait field scale is {.code exp(-fit$report$log_tau_spde)} ",
           "(a larger {.code log_tau_spde} means a smaller field) and the inverse range is ",
@@ -1848,6 +1858,9 @@ extract_Sigma <- function(
           "The marginal field SD is approximately ",
           "{.code exp(-fit$report$log_tau_spde) / (sqrt(4 * pi) * fit$report$kappa)}."
         ),
+        if (common) {
+          c("i" = "All traits share one field scale, so {.code fit$report$log_tau_spde} repeats one value for every trait.")
+        },
         "i" = paste0(
           "For a {.code spatial_indep(1 + x | coords)} slope fit, ",
           "{.code extract_Sigma(fit, level = \"spatial\")} returns the slope covariance."

@@ -5975,7 +5975,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## `trait`, and the mi() covariate model is not a response term: neither is
   ## checked here. Runs after the level-coverage checks, whose message is the
   ## right one when the grouping column does not match the tree or kernel.
-  if (use_phylo_rr || use_phylo_diag || use_propto || use_kernel_multi ||
+  ## Crossed kernels group on their own columns, not `species`, and the
+  ## crossing check already needs two or more levels of each.
+  if (use_phylo_rr || use_phylo_diag || use_propto ||
+      (use_kernel_multi && !crossed_kernels) ||
       use_phylo_latent_slope ||
       (use_phylo_slope && !use_phylo_column_slope)) {
     structured_group <- if (is.na(phylo_slope_group) || use_phylo_column_slope) {

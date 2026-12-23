@@ -78,6 +78,42 @@ test_that("two observed species are enough to pass the check", {
   }
 })
 
+test_that("crossed kernels with several levels per grouping still fit", {
+  skip_on_cran()
+  asset <- function(file) system.file("extdata", file, package = "gllvmTMB")
+  data <- read.csv(asset("rank-crossed-poisson.csv"))
+  data$left <- factor(data$left)
+  data$right <- factor(data$right)
+  read_kernel <- function(file, groups) {
+    K <- as.matrix(read.csv(asset(file), header = FALSE))
+    dimnames(K) <- list(levels(groups), levels(groups))
+    K
+  }
+  K_left <- read_kernel("rank-crossed-left.csv", data$left)
+  K_right <- read_kernel("rank-crossed-right.csv", data$right)
+  fit <- suppressWarnings(suppressMessages(gllvmTMB(
+    traits(t1, t2, t3, t4, t5) ~ 1 +
+      kernel_latent(left, K = K_left, name = "left", d = 1, unique = TRUE) +
+      kernel_latent(right, K = K_right, name = "right", d = 1, unique = TRUE),
+    data = data, unit = "measurement", family = poisson(),
+    control = gllvmTMBcontrol(se = FALSE)
+  )))
+  expect_true(is.finite(fit$opt$objective))
+
+  ## One level in one grouping is still refused, by the crossing check.
+  one <- data[data$right == levels(data$right)[[1L]], ]
+  expect_error(
+    suppressMessages(gllvmTMB(
+      traits(t1, t2, t3, t4, t5) ~ 1 +
+        kernel_latent(left, K = K_left, name = "left", d = 1, unique = TRUE) +
+        kernel_latent(right, K = K_right, name = "right", d = 1, unique = TRUE),
+      data = one, unit = "measurement", family = poisson(),
+      control = gllvmTMBcontrol(se = FALSE)
+    )),
+    class = "gllvmTMB_crossed_kernel_grouping"
+  )
+})
+
 test_that("a variable that shares a keyword name is not reported as a term", {
   expect_identical(
     .structured_keywords_written(y ~ 0 + trait + phylo_dep(0 + trait | sp, tree = phylo)),

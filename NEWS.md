@@ -1,5 +1,15 @@
 # gllvmTMB development
 
+* **Changed results:** `temporal_indep()`, `temporal_dep()` and `temporal_latent()` terms in a formula now read their arguments as the function signatures say, including by position. Before, an unnamed argument was ignored, so `temporal_indep(0 + trait | series, time = t, "ou")` silently fitted AR1. Earlier fits written with an unnamed `"ou"` were AR1 and should be refitted. An unnamed time column and shortened argument names are now accepted, and an unknown argument now stops the fit instead of being ignored.
+
+* `predictive_check(type = "stat_grouped")` now draws each simulated band on its own group. Bands could sit on another group's position when the group order differed from text order, for numeric ids and for factors, including the default grouping by trait when its levels are not alphabetical.
+
+* `bootstrap_Sigma()`, the other refits and `predict_missing(se_route = "boot")` now find objects used in the model formula where the original fit found them, for example `pw` in `I(x^pw)` defined inside your own function. Before, the refits failed, or silently used a same-named object from the global workspace.
+
+* `confint()` now stops with an error for fractional indices in `parm`, such as `"Lambda:1.9,1"`. They used to be cut to whole numbers, giving the interval for another element without a message.
+
+* `chibar2_pvalue()` now returns a finite p-value for very large `q` (1030 or more) instead of `Inf` or `NaN`. Results for ordinary `q` are unchanged.
+
 * Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
 
 * `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).

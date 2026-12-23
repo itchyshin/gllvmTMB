@@ -3,8 +3,9 @@
 ## matches a concurrent latent term with lv = ~ x1 and no unique variance.
 ## fit_rrr_gllvm() is checked only at full rank (K = q = 1), where it
 ## matches a species-specific Poisson GLM with no latent term. Rank-deficient
-## RRR (K < q) has no R twin: lv = ~ x takes a single untransformed numeric
-## predictor.
+## RRR (K < q) has no R twin: for Poisson, lv = ~ x takes a single
+## untransformed numeric predictor, and even with several predictors the lv
+## route keeps random latent noise, so it is not reduced-rank regression.
 ##
 ## Data: fixtures/gllvmjl-parity/data-xcov-poisson.csv (x1 only; five traits).
 ## Reference: fixtures/gllvmjl-parity/gen-rrr-constrained.jl, GLLVModels.jl

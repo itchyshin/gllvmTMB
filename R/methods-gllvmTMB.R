@@ -5591,8 +5591,14 @@ deviance.gllvmTMB_multi <- function(object, ...) {
   latent_call <- as.call(list(
     quote(latent), bquote(.(cs$lhs) | .(cs$group)), d = fit$d_B, unique = FALSE
   ))
+  ## Keep the fitted formula's environment, as .reconstruct_multi_formula()
+  ## does: a term such as I(x^power) may refer to an object held only there.
   formula_full <- stats::as.formula(
-    paste(deparse(fit$formula), "+", deparse(latent_call))
+    paste(
+      paste(deparse(fit$formula), collapse = " "), "+",
+      paste(deparse(latent_call), collapse = " ")
+    ),
+    env = environment(fit$formula) %||% parent.frame()
   )
   list(
     formula   = formula_full,

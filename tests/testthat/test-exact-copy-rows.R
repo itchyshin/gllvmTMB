@@ -279,6 +279,64 @@ test_that("weights that differ mean the rows are not copies", {
   )
 }
 
+test_that("vectors the formula takes from the workspace are compared too", {
+  dat <- .copy_data()
+  dup <- rbind(dat, dat[3L, ])
+  n <- nrow(dup)
+  copy <- n
+  dup$s <- rep_len(0:3, n)
+  dup$s[n] <- dup$s[3L]
+  same <- rep(6, n)
+  differs <- c(rep(6, n - 1L), 20)
+  ## Trial counts, a failure count, an offset and a predictor.
+  trials <- same
+  expect_identical(.copy_rows(cbind(s, trials - s) ~ 0 + trait, dup), copy)
+  expect_identical(.copy_rows(s ~ 0 + trait + offset(trials), dup), copy)
+  expect_identical(.copy_rows(s ~ 0 + trait + trials, dup), copy)
+  trials <- differs
+  expect_identical(.copy_rows(cbind(s, trials - s) ~ 0 + trait, dup), integer(0))
+  expect_identical(.copy_rows(cbind(s, trials) ~ 0 + trait, dup), integer(0))
+  expect_identical(.copy_rows(s ~ 0 + trait + offset(trials), dup), integer(0))
+  expect_identical(.copy_rows(s ~ 0 + trait + trials, dup), integer(0))
+  ## A matrix with one row per row of the data cannot be compared: nothing is
+  ## reported. A value that is not one per row (a rank, say) is ignored.
+  trials <- cbind(same, same)
+  expect_identical(.copy_rows(s ~ 0 + trait + trials, dup), integer(0))
+  K <- 1L
+  expect_identical(
+    .copy_rows(s ~ 0 + trait + latent(0 + trait | unit, d = K), dup), copy
+  )
+  ## Through the fit.
+  trials <- same
+  expect_warning(
+    gllvmTMB(cbind(s, trials - s) ~ 0 + trait, data = dup, unit = "unit",
+             family = binomial(), silent = TRUE),
+    class = "gllvmTMB_exact_copy_rows"
+  )
+  trials <- differs
+  expect_no_warning(
+    gllvmTMB(cbind(s, trials - s) ~ 0 + trait, data = dup, unit = "unit",
+             family = binomial(), silent = TRUE),
+    class = "gllvmTMB_exact_copy_rows"
+  )
+})
+
+test_that("a mesh whose coordinates are not in the data stops the check", {
+  dat <- .copy_data()
+  dup <- rbind(dat, dat[3L, ])
+  mesh <- list(xy_cols = c("X", "Y"))
+  copies <- function(data) {
+    .gllvmTMB_exact_copy_rows(
+      value ~ 0 + trait, data, trait = "trait", unit = "unit", mesh = mesh
+    )
+  }
+  expect_identical(copies(dup), integer(0))
+  expect_identical(copies(transform(dup, X = 1, Y = 1)), nrow(dup))
+  expect_identical(
+    copies(transform(dup, X = seq_len(nrow(dup)), Y = 1)), integer(0)
+  )
+})
+
 test_that("wide rows are compared whole, before stacking", {
   wide <- .copy_wide()
   sp <- c("sp1", "sp2", "sp3")

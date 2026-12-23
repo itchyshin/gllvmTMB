@@ -1371,7 +1371,8 @@ gllvmTMB <- function(
     ## wide rows can agree in one trait and differ in another.
     .gllvmTMB_warn_exact_copy_rows(
       formula, data, trait, wide_unit, unit_obs, cluster,
-      weights = weights, known_V = known_V, response = rewrite$trait_cols
+      weights = weights, known_V = known_V, response = rewrite$trait_cols,
+      mesh = mesh
     )
     fit <- .gllvmTMB_no_copy_warning(do.call(gllvmTMB, recurse_args))
     ## Round-trip metadata: print method shows the wide form by default
@@ -1533,7 +1534,7 @@ gllvmTMB <- function(
   ## the whole fit (in place of the refusals of #1907 and #1951).
   .gllvmTMB_warn_exact_copy_rows(
     formula, data, trait, unit, unit_obs, cluster,
-    weights = weights, known_V = known_V
+    weights = weights, known_V = known_V, mesh = mesh
   )
 
   ## #1752: a documented one-grouping kernel call names its own grouping
@@ -4023,7 +4024,12 @@ gllvmTMBcontrol <- function(
 ##
 ## Nothing is reported where the rows cannot be compared in full: a matrix or
 ## list column, weights that are not one value (or one row) per row of the
-## data, or a `known_V`, which gives each row its own sampling variance.
+## data, a `known_V`, which gives each row its own sampling variance, or a mesh
+## whose coordinates are not columns of the data.
+##
+## The formula can also use vectors that are not columns of the data (trial
+## counts, an offset or a predictor in the workspace). Those with one value per
+## row are compared like the columns the model does not use.
 ##
 ## Cost: the rows are grouped one column at a time and only rows that still
 ## have a partner go on to the next column, so data without repeats are done
@@ -4031,13 +4037,21 @@ gllvmTMBcontrol <- function(
 .gllvmTMB_exact_copy_rows <- function(formula, data, trait, unit,
                                       unit_obs = NULL, cluster = NULL,
                                       weights = NULL, known_V = NULL,
-                                      response = NULL) {
+                                      response = NULL, mesh = NULL) {
   if (!inherits(formula, "formula") || length(formula) < 3L ||
       !is.data.frame(data) || nrow(data) < 2L || !is.null(known_V)) {
     return(integer(0))
   }
+  if (is.list(mesh) && !all(mesh$xy_cols %in% names(data))) {
+    return(integer(0))
+  }
   n <- nrow(data)
   wide <- !is.null(response)
+  outside <- lapply(
+    setdiff(all.vars(formula), names(data)), get0,
+    envir = environment(formula) %||% globalenv()
+  )
+  outside <- outside[vapply(outside, NROW, integer(1L)) == n]
   response <- intersect(c(response, all.vars(formula[[2L]])), names(data))
   groupings <- intersect(c(unit, trait, unit_obs, cluster), names(data))
   key <- setdiff(
@@ -4091,6 +4105,7 @@ gllvmTMBcontrol <- function(
     ## every other column and in the weights.
     others <- c(
       unname(as.list(data)[setdiff(names(data), c(key, response))]),
+      outside,
       weight_columns
     )
     for (x in others) {
@@ -4108,7 +4123,7 @@ gllvmTMBcontrol <- function(
 .gllvmTMB_warn_exact_copy_rows <- function(formula, data, trait, unit,
                                            unit_obs = NULL, cluster = NULL,
                                            weights = NULL, known_V = NULL,
-                                           response = NULL) {
+                                           response = NULL, mesh = NULL) {
   ## One warning for each call the user makes: once a fit of a sweep has
   ## warned, the later fits of the same data skip the check, as do refits of a
   ## fit that has already been checked.
@@ -4116,7 +4131,7 @@ gllvmTMBcontrol <- function(
   if (isTRUE(state$seen)) return(invisible(NULL))
   rows <- .gllvmTMB_exact_copy_rows(
     formula, data, trait, unit, unit_obs, cluster,
-    weights = weights, known_V = known_V, response = response
+    weights = weights, known_V = known_V, response = response, mesh = mesh
   )
   if (!length(rows)) return(invisible(NULL))
   if (!is.null(state)) state$seen <- TRUE

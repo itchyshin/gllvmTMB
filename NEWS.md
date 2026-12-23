@@ -15,7 +15,7 @@
   `criterion = "bic_sites"`, which `latent(d = "auto")` uses, already stopped on
   such fits, but told you to check responses and unit identifiers. It now says
   that the methods differ, or that a loading ridge or prior is the reason. The
-  result has a new element `engines` with the method of each rank (refs #1222).
+  result has a new element `engines` with the method of each rank.
 
 * `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).
 

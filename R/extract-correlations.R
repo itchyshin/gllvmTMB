@@ -341,10 +341,10 @@
 #'       non-Gaussian fits, add the link-specific implicit residual
 #'       (e.g. \eqn{\pi^2/3} for binomial-logit; \eqn{1} for probit;
 #'       \code{trigamma()} terms for Gamma / NB2 / Beta / etc.) to the
-#'       diagonal before computing correlations. Returned correlations
-#'       are on the latent-liability scale; this is the convention most
-#'       readers expect. Gaussian fits are unaffected (link residual is
-#'       \eqn{0}).}
+#'       diagonal before computing correlations. For binomial and
+#'       ordinal traits the returned correlations are on the liability
+#'       scale; this is the convention most readers expect. Gaussian fits
+#'       are unaffected (link residual is \eqn{0}).}
 #'     \item{\code{"none"}}{Use the fitted model-implied \eqn{\Sigma}
 #'       directly with no link-residual addition. For ordinary `latent()`
 #'       fits this includes the default diagonal Psi companion; correlations

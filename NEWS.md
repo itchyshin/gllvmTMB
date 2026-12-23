@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* The joint species distribution article, the AGHQ Bernoulli article and `?extract_correlations` now call binary results computed with `link_residual = "auto"` liability-scale correlations and communality, the name `?extract_Sigma` and `?extract_repeatability` already use (de Villemereuil et al. 2016, Eq. 24). They used to say latent scale, which in that paper is the scale without the link variance. Wording only; no number changes (refs #1276).
+
 * **Changed results:** `temporal_indep()`, `temporal_dep()` and `temporal_latent()` terms in a formula now read their arguments as the function signatures say, including by position. Before, an unnamed argument was ignored, so `temporal_indep(0 + trait | series, time = t, "ou")` silently fitted AR1. Earlier fits written with an unnamed `"ou"` were AR1 and should be refitted. An unnamed time column and shortened argument names are now accepted, and an unknown argument now stops the fit instead of being ignored.
 
 * `select_lv()` called on a fitted model, or without `formula`, `data` or `d_max`, now stops with a message that names the argument and shows `select_lv(formula, data, d_max = ...)`. It used to give R's "argument is missing, with no default" (refs #2002).

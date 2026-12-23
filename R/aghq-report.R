@@ -549,43 +549,41 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   invisible(NULL)
 }
 
-## `fit$formula` stores fixed effects only. For anova()'s `formula` column,
-## append each active covariance term, with its rank where it has one, so nested
-## rank comparisons are distinguishable.
-.gllvmTMB_anova_formula_display <- function(fit) {
-  fixed <- paste(deparse(fit$formula), collapse = " ")
-  use <- fit$use
-  labels <- unname(.resolve_covstruct_labels(
-    use, cluster_col = fit$cluster_col %||% fit$species_col
-  ))
-  ## The engine fits dep() as a full-rank latent(): keep only the dep() name.
-  dep_of <- c(
-    dep_B = "latent_unit", dep_W = "latent_unit_obs",
-    phylo_dep = "phylo_latent", spatial_dep = "spatial_latent"
-  )
-  is_dep <- vapply(names(dep_of), function(f) isTRUE(use[[f]]), logical(1L))
-  labels <- setdiff(labels, dep_of[is_dep])
-  ranks <- list(
-    latent_unit = fit$d_B, latent_unit_obs = fit$d_W,
-    phylo_latent = fit$d_phy, spatial_latent = fit$d_spde_lv,
-    rr_B_slope = fit$d_B_slope,
-    phylo_latent_slope = fit$tmb_data$d_phy_slope,
-    spde_latent_slope = fit$tmb_data$d_spde_slope
-  )
-  ## Several named kernels carry one rank each, in `kernel_levels`.
-  kernels <- fit$kernel_levels
-  if (is.data.frame(kernels)) {
-    labels[labels == "kernel"] <- paste(
-      sprintf("kernel(%s, d = %d)", kernels$name, kernels$rank),
-      collapse = " + "
-    )
-    ranks$phylo_latent <- NULL
+## The formula as the user wrote it, for anova()'s `formula` column. A rank
+## given as a variable (`d = K`) or chosen by `d = "auto"` is shown by its value,
+## because fits that differ only in rank would otherwise look the same (#2011).
+## An object spliced into the formula, such as a whole matrix, is shown as `...`.
+.gllvmTMB_formula_text <- function(formula, auto_d = NULL) {
+  env <- environment(formula)
+  show <- function(e) {
+    if (!is.call(e)) {
+      plain <- is.name(e) || is.null(e) ||
+        (is.atomic(e) && length(e) == 1L && !is.object(e))
+      return(if (plain) e else quote(...))
+    }
+    arg_names <- names(e) %||% rep("", length(e))
+    for (i in seq_along(e)[-1L]) {
+      ## An empty argument, as in x[, 1], has nothing to show.
+      if (identical(e[[i]], quote(expr = ))) next
+      if (identical(arg_names[[i]], "d")) {
+        d <- tryCatch(eval(e[[i]], envir = env), error = function(err) NULL)
+        if (identical(d, "auto")) d <- auto_d
+        if (is.numeric(d) && length(d) == 1L) e[[i]] <- as.numeric(d)
+      }
+      e[i] <- list(show(e[[i]]))
+    }
+    e
   }
-  labels <- vapply(labels, function(label) {
-    d <- ranks[[label]]
-    if (is.null(d)) label else sprintf("%s(d = %d)", label, as.integer(d))
-  }, character(1L), USE.NAMES = FALSE)
-  paste(c(fixed, labels), collapse = " + ")
+  tryCatch(
+    paste(trimws(deparse(show(formula), width.cutoff = 500L)), collapse = " "),
+    error = function(err) NULL
+  )
+}
+
+## `fit$formula` holds the fixed effects only. It is the fallback for a fit
+## without the user's formula, such as one saved by an earlier version.
+.gllvmTMB_anova_formula_display <- function(fit) {
+  fit$user_formula_text %||% paste(deparse(fit$formula), collapse = " ")
 }
 
 ## Classify one adjacent pair (already ordered by ascending npar) as an
@@ -692,7 +690,9 @@ BIC.gllvmTMB_multi <- function(object, ...) {
 #' aid, not as a generally calibrated hypothesis test.
 #'
 #' @return A `data.frame` of class `c("anova.gllvmTMB_multi", "data.frame")`
-#'   with columns `model`, `formula`, `d` (latent rank, `NA` if not
+#'   with columns `model`, `formula` (the formula given to [gllvmTMB()], with
+#'   a rank `d` shown as a number; fixed effects only for a fit saved by an
+#'   earlier version), `d` (latent rank, `NA` if not
 #'   applicable), `npar`, `logLik`, `deviance`, `df` (parameter-count
 #'   change from the previous row), `LRT`, `test` (method actually used, or
 #'   `"refused"`), and `p.value`. An attribute `"note"` carries a per-row

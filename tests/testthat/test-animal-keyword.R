@@ -121,7 +121,9 @@ test_that("pedigree_to_A() rejects a frame with fewer than 3 columns", {
 })
 
 abort_msg <- function(expr) {
-  conditionMessage(tryCatch(expr, error = function(e) e))
+  ## cli wraps long bullets at the console width; collapse whitespace so
+  ## the pins do not depend on where the line breaks fall.
+  gsub("[[:space:]]+", " ", conditionMessage(tryCatch(expr, error = function(e) e)))
 }
 
 test_that("pedigree helpers name a next step when the frame is invalid (#1247)", {
@@ -151,7 +153,7 @@ test_that("pedigree_to_A() duplicate IDs abort names a next step (#1247)", {
   ped <- data.frame(id = c("a", "a"), sire = c(NA, NA), dam = c(NA, NA))
   expect_match(
     abort_msg(gllvmTMB::pedigree_to_A(ped)),
-    "collapse duplicates",
+    "collapse duplicates before calling",
     fixed = TRUE
   )
 })

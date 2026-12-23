@@ -895,9 +895,28 @@
 ## levels with zero observations. Distinguish that case (actionable:
 ## droplevels()) from a genuine coverage gap in a species that IS observed
 ## (not fixable by droplevels -- the tree/vcv itself is incomplete).
+## `index_hint` ("tree" or "phylo_vcv") lets a phylogenetic caller add the
+## simulate_site_trait() relabelling advice (#1995). Callers that can be
+## reached by an animal or kernel term leave it NULL: the user passed no such
+## object there.
+.gllvm_is_sim_index_species_levels <- function(levs) {
+  if (!length(levs)) {
+    return(FALSE)
+  }
+  if (!all(grepl("^[0-9]+$", levs))) {
+    return(FALSE)
+  }
+  nums <- suppressWarnings(as.integer(levs))
+  if (anyNA(nums)) {
+    return(FALSE)
+  }
+  identical(sort(nums), seq_len(length(levs)))
+}
+
 .gllvm_abort_uncovered_species_levels <- function(levs, covered, data, species, what,
                                                   level_word = "species",
-                                                  mismatch_tail = NULL) {
+                                                  mismatch_tail = NULL,
+                                                  index_hint = NULL) {
   missing_levs <- setdiff(levs, covered)
   if (!length(missing_levs)) {
     return(invisible(NULL))
@@ -944,6 +963,40 @@
       )
     }
     bullets <- c(bullets, "i" = observed_line)
+  }
+  if (!is.null(index_hint) && length(observed_missing) &&
+      !length(intersect(levs, covered)) &&
+      .gllvm_is_sim_index_species_levels(levs)) {
+    n <- length(levs)
+    is_tree <- identical(index_hint, "tree")
+    shown <- paste(utils::head(covered, 3L), collapse = ", ")
+    if (length(covered) > 3L) {
+      shown <- paste0(shown, ", ...")
+    }
+    ## cli reads braces as code; a label may contain them.
+    shown <- gsub("([{}])", "\\1\\1", shown)
+    bullets <- c(
+      bullets,
+      "i" = sprintf(
+        "`%s` has the integer levels 1 to %d, but `%s` has the names %s.",
+        species, n, if (is_tree) "tree$tip.label" else "rownames(phylo_vcv)", shown
+      ),
+      "i" = paste0(
+        "If these data came from `simulate_site_trait(Cphy = )`, species i is row i of `Cphy`",
+        if (is_tree) ", which is tip i of `tree$tip.label` when `Cphy = ape::vcv(tree)`." else "."
+      )
+    )
+    ## The assignment only works when there is one name per level.
+    if (length(covered) == n) {
+      bullets <- c(
+        bullets,
+        ">" = sprintf(
+          "Only in that case, use `%s <- as.character(seq_len(%dL))` before fitting. Otherwise relabel `%s` with the real species names.",
+          if (is_tree) "tree$tip.label" else "rownames(phylo_vcv) <- colnames(phylo_vcv)",
+          n, species
+        )
+      )
+    }
   }
   cli::cli_abort(bullets)
 }
@@ -1090,7 +1143,8 @@
     }
     .gllvm_abort_uncovered_species_levels(
       levs, phylo_tree$tip.label, data, group,
-      "{.arg tree} tip labels for {.fn phylo_slope}"
+      "{.arg tree} tip labels for {.fn phylo_slope}",
+      index_hint = "tree"
     )
     phy_prec <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
     tip_to_aug <- match(levs, rownames(phy_prec$precision))
@@ -1765,7 +1819,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (fid == 8L && !identical(f$link, "logit"))
       cli::cli_abort(c(
         "betabinomial: only the logit link is currently supported.",
-        ">" = "Use {.code betabinomial(link = \"logit\")} (the default) or {.code betabinomial(link = \"cloglog\")}."
+        ">" = "Use {.code betabinomial(link = \"logit\")} (the default)."
       ))
     if (fid == 9L && !identical(f$link, "identity"))
       cli::cli_abort(c(
@@ -5672,7 +5726,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ))
       levs <- levels(data[[species]])
       .gllvm_abort_uncovered_species_levels(
-        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels"
+        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels",
+        index_hint = "tree"
       )
       phy_prec <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
       Ainv_phy_rr      <- phy_prec$precision            # sparse dgCMatrix
@@ -5769,8 +5824,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           )
         )
       } else {
+        animal_term <- any(vapply(
+          parsed$covstructs,
+          function(cs) isTRUE(cs$extra$.animal_source), logical(1)
+        ))
         .gllvm_abort_uncovered_species_levels(
-          levs, rownames(phylo_vcv), data, species, "{.arg phylo_vcv} rownames"
+          levs, rownames(phylo_vcv), data, species, "{.arg phylo_vcv} rownames",
+          index_hint = if (animal_term) NULL else "phylo_vcv"
         )
       }
       Aphy <- phylo_vcv[levs, levs, drop = FALSE]
@@ -5960,7 +6020,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           ">" = "Pass an object read by {.fn ape::read.tree} or {.fn ape::read.nexus}."
         ))
       .gllvm_abort_uncovered_species_levels(
-        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels"
+        levs, phylo_tree$tip.label, data, species, "{.arg phylo_tree} tip labels",
+        index_hint = "tree"
       )
       phy_prec_propto <- .gllvm_phylo_tree_precision(phylo_tree, correlation = TRUE)
       sparse_propto <- .resolve_sparse_propto_precision(phy_prec_propto$precision, levs)
@@ -8167,7 +8228,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
-      .inform_sigma_eps_autosuppress(level_lab, small_eps)
+      .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd)
     }
   }
 
@@ -13628,13 +13689,25 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## Gaussian / lognormal observation residual. Do not name `indep()`:
 ## the same pin fires for the folded Psi of `latent(..., unique = TRUE)`
 ## and for a legacy `unique()` term (#1580).
-.inform_sigma_eps_autosuppress <- function(level_lab, small_eps) {
+.inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
+                                           data_sd = NA_real_) {
+  ## The pin is max(1e-3 * sd(y), 1e-6). Say which side of the max applied, so
+  ## a tiny-scale response is not told "1/1000 of sd(y)" when the absolute
+  ## 1e-6 floor is what fixed sigma_eps (#2050).
+  pin_note <- if (is.finite(data_sd) && small_eps > 1e-3 * data_sd) {
+    paste0("the absolute floor 1e-6; 1/1000 of sd(y) would be ",
+           format(signif(1e-3 * data_sd, 3)))
+  } else if (is.finite(data_sd)) {
+    "1/1000 of sd(y)"
+  } else {
+    "1/1000 of sd(y), floored at 1e-6"
+  }
   cli::cli_inform(c(
     "i" = paste0(
       "Auto-suppressing {.code sigma_eps}: ",
       "the per-row diagonal at {.val {level_lab}} already absorbs the observation residual."
     ),
-    "*" = "Fixed at {.val {signif(small_eps, 3)}} (~1/1000 of sd(y)) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
+    "*" = "Fixed at {.val {signif(small_eps, 3)}} ({pin_note}) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
 }
 

@@ -80,11 +80,32 @@ test_that("gllvmTMB_check_consistency() rejects n_sim < 2", {
 
 test_that("gllvmTMB_check_consistency() n_sim guard names a next step (#1247)", {
   fit <- structure(list(tmb_obj = NULL), class = "gllvmTMB_multi")
-  msg <- conditionMessage(tryCatch(
+  ## cli wraps long bullets at the console width; collapse whitespace.
+  msg <- gsub("[[:space:]]+", " ", conditionMessage(tryCatch(
     gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = 1L),
     error = function(e) e
-  ))
-  expect_match(msg, "n_sim = 100", fixed = TRUE)
+  )))
+  expect_match(
+    msg,
+    "replicate count larger than the number of fixed parameters",
+    fixed = TRUE
+  )
+  expect_match(msg, "n_sim = 100L", fixed = TRUE)
+})
+
+test_that("the n_sim hint names a count that clears the parameter-count guard", {
+  ## 150 fixed parameters: the old hint ("at least 2, for example 100L")
+  ## named counts the next guard (n_sim <= n_par) would refuse.
+  fit <- structure(
+    list(tmb_obj = list(par = numeric(150))),
+    class = "gllvmTMB_multi"
+  )
+  msg <- gsub("[[:space:]]+", " ", conditionMessage(tryCatch(
+    gllvmTMB::gllvmTMB_check_consistency(fit, n_sim = 1L),
+    error = function(e) e
+  )))
+  expect_match(msg, "in this fit (150)", fixed = TRUE)
+  expect_match(msg, "n_sim = 151L", fixed = TRUE)
 })
 
 ## ---- returns the documented structure -----------------------------------

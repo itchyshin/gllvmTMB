@@ -1,5 +1,15 @@
 # gllvmTMB development
 
+* `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).
+
+* When a phylogenetic term's species have the integer labels 1 to n and the tree or matrix has other names, the error now says how to line them up if the data came from `simulate_site_trait(Cphy = )`, where species `i` is row `i` of `Cphy`. `?simulate_site_trait` says the same. Which calls stop is unchanged (refs #1995).
+
+* The `sigma_eps` auto-suppress note now says when the absolute floor of 1e-6
+  fixed `sigma_eps` instead of 1/1000 of sd(y), so a tiny-scale response is not
+  told the wrong rule. The pin value is unchanged (#2050).
+
+* `betabinomial()` accepts only the logit link. The beta-binomial likelihood uses a logit mean, so `link = "cloglog"` stops in the constructor and, if a family object still carries that link, in `gllvmTMB()`. Both messages name `link = "logit"`. Binomial models can still use cloglog (refs #2052).
+
 * `?simulate.gllvmTMB_multi` now says how right-censored `censored_poisson()` rows are simulated: each count is drawn from the uncensored Poisson and capped at the row's limit, so values below the limit are expected. The draws are unchanged (refs #1987).
 
 * **Changed behaviour:** `confint(method = "bootstrap")` on fixed effects, and on a direct variance or dispersion parameter such as `sigma_eps`, now stops with an error of class `gllvmTMB_fixef_bootstrap_not_implemented`. It used to print a note, ignore `nsim` and `seed`, and return the Wald interval. Use `method = "wald"` or `method = "profile"` for these parameters. The bootstrap for covariance matrices, including `parm = "Sigma_unit"`, is unchanged (refs #2073).
@@ -62,8 +72,9 @@
 * `pedigree_to_A()` and `pedigree_to_Ainv_sparse()` now name how to build a
   valid three-column pedigree when the input is too narrow, and duplicate-ID
   refusals from `pedigree_to_A()` name how to fix the table. Invalid
-  `gllvmTMB_check_consistency(n_sim = )` values now name a usable integer
-  replicate count (refs #1247).
+  `gllvmTMB_check_consistency(n_sim = )` values now name an integer
+  replicate count larger than the fit's number of fixed parameters
+  (refs #1247, #1859).
 
 * The note printed when the default between-unit Psi is skipped no longer names internal parameters (`theta_diag_B[t]`, `s_B`), and it names only the kind of trait that was skipped (for example "2 categorical-contrast traits") instead of listing binary, categorical-contrast and ordinal traits together. A fit that skips more than one kind keeps the combined wording. The warning for an explicit `indep()` on single-observation ordinal traits also drops the internal names. Which traits get a between-unit Psi is unchanged (refs #1580).
 * `engine = "julia"` can now fit NB1 (`nbinom1()`) and per-trait ordinal

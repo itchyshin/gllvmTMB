@@ -176,16 +176,19 @@ gllvmTMB_check_consistency <- function(
   }
   .gllvmTMB_mspl_assert_inference(fit, "gllvmTMB_check_consistency")
   n_sim <- as.integer(n_sim)
-  if (length(n_sim) != 1L || is.na(n_sim) || n_sim < 2L) {
-    cli::cli_abort(c(
-      "{.arg n_sim} must be an integer >= 2.",
-      ">" = "Pass an integer replicate count of at least 2, for example {.code n_sim = 100L}."
-    ))
-  }
   ## The score covariance from n_sim replicates has rank at most
   ## n_sim - 1, so it can only be inverted when n_sim exceeds the number of
   ## fixed parameters (TMB's own check, `nsim < npar`, is one short).
   n_par <- length(fit$tmb_obj$par)
+  if (length(n_sim) != 1L || is.na(n_sim) || n_sim < 2L) {
+    ## The hint must name a count that also clears the parameter-count guard
+    ## below; "at least 2" would send every real fit straight into it.
+    n_hint <- max(100L, n_par + 1L)
+    cli::cli_abort(c(
+      "{.arg n_sim} must be an integer >= 2.",
+      ">" = "Pass an integer replicate count larger than the number of fixed parameters in this fit ({n_par}), for example {.code n_sim = {n_hint}L}."
+    ))
+  }
   if (n_sim <= n_par) {
     cli::cli_abort(
       c(

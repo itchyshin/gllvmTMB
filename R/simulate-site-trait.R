@@ -42,7 +42,11 @@
 #'   phylogenetic and non-phylogenetic species variance. `Cphy` is required
 #'   if `sigma2_phy` is supplied.
 #' @param Cphy Optional `n_species` x `n_species` phylogenetic correlation
-#'   matrix. If supplied, used to draw `p_it`.
+#'   matrix. If supplied, used to draw `p_it`. Species `i` in the returned
+#'   data is row `i` of `Cphy`, and its label is the integer `i`, not
+#'   `rownames(Cphy)`. Before fitting with `Cphy`, set its row and column names
+#'   to `as.character(seq_len(n_species))`; before fitting with the tree behind
+#'   `Cphy = ape::vcv(tree)`, set `tree$tip.label` to the same labels.
 #' @param spatial_range,sigma2_spa Optional spatial range and per-trait
 #'   variance for an exponential spatial residual `r_st`. If both supplied
 #'   and `coords` is `NULL`, sites are placed uniformly in `[0, 1]^2`.

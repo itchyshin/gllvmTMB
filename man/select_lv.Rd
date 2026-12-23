@@ -590,6 +590,9 @@ stops \code{latent(d = "auto")}.
 \code{gllvmTMB_select_lv_bic_sites_penalised} when the ranks were fitted
 with a ridge or prior, because BIC needs the maximum of the likelihood
 and a penalised fit is not at that maximum.
+With \code{"bic"}, \code{"aic"} or \code{"aicc"}, ranks fitted with the same ridge or
+prior are still compared, with a \code{logLik()} warning, although their
+criteria are not computed at the likelihood maximum.
 
 You can fit one rank that you choose yourself, or call \code{select_lv()}
 with a smaller \code{d_max} when the lower ranks share a method.

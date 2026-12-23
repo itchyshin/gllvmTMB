@@ -130,7 +130,8 @@
     "{.fn select_lv}, which {.code latent(d = \"auto\")} also uses, did not choose a rank, because the ranks were fitted by different integration methods. Their log-likelihoods and information criteria are not comparable.",
     .select_lv_method_list(engines),
     .select_lv_method_reason(fits),
-    if (shared) c(">" = "Ranks {first} share a method. To compare only those, call {.fn select_lv} with {.code d_max = {first[n_first]}}. This says nothing about higher ranks."),
+    if (shared) c(">" = "Ranks {first} share a method. To compare only those, call {.fn select_lv} with {.code d_max = {first[n_first]}} and set the {.arg criterion} you want: {.fn select_lv} uses {.val bic} by default, {.code latent(d = \"auto\")} uses {.val bic_sites}. This says nothing about higher ranks."),
+    if (shared && any(penalised[seq_len(n_first)])) c("!" = "Ranks {first} were fitted with a penalty, so their criteria are not computed at the maximum of the likelihood."),
     .select_lv_method_advice(engines)
   ), class = "gllvmTMB_select_lv_mixed_engine", call = call)
 }
@@ -769,6 +770,9 @@
 #' `gllvmTMB_select_lv_bic_sites_penalised` when the ranks were fitted
 #' with a ridge or prior, because BIC needs the maximum of the likelihood
 #' and a penalised fit is not at that maximum.
+#' With `"bic"`, `"aic"` or `"aicc"`, ranks fitted with the same ridge or
+#' prior are still compared, with a `logLik()` warning, although their
+#' criteria are not computed at the likelihood maximum.
 #'
 #' You can fit one rank that you choose yourself, or call `select_lv()`
 #' with a smaller `d_max` when the lower ranks share a method.

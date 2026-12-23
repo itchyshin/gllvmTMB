@@ -9,6 +9,7 @@ mixed_engine_fit <- function(aghq, loglik, npar, convergence = 0L) {
       REML = FALSE,
       estimator = "ML",
       aghq = aghq,
+      laplace_auto_refit = if (isTRUE(aghq$auto)) list(triggered = TRUE),
       likelihood_weights = list(active = FALSE),
       tmb_data = list(y = seq_len(200L), family_id_vec = rep(2L, 200L), is_y_observed = NULL),
       missing_data = list(counts = list(likelihood_rows = 200L))
@@ -128,7 +129,12 @@ test_that("bic_sites reports mixed methods before the ridge", {
   ## smaller `d_max` is suggested only for the other criteria.
   engines <- list(nested_aghq(ridge_tau = 2), nested_aghq(ridge_tau = 2), laplace)
   expect_no_match(flat(sweep_error(engines, criterion = "bic_sites")), "share a method", fixed = TRUE)
-  expect_match(flat(sweep_error(engines, criterion = "bic")), "Ranks 1 and 2 share a method", fixed = TRUE)
+  text <- flat(sweep_error(engines, criterion = "bic"))
+  expect_match(text, "Ranks 1 and 2 share a method", fixed = TRUE)
+  expect_match(text, "d_max = 2` and set the `criterion` you want", fixed = TRUE)
+  expect_match(text, "Ranks 1 and 2 were fitted with a penalty", fixed = TRUE)
+  unpenalised <- list(nested_aghq(), nested_aghq(), laplace)
+  expect_no_match(flat(sweep_error(unpenalised)), "were fitted with a penalty", fixed = TRUE)
 })
 
 test_that("a stopped sweep still names the ranks that were left out", {
@@ -142,6 +148,18 @@ test_that("a stopped sweep still names the ranks that were left out", {
       "d = 2", class = "gllvmTMB_select_lv_some_failed"
     )
   }
+})
+
+test_that("both errors explain the default refit when it happened", {
+  refitted <- c(nested_aghq(ridge_tau = 2), auto = TRUE)
+  reason <- "By default, a rank from 1 to 3 is refitted"
+  mixed <- sweep_error(list(laplace, refitted), criterion = "bic_sites")
+  expect_s3_class(mixed, mixed_class)
+  expect_match(flat(mixed), reason, fixed = TRUE)
+  ridged <- sweep_error(list(refitted, refitted), criterion = "bic_sites")
+  expect_s3_class(ridged, penalised_class)
+  expect_match(flat(ridged), reason, fixed = TRUE)
+  expect_no_match(flat(sweep_error(list(laplace, nested_aghq()))), reason, fixed = TRUE)
 })
 
 test_that("bic_sites still names the unit count when that is the cause", {
@@ -176,9 +194,11 @@ test_that("a real Poisson sweep with aghq = 9 stops at mixed methods", {
   expect_match(flat(err), "Ranks 1 and 2 share a method", fixed = TRUE)
 })
 
-test_that("latent(d = \"auto\") on binary data with default settings names the cause", {
+test_that("latent(d = \"auto\") on binary data names the cause", {
   skip_on_cran()
-  auto_error <- function(seed, n = 40L, p = 3L) {
+  refits <- 0L
+  auto_error <- function(seed, n = 40L, p = 3L, ...) {
+    refits <<- 0L
     withr::local_seed(seed)
     Lambda <- matrix(stats::rnorm(2L * p), p)
     z <- matrix(stats::rnorm(2L * n), n)
@@ -189,20 +209,36 @@ test_that("latent(d = \"auto\") on binary data with default settings names the c
       value = stats::rbinom(n * p, 1, stats::plogis(eta))
     )
     suppressMessages(suppressWarnings(tryCatch(
-      gllvmTMB(value ~ 0 + trait + latent(0 + trait | unit, d = "auto"),
-               data = dat, trait = "trait", unit = "unit",
-               family = stats::binomial(), control = gllvmTMBcontrol(se = FALSE)),
+      withCallingHandlers(
+        gllvmTMB(value ~ 0 + trait + latent(0 + trait | unit, d = "auto"),
+                 data = dat, trait = "trait", unit = "unit",
+                 family = stats::binomial(), control = gllvmTMBcontrol(se = FALSE, ...)),
+        gllvmTMB_laplace_auto_refit = function(m) refits <<- refits + 1L
+      ),
       error = identity
     )))
   }
+  ## A ridge set by the user gives this error on every platform.
+  err <- auto_error(1, loading_ridge = 2)
+  expect_s3_class(err, penalised_class)
+  expect_match(flat(err), "leave out the ridge or prior that you set", fixed = TRUE)
+
+  ## Which ranks the default refit replaces can depend on the platform. The
+  ## mocked tests above cover the same two errors without real fits.
+  skip_unless_refits <- function(expected, seed) {
+    skip_if(refits != expected, sprintf("the default refit replaced %d rank(s) for seed %d, not %d",
+                                        refits, seed, expected))
+  }
   ## The default refit replaces rank 2 only.
   err <- auto_error(22)
+  skip_unless_refits(1L, 22L)
   expect_s3_class(err, mixed_class)
   expect_match(flat(err), "d = 1: Laplace", fixed = TRUE)
   expect_match(flat(err), "d = 2: AGHQ (k = 9, loadings only, ridge tau = 2)", fixed = TRUE)
   expect_match(flat(err), "By default, a rank from 1 to 3 is refitted", fixed = TRUE)
   ## The default refit replaces both ranks.
   err <- auto_error(1)
+  skip_unless_refits(2L, 1L)
   expect_s3_class(err, penalised_class)
   expect_match(flat(err), "By default, a rank from 1 to 3 is refitted", fixed = TRUE)
 })

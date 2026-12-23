@@ -11,13 +11,18 @@ Meta: 2026-12-22, Claude to the next session on this lane.
    itchyshin/gllvmTMB#2161, approved by Shinichi on 22 December.
 3. Do nothing that needs one of those decisions until he answers.
 
-## Resume here (22 December, evening)
+## Resume here (22 December, 17:25 Edmonton time)
 
-No job is running. The reference search at 15 nodes met its rule on all 600 datasets.
+1. **Merge of pull request 2161.** Shinichi said "Merge when green". All four required
+   checks passed on `5d0ac331a`. A script on the Mac squashes and merges once the last
+   coverage runs pass. If the pull request is still open, check them and merge by hand:
+   `gh pr merge 2161 --squash --match-head-commit 5d0ac331ac738691aa18693130d6dd0644d45700`.
+2. After the merge, confirm that `main`'s own checks pass.
+3. Missing cells: finish the study rules in `dev/aghq-general/missing/DESIGN.md` (two
+   reviews did not report), then ask Shinichi to agree them. Build nothing before that.
+4. This commit is local. Bring it to `main` in a small follow-up.
 
-The restart work is done and pushed. Do not merge without Shinichi's yes.
-Keep AGHQ-POIS-01 partial and leave `confint()` alone. Next after that: missing cells in
-rank-two Poisson (`dev/aghq-general/missing/DESIGN.md`), once Shinichi agrees its study rules.
+Keep AGHQ-POIS-01 partial and leave `confint()` alone.
 
 Julia: steps 1 and 2 are finished on the local branch `claude/nested-aghq-step1-1222`
 (`~/local-scratch/lanes/GLLVModels-nested-aghq`). Not pushed. Step 3 is not approved.

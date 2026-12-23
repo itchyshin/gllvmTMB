@@ -40,11 +40,28 @@ factors, the pairs must determine 2p - 1 loadings.
 - Every trait needs at least two partners, and the matrix of derivatives of the
   covariances of observed pairs must have full rank, 3p - 1 with the variances.
 - With five traits, one missing pair is the limit. With six, counting pairs is not
-  enough: 184 of the 1,941 patterns with 11 or more pairs fail, all with exactly 11.
-- This is a local check at random loadings. It does not rule out several solutions, or
-  promise that a given dataset is informative.
-- One shared site is not enough information about a pair. The fit should be refused
-  below a minimum number of shared sites, set from the pilot.
+  enough: 180 of the 1,941 patterns with 11 or more pairs fail, all with exactly 11.
+  (Corrected: an earlier count of 184 came from a loose numerical tolerance.)
+- Passing this check does not make the answer unique. With six traits and 11 pairs, 45
+  patterns have two solutions. In one exact example both match every observed
+  covariance and variance, yet a missing covariance is -6 in one and -3 in the other
+  (`identification/recheck.py`).
+- Two partners per trait is necessary but not sufficient.
+
+Proposed check, before fitting:
+
+1. Count a pair as seen only if it shares a minimum number of sites, set from the pilot.
+   Pairs below it stay in the likelihood.
+2. Refuse with fewer than five traits, or when a trait has fewer than two partners, and
+   name the trait.
+3. Refuse when the derivative matrix has rank below 2p - 1 at three fixed random
+   loadings (restore the caller's random state).
+4. Warn when the solution is not certified unique: start from five traits missing at most
+   one pair, then keep adding traits with two partners already in.
+5. Warn when dropping any one trait fails step 3, since a trait with loadings near zero
+   tells nothing about the others. After fitting, repeat step 3 at the estimate.
+
+None of this promises that the data are informative enough.
 
 ## Tests
 
@@ -57,6 +74,11 @@ factors, the pairs must determine 2p - 1 loadings.
 6. Patterns that cannot be estimated are refused, with a message naming the trait.
 
 ## Validation study (rules to be agreed before it runs)
+
+**Not ready to agree.** The intercept rule below has a flaw: "mean zero within its Monte
+Carlo error" gets stricter with more datasets and empty with few. It needs a fixed margin
+and a number of datasets. A review of all the rules, and one of how missing rows travel
+through the package, stopped at a usage limit before reporting.
 
 Eight traits, 100 and 300 sites, own loadings for every dataset; complete, 10% and 30%
 missing at random, and missingness that depends on an always-observed trait. Every

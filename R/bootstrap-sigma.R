@@ -729,11 +729,21 @@ bootstrap_Sigma <- function(
   ## Matrix summaries (`Sigma_*`, `R_*`) carry no `n_effective`, so their
   ## attrition went unreported (#1393): for them, count the refits that
   ## produced the summary at all.
+  ##
+  ## An entry whose point estimate is NA (no defined link residual) is NA in
+  ## every refit too. That is not attrition, so it is left out.
   thin_report <- vapply(
     names(point_est),
     function(nm) {
+      known <- is.finite(unlist(point_est[[nm]]))
+      if (!any(known)) {
+        return(NA_real_)
+      }
       ne <- ci$n_effective[[nm]]
       if (!is.null(ne) && length(ne)) {
+        if (length(ne) == length(known)) {
+          ne <- ne[known]
+        }
         return(min(ne, na.rm = TRUE) / n_boot)
       }
       sum(vapply(draws, function(d) any(is.finite(d[[nm]])), logical(1))) /

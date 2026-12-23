@@ -2671,19 +2671,71 @@ spatial_dep <- function(formula, coords = NULL, mesh = NULL, rho = 1) {
 ## byte-identical objectives (677.4103) and identical T x d_B Lambda_hat
 ## instead of 2T x d_B. Engine collapsed at fit time without warning.
 ##
-## Fail loud when a bare `indep()` / `dep()` call reaches the sugar rewriter
-## with no `lhs | group` formula (issue #1960): without this, `e[[2L]]` raises
-## an opaque base-R subscript error.
-.assert_covstruct_bar_arg <- function(fn, e, trait_col = "trait") {
-  if (!is.call(e) || length(e) >= 2L) {
+## Fail loud when a covariance keyword has no usable formula argument (issue
+## #1960): empty brackets used to reach `e[[2L]]` in the rewriter ("subscript
+## out of bounds"), and a missing bar was reported by the parser under the
+## internal name (`diag()`, `rr()`, `spde()`, `phylo_slope()`). Runs on the
+## formula as the user typed it, before any keyword is renamed. Only additive
+## terms are walked, so `unique()` inside another call is left alone.
+.assert_covstruct_args <- function(rhs, trait_col = "trait") {
+  if (!is.call(rhs) || !is.name(rhs[[1L]])) {
     return(invisible(NULL))
   }
-  example <- paste0(fn, "(0 + ", trait_col, " | unit)")
-  cli::cli_abort(c(
-    "{.fn {fn}} requires a covariance specification.",
-    "i" = "You wrote {.code {fn}()} with no formula argument.",
-    ">" = "Use {.code {example}} (replace {.code unit} with your grouping column)."
-  ))
+  fn <- as.character(rhs[[1L]])
+  if (fn %in% c("+", "-", "(")) {
+    for (i in seq_along(rhs)[-1L]) {
+      .assert_covstruct_args(rhs[[i]], trait_col)
+    }
+    return(invisible(NULL))
+  }
+  bar <- paste0("0 + ", trait_col, " | ")
+  args <- switch(
+    fn,
+    indep = , dep = , scalar = , unique = paste0(bar, "unit"),
+    phylo_indep = , phylo_dep = paste0(bar, "species, vcv = V"),
+    phylo = paste0(bar, "species, mode = \"indep\", vcv = V"),
+    phylo_latent = "species, d = 1, vcv = V",
+    phylo_scalar = , phylo_unique = "species, vcv = V",
+    phylo_slope = "x | species, vcv = V",
+    animal_slope = "x | id, A = A",
+    spatial_indep = , spatial_dep = , spatial_scalar = ,
+    spatial_unique = paste0(bar, "coords, mesh = mesh"),
+    spatial_latent = paste0(bar, "coords, d = 1, mesh = mesh"),
+    NULL
+  )
+  if (is.null(args)) {
+    return(invisible(NULL))
+  }
+  .assert_covstruct_bar_arg(fn, rhs, args)
+}
+
+## `args` is an example argument list for the hint. Some keywords also accept a
+## bare grouping column, so the bar is required only for those that do not.
+.assert_covstruct_bar_arg <- function(fn, e, args) {
+  example <- paste0(fn, "(", args, ")")
+  use <- "Use {.code {example}}, with the names of your own columns and objects."
+  if (length(e) < 2L) {
+    cli::cli_abort(c(
+      "{.fn {fn}} requires a covariance specification.",
+      "i" = "You wrote {.code {fn}()} with no formula argument.",
+      ">" = use
+    ))
+  }
+  needs_bar <- fn %in% c(
+    "indep", "dep", "scalar", "unique", "phylo_slope", "animal_slope"
+  )
+  has_bar <- is.call(e[[2L]]) &&
+    (identical(e[[2L]][[1L]], as.name("|")) ||
+       identical(e[[2L]][[1L]], as.name("||")))
+  if (needs_bar && !has_bar) {
+    written <- paste(deparse(e), collapse = " ")
+    cli::cli_abort(c(
+      "The first argument of {.fn {fn}} must have the form {.code lhs | group}.",
+      "i" = "You wrote {.code {written}}.",
+      ">" = use
+    ))
+  }
+  invisible(NULL)
 }
 
 ## Contract: `e` is the user's call (e.g. `latent(<bar>, d = 1)`); `fn`
@@ -4942,7 +4994,6 @@ rewrite_canonical_aliases <- function(
       ## the printed label and lets fit-multi.R fire the indep+latent
       ## over-parameterisation guard.
       if (fn == "indep") {
-        .assert_covstruct_bar_arg(fn, e, trait_col)
         ## Stage 2.5: fail-loud against augmented LHS.
         .assert_no_augmented_lhs(fn, e, trait_col)
         extras <- list(.indep = TRUE)
@@ -5185,7 +5236,6 @@ rewrite_canonical_aliases <- function(
       ## marker that triggers the resolution. Mirrors the phylo_unique
       ## d = n_traits resolution pattern.
       if (fn == "dep") {
-        .assert_covstruct_bar_arg(fn, e, trait_col)
         ## Stage 2.5: fail-loud against augmented LHS.
         .assert_no_augmented_lhs(fn, e, trait_col)
         new_call <- as.call(c(
@@ -5496,6 +5546,7 @@ desugar_brms_sugar <- function(
   ## one-shot soft warnings. Done before any rewriting so we see what the
   ## user actually typed.
   scan_for_deprecated(formula[[length(formula)]])
+  .assert_covstruct_args(formula[[length(formula)]], trait_col = trait_col)
 
   ## ---- Pass 1: rewrite canonical aliases (latent / unique / phylo_latent
   ## / phylo_scalar / spatial / meta_V / meta_known_V) to engine-internal names.

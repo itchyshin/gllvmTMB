@@ -418,7 +418,13 @@ getLV <- function(
 #' Returns the implied trait covariance at `level = "unit"` or
 #' `level = "unit_obs"`. For a reduced-rank plus unique tier this is
 #' \eqn{\Sigma_X = \Lambda_X \Lambda_X^\top + \Psi_X}. `getResidualCor()`
-#' returns the corresponding correlation matrix. The canonical snake_case
+#' returns the corresponding correlation matrix. For non-Gaussian traits
+#' both include the per-trait link residual on the diagonal, as
+#' `extract_Sigma(link_residual = "auto")` and [extract_correlations()] do;
+#' use `extract_Sigma(link_residual = "none")` for the latent-scale matrix.
+#' A trait with no single link residual, as in [isdm_sources()] fits, gets `NA`
+#' for its variance and correlations.
+#' The canonical snake_case
 #' spellings in this package are [extract_residual_cov()] and
 #' [extract_residual_cor()], which forward here.
 #'
@@ -439,7 +445,8 @@ getResidualCov <- function(fit, level = "unit") {
   level <- .normalise_level(level, arg_name = "level")
   out <- .extract_Sigma_legacy_payload(
     fit,
-    level = if (level == "B") "unit" else "unit_obs"
+    level = if (level == "B") "unit" else "unit_obs",
+    link_residual = "auto"
   )
   if (is.null(out)) {
     return(NULL)
@@ -455,7 +462,8 @@ getResidualCor <- function(fit, level = "unit") {
   level <- .normalise_level(level, arg_name = "level")
   out <- .extract_Sigma_legacy_payload(
     fit,
-    level = if (level == "B") "unit" else "unit_obs"
+    level = if (level == "B") "unit" else "unit_obs",
+    link_residual = "auto"
   )
   if (is.null(out)) {
     return(NULL)
@@ -670,7 +678,8 @@ ordiplot.gllvmTMB_multi <- function(
 #' observation level, or the default `latent()` Psi when each unit has one
 #' observation per trait), the package does not estimate
 #' \eqn{\sigma_\varepsilon}: it fixes it at 1/1000 of the standard deviation
-#' of all responses pooled on the raw scale. That fixed value is still part
+#' of all responses pooled on the raw scale, or at 1e-6 when that is larger.
+#' That fixed value is still part
 #' of the fitted variance, so it is counted. It is negligible when the traits
 #' share a scale, but not when trait scales differ widely or when lognormal
 #' responses are large. Non-Gaussian link-implicit residual shares are

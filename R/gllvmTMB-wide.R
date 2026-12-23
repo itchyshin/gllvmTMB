@@ -234,6 +234,7 @@ gllvmTMB_wide <- function(
   if (drop_na_cells && anyNA(long_df$value)) {
     keep <- !is.na(long_df$value)
     long_df <- long_df[keep, , drop = FALSE]
+    attr(long_df, "gllvmTMB_all_na_units") <- .empty_factor_levels(long_df$site)
   }
 
   ## Build formula

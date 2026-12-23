@@ -331,7 +331,7 @@ extract_Omega <- function(
     ## Per-trait link-implicit residual added once at the Omega level
     ## (NOT inside the per-tier loop -- that would double-count it).
     link_resid_per_trait <- link_residual_per_trait(fit)
-    if (any(link_resid_per_trait != 0, na.rm = TRUE)) {
+    if (.has_link_residual(link_resid_per_trait)) {
       diag(Omega) <- diag(Omega) + link_resid_per_trait
       tbl <- paste0(
         "  - ",
@@ -817,9 +817,9 @@ extract_phylo_signal <- function(
 #'   For a Gaussian or lognormal trait with such a per-row term (including the
 #'   default `latent()` Psi when each unit has one observation per trait), the
 #'   package does not estimate \eqn{\sigma_\varepsilon}: it fixes it at 1/1000
-#'   of the standard deviation of all responses pooled on the raw scale. That
-#'   fixed value is still part of the fitted variance and appears as
-#'   `residual`. It is negligible when the traits share a scale, but not when
+#'   of the standard deviation of all responses pooled on the raw scale, or at
+#'   1e-6 when that is larger. That fixed value is still part of the fitted
+#'   variance and appears as `residual`. It is negligible when the traits share a scale, but not when
 #'   trait scales differ widely or when lognormal responses are large.
 #' @seealso [extract_phylo_signal()] — the PGLLVM-specific shortcut;
 #'   [extract_communality()]; [extract_ICC_site()];

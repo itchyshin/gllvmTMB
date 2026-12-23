@@ -576,6 +576,32 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   expr
 }
 
+## A term built only from `column_data` fields is constant within a trait, so
+## trait intercepts already span it. Say how to write the group-means model
+## before the overlap and full-rank checks give their general messages.
+.column_data_assert_not_trait_aliased <- function(formula, trait_col,
+                                                  column_vars) {
+  if (!length(column_vars)) return(invisible(TRUE))
+  rhs <- .column_coef_drop_nonfixed(formula[[3L]])
+  if (is.null(rhs)) return(invisible(TRUE))
+  tt <- stats::terms(
+    stats::as.formula(call("~", rhs), env = environment(formula)),
+    allowDotAsName = TRUE
+  )
+  labels <- attr(tt, "term.labels")
+  if (!trait_col %in% labels) return(invisible(TRUE))
+  aliased <- labels[vapply(labels, function(term) {
+    vars <- all.vars(str2lang(term))
+    length(vars) > 0L && all(vars %in% column_vars)
+  }, logical(1L))]
+  if (!length(aliased)) return(invisible(TRUE))
+  cli::cli_abort(c(
+    "The fixed-effect design matrix is not full rank.",
+    "x" = "The {.arg column_data} term{?s} {.code {aliased}} {?is/are} constant within each trait, so the trait intercepts already contain {?it/them}.",
+    ">" = "Remove the trait intercepts to fit the term directly: write {.code {paste('~ 0 +', aliased[[1L]])}}, not {.code {paste('~', aliased[[1L]])}}. Or keep the trait intercepts and drop the term."
+  ), class = "gllvmTMB_rank_deficient_design")
+}
+
 .column_coef_assert_no_overlap <- function(formula, data, trait_col, spec) {
   if (is.null(spec)) return(invisible(TRUE))
   rhs <- .column_coef_drop_nonfixed(formula[[3L]])

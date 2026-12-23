@@ -1,0 +1,78 @@
+   n arm          b      b_lo       b_hi   M1   log_mean        lo         hi   M2 ratio limit   M3 failed   M4    gaps  secs secs_full
+ 100 r10 -0.0028472 -0.005699  4.842e-06 TRUE -0.0003630 -0.003050  0.0023241 TRUE 1.053  1.25 TRUE      0 TRUE 0.09931 275.1     251.5
+ 100 r30 -0.0123311 -0.018588 -6.074e-03 TRUE -0.0050898 -0.010600  0.0004205 TRUE 1.301  1.50 TRUE      0 TRUE 0.29939 207.1     251.5
+ 100 dep -0.0113715 -0.020455 -2.288e-03 TRUE -0.0091321 -0.017155 -0.0011092 TRUE 1.405  1.75 TRUE      0 TRUE 0.34894 207.7     251.5
+ 300 r10  0.0013003 -0.000310  2.911e-03 TRUE  0.0003490 -0.001086  0.0017837 TRUE 1.058  1.25 TRUE      0 TRUE 0.09871 884.2     918.2
+ 300 r30 -0.0006607 -0.004356  3.034e-03 TRUE  0.0003715 -0.002834  0.0035769 TRUE 1.251  1.50 TRUE      0 TRUE 0.29795 787.7     918.2
+ 300 dep -0.0035143 -0.008530  1.501e-03 TRUE  0.0001743 -0.004532  0.0048808 TRUE 1.375  1.75 TRUE      0 TRUE 0.35193 798.3     918.2
+
+M5: searches 400 finished 400 ; misses with starts_agree TRUE or unknown 0 ; with FALSE 0 ; largest gap 7.185e-10 ; failed starts 0 ; M5 MET
+
+starts_agree by arm
+, ,  = 100
+
+        
+         FALSE TRUE
+  block      8   42
+  dep        3   97
+  full       1   99
+  r10        0  100
+  r30        6   94
+  unseen     3   47
+
+, ,  = 300
+
+        
+         FALSE TRUE
+  block      0    0
+  dep        4   96
+  full       2   98
+  r10        0  100
+  r30        0  100
+  unseen     0    0
+
+cautions: 0 ; largest node change: 0.004049 
+
+Reported without a rule: every arm, median covariance error by AGHQ and Laplace, ratio to complete
+   n    arm fits failed   aghq laplace ratio          b   log_mean min_shared min_nonzero
+ 100  block   50      0 1.7244  1.7350 1.191 -0.0063295 -0.0111992          0          14
+ 100    dep  100      0 2.0046  2.0109 1.405 -0.0113715 -0.0091321         35           9
+ 100   full  100      0 1.4270  1.4681 1.000  0.0000000  0.0000000        100          22
+ 100    r10  100      0 1.5023  1.5237 1.053 -0.0028472 -0.0003630         65          19
+ 100    r30  100      0 1.8568  1.8561 1.301 -0.0123311 -0.0050898         31          15
+ 100 unseen   50      0 3.1169  3.3023 2.152 -0.3894465 -0.1613252         22          12
+ 300    dep  100      0 1.1635  1.1628 1.375 -0.0035143  0.0001743        113          46
+ 300   full  100      0 0.8464  0.8558 1.000  0.0000000  0.0000000        300          92
+ 300    r10  100      0 0.8958  0.8984 1.058  0.0013003  0.0003490        217          81
+ 300    r30  100      0 1.0591  1.0644 1.251 -0.0006607  0.0003715        112          61
+
+Failures, misses and disagreeing starts
+               id status converged agree    spread        gap node_change msg
+    n100-r005-dep     ok      TRUE FALSE 0.0322266 -4.913e-09   1.430e-04  NA
+ n100-r006-unseen     ok      TRUE FALSE 0.3325182         NA   3.086e-04  NA
+    n100-r012-r30     ok      TRUE FALSE 1.3365254 -3.761e-06   6.447e-04  NA
+  n100-r014-block     ok      TRUE FALSE 6.1443508         NA   3.784e-04  NA
+    n100-r016-r30     ok      TRUE FALSE 0.3017014 -1.367e-07   1.698e-04  NA
+  n100-r018-block     ok      TRUE FALSE 2.5453971         NA   2.999e-05  NA
+    n100-r026-dep     ok      TRUE FALSE 4.5787831 -6.849e-08   2.818e-04  NA
+  n100-r029-block     ok      TRUE FALSE 1.4282955         NA   2.454e-04  NA
+  n100-r032-block     ok      TRUE FALSE 0.6592890         NA   9.863e-05  NA
+    n100-r034-r30     ok      TRUE FALSE 0.0842155 -3.481e-07   1.244e-03  NA
+ n100-r034-unseen     ok      TRUE FALSE 0.8136880         NA   2.116e-03  NA
+  n100-r036-block     ok      TRUE FALSE 3.0260117         NA   6.404e-04  NA
+    n100-r037-dep     ok      TRUE FALSE 0.4316157 -1.046e-05   1.215e-03  NA
+  n100-r039-block     ok      TRUE FALSE 0.1522457         NA   2.143e-04  NA
+  n100-r044-block     ok      TRUE FALSE 2.5135324         NA   6.389e-04  NA
+ n100-r044-unseen     ok      TRUE FALSE 0.2433537         NA   1.818e-03  NA
+    n100-r047-r30     ok      TRUE FALSE 0.2658470 -5.863e-08   3.872e-04  NA
+  n100-r049-block     ok      TRUE FALSE 0.4756932         NA   4.875e-04  NA
+    n100-r072-r30     ok      TRUE FALSE 0.0349732 -6.049e-08   6.286e-04  NA
+   n100-r085-full     ok      TRUE FALSE 0.0862101         NA   5.945e-04  NA
+    n100-r092-r30     ok      TRUE FALSE 0.6888594 -7.108e-08   1.864e-04  NA
+   n300-r002-full     ok      TRUE FALSE 0.0002344         NA   3.688e-04  NA
+    n300-r006-dep     ok      TRUE FALSE 0.0164651 -2.701e-07   2.126e-03  NA
+    n300-r017-dep     ok      TRUE FALSE 1.3689273 -1.494e-07   5.882e-04  NA
+    n300-r020-dep     ok      TRUE FALSE 0.4096655 -9.501e-07   1.151e-03  NA
+    n300-r038-dep     ok      TRUE FALSE 2.2982756 -1.641e-06   2.010e-03  NA
+   n300-r074-full     ok      TRUE FALSE 0.0001391         NA   6.383e-05  NA
+SCORED

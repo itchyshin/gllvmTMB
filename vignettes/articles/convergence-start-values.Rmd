@@ -359,7 +359,8 @@ The output method column should be read literally: if it says
 was `"profile"`.
 
 The generic `confint(method = "profile")` and
-`confint(method = "bootstrap")` routes are available, but route
+`confint(method = "bootstrap")` routes are available (the bootstrap for
+covariance matrices and derived summaries, not fixed effects), but route
 availability is not the same as empirical interval calibration.
 Target-specific profile helpers are narrower: check
 `profile_targets(fit)` before treating a derived quantity as

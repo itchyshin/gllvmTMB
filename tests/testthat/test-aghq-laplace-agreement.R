@@ -394,7 +394,8 @@ test_that("edge inputs: empty traits and sites, all successes, missing and dupli
     expect_true(is.finite(out[["value"]]))
     expect_lt(out[["gap"]], 1e-6)
   }
-  # Requests that break completeness are declined with a reason, never fitted.
+  # Missing cells are admitted for Poisson with two factors. Repeated rows, and
+  # gaps in any other panel, are declined with a reason and never fitted.
   p <- nested_panel(303, 6L, 5L, 2L)
   tmb <- c(p$data, list(is_y_observed = rep(1L, 30L), weights_i = rep(1, 30L),
     diag_B_skip = integer(5L), family_id_vec = rep(2L, 30L), link_id_vec = integer(30L)))
@@ -403,7 +404,10 @@ test_that("edge inputs: empty traits and sites, all successes, missing and dupli
   expect_null(admit(tmb)$reason)
   missing <- tmb
   missing$is_y_observed[4L] <- 0L
-  expect_match(admit(missing)$reason, "every site and trait")
+  expect_identical(admit(missing)$kernel$name, "poisson_log")
+  missing$family_id_vec[] <- 1L
+  missing$n_trials[] <- 4
+  expect_match(admit(missing)$reason, "missing cells only for Poisson")
   duplicated <- tmb
   duplicated$site_id[2L] <- duplicated$site_id[1L]
   duplicated$trait_id[2L] <- duplicated$trait_id[1L]
@@ -412,6 +416,6 @@ test_that("edge inputs: empty traits and sites, all successes, missing and dupli
   case <- agree_case("binomial1")
   fit <- agree_fit(case$data[-3L, ], "binomial", 1L, aghq = 9L)
   expect_false(fit$aghq$used)
-  expect_match(fit$aghq$reason, "every site and trait")
+  expect_match(fit$aghq$reason, "missing cells only for Poisson")
   expect_true(is.finite(as.numeric(logLik(fit))))
 })

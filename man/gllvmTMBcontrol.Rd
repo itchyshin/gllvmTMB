@@ -43,7 +43,9 @@ gllvmTMBcontrol(
   svd_start = TRUE,
   va_polish = TRUE,
   priors = NULL,
-  ...
+  julia_bridge = FALSE,
+  ...,
+  opt
 )
 }
 \arguments{
@@ -284,8 +286,13 @@ nested \tab Poisson (log) ranks 2 to 3; binomial (logit, 2 or more trials) ranks
 }
 
 The two free-variance routes need a single ordinary \code{latent()} block with
-its default unique variances, one observed record per site and trait, unit
-weights, and unconstrained parameters. They return point estimates only:
+its default unique variances, at most one record per site and trait, unit
+weights, and unconstrained parameters. Only Poisson with two factors may
+have missing cells, as absent rows or \code{NA}. A missing cell means that the
+trait was not recorded at that site. If it was looked for and not found,
+the count is zero and needs its own row. Two factors also need enough
+pairs of traits recorded together; the Laplace fit is returned, with the
+reason, when there are too few. They return point estimates only:
 standard errors and intervals are unavailable (the estimates, covariances,
 correlations and predictions remain usable), and recovery evidence is
 limited to small simulated panels. The nested route refuses a finite
@@ -531,7 +538,15 @@ fits must be refit from their formula and data. Normal, Student-t and Gamma
 densities retain their normalizing constants; ridge rows reproduce the
 existing unnormalized quadratic penalty.}
 
-\item{...}{Reserved for future use. Currently ignored with a warning.}
+\item{julia_bridge}{If \code{TRUE}, \code{engine = "julia"} also accepts NB1 and
+per-trait ordinal models with fixed-effect covariates. These are
+experimental point fits without confidence intervals. The default \code{FALSE}
+refuses them. Ignored when \code{engine = "tmb"}.}
+
+\item{...}{Reserved for future use. Currently ignored with a warning,
+except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
+
+\item{opt}{Not a setting. Supplying it is an error that points to \code{optArgs}.}
 }
 \value{
 A \code{gllvmTMBcontrol} list.
@@ -550,6 +565,11 @@ with the lowest \code{-logLik}.
 \item If that fails to converge cleanly, switch the optimiser to
 \code{optim} with \code{BFGS}:
 \code{gllvmTMBcontrol(optimizer = "optim", optArgs = list(method = "BFGS"))}.
+This fallback does not help zero-inflated families. Judge such a fit by
+\code{fit$fit_health$convergence_status}, \code{max_gradient} and
+\code{min_random_curvature} (a large gradient or a curvature near zero means
+the fit is not a maximum), not by \code{converged} alone, which is also
+\code{FALSE} for a sound fit with a parameter at its boundary.
 \item \code{start_method = list(method = "res", jitter.sd = 0.2)} is
 \strong{soft-deprecated as of 0.6.0} and warns once per session. It still
 fits: it decomposes the fixed-effect residual matrix into starting

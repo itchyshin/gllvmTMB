@@ -27,6 +27,8 @@ return the Wald covariance matrix.}
 Rows and columns for coefficients held fixed via \code{Xcoef_fixed} are \code{NA} --
 a fixed parameter was not estimated, so it has no sampling covariance.
 With \code{corr = TRUE} the entries are correlations and those rows stay \code{NA}.
+When the Hessian is not positive-definite (\code{pdHess = FALSE}) every entry is
+\code{NA}, with a warning, because the computed covariance is not reliable.
 }
 \description{
 \code{coef()} returns the fixed-effect point estimates; \code{vcov()} returns their

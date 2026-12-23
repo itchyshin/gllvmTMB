@@ -85,7 +85,10 @@ test_that("TAB integrates with a mixed-family latent fit and missing responses",
   expect_identical(which(is.na(rq$residual)), 3L)
   expect_true(all(is.finite(rq$residual[-3L])))
   expect_equal(unique(rq$family[rq$family_id == 22L]), "tab")
-  expect_true(all(is.finite(simulate(fit, seed = 54L, condition_on_RE = TRUE))))
+  ## The masked response (row 3) is NA in every draw; every observed row is finite.
+  draws <- simulate(fit, seed = 54L, condition_on_RE = TRUE)
+  expect_identical(which(is.na(draws)), 3L)
+  expect_true(all(is.finite(draws[-3L])))
 })
 
 test_that("ZITAB prediction and residuals account for both sources of zeros", {

@@ -78,8 +78,10 @@
   "poisson",
   "binomial",
   "negbinomial",
+  "nb1",
   "beta",
-  "gamma"
+  "gamma",
+  .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
 )
 .GLLVM_JULIA_XLV_FAMILIES <- c(
   "gaussian",
@@ -103,7 +105,26 @@
   .GLLVM_JULIA_MASK_FAMILIES,
   .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
 )
-.GLLVM_JULIA_X_CI_FAMILIES <- .GLLVM_JULIA_X_FAMILIES
+## nb1 X point fits are routed (#488 step 2) and ordinal X point fits (#488
+## step 3); their CI under X stays gated until each has its own parity evidence.
+.GLLVM_JULIA_X_CI_FAMILIES <- setdiff(
+  .GLLVM_JULIA_X_FAMILIES,
+  c("nb1", .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES)
+)
+## NB1-X and ordinal-X point fits (#488 steps 2–3) stay off the default Julia
+## bridge until twin CI has Julia; opt in with control$julia_bridge = TRUE.
+.GLLVM_JULIA_X_FAMILIES_BRIDGE_OPTIN <- c(
+  "nb1",
+  .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
+)
+
+.gllvm_julia_x_families_admitted <- function(julia_bridge = FALSE) {
+  if (isTRUE(julia_bridge)) {
+    .GLLVM_JULIA_X_FAMILIES
+  } else {
+    setdiff(.GLLVM_JULIA_X_FAMILIES, .GLLVM_JULIA_X_FAMILIES_BRIDGE_OPTIN)
+  }
+}
 .GLLVM_JULIA_CAPABILITY_LOGICAL_COLUMNS <- c(
   "fit_no_x",
   "fixed_effect_X",
@@ -289,19 +310,275 @@ gllvm_julia_gate_registry <- function() {
     collapse = ""
   )
 }
+# --- Linux: Julia's own libunwind must be preloaded before R starts ----------
+#
+# Embedding Julia in R on Linux can crash R (segmentation fault inside
+# JuliaCall::julia_setup()) when the system libunwind is used instead of the
+# copy shipped with Julia. LD_PRELOAD is read by the dynamic loader at process
+# start, so it cannot be repaired from inside R; the honest fix is to detect the
+# missing preload before Julia starts and say exactly what to add.
+
+# Shared libraries mapped into this process ("" when the maps file is absent).
+.gllvm_julia_mapped_libs <- function(maps_file = "/proc/self/maps") {
+  if (!file.exists(maps_file)) {
+    return(character())
+  }
+  lines <- tryCatch(readLines(maps_file, warn = FALSE), error = function(e) character())
+  paths <- sub("^[^/]*", "", lines)
+  unique(paths[nzchar(paths)])
+}
+
+# "not_linux", "julia_running", "ok" or "missing".
+.gllvm_julia_libunwind_status <- function(
+  sysname = Sys.info()[["sysname"]],
+  mapped = .gllvm_julia_mapped_libs()
+) {
+  if (!identical(sysname, "Linux")) {
+    return("not_linux")
+  }
+  if (any(grepl("libjulia", basename(mapped), fixed = TRUE))) {
+    return("julia_running")
+  }
+  unwind <- mapped[grepl("libunwind", basename(mapped), fixed = TRUE)]
+  if (any(grepl("/julia/", unwind, fixed = TRUE))) "ok" else "missing"
+}
+
+# Path to a Julia binary: `julia_home/julia` when given, else `julia` on PATH.
+.gllvm_julia_binary <- function(julia_home = "") {
+  if (nzchar(julia_home)) {
+    return(file.path(julia_home, "julia"))
+  }
+  unname(Sys.which("julia"))
+}
+
+# LD_LIBRARY_PATH for a Julia child process. On Linux, R puts system library
+# folders on it, and they win over the libraries bundled with Julia. Julia 1.13
+# then loads an older system libzstd and cannot unpack its package registry
+# (#2159). Folders that hold a libzstd are left out; the others stay, because
+# RCall may need them to load libR.
+.gllvm_julia_child_ld_path <- function(value = Sys.getenv("LD_LIBRARY_PATH")) {
+  dirs <- strsplit(value, ":", fixed = TRUE)[[1L]]
+  has_zstd <- vapply(
+    dirs,
+    function(d) length(Sys.glob(file.path(d, "libzstd.so*"))) > 0L,
+    logical(1)
+  )
+  paste(dirs[!has_zstd], collapse = ":")
+}
+
+# Run Julia as a child process; returns stdout lines with attribute "status".
+.gllvm_julia_run <- function(julia_bin, args, sysname = Sys.info()[["sysname"]]) {
+  old <- Sys.getenv("LD_LIBRARY_PATH", NA)
+  if (identical(sysname, "Linux") && !is.na(old)) {
+    on.exit(Sys.setenv(LD_LIBRARY_PATH = old), add = TRUE)
+    Sys.setenv(LD_LIBRARY_PATH = .gllvm_julia_child_ld_path(old))
+  }
+  out <- suppressWarnings(system2(julia_bin, args, stdout = TRUE, stderr = TRUE))
+  if (is.null(attr(out, "status"))) attr(out, "status") <- 0L
+  out
+}
+
+# Julia's Sys.BINDIR ("" when Julia cannot be run).
+.gllvm_julia_bindir <- function(julia_home = "") {
+  if (nzchar(julia_home)) {
+    return(julia_home)
+  }
+  julia_bin <- .gllvm_julia_binary()
+  if (!nzchar(julia_bin)) {
+    return("")
+  }
+  out <- tryCatch(
+    .gllvm_julia_run(julia_bin, c("--startup-file=no", "-e", shQuote("print(Sys.BINDIR)"))),
+    error = function(e) structure(character(), status = 1L)
+  )
+  if (!identical(as.integer(attr(out, "status")), 0L) || !length(out)) {
+    return("")
+  }
+  out[[length(out)]]
+}
+
+.gllvm_julia_libunwind_message <- function(bindir, preload = Sys.getenv("LD_PRELOAD", "")) {
+  lib <- if (nzchar(bindir)) {
+    file.path(dirname(bindir), "lib", "julia", "libunwind.so.8")
+  } else {
+    "<Julia's Sys.BINDIR>/../lib/julia/libunwind.so.8"
+  }
+  value <- if (nzchar(preload)) paste0(lib, ":", preload) else lib
+  paste0(
+    "engine = 'julia' on Linux needs Julia's own libunwind preloaded into R; ",
+    "without it R crashes (segmentation fault) when Julia starts. ",
+    "LD_PRELOAD is read only when a process starts, so it cannot be set from inside R. ",
+    "Quit R and start it again from a shell where this line has been run ",
+    "(for example, add it to ~/.bashrc):\n",
+    "  export LD_PRELOAD=", value, "\n",
+    "To skip this check, set options(gllvmTMB.julia_check_libunwind = FALSE)."
+  )
+}
+
+.gllvm_julia_check_libunwind <- function(
+  julia_home = "",
+  status = .gllvm_julia_libunwind_status()
+) {
+  if (isFALSE(getOption("gllvmTMB.julia_check_libunwind", TRUE))) {
+    return(invisible(status))
+  }
+  if (identical(status, "missing")) {
+    stop(.gllvm_julia_libunwind_message(.gllvm_julia_bindir(julia_home)), call. = FALSE)
+  }
+  invisible(status)
+}
+
+# --- one resolved Julia environment for JuliaCall and GLLVModels -----------
+#
+# JuliaCall loads RCall and Suppressor when Julia starts. If that happens in the
+# default environment and GLLVModels is then activated from its own checkout,
+# shared dependencies can resolve to different versions and precompilation
+# fails (for example `UndefVarError: laplacecdf`). Starting Julia in one
+# environment that holds GLLVModels, RCall and Suppressor avoids the clash.
+
+# "1.12.6" for the Julia at `julia_bin` ("" when it cannot be run). The path
+# alone does not identify Julia: juliaup keeps it when the version changes.
+.gllvm_julia_version <- function(julia_bin) {
+  if (!nzchar(julia_bin)) {
+    return("")
+  }
+  out <- tryCatch(.gllvm_julia_run(julia_bin, "--version"), error = function(e) character())
+  version <- grep("^julia version ", out, value = TRUE)
+  if (length(version)) sub("^julia version ", "", version[[1L]]) else ""
+}
+
+.gllvm_julia_env_dir <- function(jl_path, julia_bin = "", julia_version = "") {
+  key_file <- tempfile()
+  on.exit(unlink(key_file), add = TRUE)
+  writeLines(c(normalizePath(jl_path, mustWork = FALSE), julia_bin, julia_version), key_file)
+  key <- substr(unname(tools::md5sum(key_file)), 1L, 12L)
+  file.path(tools::R_user_dir("gllvmTMB", "cache"), "julia-env", key)
+}
+
+# Written only after a complete build. Manifest.toml cannot serve as the marker:
+# Pkg.develop() writes it before the later build steps, which may still fail.
+.gllvm_julia_env_marker <- function(env_dir) {
+  file.path(env_dir, "gllvmTMB-build-complete")
+}
+
+# TRUE when the environment must be (re)built: no complete build yet, or the
+# checkout's Project.toml is newer than the last complete build.
+.gllvm_julia_env_stale <- function(env_dir, jl_path) {
+  marker <- .gllvm_julia_env_marker(env_dir)
+  if (!file.exists(marker)) {
+    return(TRUE)
+  }
+  project <- file.path(jl_path, "Project.toml")
+  file.exists(project) && isTRUE(file.mtime(project) > file.mtime(marker))
+}
+
+.gllvm_julia_env_build <- function(env_dir, jl_path, julia_bin) {
+  if (!nzchar(julia_bin)) {
+    stop(
+      "engine = 'julia': cannot find a Julia binary to build the bridge environment. ",
+      "Put `julia` on PATH, or pass julia_home = '<Julia bin directory>'.",
+      call. = FALSE
+    )
+  }
+  dir.create(env_dir, recursive = TRUE, showWarnings = FALSE)
+  marker <- .gllvm_julia_env_marker(env_dir)
+  unlink(marker)
+  message(
+    "gllvmTMB: building the Julia environment for engine = 'julia' in ", env_dir,
+    " (GLLVModels.jl from ", jl_path, ", RCall, Suppressor). This is done once ",
+    "and can take several minutes."
+  )
+  code <- paste0(
+    "import Pkg; Pkg.develop(path = ARGS[1]); ",
+    "Pkg.add([\"RCall\", \"Suppressor\"]); Pkg.precompile()"
+  )
+  out <- .gllvm_julia_run(
+    julia_bin,
+    c(
+      "--startup-file=no",
+      paste0("--project=", shQuote(env_dir)),
+      "-e", shQuote(code),
+      shQuote(normalizePath(jl_path, mustWork = FALSE))
+    )
+  )
+  if (!identical(as.integer(attr(out, "status")), 0L)) {
+    log_file <- file.path(env_dir, "gllvmTMB-build.log")
+    ## The folder may be the thing that failed, so do not rely on writing to it.
+    logged <- tryCatch(
+      {
+        suppressWarnings(writeLines(out, log_file))
+        TRUE
+      },
+      error = function(e) FALSE
+    )
+    ## The cause is on the first ERROR line; the last lines are stack frames.
+    first <- grep("ERROR:", out, fixed = TRUE)
+    shown <- if (length(first)) {
+      utils::head(out[first[[1L]]:length(out)], 20L)
+    } else {
+      utils::tail(out, 20L)
+    }
+    stop(
+      "engine = 'julia': building the Julia environment in ", env_dir, " failed. ",
+      if (logged) paste0("The full Julia output is in ", log_file, "."),
+      "\n",
+      if (length(first)) "From the first error:\n" else "Last Julia output:\n",
+      paste(shown, collapse = "\n"),
+      call. = FALSE
+    )
+  }
+  writeLines("complete", marker)
+  invisible(env_dir)
+}
+
+# Return the Julia project to start in, building the managed one if needed.
+.gllvm_julia_resolve_project <- function(julia_project, jl_path, julia_home) {
+  if (nzchar(julia_project)) {
+    return(julia_project)
+  }
+  julia_bin <- .gllvm_julia_binary(julia_home)
+  env_dir <- .gllvm_julia_env_dir(jl_path, julia_bin, .gllvm_julia_version(julia_bin))
+  if (.gllvm_julia_env_stale(env_dir, jl_path)) {
+    .gllvm_julia_env_build(env_dir, jl_path, julia_bin)
+  }
+  env_dir
+}
+
 #' Set up JuliaCall and load the GLLVModels.jl engine (once per R session).
+#'
+#' Julia is started in one resolved Julia environment that holds GLLVModels.jl
+#' (developed from `jl_path`) together with RCall and Suppressor, the packages
+#' JuliaCall loads. Unless `julia_project` names such an environment, the first
+#' call builds one under `tools::R_user_dir("gllvmTMB", "cache")` (this runs
+#' Julia once and can take several minutes) and reuses it afterwards. Building
+#' needs `julia` on `PATH` or `julia_home`. Each Julia version has its own
+#' environment. It is rebuilt when the last build did not finish or when the
+#' checkout's `Project.toml` is newer than the last complete build.
+#' Starting Julia in the default environment and switching to the checkout later
+#' can fail to precompile shared dependencies.
+#'
+#' On Linux, Julia's own `libunwind` must be preloaded into R, or R crashes when
+#' Julia starts. `LD_PRELOAD` cannot be set once R is running, so before
+#' starting Julia this function checks for the preload and, if it is missing,
+#' stops with the exact `export LD_PRELOAD=...` line to run before starting R.
+#' Set `options(gllvmTMB.julia_check_libunwind = FALSE)` to skip the check.
 #'
 #' @param jl_path Path to the GLLVModels.jl project that provides `bridge_fit`
 #'   (default: option `gllvmTMB.GLLVModels.jl.path` or env
 #'   `GLLVMODELS_JL_PATH`). Earlier path settings remain accepted as
 #'   compatibility aliases.
 #' @param julia_home Julia `bin` directory (default: option `gllvmTMB.julia_home`
-#'   or env `JULIA_HOME`; if unset, JuliaCall auto-discovers).
+#'   or env `JULIA_HOME`; if unset, `julia` must be on `PATH`, unless
+#'   `julia_project` is given).
+#' @param julia_project A resolved Julia environment that already holds
+#'   GLLVModels, RCall and Suppressor (default: option
+#'   `gllvmTMB.julia_project`). If empty, gllvmTMB builds and manages one.
 #' @return Invisibly `TRUE` once ready.
 #' @export
 gllvm_julia_setup <- function(
   jl_path = .gllvm_julia_project_path(),
-  julia_home = getOption("gllvmTMB.julia_home", Sys.getenv("JULIA_HOME", ""))
+  julia_home = getOption("gllvmTMB.julia_home", Sys.getenv("JULIA_HOME", "")),
+  julia_project = getOption("gllvmTMB.julia_project", "")
 ) {
   if (isTRUE(.gllvm_jl_env$ready)) {
     return(invisible(TRUE))
@@ -320,6 +597,14 @@ gllvm_julia_setup <- function(
       call. = FALSE
     )
   }
+  .gllvm_julia_check_libunwind(julia_home)
+  project <- .gllvm_julia_resolve_project(julia_project, jl_path, julia_home)
+  old_project <- Sys.getenv("JULIA_PROJECT", NA_character_)
+  on.exit(
+    if (is.na(old_project)) Sys.unsetenv("JULIA_PROJECT") else Sys.setenv(JULIA_PROJECT = old_project),
+    add = TRUE
+  )
+  Sys.setenv(JULIA_PROJECT = project)
   if (identical(julia_home, "")) {
     JuliaCall::julia_setup(installJulia = FALSE, verbose = FALSE)
   } else {
@@ -336,7 +621,7 @@ gllvm_julia_setup <- function(
       'catch err; error("gllvmTMB now loads GLLVModels.jl. Update the checkout at this path to GLLVModels.jl; ',
       'earlier path aliases select a path only and cannot load the current module. Original error: $(sprint(showerror, err))"); end'
     ),
-    .gllvm_julia_quote(jl_path)
+    .gllvm_julia_quote(project)
   ))
   .gllvm_jl_env$ready <- TRUE
   invisible(TRUE)
@@ -350,6 +635,8 @@ gllvm_julia_setup <- function(
 #' before R-side payload labels, public-scale maps, confidence-interval status,
 #' and native `gllvmTMB` parity evidence are complete.
 #'
+#' @param julia_bridge If `TRUE`, include NB1 and per-trait ordinal fixed-effect
+#'   `X` rows in the `fixed_effect_X` column. Default `FALSE`.
 #' @return A data frame with one row per admitted bridge family plus the narrow
 #'   mixed-family vector route. Boolean columns mark the current R-side fit,
 #'   transport, predictor-informed latent-score `X_lv`, no-X CI, masked no-X
@@ -363,13 +650,19 @@ gllvm_julia_setup <- function(
 #' head(gllvm_julia_capabilities())
 #' @keywords internal
 #' @noRd
-gllvm_julia_capabilities <- function() {
+gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
+  x_admitted <- .gllvm_julia_x_families_admitted(julia_bridge)
   families <- .GLLVM_JULIA_BRIDGE_FAMILIES
-  notes <- vapply(families, .gllvm_julia_capability_note, character(1))
+  notes <- vapply(
+    families,
+    .gllvm_julia_capability_note,
+    character(1),
+    x_admitted = x_admitted
+  )
   out <- data.frame(
     family = families,
     fit_no_x = TRUE,
-    fixed_effect_X = families %in% .GLLVM_JULIA_X_FAMILIES,
+    fixed_effect_X = families %in% x_admitted,
     missing_response = families %in% .GLLVM_JULIA_MASK_FAMILIES,
     cbind_binomial = families %in% .GLLVM_JULIA_BINOMIAL_FAMILIES,
     predictor_informed_lv = families %in% .GLLVM_JULIA_XLV_FAMILIES,
@@ -560,7 +853,10 @@ gllvm_julia_capabilities <- function() {
   drift
 }
 
-.gllvm_julia_capability_note <- function(family) {
+.gllvm_julia_capability_note <- function(
+  family,
+  x_admitted = .gllvm_julia_x_families_admitted()
+) {
   mask_clause <- if (family %in% .GLLVM_JULIA_MASK_CI_FAMILIES) {
     paste0(
       "response masks and masked no-X Wald/profile/bootstrap CI payloads ",
@@ -571,7 +867,7 @@ gllvm_julia_capabilities <- function() {
   } else {
     "response masks remain gated; "
   }
-  x_clause <- if (family %in% .GLLVM_JULIA_X_FAMILIES) {
+  x_clause <- if (family %in% x_admitted) {
     "fixed-effect X point fits are routed for complete responses; "
   } else {
     "fixed-effect X remains gated; "
@@ -595,9 +891,13 @@ gllvm_julia_capabilities <- function() {
   }
   ci_x_followup <- if (family %in% .GLLVM_JULIA_X_CI_FAMILIES) {
     "native parity promotion remains a follow-up"
+  } else if (
+    family %in% .GLLVM_JULIA_CI_NO_X_FAMILIES && family %in% x_admitted
+  ) {
+    "X-row CI and native parity promotion are follow-ups"
   } else if (family %in% .GLLVM_JULIA_CI_NO_X_FAMILIES) {
     "X, X-row CI, and native parity promotion are follow-ups"
-  } else if (family %in% .GLLVM_JULIA_X_FAMILIES) {
+  } else if (family %in% x_admitted) {
     "no-X CI, X-row CI, and native parity promotion are follow-ups"
   } else {
     "CI, X, and native parity promotion are follow-ups"
@@ -1559,17 +1859,6 @@ gllvm_julia_capabilities <- function() {
   invisible(families)
 }
 
-.gllvm_julia_cov2cor <- function(Sigma, traits) {
-  D <- sqrt(diag(Sigma))
-  R <- if (all(is.finite(D)) && all(D > 0)) {
-    Sigma / outer(D, D)
-  } else {
-    NA_real_ * Sigma
-  }
-  dimnames(R) <- list(traits, traits)
-  R
-}
-
 .gllvm_julia_extract_sigma <- function(
   fit,
   level,
@@ -1595,7 +1884,7 @@ gllvm_julia_capabilities <- function() {
       ))
     }
     dimnames(B) <- list(traits, traits)
-    R <- .gllvm_julia_cov2cor(B, traits)
+    R <- .safe_cov2cor(B, traits)
     note <- paste0(
       "engine = 'julia': source ", level,
       " returns B = Lambda Lambda' + Psi; no independent residual variance ",
@@ -1677,7 +1966,7 @@ gllvm_julia_capabilities <- function() {
 
   retained_R <- fit$correlation %||% NULL
   if (is.null(retained_R)) {
-    retained_R <- .gllvm_julia_cov2cor(retained_sigma, traits)
+    retained_R <- .safe_cov2cor(retained_sigma, traits)
   } else {
     retained_R <- as.matrix(retained_R)
     storage.mode(retained_R) <- "numeric"
@@ -1687,13 +1976,21 @@ gllvm_julia_capabilities <- function() {
       )
     }
     dimnames(retained_R) <- list(traits, traits)
+    ## The engine can return 0, 1 or NaN for a trait with a degenerate variance;
+    ## report NA for that trait's row and column, as .safe_cov2cor() does.
+    if (has_retained_sigma) {
+      retained_var <- diag(retained_sigma)
+      degenerate <- !is.finite(retained_var) | retained_var <= 0
+      retained_R[degenerate, ] <- NA_real_
+      retained_R[, degenerate] <- NA_real_
+    }
   }
   auto_sigma <- retained_sigma
   auto_R <- retained_R
   gaussian_noop <- families %in% c("gaussian", "lognormal")
   if (any(gaussian_noop)) {
     diag(auto_sigma)[gaussian_noop] <- diag(shared)[gaussian_noop]
-    auto_R <- .gllvm_julia_cov2cor(auto_sigma, traits)
+    auto_R <- .safe_cov2cor(auto_sigma, traits)
   }
 
   note <- c(
@@ -1732,7 +2029,7 @@ gllvm_julia_capabilities <- function() {
     return(list(Sigma = shared, level = "unit", part = "shared", note = note))
   }
   if (link_residual == "none") {
-    R <- .gllvm_julia_cov2cor(shared, traits)
+    R <- .safe_cov2cor(shared, traits)
     return(list(
       Sigma = shared,
       R = R,
@@ -2750,7 +3047,8 @@ gllvm_julia_capabilities <- function() {
 #' @param ci_nboot Number of parametric bootstrap replicates when
 #'   `ci_method = "bootstrap"`.
 #' @param ci_seed Seed passed to the Julia bootstrap CI route.
-#' @param ... Passed to [gllvm_julia_setup()] (`jl_path`, `julia_home`).
+#' @param ... Passed to [gllvm_julia_setup()] (`jl_path`, `julia_home`,
+#'   `julia_project`).
 #' @return A list of class `gllvmTMB_julia` with the bridge contract fields
 #'   (`loadings`, `Sigma`, `correlation`, `loglik`, `aic`, `bic`,
 #'   `converged`, ...). If `ci_method != "none"` and the row is admitted, the
@@ -4104,6 +4402,7 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
   ci_level = 0.95,
   ci_nboot = 200L,
   ci_seed = 0L,
+  julia_bridge = FALSE,
   call = NULL
 ) {
   cs <- parsed$covstructs
@@ -4374,12 +4673,13 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
   Xarg <- NULL
   x_cols <- character(0)
   if (!has_only_trait_intercept) {
-    if (length(fam_str) != 1L || !(fam_str %in% .GLLVM_JULIA_X_FAMILIES)) {
+    x_admitted <- .gllvm_julia_x_families_admitted(julia_bridge)
+    if (length(fam_str) != 1L || !(fam_str %in% x_admitted)) {
       stop(
         .gllvm_julia_gate_message(
           "GJL-GATE-X-FAMILY",
           "engine = 'julia' maps fixed-effect covariates for ",
-          paste(.GLLVM_JULIA_X_FAMILIES, collapse = ", "),
+          paste(x_admitted, collapse = ", "),
           " complete one-part rows only; found fixed term(s): ",
           paste(
             c(

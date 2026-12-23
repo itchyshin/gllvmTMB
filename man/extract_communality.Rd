@@ -28,7 +28,8 @@ with a deprecation warning.}
 \item{link_residual}{For non-Gaussian fits: \code{"auto"} (default) adds each
 trait's family/link implicit residual to the denominator; \code{"none"}
 returns communalities on the fitted model covariance scale without
-link-residual additions.}
+link-residual additions. With \code{"auto"}, a trait with no single link
+residual, as in \code{\link[=isdm_sources]{isdm_sources()}} fits, gets \code{NA}.}
 
 \item{ci}{Logical. When \code{TRUE}, returns a tidy data frame with
 confidence-interval columns; when \code{FALSE} (the default), returns a

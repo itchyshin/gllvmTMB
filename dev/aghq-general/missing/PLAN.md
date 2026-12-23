@@ -1,8 +1,7 @@
 # Missing trait cells: study plan
 
-Written 22 December 2026, before any study data were made. Shinichi asked for work to go on
-overnight and has not yet agreed these rules. If they are not acceptable, the study does not
-count, whatever it shows. Nothing is merged on the strength of it.
+Written 22 December 2026, before any study data were made. Shinichi accepted the rules at
+about 20:10 that evening, while the study was running and before anyone had read a result.
 
 ## Data
 

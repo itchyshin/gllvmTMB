@@ -41,8 +41,9 @@ come from the same surrogate (1.03 to 1.10, 1.18 to 1.38, 1.23 to 1.46).
 The starts in M5 use this engine's own code. The integral itself is checked elsewhere against
 a grid that shares no code with it (`test-aghq-nested-missing.R`).
 
-The minimum of 10 shared sites per pair is a choice. This study cannot test it, because random
-gaps leave about 28 shared sites or more.
+The package gives a caution when the factors rest on pairs with fewer than 10 shared sites.
+That number is a choice. This study cannot test it, because random gaps leave about 28
+shared sites or more.
 
 ## Cost
 

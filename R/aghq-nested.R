@@ -103,7 +103,7 @@
   } else if (!single) {
     "Keep one row for every site and trait, without weights, or drop {.arg aghq}."
   } else if (!is.null(pattern)) {
-    "Drop {.arg aghq} to keep the Laplace fit, but read it with care: the same gaps limit what it can estimate."
+    "Drop {.arg aghq} to keep the Laplace fit, but the same gaps limit what it can estimate."
   } else if (!complete && !(kernel$name == "poisson_log" && d == 2L)) {
     "Keep only sites that have an observed row for every trait, or drop {.arg aghq}."
   } else if (!free) {
@@ -118,52 +118,61 @@
   list(reason = reason, action = action)
 }
 
-## Can two or more factors be estimated from the pairs of traits seen together?
-## `seen` is sites by traits. The unique variances take up the diagonal of the
+## Can the factors be estimated from the pairs of traits seen together? `seen`
+## is sites by traits. The unique variances take up the diagonal of the
 ## covariance, so the loadings must come from the pairs. Returns `reason` when
-## they cannot, and `caution` when more than one answer may fit equally well.
-## The rank test uses fixed random loadings. It says nothing about how
-## informative the data are.
-.aghq_nested_pattern <- function(seen, d, traits, min_shared = 10L) {
+## they cannot, and `caution` when they can but the answer needs care. The rank
+## test uses fixed random loadings. It cannot tell how informative the data are.
+.aghq_nested_pattern <- function(seen, d, traits, few_sites = 10L) {
   p <- ncol(seen)
-  linked <- crossprod(seen) >= min_shared
-  diag(linked) <- FALSE
-  partners <- rowSums(linked)
-  if (any(partners < d)) {
-    worst <- which.min(partners)
-    return(list(reason = sprintf(
-      "trait %s shares at least %d sites with %d other trait%s, and needs %d",
-      traits[worst], min_shared, partners[worst], if (partners[worst] == 1) "" else "s", d)))
-  }
-  loadings <- .aghq_nested_fixed_draws(lapply(1:3, function(i) matrix(stats::rnorm(p * d), p)))
-  ## Derivatives of the covariances of the linked pairs in all loadings.
-  enough <- function(use) {
+  shared <- crossprod(seen)
+  diag(shared) <- 0
+  listed <- function(which) paste(traits[which], collapse = ", ")
+  draws <- .aghq_nested_fixed_draws(lapply(1:3, function(i) matrix(stats::rnorm(p * d), p)))
+  ## Rank of the derivatives of the linked pairs' covariances in the loadings.
+  enough <- function(linked, use = rep(TRUE, p)) {
     pair <- which(linked & upper.tri(linked) & outer(use, use), arr.ind = TRUE)
-    m <- sum(use)
-    needed <- m * d - d * (d - 1) / 2
+    needed <- sum(use) * d - d * (d - 1) / 2
     if (nrow(pair) < needed) return(FALSE)
-    rank <- vapply(loadings, function(L) {
+    row <- seq_len(nrow(pair))
+    for (L in draws) {
       J <- matrix(0, nrow(pair), p * d)
       for (a in seq_len(d)) {
-        J[cbind(seq_len(nrow(pair)), pair[, 1L] + p * (a - 1L))] <- L[pair[, 2L], a]
-        J[cbind(seq_len(nrow(pair)), pair[, 2L] + p * (a - 1L))] <- L[pair[, 1L], a]
+        J[cbind(row, pair[, 1L] + p * (a - 1L))] <- L[pair[, 2L], a]
+        J[cbind(row, pair[, 2L] + p * (a - 1L))] <- L[pair[, 1L], a]
       }
       s <- svd(J, nu = 0L, nv = 0L)$d
-      sum(s > 1e-8 * s[1L])
-    }, numeric(1L))
-    max(rank) >= needed
+      if (sum(s > 1e-8 * s[1L]) >= needed) return(TRUE)
+    }
+    FALSE
   }
-  if (!enough(rep(TRUE, p))) {
+  linked <- shared > 0
+  short <- which(rowSums(linked) < d)
+  if (length(short)) {
     return(list(reason = sprintf(
-      "too few pairs of traits share at least %d sites to estimate %d factors", min_shared, d)))
+      "%d factors need every trait to be recorded together with at least %d others; too few for %s",
+      d, d, listed(short))))
+  }
+  if (!enough(linked)) {
+    unseen <- which(!linked & upper.tri(linked), arr.ind = TRUE)
+    pairs <- paste(traits[unseen[, 1L]], traits[unseen[, 2L]], sep = " and ")
+    more <- length(pairs) - 5L
+    return(list(reason = sprintf(
+      "too few pairs of traits were recorded together to estimate %d factors; never together: %s%s",
+      d, paste(utils::head(pairs, 5L), collapse = "; "),
+      if (more > 0L) sprintf("; and %d more", more) else "")))
   }
   caution <- if (!.aghq_nested_one_answer(linked, d)) {
-    "The pairs of traits seen together may allow more than one set of loadings."
-  } else {
+    "Different loadings could fit these data equally well, because some pairs of traits were never recorded together. Do not interpret single loadings, or covariances of those pairs."
+  } else if (!enough(shared >= few_sites)) {
+    sprintf("The factors rest on pairs of traits recorded together at fewer than %d sites.", few_sites)
+  } else if (p > 2L * d + 1L) {
+    ## With 2d + 1 traits every one is needed, on a complete panel too.
     alone <- which(!vapply(seq_len(p), function(j)
-      p - 1L < 2L * d + 1L || enough(seq_len(p) != j), logical(1L)))
+      .aghq_nested_one_answer(linked[-j, -j], d) || enough(linked, seq_len(p) != j), logical(1L)))
     if (length(alone)) sprintf(
-      "The factors can be estimated only if trait %s loads on them.", traits[alone[1L]])
+      "The fit relies on %s. If one of these has loadings near zero, the factors cannot be estimated.",
+      listed(alone))
   }
   list(reason = NULL, caution = caution)
 }
@@ -172,6 +181,7 @@
 ## most one unlinked pair, then traits joined one at a time by d links or more.
 .aghq_nested_one_answer <- function(linked, d) {
   p <- ncol(linked)
+  if (p < 5L) return(FALSE)
   for (first in seq_len(p)) {
     core <- first
     while (length(core) < 5L) {

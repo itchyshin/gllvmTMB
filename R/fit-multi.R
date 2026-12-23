@@ -9581,9 +9581,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         obj <- .aghq_poisson_report_backend(obj, nested$fn, opt$par)
         if (!is.null(nested_general$caution)) {
           cli::cli_warn(c(
-            "Missing cells leave little to estimate the factors from.",
+            "Read this fit with care: gaps in the data limit what it can estimate.",
             "i" = "{nested_general$caution}",
-            ">" = "Add sites where more traits were recorded together, or use one factor."
+            ">" = "If you can, add sites where more of the traits were recorded together."
           ), class = "gllvmTMB_aghq_sparse_pairs")
         }
         if (!isTRUE(control$aghq_ridge_explicit)) {

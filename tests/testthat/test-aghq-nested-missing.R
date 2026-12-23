@@ -126,41 +126,65 @@ test_that("missing cells are declined outside Poisson with two factors", {
   expect_match(reason(counts[-3L, ], 2L, stats::binomial())$reason, "missing cells .* two factors")
 })
 
-test_that("a pattern that cannot be estimated is declined and names the trait", {
-  pattern <- function(gone, ...) .aghq_nested_pattern(!gone, 2L, letters[seq_len(ncol(gone))], ...)
-  # Blocks of 20 sites; `blocks[[i]]` lists the traits seen in block i.
-  blocked <- function(p, blocks) {
-    gone <- matrix(TRUE, 20L * length(blocks), p)
-    for (i in seq_along(blocks)) gone[20L * (i - 1L) + 1:20, blocks[[i]]] <- FALSE
-    gone
-  }
+# Blocks of sites; `blocks[[i]]` lists the traits seen in block i.
+blocked <- function(p, blocks, size = 20L) {
+  gone <- matrix(TRUE, size * length(blocks), p)
+  for (i in seq_along(blocks)) gone[size * (i - 1L) + seq_len(size), blocks[[i]]] <- FALSE
+  gone
+}
+pattern <- function(gone) .aghq_nested_pattern(!gone, 2L, letters[seq_len(ncol(gone))])
+without_pairs <- function(p, unseen) Filter(function(q)
+  !any(vapply(unseen, function(u) all(u == q), NA)), utils::combn(p, 2L, simplify = FALSE))
+
+test_that("a pattern that cannot be estimated is declined and names the traits", {
   expect_null(pattern(matrix(FALSE, 40L, 5L))$reason)
   # Five traits: one unseen pair can be estimated, two cannot.
   expect_null(pattern(blocked(5L, list(1:4, 2:5)))$reason)
-  expect_match(pattern(blocked(5L, list(1:3, 2:5)))$reason, "pairs of traits")
-  # A trait with one partner is named. A trait with no data is too.
-  expect_match(pattern(blocked(6L, list(1:5, 5:6)))$reason, "trait f")
-  expect_match(pattern(blocked(6L, list(1:5)))$reason, "trait f")
+  expect_match(pattern(blocked(5L, list(1:3, 2:5)))$reason, "never together: a and d; a and e$")
+  # Every trait with fewer than two partners is named, also one with no data.
+  expect_match(pattern(blocked(6L, list(1:5, 5:6)))$reason, "too few for f$")
+  expect_match(pattern(blocked(8L, list(1:2, 3:7)))$reason, "too few for a, b, h$")
   # Two groups of three seen only across groups, plus two pairs: 11 pairs, every
   # trait has two partners or more, and the loadings are still not determined.
   cross <- c(unlist(lapply(1:3, function(i) lapply(4:6, function(j) c(i, j))), recursive = FALSE),
              list(1:2, 4:5))
   expect_match(pattern(blocked(6L, cross))$reason, "pairs of traits")
-  # Pairs seen at too few sites do not count.
-  thin <- blocked(5L, list(1:4, 2:5))
-  expect_match(pattern(thin, min_shared = 21L)$reason, "trait a|pairs of traits")
+  # A small complete panel has no minimum number of sites, so one gap must not add one.
+  small <- matrix(FALSE, 9L, 8L)
+  small[1L] <- TRUE
+  expect_null(pattern(small)$reason)
+})
+
+test_that("a pattern that can be estimated but needs care says so", {
   # Unseen pairs 12, 13, 24, 34: full rank, but two solutions exist.
-  pairs <- utils::combn(6L, 2L, simplify = FALSE)
-  unseen <- list(c(1, 2), c(1, 3), c(2, 4), c(3, 4))
-  ring <- pattern(blocked(6L, Filter(function(q) !any(vapply(unseen, function(u) all(u == q), NA)), pairs)))
+  ring <- pattern(blocked(6L, without_pairs(6L, list(c(1, 2), c(1, 3), c(2, 4), c(3, 4)))))
   expect_null(ring$reason)
-  expect_match(ring$caution, "more than one")
-  expect_null(pattern(blocked(6L, list(1:5, 2:6)))$caution)
-  # The user's random stream is untouched.
+  expect_match(ring$caution, "equally well")
+  # Unseen pairs 12 and 13: without 4, 5 or 6 the rest cannot be estimated.
+  expect_match(pattern(blocked(6L, without_pairs(6L, list(c(1, 2), c(1, 3)))))$caution,
+               "relies on d, e, f\\.")
+  expect_match(pattern(blocked(5L, list(1:4, 2:5), size = 4L))$caution, "fewer than 10 sites")
+  # Ordinary scattered gaps are quiet.
   withr::local_seed(3)
+  scatter <- matrix(stats::runif(800) < 0.3, 100L)
   before <- .Random.seed
-  pattern(blocked(5L, list(1:4, 2:5)))
+  expect_null(pattern(scatter)$caution)
   expect_identical(.Random.seed, before)
+})
+
+test_that("the rank test counts the patterns that fail", {
+  skip_on_cran()
+  # Exact arithmetic modulo a prime gives 180 of the 1,941 patterns of six
+  # traits with 11 or more pairs seen, all with exactly 11.
+  pairs <- utils::combn(6L, 2L)
+  one_site_per_pair <- function(use) {
+    seen <- matrix(FALSE, length(use), 6L)
+    seen[cbind(rep(seq_along(use), each = 2L), as.vector(pairs[, use]))] <- TRUE
+    seen
+  }
+  failed <- vapply(11:12, function(m) sum(!vapply(utils::combn(15L, m, simplify = FALSE), function(use)
+    is.null(.aghq_nested_pattern(one_site_per_pair(use), 2L, 1:6)$reason), NA)), integer(1L))
+  expect_identical(failed, c(180L, 0L))
 })
 
 test_that("a declined pattern keeps the Laplace fit and says why", {
@@ -171,5 +195,5 @@ test_that("a declined pattern keeps the Laplace fit and says why", {
   few <- data[!(row <= 30 & data$trait == "t5") & !(row > 30 & data$trait %in% c("t1", "t2", "t3")), ]
   fit <- suppressWarnings(nested_call(few, 2L))
   expect_false(fit$aghq$used)
-  expect_match(fit$aghq$reason, "trait t5")
+  expect_match(fit$aghq$reason, "too few for t5")
 })

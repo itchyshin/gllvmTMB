@@ -906,14 +906,30 @@
 
 ## #2013: the fixed-effect Wald readers (summary(), vcov(), confint()) withhold
 ## the numbers, as tidy() does, instead of returning them with a warning.
-.fixef_warn_nonpd_hessian <- function() {
+## Wald intervals for other direct parameters do the same (#1944).
+.fixef_warn_nonpd_hessian <- function(what = "fixed-effect") {
   cli::cli_warn(
     c(
-      "The Hessian is not positive-definite ({.code pdHess = FALSE}); fixed-effect Wald standard errors, covariances and intervals are returned as {.code NA}.",
+      "The Hessian is not positive-definite ({.code pdHess = FALSE}); {what} Wald standard errors, covariances and intervals are returned as {.code NA}.",
       "i" = "Diagnose with {.run gllvmTMB_diagnose(fit)}, or use {.code confint(fit, method = \"profile\")}, which does not use the Hessian."
     ),
     class = "gllvmTMB_wald_nonpd_hessian"
   )
+  invisible(NULL)
+}
+
+## #1944: profile limits do not use the Hessian, so they are kept, but a fit
+## without a positive-definite Hessian should be checked first.
+.profile_warn_nonpd_hessian <- function(object) {
+  if (isFALSE(object$sd_report$pdHess)) {
+    cli::cli_warn(
+      c(
+        "The Hessian is not positive-definite ({.code pdHess = FALSE}). Profile limits do not use the Hessian and are returned, but the fit itself may be unreliable.",
+        "i" = "Check the fit with {.run gllvmTMB_diagnose(fit)}."
+      ),
+      class = "gllvmTMB_profile_nonpd_hessian"
+    )
+  }
   invisible(NULL)
 }
 
@@ -1411,6 +1427,7 @@
       ">" = "If the fit object has been serialised, refit before calling {.fn confint}."
     ))
   }
+  .profile_warn_nonpd_hessian(object)
   lower <- numeric(nrow(chosen))
   upper <- numeric(nrow(chosen))
   for (i in seq_len(nrow(chosen))) {
@@ -1462,11 +1479,13 @@
       "i" = "Use the matching {.fn extract_*} extractor with {.code method = \"wald\"} instead."
     ))
   }
-  ## `b_fix[k]` labels are fixed effects: withhold them like vcov() (#2013).
-  withheld <- chosen$tmb_parameter %in% "b_fix" &
-    !is.null(.gllvmTMB_wald_unusable_reason(object))
-  if (any(withheld)) {
-    .fixef_warn_nonpd_hessian()
+  ## Withhold every direct target, as vcov() does for the fixed effects
+  ## (#2013, #1944): they all read the same covariance matrix.
+  withheld <- !is.null(.gllvmTMB_wald_unusable_reason(object))
+  if (withheld) {
+    .fixef_warn_nonpd_hessian(
+      if (all(chosen$tmb_parameter %in% "b_fix")) "fixed-effect" else "direct-parameter"
+    )
   }
   z <- stats::qnorm(1 - (1 - level) / 2)
   lower <- numeric(nrow(chosen))
@@ -1492,7 +1511,7 @@
       .gllvmTMB_sdreport_se_index(object, idx),
       error = function(e) NA_real_
     )
-    if (withheld[i] || is.na(se) || !is.finite(se)) {
+    if (withheld || is.na(se) || !is.finite(se)) {
       lower[i] <- NA_real_
       upper[i] <- NA_real_
     } else {
@@ -1530,10 +1549,12 @@
 #'   \item \code{method = "profile"} (default): profile-likelihood bounds via
 #'     \code{TMB::tmbprofile()} + \code{stats::uniroot()}. A successful
 #'     numerical route can represent asymmetric likelihood shape, but its
-#'     reference distribution and coverage remain target-specific.
+#'     reference distribution and coverage remain target-specific. The limits
+#'     do not use the Hessian; for fixed effects and direct parameters a
+#'     warning says so when it is not positive-definite.
 #'   \item \code{method = "wald"}: Gaussian-approximation CIs from
-#'     \code{sd_report}. Fastest; poor near boundaries. Fixed-effect bounds
-#'     are \code{NA}, with a warning, when the Hessian is not
+#'     \code{sd_report}. Fastest; poor near boundaries. Fixed-effect and
+#'     direct-parameter bounds are \code{NA}, with a warning, when the Hessian is not
 #'     positive-definite (\code{pdHess = FALSE}).
 #'   \item \code{method = "bootstrap"}: fitted-model parametric bootstrap via
 #'     \code{bootstrap_Sigma()}. Slowest; inspect failed refits, Monte Carlo
@@ -3419,6 +3440,7 @@ confint.gllvmTMB_multi <- function(
   }
   want <- if (is.null(rows)) seq_len(nrow(td)) else unique(rows)
   want <- want[!is.na(k_of_row[want])]
+  .profile_warn_nonpd_hessian(object)
   td$conf.low <- NA_real_
   td$conf.high <- NA_real_
   for (r in want) {

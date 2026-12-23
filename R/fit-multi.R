@@ -9448,7 +9448,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
         is.null(obj$residual_sd_prior),
       ridge = isTRUE(control$aghq_ridge_explicit) &&
-        !identical(as.numeric(control$aghq_ridge), Inf))
+        !identical(as.numeric(control$aghq_ridge), Inf),
+      traits = levels(data[[trait]]))
     nested_general <- if (nested_poisson) NULL else
       nested_admit(aghq_k_req, is.numeric(control$aghq) && isTRUE(control$aghq_explicit))
     ineligible <- if (nested_poisson || !is.null(nested_general$kernel)) {
@@ -9578,6 +9579,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         opt <- nested$opt
         aghq_info <- nested$info
         obj <- .aghq_poisson_report_backend(obj, nested$fn, opt$par)
+        if (!is.null(nested_general$caution)) {
+          cli::cli_warn(c(
+            "Missing cells leave little to estimate the factors from.",
+            "i" = "{nested_general$caution}",
+            ">" = "Add sites where more traits were recorded together, or use one factor."
+          ), class = "gllvmTMB_aghq_sparse_pairs")
+        }
         if (!isTRUE(control$aghq_ridge_explicit)) {
           cli::cli_inform(
             "Nested AGHQ with free unique variances applies no loading ridge.",

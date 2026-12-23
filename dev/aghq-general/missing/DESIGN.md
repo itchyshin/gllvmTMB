@@ -73,24 +73,6 @@ None of this promises that the data are informative enough.
 5. An empty site adds zero.
 6. Patterns that cannot be estimated are refused, with a message naming the trait.
 
-## Validation study (rules to be agreed before it runs)
+## Validation study
 
-**Not ready to agree.** The intercept rule below has a flaw: "mean zero within its Monte
-Carlo error" gets stricter with more datasets and empty with few. It needs a fixed margin
-and a number of datasets. A review of all the rules, and one of how missing rows travel
-through the package, stopped at a usage limit before reporting.
-
-Eight traits, 100 and 300 sites, own loadings for every dataset; complete, 10% and 30%
-missing at random, and missingness that depends on an always-observed trait. Every
-dataset is fitted complete and with its cells removed, so comparisons are paired.
-
-- Intercepts: the change from the complete fit has mean zero within its Monte Carlo
-  error. This is where counting missing cells as zeros would show.
-- Covariances: median error within 1.15 times the complete fit's at 10% missing and
-  1.5 times at 30%.
-- Better optima from 20 random starts, failures and run time, as in the restart retest.
-- Reported without a rule: missingness that depends on the unseen count, to show what
-  goes wrong, and Laplace on the same data.
-
-About 21 to 40 core-hours, so one to two hours on 30 cores of Totoro. The thresholds
-are proposals and need Shinichi's agreement.
+The rules are in `PLAN.md`, fixed on 22 December before any study data were made.

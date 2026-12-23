@@ -87,24 +87,6 @@ test_that("the moment gradient tracks central differences of the objective", {
   }
 })
 
-nested_long <- function(panel) {
-  n <- nrow(panel$Y)
-  p <- ncol(panel$Y)
-  data.frame(y = as.vector(panel$Y), size = panel$size,
-             trait = factor(rep(paste0("t", seq_len(p)), each = n)),
-             site = factor(rep(seq_len(n), p)))
-}
-nested_call <- function(data, d, family = stats::poisson(), aghq = 9L, ...) {
-  formula <- if (family$family == "poisson") {
-    y ~ 0 + trait + latent(0 + trait | site, d = d)
-  } else {
-    cbind(y, size - y) ~ 0 + trait + latent(0 + trait | site, d = d)
-  }
-  environment(formula) <- environment()
-  suppressMessages(gllvmTMB(formula, data, unit = "site", family = family,
-    control = gllvmTMBcontrol(aghq = aghq, se = FALSE, ...)))
-}
-
 test_that("rank-two nested AGHQ fits certify their own optimum", {
   skip_on_cran()
   for (family in c("poisson", "binomial")) {
@@ -171,9 +153,9 @@ test_that("requests outside the nested route keep the Laplace fit and say why", 
   mixed <- reason(one_trial, 1L, stats::binomial())
   expect_false(mixed$used)
   expect_match(mixed$reason, "two trials")
-  missing_cell <- reason(poisson5[-3L, ], 2L)
-  expect_false(missing_cell$used)
-  expect_match(missing_cell$reason, "every site and trait")
+  doubled <- reason(rbind(poisson5, poisson5[3L, ]), 2L)
+  expect_false(doubled$used)
+  expect_match(doubled$reason, "at most one .* row")
   probit <- reason(transform(poisson5, y = pmin(y, 10), size = 10), 1L, stats::binomial("probit"))
   expect_false(probit$used)
   expect_match(probit$reason, "logit")
@@ -310,7 +292,8 @@ test_that("a declined request says what to do about it", {
   }
   few <- advice(data, aghq = 5L)
   expect_match(few, "aghq = 9")
-  expect_match(advice(data[-3L, ]), "observed row for every trait")
+  expect_match(advice(transform(data, y = pmin(y, 5), size = 5)[-3L, ], family = stats::binomial()),
+               "observed row for every trait")
   expect_match(advice(data, aghq_ridge = 2), "loading_ridge = Inf")
 })
 

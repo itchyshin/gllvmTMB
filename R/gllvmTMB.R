@@ -248,14 +248,22 @@
 #'   expression evaluated in `data` (for example `weights = wt` when `wt` is a
 #'   column). A column of `data` takes precedence over a variable of the same
 #'   name in the calling environment. Family-conditional semantics
-#'   (lme4 / glmmTMB convention):
+#'   (glmmTMB convention):
 #'   * For **non-binomial** families, `weights` is interpreted as per-
 #'     observation likelihood multipliers — each row's log-likelihood
 #'     contribution is multiplied by `weights[i]`. This matches the
-#'     `weights` argument of `lme4::lmer()`, `glmmTMB::glmmTMB()` and
-#'     `stats::glm()`. Use this for relative-abundance weighting
-#'     (`sqrt(p_si)`), inverse-variance weighting (`1 / var_i` for
-#'     heteroscedastic Gaussian fits), or to down-weight outliers.
+#'     `weights` argument of `glmmTMB::glmmTMB()`. Use this for
+#'     relative-abundance weighting (`sqrt(p_si)`) or to down-weight
+#'     outliers.
+#'     These are not precision weights: do not pass `1 / var_i` to handle
+#'     unequal Gaussian residual variances. For Gaussian rows without
+#'     latent or random terms, `sigma_eps^2` is the weighted mean of the
+#'     squared residuals, `sum(w * r^2) / sum(w)`, not the residual
+#'     variance of an observation with weight 1.
+#'     With any latent or random term, the overall scale of the weights
+#'     changes the estimated loadings and variances, because the weights
+#'     multiply the data term but not the random-effect term. Scale the
+#'     weights to mean 1.
 #'     Must be non-negative and finite; `weights[i] = 0` zeroes that
 #'     row's contribution to the joint NLL.
 #'     Non-unit likelihood weights define a weighted estimating objective,

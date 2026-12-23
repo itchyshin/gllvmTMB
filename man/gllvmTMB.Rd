@@ -222,15 +222,23 @@ log-dispersion of the \emph{positive} component per trait
 expression evaluated in \code{data} (for example \code{weights = wt} when \code{wt} is a
 column). A column of \code{data} takes precedence over a variable of the same
 name in the calling environment. Family-conditional semantics
-(lme4 / glmmTMB convention):
+(glmmTMB convention):
 \itemize{
 \item For \strong{non-binomial} families, \code{weights} is interpreted as per-
 observation likelihood multipliers — each row's log-likelihood
 contribution is multiplied by \code{weights[i]}. This matches the
-\code{weights} argument of \code{lme4::lmer()}, \code{glmmTMB::glmmTMB()} and
-\code{stats::glm()}. Use this for relative-abundance weighting
-(\code{sqrt(p_si)}), inverse-variance weighting (\code{1 / var_i} for
-heteroscedastic Gaussian fits), or to down-weight outliers.
+\code{weights} argument of \code{glmmTMB::glmmTMB()}. Use this for
+relative-abundance weighting (\code{sqrt(p_si)}) or to down-weight
+outliers.
+These are not precision weights: do not pass \code{1 / var_i} to handle
+unequal Gaussian residual variances. For Gaussian rows without
+latent or random terms, \code{sigma_eps^2} is the weighted mean of the
+squared residuals, \code{sum(w * r^2) / sum(w)}, not the residual
+variance of an observation with weight 1.
+With any latent or random term, the overall scale of the weights
+changes the estimated loadings and variances, because the weights
+multiply the data term but not the random-effect term. Scale the
+weights to mean 1.
 Must be non-negative and finite; \code{weights[i] = 0} zeroes that
 row's contribution to the joint NLL.
 Non-unit likelihood weights define a weighted estimating objective,

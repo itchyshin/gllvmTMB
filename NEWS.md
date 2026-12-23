@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* `?gllvmTMB` now describes `weights` correctly for non-binomial rows. They multiply each row's log-likelihood, as in `glmmTMB()`, not as in `lme4::lmer()`. The help no longer suggests `1 / variance` for unequal Gaussian variances, says what `sigma_eps` estimates, and says that with a latent or random term the scale of the weights changes the loadings and variances, so weights should have mean 1. Fits are unchanged (refs #1718).
+
 * **Changed behaviour:** `gllvmTMB()` now stops, with class `gllvmTMB_phylo_insufficient_species`, when a phylogenetic, animal or kernel term is fitted to data with only one species (or individual, or kernel level). The message names the term you wrote. With one level the shared effect is a constant for each trait and cannot be told apart from the trait intercepts, yet the fit used to report convergence (refs #1937).
 
 * `?simulate.gllvmTMB_multi` now says how right-censored `censored_poisson()` rows are simulated: each count is drawn from the uncensored Poisson and capped at the row's limit, so values below the limit are expected. The draws are unchanged (refs #1987).

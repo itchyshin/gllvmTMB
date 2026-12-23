@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* Wald intervals for phylogenetic signal now use the exact chain-rule derivative of the signal instead of a fixed forward step. When a loading and the trait standard deviations were all near zero, the step was as large as the values themselves and the derivative could be wrong by many orders of magnitude, which gave far too wide or missing limits. Limits for ordinary fits can move by about 1e-6. Point estimates, bootstrap intervals and the closed-form two-component intervals are unchanged (refs #2137).
+
 * `Xcoef_fixed` now stops when a name matches more than one fixed-effect column, for example when level `y` of factor `f` and a numeric predictor `fy` both expand to `fy`. The error names the repeated column and asks you to rename one variable. Before, the zero went to the first matching column and the other stayed free, without a message. Calls whose names each match one column are unchanged (refs #2136).
 
 * `tidy(conf.int = TRUE)` with `effects = "cutpoint"` or `"ran_pars"` now returns `conf.low` and `conf.high` columns filled with `NA` and warns that no interval is available. The request used to be ignored without a message. The estimates, and `effects = "fixed"`, are unchanged (refs #2135).

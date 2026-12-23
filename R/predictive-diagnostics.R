@@ -332,6 +332,9 @@ residuals.gllvmTMB_multi <- function(
     simulations = simulations[keep, , drop = FALSE],
     yrep = t(simulations[keep, , drop = FALSE]),
     row_data = row_meta[keep, , drop = FALSE],
+    ## 1 = observed response, 0 = masked (`missing = miss_control(response =
+    ## "include")`); masked cells carry the sentinel y = 0 in `observed`.
+    observed_mask = .gllvmTMB_is_y_observed(object)[keep],
     nsim = nsim,
     seed = seed,
     condition_on_RE = isTRUE(condition_on_RE),
@@ -1041,6 +1044,22 @@ residuals.gllvmTMB_multi <- function(
   }
 }
 
+## Drop masked rows from predictive draws before plotting: their `observed`
+## value is the sentinel y = 0, not data. Observed and simulated rows go
+## together so both sides describe the same responses.
+.gllvmTMB_drop_masked_draws <- function(draws) {
+  if (is.null(draws$observed_mask) || all(draws$observed_mask != 0L)) {
+    return(draws)
+  }
+  seen <- draws$observed_mask != 0L
+  draws$observed <- draws$observed[seen]
+  draws$simulations <- draws$simulations[seen, , drop = FALSE]
+  draws$yrep <- t(draws$simulations)
+  draws$row_data <- draws$row_data[seen, , drop = FALSE]
+  draws$observed_mask <- draws$observed_mask[seen]
+  draws
+}
+
 .gllvmTMB_diagnostic_row_metadata <- function(object) {
   n <- length(object$tmb_data$y)
   dat <- object$data
@@ -1078,6 +1097,7 @@ residuals.gllvmTMB_multi <- function(
 }
 
 .gllvmTMB_plot_density <- function(draws) {
+  draws <- .gllvmTMB_drop_masked_draws(draws)
   observed_df <- cbind(
     draws$row_data,
     data.frame(
@@ -1256,6 +1276,7 @@ residuals.gllvmTMB_multi <- function(
 }
 
 .gllvmTMB_rootogram_data <- function(draws, max_count = NULL) {
+  draws <- .gllvmTMB_drop_masked_draws(draws)
   ## fid 17/18 (zi_poisson/zi_nbinom2) added (2026-09-02 review R1): the
   ## rootogram is entirely draws-based (compares OBSERVED vs SIMULATED
   ## counts, both already family-aware -- simulate() draws the mixture

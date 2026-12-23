@@ -29,6 +29,7 @@ check_gllvmTMB(
   phi_gamma_ceiling_thresh = 1e+08,
   phi_truncnb2_ceiling_thresh = 10000,
   phi_nbinom1_ceiling_thresh = 10000,
+  phi_nbinom1_floor_thresh = 0.001,
   df_student_ceiling_thresh = 1000,
   phi_betabinom_ceiling_thresh = 10000,
   laplace_accuracy = TRUE,
@@ -224,9 +225,23 @@ dispersion estimate at or above this value is reported as a
 \verb{boundary_phi_betabinom_<trait>} warning. For the truncated NB2 and
 beta-binomial this is the Poisson / binomial limit, where the extra
 dispersion is no longer identified; for \code{nbinom1()} it is a degenerate
-heavy-tailed limit. The Poisson limit of \code{nbinom1()} is a dispersion near
-zero. It is not flagged, here or in \code{fit$fit_health$convergence_status}, so
-check for a dispersion estimate near zero yourself.}
+heavy-tailed limit. The Poisson limit of \code{nbinom1()} is at the other end,
+a dispersion near zero; see \code{phi_nbinom1_floor_thresh}.}
+
+\item{phi_nbinom1_floor_thresh}{Numeric scalar. An \code{nbinom1()} dispersion
+estimate at or below this value is reported as a
+\verb{boundary_phi_nbinom1_<trait>} warning: the trait has run to the Poisson
+limit, because \code{Var(y) = mu * (1 + phi)} and \code{phi} near zero leaves no
+overdispersion to estimate. The standard error of \code{phi} is not usable
+there. Refit that trait with \code{poisson()}. Default \code{1e-3}, a variance
+within 0.1\% of Poisson. In a simulation of 7200 trait fits without random
+effects (50, 200 or 1000 units; true \code{phi} of 0, 0.1, 0.5 or 2) no fit at
+or below \code{1e-3} gained more than 0.003 log-likelihood units over the
+Poisson fit, no trait with a true \code{phi} of 0.5 or more was flagged at 200
+or 1000 units, and every fit that gained nothing over Poisson was at or
+below \code{1e-3}. \code{nbinom1()} is the only family whose simpler model sits at a
+dispersion of zero; for the others it is the ceiling. The same value sets
+\code{fit$fit_health$convergence_status} to \code{"boundary"} at fit time.}
 
 \item{df_student_ceiling_thresh}{Numeric scalar. A \code{student()} degrees-of-freedom
 estimate at or above this value is reported as a

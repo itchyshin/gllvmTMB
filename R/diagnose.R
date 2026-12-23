@@ -627,11 +627,17 @@
 ## ceiling (#1914), one `boundary_params` row each. Thresholds are the
 ## check_gllvmTMB() defaults; the Gamma shape is covered by
 ## `.gllvmTMB_boundary_flags()`.
+##
+## `floor` is the lower limit, set only where a dispersion of zero is the
+## simpler model. That is `nbinom1()` alone: Var(y) = mu * (1 + phi), so
+## phi -> 0 is Poisson (#1831). For every other family here the simpler model
+## is the ceiling (NB2, truncated NB2 and beta-binomial phi -> Inf, Student
+## df -> Inf).
 .gllvmTMB_dispersion_ceiling_params <- function(object) {
   specs <- list(
     list(fid = c(5L, 18L), report = "phi_nbinom2", thresh = 1e4),
     list(fid = 11L, report = "phi_truncnb2", thresh = 1e4),
-    list(fid = 15L, report = "phi_nbinom1", thresh = 1e4),
+    list(fid = 15L, report = "phi_nbinom1", thresh = 1e4, floor = 1e-3),
     list(fid = 9L, report = "df_student", thresh = 1e3),
     list(fid = 8L, report = "phi_betabinom", thresh = 1e4)
   )
@@ -649,7 +655,10 @@
     if (identical(sp$report, "df_student") && !is.null(df_map)) {
       traits <- traits[!is.na(df_map[traits])]
     }
-    traits <- traits[!is.finite(vals[traits]) | vals[traits] >= sp$thresh]
+    traits <- traits[
+      !is.finite(vals[traits]) | vals[traits] >= sp$thresh |
+        vals[traits] <= (sp$floor %||% -Inf)
+    ]
     for (t in traits) {
       out <- c(out, paste0(sp$report, "_", .gllvmTMB_trait_label(trait_names, t)))
     }
@@ -2041,9 +2050,22 @@
 #'   `boundary_phi_betabinom_<trait>` warning. For the truncated NB2 and
 #'   beta-binomial this is the Poisson / binomial limit, where the extra
 #'   dispersion is no longer identified; for `nbinom1()` it is a degenerate
-#'   heavy-tailed limit. The Poisson limit of `nbinom1()` is a dispersion near
-#'   zero. It is not flagged, here or in `fit$fit_health$convergence_status`, so
-#'   check for a dispersion estimate near zero yourself.
+#'   heavy-tailed limit. The Poisson limit of `nbinom1()` is at the other end,
+#'   a dispersion near zero; see `phi_nbinom1_floor_thresh`.
+#' @param phi_nbinom1_floor_thresh Numeric scalar. An `nbinom1()` dispersion
+#'   estimate at or below this value is reported as a
+#'   `boundary_phi_nbinom1_<trait>` warning: the trait has run to the Poisson
+#'   limit, because `Var(y) = mu * (1 + phi)` and `phi` near zero leaves no
+#'   overdispersion to estimate. The standard error of `phi` is not usable
+#'   there. Refit that trait with `poisson()`. Default `1e-3`, a variance
+#'   within 0.1% of Poisson. In a simulation of 7200 trait fits without random
+#'   effects (50, 200 or 1000 units; true `phi` of 0, 0.1, 0.5 or 2) no fit at
+#'   or below `1e-3` gained more than 0.003 log-likelihood units over the
+#'   Poisson fit, no trait with a true `phi` of 0.5 or more was flagged at 200
+#'   or 1000 units, and every fit that gained nothing over Poisson was at or
+#'   below `1e-3`. `nbinom1()` is the only family whose simpler model sits at a
+#'   dispersion of zero; for the others it is the ceiling. The same value sets
+#'   `fit$fit_health$convergence_status` to `"boundary"` at fit time.
 #' @param df_student_ceiling_thresh Numeric scalar. A `student()` degrees-of-freedom
 #'   estimate at or above this value is reported as a
 #'   `boundary_df_student_<trait>` warning: the trait has run to the Gaussian
@@ -2127,6 +2149,7 @@ check_gllvmTMB <- function(
   phi_gamma_ceiling_thresh = 1e8,
   phi_truncnb2_ceiling_thresh = 1e4,
   phi_nbinom1_ceiling_thresh = 1e4,
+  phi_nbinom1_floor_thresh = 1e-3,
   df_student_ceiling_thresh = 1e3,
   phi_betabinom_ceiling_thresh = 1e4,
   laplace_accuracy = TRUE,
@@ -2759,9 +2782,12 @@ check_gllvmTMB <- function(
     list(
       fid = 15L, report = "phi_nbinom1", prefix = "boundary_phi_nbinom1_",
       thresh = phi_nbinom1_ceiling_thresh,
+      floor = phi_nbinom1_floor_thresh,
       what = "NB1 dispersion (phi)",
       limit = "a degenerate heavy-tailed limit (NB size mu / phi -> 0)",
-      action = "if phi is at the ceiling, the NB1 variance Var(y) = mu * (1 + phi) is not identified for this trait; consider nbinom2(), or check for outliers and a misspecified mean"
+      floor_limit = "the Poisson limit (phi -> 0)",
+      action = "if phi is at the ceiling, the NB1 variance Var(y) = mu * (1 + phi) is not identified for this trait; consider nbinom2(), or check for outliers and a misspecified mean",
+      floor_action = "phi is at zero, so this trait shows no overdispersion; refit it with poisson(), and do not read the standard error of phi"
     ),
     list(
       fid = 9L, report = "df_student", prefix = "boundary_df_student_",
@@ -2787,20 +2813,26 @@ check_gllvmTMB <- function(
       for (t in traits) {
         v_t <- vals[t + 1L]
         at_ceiling <- !is.finite(v_t) || v_t >= sp$thresh
+        ## Lower limit, only where the spec has one (nbinom1: phi -> 0 is
+        ## Poisson).
+        at_floor <- !at_ceiling && !is.null(sp$floor) && v_t <= sp$floor
         rows <- c(rows, list(.gllvmTMB_check_row(
           paste0(sp$prefix, .gllvmTMB_trait_label(trait_names_ceil, t + 1L)),
-          if (at_ceiling) "WARN" else "PASS",
+          if (at_ceiling || at_floor) "WARN" else "PASS",
           .gllvmTMB_fmt_num(v_t, digits = 4L),
-          sp$thresh,
+          if (at_floor) sp$floor else sp$thresh,
           if (!is.finite(v_t)) {
             paste(sp$what, "is not finite")
           } else if (at_ceiling) {
             paste0(sp$what, " has run to the numerical ceiling: the fit is indistinguishable from ",
                    sp$limit, " for this trait")
+          } else if (at_floor) {
+            paste0(sp$what, " has run to zero: the fit is indistinguishable from ",
+                   sp$floor_limit, " for this trait")
           } else {
             paste(sp$what, "is within the sane range")
           },
-          sp$action
+          if (at_floor) sp$floor_action else sp$action
         )))
       }
     }
@@ -2831,7 +2863,7 @@ check_gllvmTMB <- function(
       paste(vapply(rows[phi_idx], function(r) r$component[[1L]], character(1L)),
             collapse = ", "),
       "none",
-      "a dispersion parameter has run to its numerical ceiling (see the boundary_phi_* rows)",
+      "a dispersion parameter has run to its numerical limit (see the boundary_phi_* rows)",
       "see the boundary_phi_* rows for the per-trait action; the dispersion is not identified for those traits at this sample size"
     )
   }

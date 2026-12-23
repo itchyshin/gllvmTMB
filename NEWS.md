@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* A covariance keyword written with empty brackets, such as `phylo_indep()`, `spatial_latent()` or `temporal_indep()`, now stops with an error that names the keyword and shows how to write it, instead of "subscript out of bounds". A first argument without a bar, such as `indep(unit)` or `dep(trait)`, is now reported under the keyword you wrote instead of an internal name such as `diag()` or `rr()` (refs #1960).
+
 * `extract_Sigma(level = "spatial")` on a fit with `spatial_indep(common = TRUE)`, `spatial_scalar()` or `spatial_unique()` now stops with a message that names that term and says where the field scale and the range are in `fit$report`, as it already did for `spatial_indep()`. It used to say only that the fit has no `spatial_latent()` term (refs #1934).
 
 * **Changed return value:** when the Hessian is not positive-definite (`pdHess = FALSE`), `confint(method = "wald")` for a parameter named by its `profile_targets()` label, such as `sigma_eps` or `Lambda_B_packed[2]`, now gives `NA` limits with a warning, as the fixed effects already do. It used to return finite limits without a warning. `confint(method = "profile")` for fixed effects and these parameters keeps its numbers and now warns (class `gllvmTMB_profile_nonpd_hessian`) that the fit should be checked (refs #1944).

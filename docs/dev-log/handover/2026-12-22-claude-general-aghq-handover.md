@@ -20,8 +20,8 @@ place in the queue for `main` (another session keeps it).
 | Item | State | Where |
 |---|---|---|
 | Engine, complete panels | On `main` | `R/aghq-nested.R` |
-| Missing cells, Poisson with two factors | Built. Study rules all met | `dev/aghq-general/missing/RESULTS.md` |
-| Standard errors | Design only. Four decisions wait for Shinichi; no study may run before that | `dev/aghq-general/standard-errors/DESIGN.md` |
+| Missing cells, Poisson with two factors | Draft itchyshin/gllvmTMB#2172. Study rules all met, reviewed, not merged | `dev/aghq-general/missing/RESULTS.md` |
+| Standard errors | Design only, reviewed. Four decisions wait for Shinichi. The study needs about 5 hours on 200 cores, so it also needs a timed pre-run and his yes | `dev/aghq-general/standard-errors/DESIGN.md` |
 | `predictive_check()` counted missing cells as zeros | Draft itchyshin/gllvmTMB#2169 | `claude/fix-predictive-check-missing-1222` |
 | `select_lv()` compared different methods silently | Draft itchyshin/gllvmTMB#2170 | `claude/fix-select-lv-mixed-engine-1222` |
 | NB2 and Gamma | Not admitted | `dev/aghq-general/dispersion/DISPERSION.md` |

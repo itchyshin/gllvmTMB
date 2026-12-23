@@ -176,8 +176,11 @@ test_that("the crossed beta-binomial retry is recorded and explicit optimizers a
   expect_identical(default$result$selected_fit$betabinomial_rank_restart$message,
                    "singular convergence (7)")
 
-  explicit <- run(gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L,
-                                  optimizer = "nlminb"))
+  expect_warning(
+    explicit <- run(gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L,
+                                    optimizer = "nlminb")),
+    class = "gllvmTMB_select_lv_none_compared"
+  )
   expect_false("optim" %in% explicit$optimizers)
   expect_false(explicit$result$complete)
 })

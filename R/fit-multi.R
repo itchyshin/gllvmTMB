@@ -4655,6 +4655,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ))
   }
   if (any(is.na(X_fix))) {
+    if (temporal_active) {
+      .temporal_abort_missing_covariate(X_fix, mf, data, temporal, parsed$mi_vars)
+    }
     cli::cli_abort(c(
       "NA in the fixed-effect design matrix.",
       ">" = "Missing response rows are allowed and dropped before fitting; missing predictors still need to be removed or imputed before fitting (or declared with {.code mi()} under {.code missing = miss_control(predictor = \"model\")})."

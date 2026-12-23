@@ -109,3 +109,72 @@ test_that("the advice for a missing temporal covariate can be followed (#1866)",
     .temporal_missing_cov_fit(formula, dat[keep, ]), "gllvmTMB_multi"
   )
 })
+
+test_that("a covariate that is not left in the model may be missing (#1866)", {
+  skip_on_cran()
+  set.seed(1866)
+  dat <- .temporal_missing_cov_fixture()
+  dat$z <- stats::rnorm(nrow(dat))
+  dat$x[5L] <- NA
+  plain <- .temporal_missing_cov_fit(
+    value ~ 0 + trait + z +
+      temporal_indep(0 + trait | series, time = occasion),
+    dat
+  )
+  for (f in list(
+    value ~ 0 + trait + z + x - x +
+      temporal_indep(0 + trait | series, time = occasion),
+    value ~ 0 + trait + z * x - x - z:x +
+      temporal_indep(0 + trait | series, time = occasion)
+  )) {
+    expect_equal(
+      .temporal_missing_cov_fit(f, dat)$opt$objective, plain$opt$objective
+    )
+  }
+})
+
+test_that("a row dropped for its response may have a missing covariate (#1866)", {
+  skip_on_cran()
+  set.seed(1866)
+  dat <- .temporal_missing_cov_fixture()
+  dat$value <- exp(dat$value)
+  ## log(-1) is NaN, so the fit drops this whole panel before it reads x.
+  dat <- rbind(dat, transform(dat[dat$occasion == 7L, ], occasion = 9L))
+  drop <- dat$series == "s1" & dat$occasion == 7L
+  dat$value[drop] <- -1
+  dat$x[drop] <- NA
+  fit <- .temporal_missing_cov_fit(
+    log(value) ~ 0 + trait + x +
+      temporal_indep(0 + trait | series, time = occasion),
+    dat
+  )
+  expect_s3_class(fit, "gllvmTMB_multi")
+})
+
+test_that("the temporal check leaves other formula errors alone (#1866)", {
+  skip_on_cran()
+  dat <- .temporal_missing_cov_fixture()
+  dat$x[5L] <- NA
+  err <- expect_error(.temporal_missing_cov_fit(
+    value ~ . + temporal_indep(0 + trait | series, time = occasion), dat
+  ))
+  expect_no_match(conditionMessage(err), "no 'data' argument", fixed = TRUE)
+})
+
+test_that("every covariate missing at the first affected point is named (#1866)", {
+  skip_on_cran()
+  dat <- .temporal_missing_cov_fixture()
+  dat$g <- factor(rep(c("a", "b"), length.out = nrow(dat)))
+  dat$x[5L] <- NA
+  dat$g[5L] <- NA
+  err <- expect_error(
+    .temporal_missing_cov_fit(
+      value ~ 0 + trait + g + log(x^2) +
+        temporal_indep(0 + trait | series, time = occasion),
+      dat
+    ),
+    class = "gllvmTMB_temporal_missing_covariate"
+  )
+  msg <- gsub("[[:space:]]+", " ", cli::ansi_strip(rlang::cnd_message(err)))
+  expect_match(msg, "Covariates g and log(x^2) have missing values", fixed = TRUE)
+})

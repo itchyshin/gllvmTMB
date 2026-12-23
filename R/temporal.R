@@ -128,31 +128,31 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
   )
 }
 
-## A missing fixed covariate would otherwise reach the likelihood unnamed. Each
-## variable is checked as the model frame will evaluate it, so a formula that
-## fills or flags the gaps itself, such as `is.na(x)`, is left alone.
-.temporal_check_covariate_na <- function(formula, data, series_col, time_col) {
-  tt <- stats::terms(formula)
-  variables <- as.list(attr(tt, "variables"))[-1L]
-  variables <- variables[-attr(tt, "response")]
-  ## Covariance terms are not covariates; offsets have their own checks.
-  skip <- "^(latent|indep|dep|unique|scalar|animal_|phylo_|spatial_|kernel_|meta_|rr$|diag$|propto$|equalto$|spde$|offset$|mi$)"
-  for (v in variables) {
-    head <- if (is.call(v)) paste(deparse(v[[1L]]), collapse = "") else ""
-    if ("|" %in% all.names(v) || grepl(skip, head)) next
-    value <- tryCatch(eval(v, data, environment(formula)), error = function(e) NULL)
-    if (!is.atomic(value) || NROW(value) != nrow(data) || !anyNA(value)) next
-    i <- which(rowSums(is.na(as.matrix(value))) > 0L)[[1L]]
-    term <- paste(deparse(v), collapse = " ")
-    series <- as.character(data[[series_col]][[i]])
-    time <- data[[time_col]][[i]]
-    .temporal_abort(c(
-      "Covariate {.field {term}} has missing values and cannot be used in a temporal fit.",
-      "i" = "First affected point: series {.val {series}}, time {.val {time}}.",
-      ">" = "Fill the missing values, or remove every trait row at each affected series and time."
-    ), class = "gllvmTMB_temporal_missing_covariate")
-  }
-  invisible(NULL)
+## Called only once the fixed-effect design of a temporal fit is known to hold
+## NA, which stops the fit in any case. Names the covariates behind the first
+## such row and its series and time (#1866). Returns quietly when no covariate
+## is itself missing there, so that the general error is reported.
+.temporal_abort_missing_covariate <- function(X_fix, mf, data, temporal,
+                                              mi_vars = character(0)) {
+  i <- which(rowSums(is.na(X_fix)) > 0L)[[1L]]
+  ## Rows are the variables, columns the terms left in the model.
+  used <- attr(stats::terms(mf), "factors")
+  used <- intersect(rownames(used)[rowSums(used) > 0L], names(mf))
+  ## A predictor declared with mi() is modelled, not missing.
+  used <- setdiff(used, mi_vars)
+  is_missing <- vapply(
+    used, function(v) anyNA(as.matrix(mf[[v]])[i, ]), logical(1L)
+  )
+  term <- used[is_missing]
+  if (!length(term)) return(invisible(NULL))
+  series <- as.character(data[[temporal$series_col]][[i]])
+  time <- data[[temporal$time_col]][[i]]
+  .temporal_abort(c(
+    "Covariate{?s} {.field {term}} {?has/have} missing values and cannot be used in a temporal fit.",
+    "i" = "First affected point: series {.val {series}}, time {.val {time}}.",
+    ">" = "Fill the missing values, or remove every trait row at each affected series and time.",
+    ">" = "Or declare a missing predictor with {.code mi()} under {.code missing = miss_control(predictor = \"model\")}."
+  ), class = "gllvmTMB_temporal_missing_covariate")
 }
 
 .parse_temporal_latent_formula <- function(formula, data, trait_col = "trait") {
@@ -505,7 +505,6 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
     x
   }
   formula[[length(formula)]] <- rewrite(rhs)
-  .temporal_check_covariate_na(formula, data, series, time)
   list(
     formula = formula,
     data = data,

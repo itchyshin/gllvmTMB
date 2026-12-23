@@ -94,9 +94,8 @@ agree on the observed unit count.}
 objects that succeeded; \code{NULL} for \code{d} that failed.}
 \item{selected_fit}{The fit at \code{selected_d}.}
 \item{engines}{The integration method of each fit (names = \code{d}), \code{NA}
-for \code{d} that failed. \code{select_lv()} warns, and the print method lists
-the methods, when they differ: criteria computed by the Laplace
-approximation and by quadrature (\code{aghq}) are not comparable.}
+for \code{d} that failed. The compared ranks always share one method. The
+print method lists the methods when an excluded rank used another.}
 }
 With \code{ranks}, the result contains the full candidate \code{table}, the
 \code{selected_ranks}, \code{selected_fit}, tie indices, and completeness flags.
@@ -572,6 +571,36 @@ mode and observed Hessian. The selector checks the training likelihood
 and observation count against the native fit, retains fold failures,
 and selects ranks only when every candidate and fold has a finite
 score. Predictive calibration of the approximation remains unverified.
+}
+
+\section{When the ranks were fitted by different methods}{
+The \code{d_max} sweep stops with an error of class
+\code{gllvmTMB_select_lv_mixed_engine} when the eligible ranks were not all
+fitted by the same integration method: the Laplace approximation, or
+quadrature with the same number of nodes and the same loading ridge.
+Their log-likelihoods are then not comparable. The error lists the
+method of each rank. This can happen with the default settings,
+because \code{\link[=gllvmTMB]{gllvmTMB()}} refits some Laplace fits of rank 1 to 3 by
+quadrature with a loading ridge (see \code{laplace_auto_refit} in
+\code{\link[=gllvmTMBcontrol]{gllvmTMBcontrol()}}). Ranks above 3 are never refitted. The error is
+common with binary responses and five or more traits, and it also
+stops \code{latent(d = "auto")}.
+
+\code{criterion = "bic_sites"} stops with an error of class
+\code{gllvmTMB_select_lv_bic_sites_penalised} when the ranks were fitted
+with a ridge or prior, because BIC needs the maximum of the likelihood
+and a penalised fit is not at that maximum.
+
+You can fit one rank that you choose yourself, or call \code{select_lv()}
+with a smaller \code{d_max} when the lower ranks share a method.
+\code{control = gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)} asks for
+quadrature without a ridge at every rank, where quadrature is available.
+It is slow and can fail to converge, above all from rank 3, and a rank
+that did not converge is left out of the choice. \code{gllvmTMBcontrol(aghq = FALSE)} makes every rank
+a Laplace fit. With binary responses that can give extremely large
+loadings (249 to 362 in three simulated datasets of 50 sites and 8
+traits), so check \code{\link[=getLoadings]{getLoadings()}} first. None of these choices has been
+shown to find the true rank.
 }
 
 \examples{

@@ -506,6 +506,9 @@
 #' With a single ordinary [latent()] term, `d = "auto"` calls [select_lv()]
 #' to compare ranks from one to `min(5, p - 1)` for `p` traits. It uses
 #' BIC with the number of observed units and returns the selected fit.
+#' It stops with an error when the ranks were fitted by different methods
+#' or with a ridge, which is common with binary responses and five or more
+#' traits under the default settings. [select_lv()] explains what you can do.
 #' Inspect its comparison in `fit$select_lv`. Intervals are conditional
 #' on the selected rank. This workflow is exploratory.
 #' `rank_criterion` can also override BIC for ordinary or structured automatic fits.

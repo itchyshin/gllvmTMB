@@ -1,4 +1,4 @@
-## select_lv() must say when the ranks it compares were fitted by different
+## select_lv() must stop when the ranks it compares were fitted by different
 ## integration methods, because their log-likelihoods are not comparable.
 
 mixed_engine_fit <- function(aghq, loglik, npar, convergence = 0L) {
@@ -40,80 +40,90 @@ sweep_mock <- function(aghq, convergence = 0L, ...) {
 }
 
 mixed_class <- "gllvmTMB_select_lv_mixed_engine"
+penalised_class <- "gllvmTMB_select_lv_bic_sites_penalised"
+flat <- function(cnd) gsub("\\s+", " ", conditionMessage(cnd))
 
-test_that("select_lv() warns every time when ranks used different methods", {
+## The error of a sweep, without the logLik() warning that every ridged fit gives.
+sweep_error <- function(...) {
+  suppressWarnings(tryCatch({
+    sweep_mock(...)
+    NULL
+  }, error = identity))
+}
+
+test_that("select_lv() stops when ranks used different methods", {
   engines <- list(nested_aghq(), nested_aghq(), laplace)
-  for (i in 1:2) {
-    w <- expect_warning(res <- sweep_mock(engines), class = mixed_class)
+  for (criterion in c("bic", "aic", "aicc", "bic_sites")) {
+    err <- sweep_error(engines, criterion = criterion)
+    expect_s3_class(err, mixed_class)
   }
-  text <- gsub("\\s+", " ", conditionMessage(w))
+  text <- flat(err)
   expect_match(text, "d = 1: AGHQ (k = 9, free unique variances)", fixed = TRUE)
+  expect_match(text, "d = 2: AGHQ (k = 9, free unique variances)", fixed = TRUE)
   expect_match(text, "d = 3: Laplace", fixed = TRUE)
-  expect_match(text, "aghq = FALSE", fixed = TRUE)
   expect_match(text, "d_max", fixed = TRUE)
+  ## Laplace for every rank is never offered without its risk on binary data.
+  expect_match(text, "aghq = FALSE", fixed = TRUE)
+  expect_match(text, "binary responses the Laplace loadings can become extremely large", fixed = TRUE)
+})
 
-  ## The choice and the existing columns are unchanged.
+test_that("select_lv() stops when only the node count or the ridge differs", {
+  expect_s3_class(sweep_error(list(nested_aghq(9L), nested_aghq(15L))), mixed_class)
+  err <- sweep_error(list(nested_aghq(ridge_tau = 2), nested_aghq()))
+  expect_s3_class(err, mixed_class)
+  expect_match(flat(err), "ridge tau = 2", fixed = TRUE)
+})
+
+test_that("select_lv() does not stop when every rank used one method", {
+  expect_no_warning(res <- sweep_mock(list(laplace, laplace, laplace)))
   expect_equal(res$selected_d, 2L)
   expect_named(res$table, c("d", "npar", "logLik", "aic", "bic", "aicc",
                             "converged", "pd_hessian", "seconds", "error"))
-  expect_identical(res$engines, c(
-    "1" = "AGHQ (k = 9, free unique variances)",
-    "2" = "AGHQ (k = 9, free unique variances)",
-    "3" = "Laplace"
-  ))
+  expect_no_warning(res <- sweep_mock(list(nested_aghq(), nested_aghq(), nested_aghq())))
+  expect_identical(unique(unname(res$engines)), "AGHQ (k = 9, free unique variances)")
 })
 
-test_that("print() lists the method of each rank only when methods differ", {
-  mixed <- suppressWarnings(sweep_mock(list(nested_aghq(), laplace)))
-  out <- capture.output(print(mixed))
+test_that("a rank that is excluded from selection does not stop the sweep", {
+  expect_warning(
+    excluded <- sweep_mock(list(nested_aghq(), nested_aghq(), laplace),
+                           convergence = c(0L, 0L, 1L)),
+    class = "gllvmTMB_select_lv_some_failed"
+  )
+  expect_identical(excluded$engines[["3"]], "Laplace")
+  ## The table still shows the excluded rank, so print() names its method.
+  out <- capture.output(print(excluded))
   expect_true(any(grepl("Integration method by rank", out, fixed = TRUE)))
   expect_true("  d = 1: AGHQ (k = 9, free unique variances)" %in% out)
-  expect_true("  d = 2: Laplace" %in% out)
-
-  same <- sweep_mock(list(laplace, laplace))
-  expect_false(any(grepl("Integration method", capture.output(print(same)), fixed = TRUE)))
-
+  expect_true("  d = 3: Laplace" %in% out)
   ## A result saved before `engines` existed prints as it did.
-  mixed$engines <- NULL
-  expect_identical(capture.output(print(mixed)),
-                   setdiff(out, c("", grep("Integration|^  d = |comparable", out, value = TRUE))))
+  excluded$engines <- NULL
+  expect_false(any(grepl("Integration method", capture.output(print(excluded)), fixed = TRUE)))
+
+  errored <- suppressWarnings(sweep_mock(list(nested_aghq(), NULL, nested_aghq())))
+  expect_identical(errored$engines[["2"]], NA_character_)
+  expect_false(any(grepl("Integration method", capture.output(print(errored)))))
 })
 
-test_that("select_lv() does not warn when every rank used one method", {
-  expect_no_warning(sweep_mock(list(laplace, laplace, laplace)))
-  expect_no_warning(sweep_mock(list(nested_aghq(), nested_aghq(), nested_aghq())))
+test_that("bic_sites names the ridge when every rank is penalised", {
+  ridged <- list(nested_aghq(ridge_tau = 2), nested_aghq(ridge_tau = 2))
+  err <- sweep_error(ridged, criterion = "bic_sites")
+  expect_s3_class(err, penalised_class)
+  text <- flat(err)
+  expect_match(text, "d = 1: AGHQ (k = 9, free unique variances, ridge tau = 2)", fixed = TRUE)
+  expect_match(text, "not at its maximum", fixed = TRUE)
+  expect_no_match(text, "unit identifiers", fixed = TRUE)
+
+  ## Mixed methods are reported first, whatever the ridge.
+  err <- sweep_error(list(nested_aghq(ridge_tau = 2), laplace), criterion = "bic_sites")
+  expect_s3_class(err, mixed_class)
 })
 
-test_that("select_lv() warns when only the node count or the ridge differs", {
-  expect_warning(sweep_mock(list(nested_aghq(9L), nested_aghq(15L))), class = mixed_class)
-  w <- capture_warnings(sweep_mock(list(nested_aghq(ridge_tau = 2), nested_aghq())))
-  text <- gsub("\\s+", " ", paste(w, collapse = " "))
-  expect_match(text, "ridge tau = 2", fixed = TRUE)
-  expect_match(text, "aghq_ridge = Inf", fixed = TRUE)
+test_that("bic_sites still names the unit count when that is the cause", {
+  err <- sweep_error(list(laplace, laplace), criterion = "bic_sites")
+  expect_s3_class(err, "gllvmTMB_select_lv_bic_sites_no_units")
 })
 
-test_that("a rank that is excluded from selection does not trigger the warning", {
-  warnings_of <- function(...) {
-    seen <- list()
-    res <- withCallingHandlers(sweep_mock(...), warning = function(w) {
-      seen[[length(seen) + 1L]] <<- class(w)
-      invokeRestart("muffleWarning")
-    })
-    list(res = res, classes = unlist(seen))
-  }
-  excluded <- warnings_of(list(nested_aghq(), nested_aghq(), laplace),
-                          convergence = c(0L, 0L, 1L))
-  expect_true("gllvmTMB_select_lv_some_failed" %in% excluded$classes)
-  expect_false(mixed_class %in% excluded$classes)
-  expect_identical(excluded$res$engines[["3"]], "Laplace")
-
-  errored <- warnings_of(list(nested_aghq(), NULL, nested_aghq()))
-  expect_false(mixed_class %in% errored$classes)
-  expect_identical(errored$res$engines[["2"]], NA_character_)
-  expect_false(any(grepl("Integration method", capture.output(print(errored$res)))))
-})
-
-test_that("a real Poisson sweep with aghq = 9 reports its mixed methods", {
+test_that("a real Poisson sweep with aghq = 9 stops at mixed methods", {
   skip_on_cran()
   withr::local_seed(3)
   n <- 40L
@@ -128,18 +138,45 @@ test_that("a real Poisson sweep with aghq = 9 reports its mixed methods", {
   )
   ## Quadrature serves ranks 1 and 2. Rank 3 needs six traits, so it is a
   ## Laplace fit.
-  seen <- character()
-  res <- withCallingHandlers(
+  err <- suppressWarnings(tryCatch(
     select_lv(value ~ 0 + trait + latent(0 + trait | unit), data = dat,
               trait = "trait", unit = "unit", family = stats::poisson(), d_max = 3,
               control = gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf, se = FALSE)),
-    warning = function(w) {
-      seen <<- c(seen, class(w))
-      invokeRestart("muffleWarning")
-    }
-  )
-  expect_true(mixed_class %in% seen)
-  expect_true(all(res$table$converged))
-  aghq_label <- "AGHQ (k = 9, free unique variances)"
-  expect_identical(res$engines, c("1" = aghq_label, "2" = aghq_label, "3" = "Laplace"))
+    error = identity
+  ))
+  expect_s3_class(err, mixed_class)
+  expect_match(flat(err), "d = 2: AGHQ (k = 9, free unique variances)", fixed = TRUE)
+  expect_match(flat(err), "d = 3: Laplace", fixed = TRUE)
+  expect_match(flat(err), "Ranks 1 and 2 share a method", fixed = TRUE)
+})
+
+test_that("latent(d = \"auto\") on binary data with default settings names the cause", {
+  skip_on_cran()
+  auto_error <- function(seed, n = 40L, p = 3L) {
+    withr::local_seed(seed)
+    Lambda <- matrix(stats::rnorm(2L * p), p)
+    z <- matrix(stats::rnorm(2L * n), n)
+    eta <- tcrossprod(z, Lambda) + rep(stats::rnorm(p, 0, 0.5), each = n)
+    dat <- data.frame(
+      unit = factor(rep(seq_len(n), p)),
+      trait = factor(rep(paste0("t", seq_len(p)), each = n)),
+      value = stats::rbinom(n * p, 1, stats::plogis(eta))
+    )
+    suppressMessages(suppressWarnings(tryCatch(
+      gllvmTMB(value ~ 0 + trait + latent(0 + trait | unit, d = "auto"),
+               data = dat, trait = "trait", unit = "unit",
+               family = stats::binomial(), control = gllvmTMBcontrol(se = FALSE)),
+      error = identity
+    )))
+  }
+  ## The default refit replaces rank 2 only.
+  err <- auto_error(22)
+  expect_s3_class(err, mixed_class)
+  expect_match(flat(err), "d = 1: Laplace", fixed = TRUE)
+  expect_match(flat(err), "d = 2: AGHQ (k = 9, loadings only, ridge tau = 2)", fixed = TRUE)
+  expect_match(flat(err), "By default, a rank from 1 to 3 is refitted", fixed = TRUE)
+  ## The default refit replaces both ranks.
+  err <- auto_error(1)
+  expect_s3_class(err, penalised_class)
+  expect_match(flat(err), "By default, a rank from 1 to 3 is refitted", fixed = TRUE)
 })

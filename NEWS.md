@@ -1,5 +1,21 @@
 # gllvmTMB development
 
+* Some `select_lv()` calls now stop with an error instead of choosing a rank.
+  This happens when the compared ranks were fitted by different methods
+  (Laplace, or quadrature with other nodes or another loading ridge), because
+  their information criteria are not comparable. It is common with binary
+  responses and five or more traits under the default settings, and it also stops `latent(d = "auto")`. The
+  error lists the method of each rank. You can fit one rank that you choose
+  yourself, compare only the lower ranks that share a method with a smaller
+  `d_max`, or ask for quadrature without a ridge at every rank with
+  `gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)`, which is slow and can fail to
+  converge, above all from rank 3. `gllvmTMBcontrol(aghq = FALSE)` makes every
+  rank a Laplace fit, but on binary responses its loadings can become extremely
+  large, so check them first.
+  `criterion = "bic_sites"` now says when a loading ridge or prior is the reason
+  it is unavailable; it used to point to responses and unit identifiers. The
+  result has a new element `engines` with the method of each rank (refs #1222).
+
 * `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's

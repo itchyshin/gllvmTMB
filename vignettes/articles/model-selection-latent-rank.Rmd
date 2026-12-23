@@ -632,6 +632,10 @@ and the same labels as `rank_folds` to `gllvmTMB()`. The comparison in
 `fit$select_lv$folds` records the scores and messages for each fold.
 For a single ordinary latent term, `latent(d = "auto")` searches positive
 ranks using site-based BIC and also stores the comparison in `fit$select_lv`.
+With binary responses and the default settings, this search often stops with an
+error. Some ranks are then fitted by the Laplace approximation and others by
+quadrature with a loading ridge, and their BIC values are not comparable. The
+error lists the method of each rank, and `?select_lv` explains what you can do.
 
 ## A fixed animal relatedness matrix
 

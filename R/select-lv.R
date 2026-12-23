@@ -112,22 +112,65 @@
 
 ## Each rank decides separately whether quadrature can serve it, so one sweep
 ## can mix AGHQ and Laplace fits, or fits with different nodes or ridges.
-## AIC() and BIC() warn about that once per session; a sweep warns every time.
-## `engines` holds the .aghq_engine_label() of the ranks that were compared.
-## The advice is `aghq = FALSE`, not leaving `aghq` out, because the default
-## control can refit a single rank with AGHQ (`laplace_auto_refit`).
-.select_lv_warn_mixed_engine <- function(engines, selected_d) {
+## AIC() and BIC() warn about that and anova() refuses; a sweep refuses too,
+## because it would otherwise return one rank as the choice.
+## `engines` holds the .aghq_engine_label() of the compared ranks, named by
+## rank; `penalised` says which log-likelihoods are not at their maximum.
+.select_lv_check_one_method <- function(fits, engines, penalised, use_bic_sites,
+                                        call = parent.frame()) {
   if (length(unique(engines)) < 2L) {
     return(invisible(NULL))
   }
-  by_rank <- sprintf("d = %s: %s", names(engines), engines)
-  cli::cli_warn(c(
-    "{.fn select_lv} compared ranks that were fitted by different integration methods, so their log-likelihoods and information criteria are not comparable.",
-    stats::setNames(by_rank, rep("*", length(by_rank))),
-    "i" = "The selected rank (d = {selected_d}) may reflect the change of method and not the data.",
-    ">" = "To fit every rank by the Laplace approximation, use {.code control = gllvmTMBcontrol(aghq = FALSE)}.",
-    ">" = "To keep quadrature, lower {.arg d_max} to the ranks that can use it, and set {.code aghq_ridge = Inf} if the ridge differs between ranks."
-  ), class = "gllvmTMB_select_lv_mixed_engine")
+  ## The lowest ranks that share a method can still be compared, unless a
+  ## ridge on them would stop `bic_sites` next.
+  n_first <- rle(unname(engines))$lengths[1L]
+  first <- names(engines)[seq_len(n_first)]
+  shared <- n_first > 1L && !(use_bic_sites && any(penalised[seq_len(n_first)]))
+  cli::cli_abort(c(
+    "{.fn select_lv}, which {.code latent(d = \"auto\")} also uses, did not choose a rank, because the ranks were fitted by different integration methods. Their log-likelihoods and information criteria are not comparable.",
+    .select_lv_method_list(engines),
+    .select_lv_method_reason(fits),
+    if (shared) c(">" = "Ranks {first} share a method. To compare only those, call {.fn select_lv} with {.code d_max = {first[n_first]}}. This says nothing about higher ranks."),
+    .select_lv_method_advice(engines)
+  ), class = "gllvmTMB_select_lv_mixed_engine", call = call)
+}
+
+## A penalised fit has no unit count because its log-likelihood is not at its
+## maximum (`at_maximum` in logLik()). Say that, not that the data are at fault.
+.select_lv_check_bic_sites_penalty <- function(fits, engines, penalised,
+                                               call = parent.frame()) {
+  if (!any(penalised)) {
+    return(invisible(NULL))
+  }
+  cli::cli_abort(c(
+    "{.code criterion = \"bic_sites\"}, the default of {.code latent(d = \"auto\")}, is not defined for these fits, because they were fitted with a penalty (a loading ridge or a prior).",
+    .select_lv_method_list(engines[penalised]),
+    "i" = "The log-likelihood of a penalised fit is not at its maximum, and BIC needs the maximum. The other criteria have the same problem; {.fn select_lv} computes them with a warning.",
+    .select_lv_method_reason(fits),
+    if (!any(grepl("ridge tau", engines, fixed = TRUE))) c(">" = "You can leave out the ridge or prior that you set."),
+    .select_lv_method_advice(engines)
+  ), class = "gllvmTMB_select_lv_bic_sites_penalised", call = call)
+}
+
+.select_lv_method_list <- function(engines) {
+  stats::setNames(sprintf("d = %s: %s", names(engines), engines), rep("*", length(engines)))
+}
+
+.select_lv_method_reason <- function(fits) {
+  if (any(vapply(fits, function(f) isTRUE(f$laplace_auto_refit$triggered), logical(1L)))) {
+    c("i" = "By default, a rank from 1 to 3 is refitted by quadrature with a loading ridge when its Laplace log-likelihood is clearly above the quadrature value. Other ranks stay Laplace fits.")
+  }
+}
+
+.select_lv_method_advice <- function(engines) {
+  c(
+    ">" = "You can fit one rank that you choose yourself, for example {.code latent(..., d = 2)}. No criterion then compares the ranks.",
+    if (any(grepl("ridge tau", engines, fixed = TRUE))) {
+      c(">" = "You can ask for quadrature without a ridge at every rank: {.code control = gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)}. It is slow and can fail to converge, above all from rank 3, so call {.fn select_lv} with a small {.arg d_max} and check that every rank converged. A rank that quadrature cannot fit is still a Laplace fit.")
+    },
+    "!" = "{.code gllvmTMBcontrol(aghq = FALSE)} makes every rank a Laplace fit, but with binary responses the Laplace loadings can become extremely large (249 to 362 in three simulated datasets of 50 sites and 8 traits). Check {.fn getLoadings} before you use such a fit.",
+    "i" = "None of these choices has been shown to find the true rank."
+  )
 }
 
 .select_lv_observed_units <- function(fit) {
@@ -707,6 +750,36 @@
 #' and selects ranks only when every candidate and fold has a finite
 #' score. Predictive calibration of the approximation remains unverified.
 #'
+#' # When the ranks were fitted by different methods
+#' The `d_max` sweep stops with an error of class
+#' `gllvmTMB_select_lv_mixed_engine` when the eligible ranks were not all
+#' fitted by the same integration method: the Laplace approximation, or
+#' quadrature with the same number of nodes and the same loading ridge.
+#' Their log-likelihoods are then not comparable. The error lists the
+#' method of each rank. This can happen with the default settings,
+#' because [gllvmTMB()] refits some Laplace fits of rank 1 to 3 by
+#' quadrature with a loading ridge (see `laplace_auto_refit` in
+#' [gllvmTMBcontrol()]). Ranks above 3 are never refitted. The error is
+#' common with binary responses and five or more traits, and it also
+#' stops `latent(d = "auto")`.
+#'
+#' `criterion = "bic_sites"` stops with an error of class
+#' `gllvmTMB_select_lv_bic_sites_penalised` when the ranks were fitted
+#' with a ridge or prior, because BIC needs the maximum of the likelihood
+#' and a penalised fit is not at that maximum.
+#'
+#' You can fit one rank that you choose yourself, or call `select_lv()`
+#' with a smaller `d_max` when the lower ranks share a method.
+#' `control = gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)` asks for
+#' quadrature without a ridge at every rank, where quadrature is available.
+#' It is slow and can fail to converge, above all from rank 3, and a rank
+#' that did not converge is left out of the choice. `gllvmTMBcontrol(aghq = FALSE)` makes every rank
+#' a Laplace fit. With binary responses that can give extremely large
+#' loadings (249 to 362 in three simulated datasets of 50 sites and 8
+#' traits), so check [getLoadings()] first. None of these choices has been
+#' shown to find the true rank.
+#'
+#'
 #' @return With `d_max`, an object of class `"gllvmTMB_select_lv"` with:
 #' \describe{
 #'   \item{table}{A `data.frame` with one row per attempted `d`: `d`,
@@ -721,9 +794,8 @@
 #'     objects that succeeded; `NULL` for `d` that failed.}
 #'   \item{selected_fit}{The fit at `selected_d`.}
 #'   \item{engines}{The integration method of each fit (names = `d`), `NA`
-#'     for `d` that failed. `select_lv()` warns, and the print method lists
-#'     the methods, when they differ: criteria computed by the Laplace
-#'     approximation and by quadrature (`aghq`) are not comparable.}
+#'     for `d` that failed. The compared ranks always share one method. The
+#'     print method lists the methods when an excluded rank used another.}
 #' }
 #' With `ranks`, the result contains the full candidate `table`, the
 #' `selected_ranks`, `selected_fit`, tie indices, and completeness flags.
@@ -910,6 +982,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   fits <- vector("list", d_max)
   names(fits) <- as.character(ks)
   failed <- character(0L)
+  penalised <- rep(NA, d_max)
   if (use_bic_sites) n_sites <- rep(NA_integer_, d_max)
 
   for (k in ks) {
@@ -960,7 +1033,8 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     npar_k <- attr(ll, "df")
     n_k <- attr(ll, "nobs")
     ll_k <- as.numeric(ll)
-    if (use_bic_sites && isTRUE(attr(ll, "at_maximum"))) {
+    penalised[k] <- !isTRUE(attr(ll, "at_maximum"))
+    if (use_bic_sites && !penalised[k]) {
       n_sites[k] <- .select_lv_observed_units(fit_k)
     }
     aic_k <- -2 * ll_k + 2 * npar_k
@@ -989,7 +1063,14 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       "i" = paste(failed, collapse = "; ")
     ), class = "gllvmTMB_select_lv_no_eligible_fit")
   }
+  engines <- vapply(fits, function(f) {
+    if (is.null(f)) NA_character_ else .aghq_engine_label(f)
+  }, character(1L))
+  compared <- eligible & (use_bic_sites | !is.na(table[[criterion]] %||% NA_real_))
+  .select_lv_check_one_method(fits[compared], engines[compared], penalised[compared],
+                              use_bic_sites)
   if (use_bic_sites) {
+    .select_lv_check_bic_sites_penalty(fits[compared], engines[compared], penalised[compared])
     if (anyNA(n_sites[eligible]) || length(unique(n_sites[eligible])) != 1L) {
       cli::cli_abort(c(
         "{.code bic_sites} requires a common observed unit count from eligible maximum-likelihood fits.",
@@ -1018,10 +1099,6 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     )
   }
   selected_d <- table$d[which.min(crit_col)]
-  engines <- vapply(fits, function(f) {
-    if (is.null(f)) NA_character_ else .aghq_engine_label(f)
-  }, character(1L))
-  .select_lv_warn_mixed_engine(engines[!is.na(crit_col)], selected_d)
 
   structure(
     list(

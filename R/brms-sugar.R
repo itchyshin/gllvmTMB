@@ -651,6 +651,9 @@ meta <- function(value, sampling_var) {
 #'   least two traits and a formula without additional latent or temporal
 #'   terms. The exploratory comparison is recorded in `fit$select_lv`.
 #'   Intervals from the returned fit are conditional on the selected rank.
+#'   The search stops with an error when the ranks were fitted by different
+#'   methods or with a ridge, which is common with binary responses and five
+#'   or more traits under the default settings. [select_lv()] explains what you can do.
 #' @param unique Logical; `TRUE` (default) auto-includes the diagonal
 #'   trait-specific \eqn{\boldsymbol\Psi} companion
 #'   (\eqn{\boldsymbol\Sigma = \boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}).

@@ -1,24 +1,86 @@
-## refs #1937 — refuse phylo_latent when only one species is observed.
+## refs #1937: a phylogenetic, animal or kernel term needs at least two
+## observed levels of its grouping factor.
 
-test_that("phylo_latent() refuses a single observed species", {
-  skip_on_cran()
-  labs <- paste0("sp", 1:8)
-  C <- diag(8) + 0.2
-  dimnames(C) <- list(labs, labs)
+labs_1937 <- paste0("sp", 1:8)
+C_1937 <- matrix(0.2, 8, 8, dimnames = list(labs_1937, labs_1937))
+diag(C_1937) <- 1.2
+
+make_1937 <- function(observed) {
+  set.seed(1937)
   df <- expand.grid(
-    species = factor("sp1", levels = labs),
+    species = factor(observed, levels = labs_1937),
     trait = factor(c("t1", "t2")),
-    site = factor(1:3),
-    stringsAsFactors = FALSE
+    site = factor(1:6)
   )
+  df$x <- stats::rnorm(6)[df$site]
   df$value <- stats::rnorm(nrow(df))
-  expect_error(
-    suppressMessages(gllvmTMB(
-      value ~ 0 + trait + phylo_latent(species, d = 1, vcv = C),
-      data = df,
-      unit = "site",
-      family = gaussian()
-    )),
-    class = "gllvmTMB_phylo_insufficient_species"
+  df
+}
+
+fit_1937 <- function(formula, data) {
+  suppressMessages(gllvmTMB(
+    formula, data = data, unit = "site", cluster = "species",
+    family = gaussian(), control = gllvmTMBcontrol(se = FALSE)
+  ))
+}
+
+terms_1937 <- list(
+  phylo_latent = value ~ 0 + trait + phylo_latent(species, d = 1, vcv = C_1937),
+  phylo_indep = value ~ 0 + trait + phylo_indep(0 + trait | species, vcv = C_1937),
+  phylo_dep = value ~ 0 + trait + phylo_dep(0 + trait | species, vcv = C_1937),
+  phylo_scalar = value ~ 0 + trait + phylo_scalar(species, vcv = C_1937),
+  animal_latent = value ~ 0 + trait + animal_latent(species, d = 1, A = C_1937),
+  animal_indep = value ~ 0 + trait + animal_indep(0 + trait | species, A = C_1937),
+  animal_dep = value ~ 0 + trait + animal_dep(0 + trait | species, A = C_1937),
+  animal_scalar = value ~ 0 + trait + animal_scalar(species, A = C_1937),
+  kernel_latent = value ~ 0 + trait +
+    kernel_latent(species, d = 1, K = C_1937, name = "k"),
+  kernel_indep = value ~ 0 + trait +
+    kernel_indep(species, K = C_1937, name = "k"),
+  kernel_dep = value ~ 0 + trait +
+    kernel_dep(species, K = C_1937, name = "k"),
+  phylo_slope = value ~ 0 + trait + phylo_slope(x | species, vcv = C_1937),
+  phylo_latent = value ~ 0 + trait +
+    phylo_latent(1 + x | species, d = 1, vcv = C_1937)
+)
+
+for (i in seq_along(terms_1937)) {
+  local({
+    keyword <- names(terms_1937)[[i]]
+    formula <- terms_1937[[i]]
+    test_that(paste0(keyword, "() refuses one observed species and is named (", i, ")"), {
+      skip_on_cran()
+      warned <- character()
+      err <- tryCatch(
+        withCallingHandlers(
+          fit_1937(formula, make_1937("sp1")),
+          warning = function(w) {
+            warned <<- c(warned, conditionMessage(w))
+            invokeRestart("muffleWarning")
+          }
+        ),
+        error = identity
+      )
+      expect_s3_class(err, "gllvmTMB_phylo_insufficient_species")
+      expect_match(conditionMessage(err), paste0("`", keyword, "()`"), fixed = TRUE)
+      ## The refusal comes before the unreachable-tree warning.
+      expect_false(any(grepl("cannot enter the likelihood", warned, fixed = TRUE)))
+    })
+  })
+}
+
+test_that("two observed species are enough to pass the check", {
+  skip_on_cran()
+  for (keyword in c("phylo_latent", "phylo_scalar")) {
+    expect_no_error(suppressWarnings(
+      fit_1937(terms_1937[[keyword]], make_1937(c("sp1", "sp2")))
+    ))
+  }
+})
+
+test_that("a variable that shares a keyword name is not reported as a term", {
+  expect_identical(
+    .structured_keywords_written(y ~ 0 + trait + phylo_dep(0 + trait | sp, tree = phylo)),
+    "phylo_dep"
   )
 })

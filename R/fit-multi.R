@@ -5968,6 +5968,36 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
   }
 
+  ## ---- Guard: one observed level of the structured grouping factor (#1937) --
+  ## With one species (individual, kernel level) the shared effect is one
+  ## constant per trait, so it cannot be told apart from the trait intercept
+  ## and its variance is not estimable. Response-column slopes group on
+  ## `trait`, and the mi() covariate model is not a response term: neither is
+  ## checked here. Runs after the level-coverage checks, whose message is the
+  ## right one when the grouping column does not match the tree or kernel.
+  if (use_phylo_rr || use_phylo_diag || use_propto || use_kernel_multi ||
+      use_phylo_latent_slope ||
+      (use_phylo_slope && !use_phylo_column_slope)) {
+    structured_group <- if (is.na(phylo_slope_group) || use_phylo_column_slope) {
+      species
+    } else {
+      phylo_slope_group
+    }
+    if (length(unique(data[[structured_group]])) < 2L) {
+      written <- parsed$structured_keywords
+      term_label <- if (length(written) > 0L) {
+        paste0("`", written, "()`", collapse = " and ")
+      } else {
+        "a phylogenetic, animal or kernel term"
+      }
+      cli::cli_abort(c(
+        "At least two levels of {.var {structured_group}} in {.arg data} are needed to fit {term_label}.",
+        "x" = "Only one level is present, so the variance between levels cannot be estimated.",
+        ">" = "Add observations for more levels of {.var {structured_group}}, or remove the term."
+      ), class = "gllvmTMB_phylo_insufficient_species")
+    }
+  }
+
   ## ---- Guard: structurally-unreachable phylogenetic variance (diagonal
   ## marginal modes only) --------------------------------------------------
   ## `phylo_indep()`/`phylo_unique()` (is_phylo_unique; reroutes to a
@@ -6004,18 +6034,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         "i" = "Every level of {.var {trait}} is observed for at most one level of {.var {species}}, so no observation ever compares two species' random effects on the same diagonal factor -- the tree's cross-species structure is structurally unreachable here, even though the fitted phylogenetic variance can be large and non-degenerate.",
         ">" = "Use {.fn phylo_dep} or {.fn phylo_latent} (shared factor columns across species) if the tree's correlation structure should enter the fit, or restructure the data so a {.var {trait}} level is shared by more than one {.var {species}} (e.g. {.code unit = \"species\"} with a genuinely separate trait axis, as in the {.fn phylo_latent} examples)."
       ))
-    }
-  }
-
-  ## Between-species phylo_latent / phylo_dep need cross-species replication.
-  if (use_phylo_rr) {
-    n_observed_species <- length(unique(data[[species]]))
-    if (n_observed_species < 2L) {
-      cli::cli_abort(c(
-        "Between-species phylogenetic covariance requires at least two distinct levels of {.var {species}} in {.arg data}.",
-        "x" = "Only {n_observed_species} level{?s} present, so tree-based cross-species correlation cannot enter the likelihood.",
-        ">" = "Add observations for multiple species, or remove {.fn phylo_latent}/{.fn phylo_dep} when only one species is observed."
-      ), class = "gllvmTMB_phylo_insufficient_species")
     }
   }
 

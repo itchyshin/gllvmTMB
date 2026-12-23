@@ -1825,6 +1825,9 @@ gllvmTMB <- function(
       .column_coef_rewrite_estimated_phylo(formula[[3L]], column_coef_spec)
     }
   }
+  ## Keep the keywords as written: desugaring maps them onto shared engine
+  ## terms, and a refusal must name the one the user typed (#1937).
+  structured_keywords <- .structured_keywords_written(formula)
   formula <- desugar_brms_sugar(
     formula,
     trait_col = trait,
@@ -1859,6 +1862,7 @@ gllvmTMB <- function(
   ## spatial = "off"; that path is removed in 0.2.0 because the
   ## single-response sdmTMB() engine is no longer bundled.
   parsed <- parse_multi_formula(formula, trait_col = trait)
+  parsed$structured_keywords <- structured_keywords
   if (isTRUE(temporal_spec$active)) {
     has_stable_unit_component <- any(vapply(parsed$covstructs, function(cs) {
       identical(all.vars(cs$group), site)

@@ -33,8 +33,8 @@ multi-trait data can be fitted with one, two, or more latent variables
 (LVs), how do AIC, BIC, fit health, and biological interpretability help
 decide which model to report?
 
-This is model-based rank selection — comparing penalised marginal
-likelihoods of fitted GLLVMs — not a PCA or NMDS scree rule that picks
+This is model-based rank selection: comparing penalised marginal
+likelihoods of fitted GLLVMs, not a PCA or NMDS scree rule that picks
 dimensions by variance explained. The LVs here are random effects of a
 fitted covariance model (below), not an eigen-decomposition of the raw
 data, so "how many LVs?" is answered by penalised likelihood and fit
@@ -400,7 +400,7 @@ The selected rank recovers the planted covariance pattern in this
 fixture. That statement is narrower than "AIC/BIC proved the true
 rank." It means the selected fitted model is a useful summary of this
 candidate set and this simulated data-generating mechanism. These are
-recovery numbers on a single deterministic fixture — a display of
+recovery numbers on a single deterministic fixture, a display of
 behaviour on this data-generating mechanism, not empirical coverage
 across replicate simulations.
 

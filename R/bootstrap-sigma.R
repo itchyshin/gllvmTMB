@@ -274,7 +274,9 @@
     rank_candidates = NULL,
     rank_criterion = NULL,
     rank_folds = NULL,
-    max_candidates = NULL
+    max_candidates = NULL,
+    ## Rank-selection restart option; a refit at the selected ranks never uses it.
+    delta_restarts = NULL
   )
 }
 

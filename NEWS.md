@@ -17,9 +17,14 @@
   `family =`, instead of ignoring it silently. The draws are unchanged
   (refs #2004).
 
-* `predict(newdata = )` no longer returns missing or wrong values when some
-  or all of the unit-level or within-unit diagonal effects are fixed, as for
-  single-trial binomial traits (refs #1982).
+* `predict(newdata = )` and `simulate(newdata = )` now use the fitted random
+  effects when some or all of the unit-level or within-unit diagonal effects
+  are fixed, as for single-trial binomial traits. Before, the values were `NA`
+  when every trait was of that kind. In a mixed-family fit with only some such
+  traits they were wrong for every trait, sometimes with no warning. Please rerun
+  any `newdata` predictions or simulations from such fits. If the fitted
+  effects cannot be read, both functions now stop instead of using zeros
+  (refs #1982).
 
 * Fixed-effect calls written with a namespace, such as `splines::ns(x, 2)` or
   `stats::poly(x, 2)`, no longer stop with "the condition has length > 1".

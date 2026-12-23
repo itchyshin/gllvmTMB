@@ -3026,7 +3026,8 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #' gate, for example), `s_B` or `s_W` can be absent from that vector, and
 #' `matrix(numeric(0), ...)` becomes an all-`NA` grid (the #1982 defect).
 #' `parList()` still carries the full internal array with pinned rows at zero,
-#' matching what enters `report$eta`.
+#' matching what enters `report$eta`. If neither source has a matrix of the
+#' expected size, stop: zeros would silently drop the term from the prediction.
 #'
 #' @keywords internal
 #' @noRd
@@ -3040,10 +3041,19 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   ## argument of `parList()` takes the fixed parameters only.
   pl <- object$tmb_obj$env$parList(par = par)
   mat <- pl[[name, exact = TRUE]]
-  if (!is.null(mat) && is.matrix(mat) && identical(dim(mat), c(n_row, n_col))) {
-    return(as.matrix(mat))
+  if (is.matrix(mat) && identical(dim(mat), as.integer(c(n_row, n_col)))) {
+    return(mat)
   }
-  matrix(0, nrow = n_row, ncol = n_col)
+  found <- if (is.null(mat)) {
+    "no such block"
+  } else {
+    paste(dim(mat) %||% length(mat), collapse = " x ")
+  }
+  cli::cli_abort(c(
+    "Cannot read the fitted random effects {.field {name}} for {.arg newdata}.",
+    "x" = "Expected a {n_row} x {n_col} matrix; the fit has {found}.",
+    ">" = "Refit the model with this version of {.pkg gllvmTMB}, or pass {.code re_form = ~0} to {.fn predict} for the fixed-effects-only prediction."
+  ), class = "gllvmTMB_predict_random_effect_mismatch")
 }
 
 #' Warn about arguments that `predict()` received in `...` and ignored

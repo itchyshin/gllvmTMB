@@ -54,7 +54,9 @@ the stored latent modes at the fitted parameters. Forced to
 \code{TRUE} when \code{newdata} is supplied (RE modes for unseen levels
 cannot be redrawn).}
 
-\item{...}{Currently unused.}
+\item{...}{Unused. Anything passed here (for example \code{family}) is ignored with
+a warning of class \code{gllvmTMB_simulate_unused_arg}; \code{simulate()} always uses
+the family fitted to each row.}
 }
 \value{
 A matrix of dimension \verb{n_obs x nsim} (or \verb{nrow(newdata) x nsim}

@@ -113,6 +113,16 @@ test_that("a deleted row and a missing response give the same fit", {
   expect_lt(abs(truth - as.numeric(logLik(deleted))), 2e-3)
 })
 
+test_that("a fit with gaps says they are not zeros", {
+  skip_on_cran()
+  data <- nested_long(nested_panel(208, 40L, 5L, 2L))
+  formula <- y ~ 0 + trait + latent(0 + trait | site, d = 2)
+  fit <- function(data) suppressWarnings(gllvmTMB(formula, data, unit = "site",
+    family = stats::poisson(), control = gllvmTMBcontrol(aghq = 9L, aghq_multistart = FALSE, se = FALSE)))
+  expect_message(fit(data[-(1:7), ]), "7 of 200 .* not as zero", class = "gllvmTMB_aghq_missing_cells")
+  expect_no_message(fit(data), class = "gllvmTMB_aghq_missing_cells")
+})
+
 test_that("missing cells are declined outside Poisson with two factors", {
   skip_on_cran()
   data <- nested_long(nested_panel(206, 30L, 6L, 1L))

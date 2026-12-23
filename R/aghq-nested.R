@@ -105,7 +105,7 @@
   } else if (!is.null(pattern)) {
     "Drop {.arg aghq} to keep the Laplace fit, but the same gaps limit what it can estimate."
   } else if (!complete && !(kernel$name == "poisson_log" && d == 2L)) {
-    "Keep only sites that have an observed row for every trait, or drop {.arg aghq}."
+    "Drop {.arg aghq} to keep the Laplace fit, which uses all your data. Only Poisson with {.code d = 2} accepts missing cells here."
   } else if (!free) {
     "Remove the constraint, or drop {.arg aghq}."
   } else if (ridge) {

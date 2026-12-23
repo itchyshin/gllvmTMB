@@ -293,7 +293,7 @@ test_that("a declined request says what to do about it", {
   few <- advice(data, aghq = 5L)
   expect_match(few, "aghq = 9")
   expect_match(advice(transform(data, y = pmin(y, 5), size = 5)[-3L, ], family = stats::binomial()),
-               "observed row for every trait")
+               "Only Poisson with .* accepts missing cells")
   expect_match(advice(data, aghq_ridge = 2), "loading_ridge = Inf")
 })
 

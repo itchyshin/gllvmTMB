@@ -225,6 +225,15 @@ test_that("a failed build shows the first Julia error and keeps the whole log", 
   expect_match(msg, log_file, fixed = TRUE)
   expect_identical(readLines(log_file), output)
 
+  ## If the log cannot be written, the Julia error is still shown.
+  log_dir <- file.path(withr::local_tempdir(), "env")
+  dir.create(file.path(log_dir, "gllvmTMB-build.log"), recursive = TRUE)
+  msg <- conditionMessage(expect_error(
+    suppressMessages(.gllvm_julia_env_build(log_dir, "/x", "/usr/bin/julia"))
+  ))
+  expect_match(msg, "ERROR: failed to unpack the registry", fixed = TRUE)
+  expect_no_match(msg, "full Julia output", fixed = TRUE)
+
   ## Without an ERROR line the end of the output is shown.
   output <- sprintf("line %d", 1:40)
   msg <- conditionMessage(expect_error(

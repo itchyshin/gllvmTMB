@@ -121,9 +121,25 @@ test_that("point, Wald and bootstrap agree when every link residual is NA", {
     "total variance is unavailable"
   )
   expect_s3_class(quiet(plot(fit, type = "ordination")), "ggplot")
-  expect_error(
-    quiet(plot(fit, type = "correlation")), "No correlation is available"
+  ## The correlation plots fall back to the latent scale and say so.
+  for (type in c("correlation", "correlation_ellipse")) {
+    expect_message(
+      p <- suppressWarnings(plot(fit, type = type)), "latent-scale"
+    )
+    expect_match(p$labels$subtitle, "Latent scale")
+  }
+  cells <- suppressMessages(suppressWarnings(
+    gllvmTMB:::.correlation_plot_data_gtmb(fit)
+  ))
+  cells <- cells[cells$triangle == "upper", ]
+  expect_equal(
+    cells$estimate, none$R[cbind(cells$i, cells$j)], tolerance = 1e-8
   )
+  ## Values that are NA by definition are not lost refits.
+  seen <- capture_warnings(suppressMessages(
+    extract_communality(fit, ci = TRUE, method = "bootstrap", nsim = 2, seed = 1)
+  ))
+  expect_false(any(grepl("attrition", seen)))
   expect_s3_class(
     quiet(plot_correlations(fit, link_residual = "none")), "ggplot"
   )

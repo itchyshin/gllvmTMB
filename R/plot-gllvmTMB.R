@@ -16,7 +16,10 @@
 #'     lower triangle = within-unit correlations (`level = "unit_obs"`),
 #'     diagonal = 1. Falls back to whichever level is present if the
 #'     other tier is absent. Optional `boot` intervals are carried in the
-#'     plot data when supplied.}
+#'     plot data when supplied.
+#'     If the link residual is not defined for any
+#'     trait, as in most `isdm_sources()` fits, the plot shows
+#'     latent-scale correlations and says so.}
 #'   \item{`"correlation_ellipse"`}{Ellipse matrix of trait correlations.
 #'     Ellipse direction and eccentricity encode the sign and strength of
 #'     the correlation. This is the Figure-3-style alternative to the tile
@@ -24,7 +27,8 @@
 #'     does not cross zero with black borders and stars. These bootstrap
 #'     intervals are recovery-grade, and their coverage properties are not
 #'     yet established: read a marked cell as "the interval excludes zero
-#'     at the fitted point", not as a calibrated significance test.}
+#'     at the fitted point", not as a calibrated significance test.
+#'     Falls back to the latent scale as `"correlation"` does.}
 #'   \item{`"loadings"`}{Tile heatmap of `Lambda_B` (and `Lambda_W` if
 #'     present), faceted by level. Rows = traits, columns = factors.
 #'     Pinned cells (from `lambda_constraint`) are drawn with a heavy
@@ -509,7 +513,11 @@ plot.gllvmTMB_multi <- function(
   tab
 }
 
-.correlation_plot_data_gtmb <- function(fit, boot = NULL) {
+.correlation_plot_data_gtmb <- function(
+  fit,
+  boot = NULL,
+  link_residual = "auto"
+) {
   tn <- .gtmb_trait_names(fit)
 
   tab_B <- if (isTRUE(fit$use$rr_B) || isTRUE(fit$use$diag_B)) {
@@ -517,7 +525,8 @@ plot.gllvmTMB_multi <- function(
       fit,
       level = "unit",
       measure = "correlation",
-      entries = "all"
+      entries = "all",
+      link_residual = link_residual
     ))
   } else {
     NULL
@@ -527,7 +536,8 @@ plot.gllvmTMB_multi <- function(
       fit,
       level = "unit_obs",
       measure = "correlation",
-      entries = "all"
+      entries = "all",
+      link_residual = link_residual
     ))
   } else {
     NULL
@@ -561,10 +571,27 @@ plot.gllvmTMB_multi <- function(
     tab_W[tab_W$triangle == "diagonal", , drop = FALSE]
   }
   if (nrow(diag_tab) == 0L) {
+    ## No trait has a defined link residual: draw the latent scale and say so.
+    if (identical(link_residual, "auto")) {
+      out <- .correlation_plot_data_gtmb(
+        fit,
+        boot = boot,
+        link_residual = "none"
+      )
+      cli::cli_inform(c(
+        "i" = "Drawing latent-scale correlations, without a link residual.",
+        " " = "The link residual is not defined for any trait in this fit, so the total correlations are {.code NA}."
+      ))
+      attr(out, "latent_scale") <- TRUE
+      attr(out, "notes") <- unique(c(
+        attr(out, "notes"),
+        "Latent-scale correlations: the link residual is not defined for any trait."
+      ))
+      return(out)
+    }
     cli::cli_abort(c(
       "No correlation is available to plot.",
-      "i" = "The total variance of every trait is unavailable or zero, for example because each trait has rows from more than one family, as in {.fn isdm_sources} fits.",
-      ">" = "For the latent scale, use {.code plot_correlations(fit, link_residual = \"none\")}."
+      "i" = "The variance of every trait is unavailable or zero."
     ))
   }
   diag_tab$level <- "diagonal"
@@ -590,6 +617,9 @@ plot.gllvmTMB_multi <- function(
   out
 }
 
+.latent_scale_subtitle <-
+  "Latent scale: the link residual is not defined for any trait"
+
 .plot_correlation_gtmb <- function(fit, boot = NULL) {
   dat <- .correlation_plot_data_gtmb(fit, boot = boot)
   notes <- attr(dat, "notes") %||% character(0)
@@ -605,6 +635,10 @@ plot.gllvmTMB_multi <- function(
     "Between-unit only"
   } else {
     "Within-unit only"
+  }
+  latent_scale <- isTRUE(attr(dat, "latent_scale"))
+  if (latent_scale) {
+    subtitle <- paste0(subtitle, "\n", .latent_scale_subtitle)
   }
 
   p <- ggplot2::ggplot(
@@ -638,7 +672,11 @@ plot.gllvmTMB_multi <- function(
       title = "Trait correlation matrix",
       subtitle = subtitle,
       caption = paste(
-        "Cells show total correlations from extract_Sigma_table();",
+        if (latent_scale) {
+          "Cells show latent-scale correlations from extract_Sigma_table();"
+        } else {
+          "Cells show total correlations from extract_Sigma_table();"
+        },
         "diagonal cells are muted because self-correlation is fixed at 1."
       )
     ) +
@@ -659,6 +697,7 @@ plot.gllvmTMB_multi <- function(
 .correlation_ellipse_plot_data_gtmb <- function(fit, boot = NULL, n = 80L) {
   cells <- .correlation_plot_data_gtmb(fit, boot = boot)
   notes <- attr(cells, "notes") %||% character(0)
+  latent_scale <- isTRUE(attr(cells, "latent_scale"))
   cells <- cells[
     !is.na(cells$display_value) &
       cells$triangle != "diagonal",
@@ -711,6 +750,7 @@ plot.gllvmTMB_multi <- function(
   }
   ell <- do.call(rbind, out)
   attr(ell, "notes") <- notes
+  attr(ell, "latent_scale") <- latent_scale
   ell
 }
 
@@ -730,6 +770,9 @@ plot.gllvmTMB_multi <- function(
     "Between-unit only"
   } else {
     "Within-unit only"
+  }
+  if (isTRUE(attr(ell, "latent_scale"))) {
+    subtitle <- paste0(subtitle, "\n", .latent_scale_subtitle)
   }
 
   star_dat <- unique(ell[

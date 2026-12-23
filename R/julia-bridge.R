@@ -503,7 +503,14 @@ gllvm_julia_gate_registry <- function() {
   )
   if (!identical(as.integer(attr(out, "status")), 0L)) {
     log_file <- file.path(env_dir, "gllvmTMB-build.log")
-    writeLines(out, log_file)
+    ## The folder may be the thing that failed, so do not rely on writing to it.
+    logged <- tryCatch(
+      {
+        suppressWarnings(writeLines(out, log_file))
+        TRUE
+      },
+      error = function(e) FALSE
+    )
     ## The cause is on the first ERROR line; the last lines are stack frames.
     first <- grep("ERROR:", out, fixed = TRUE)
     shown <- if (length(first)) {
@@ -513,7 +520,8 @@ gllvm_julia_gate_registry <- function() {
     }
     stop(
       "engine = 'julia': building the Julia environment in ", env_dir, " failed. ",
-      "The full Julia output is in ", log_file, ".\n",
+      if (logged) paste0("The full Julia output is in ", log_file, "."),
+      "\n",
       if (length(first)) "From the first error:\n" else "Last Julia output:\n",
       paste(shown, collapse = "\n"),
       call. = FALSE

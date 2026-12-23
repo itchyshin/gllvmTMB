@@ -1,6 +1,6 @@
 ## Coverage pins global ranks 16–18 (27 Nov w7):
 ## R/diagnose.R, R/profile-derived.R, R/predictive-diagnostics.R
-## Fast unit paths only — no new fits beyond tiny mocks.
+## Fast unit paths only: no new fits beyond tiny mocks.
 
 # ---- R/diagnose.R -----------------------------------------------------------
 

@@ -1,4 +1,4 @@
-## Extra coverage for R/[s-z]*.R — cursor coverage 27 Nov 2026.
+## Extra coverage for R/[s-z]*.R, cursor coverage 27 Nov 2026.
 ## Fast, behaviour-locked tests only; no fits slower than existing smoke cells.
 
 expect_rlang <- function(expr, pattern) {

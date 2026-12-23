@@ -1,8 +1,9 @@
 # gllvmTMB development
 
-* `compare_loadings()` and the internal communality interval helpers now
-  report `NA`, infinite or zero-column inputs with their own messages.
-  Logical loading matrices are still accepted (refs #2099).
+* `compare_loadings()` now reports `NA`, infinite or zero-column loadings with
+  its own messages, and still accepts logical matrices. For communality
+  intervals, `extract_communality()` does the same for an `NA` confidence level
+  and `confint()` for an `NA` or infinite bootstrap `nsim` (refs #2099).
 
 * The message for unavailable Wald intervals on a total covariance from
   `confint()` now names `dep()` or `latent()` according to that tier's own term,

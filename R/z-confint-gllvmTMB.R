@@ -832,7 +832,10 @@
 ## -definite Hessian), which still surfaces as bare `NaN`. That is a separate
 ## defect, recorded rather than silently folded in.
 .confint_require_sdreport <- function(object, method, caller = "confint",
-                                      route = "profile") {
+                                      route = "profile",
+                                      call = rlang::call2(caller)) {
+  ## `call` heads the error: name the function the user knows, not this
+  ## internal helper (#1580).
   if (identical(method, "profile")) {
     return(invisible(NULL))
   }
@@ -870,7 +873,7 @@
         "i" = "This is a property of the fit -- {.fn standard_errors} will not
                help, because the numbers were already computed.",
         ">" = next_step
-      ), class = "gllvmTMB_confint_nonfinite_se")
+      ), class = "gllvmTMB_confint_nonfinite_se", call = call)
     }
     return(invisible(NULL))
   }
@@ -895,7 +898,8 @@
       "i" = paste0("Or use ", route_md, ", which does not need them.")
     )
   }
-  cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport")
+  cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport",
+                 call = call)
 }
 
 ## #1379: a finite covariance from a Hessian that is not positive-definite is

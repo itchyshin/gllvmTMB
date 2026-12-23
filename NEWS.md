@@ -22,6 +22,8 @@
 
 * A regression test matches GLLVModels.jl's hurdle Poisson fit using separate `binomial()` and `truncated_poisson()` fits. It checks the joint log-likelihood and the shared covariance, and the mapping covers only this case: one latent factor on the positive counts, a separate presence intercept for each trait, and Laplace integration (#2063).
 
+* When a fit has no standard errors, or only non-finite ones, the error from `vcov()`, `confint()`, `extract_communality()`, `extract_repeatability()`, `extract_phylo_signal()` and `suggest_lambda_constraint()` is now headed by a function you can call, not an internal helper such as `.confint_require_sdreport()`. For communality, proportion and phylogenetic-signal Wald intervals on a fit without standard errors, the message now also says to run `standard_errors(fit)` or to use `method = "bootstrap"` (refs #1580).
+
 * Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
 
 * `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).

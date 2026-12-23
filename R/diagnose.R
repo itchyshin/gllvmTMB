@@ -33,7 +33,7 @@
 }
 
 ## One row per boundary parameter: `name` (the component) and `kind`
-## (sd, loading, runaway_loading, dispersion or other). The existing
+## (sd, loading, runaway_loading, dispersion, single_level or other). The existing
 ## `boundary_flags` strings are folded in, so a Heywood case (a unique SD
 ## collapsed to zero, a Gamma shape at its ceiling, a loading run away) is a kind
 ## of boundary and not a separate status. A flag from another source (for
@@ -92,7 +92,10 @@
   if (n_boundary > 0L) {
     return("boundary")
   }
-  if (isFALSE(pd_hessian) || isTRUE(se_nonfinite)) {
+  ## `abs()`: a negative objective (positive log-likelihood) is ordinary for
+  ## continuous data; only a value that underflowed to zero is degenerate (#1914).
+  if (isFALSE(pd_hessian) || isTRUE(se_nonfinite) ||
+      abs(obj_val) <= .Machine$double.xmin) {
     return("degenerate")
   }
   "converged"
@@ -335,6 +338,14 @@
   } else {
     NULL
   }
+  ## These go to `boundary_params` only. `boundary_flags` also decides whether
+  ## the automatic warm restart runs, so adding them there would change estimates.
+  extra <- rbind(
+    extra,
+    .gllvmTMB_dispersion_ceiling_params(object),
+    .gllvmTMB_single_level_params(object),
+    .gllvmTMB_slope_correlation_params(object)
+  )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
   spatial_no_field_plateau <- .gllvmTMB_spatial_no_field_plateau(object)
@@ -610,6 +621,71 @@
   out <- c(out, pick(rep$phi_gamma_delta, sort(unique(tid[fid == 13L])),
                      function(p) 1 / p^2))
   out
+}
+
+## Traits whose estimated dispersion or Student df sits at its numerical
+## ceiling (#1914), one `boundary_params` row each. Thresholds are the
+## check_gllvmTMB() defaults; the Gamma shape is covered by
+## `.gllvmTMB_boundary_flags()`.
+.gllvmTMB_dispersion_ceiling_params <- function(object) {
+  specs <- list(
+    list(fid = c(5L, 18L), report = "phi_nbinom2", thresh = 1e4),
+    list(fid = 11L, report = "phi_truncnb2", thresh = 1e4),
+    list(fid = 15L, report = "phi_nbinom1", thresh = 1e4),
+    list(fid = 9L, report = "df_student", thresh = 1e3),
+    list(fid = 8L, report = "phi_betabinom", thresh = 1e4)
+  )
+  fid <- as.integer(object$tmb_data$family_id_vec %||% integer(0L))
+  tid <- as.integer(object$tmb_data$trait_id %||% integer(0L))
+  if (!length(fid) || length(tid) != length(fid)) return(NULL)
+  trait_names <- .gllvmTMB_trait_names(object)
+  ## `student(df = )` fixes df at the user's value: not a boundary estimate.
+  df_map <- object$tmb_obj$env$map$log_df_student
+  out <- character(0)
+  for (sp in specs) {
+    vals <- as.numeric(object$report[[sp$report]] %||% numeric(0L))
+    traits <- sort(unique(tid[fid %in% sp$fid])) + 1L
+    traits <- traits[traits <= length(vals)]
+    if (identical(sp$report, "df_student") && !is.null(df_map)) {
+      traits <- traits[!is.na(df_map[traits])]
+    }
+    traits <- traits[!is.finite(vals[traits]) | vals[traits] >= sp$thresh]
+    for (t in traits) {
+      out <- c(out, paste0(sp$report, "_", .gllvmTMB_trait_label(trait_names, t)))
+    }
+  }
+  if (!length(out)) return(NULL)
+  data.frame(name = out, kind = "dispersion", stringsAsFactors = FALSE)
+}
+
+## A unit-level latent term with one unit has no between-unit variation to
+## estimate, whatever value its loadings took (#1908).
+.gllvmTMB_single_level_params <- function(object) {
+  if (!isTRUE(object$use$rr_B) || !isTRUE(object$n_sites == 1L)) return(NULL)
+  data.frame(name = "unit", kind = "single_level", stringsAsFactors = FALSE)
+}
+
+## Slope correlation at -1 or 1 (#1831): `cor_b*` are the phylogenetic and
+## animal slope engines, `cor_spde_*` the spatial ones. Vectors hold one
+## intercept-slope correlation; matrices hold every pair of coefficients, with
+## zeros where the model fixes them. The cut-off is the one the Julia twin uses
+## (`corr_tol`).
+.gllvmTMB_slope_correlation_params <- function(object, cor_thresh = 0.995) {
+  rep <- object$report
+  out <- character(0)
+  for (nm in intersect(
+    c("cor_b", "cor_b_mat", "cor_spde_b", "cor_spde_field"), names(rep)
+  )) {
+    rho <- rep[[nm]]
+    if (is.matrix(rho)) {
+      rho <- rho[upper.tri(rho)]
+    }
+    if (any(is.finite(rho) & abs(rho) > cor_thresh)) {
+      out <- c(out, nm)
+    }
+  }
+  if (!length(out)) return(NULL)
+  data.frame(name = out, kind = "other", stringsAsFactors = FALSE)
 }
 
 .gllvmTMB_gamma_shape_at_ceiling <- function(object, ceiling) {
@@ -1965,7 +2041,9 @@
 #'   `boundary_phi_betabinom_<trait>` warning. For the truncated NB2 and
 #'   beta-binomial this is the Poisson / binomial limit, where the extra
 #'   dispersion is no longer identified; for `nbinom1()` it is a degenerate
-#'   heavy-tailed limit.
+#'   heavy-tailed limit. The Poisson limit of `nbinom1()` is a dispersion near
+#'   zero. It is not flagged, here or in `fit$fit_health$convergence_status`, so
+#'   check for a dispersion estimate near zero yourself.
 #' @param df_student_ceiling_thresh Numeric scalar. A `student()` degrees-of-freedom
 #'   estimate at or above this value is reported as a
 #'   `boundary_df_student_<trait>` warning: the trait has run to the Gaussian
@@ -2289,6 +2367,11 @@ check_gllvmTMB <- function(
   flags <- setdiff(flags, "boundary_phi_gamma")
   if (.gllvmTMB_gamma_shape_at_ceiling(object, phi_gamma_ceiling_thresh)) {
     flags <- c(flags, "boundary_phi_gamma")
+  }
+  ## Not in `boundary_flags`, which also decides the warm restart (#1831).
+  slope_cor <- .gllvmTMB_slope_correlation_params(object)$name
+  if (length(slope_cor) > 0L) {
+    flags <- c(flags, paste0("boundary_", slope_cor))
   }
   if (length(flags) == 0L) {
     rows <- c(
@@ -2820,10 +2903,11 @@ check_gllvmTMB <- function(
   out
 }
 
-## TRUE when extract_Sigma()'s default adds a non-zero per-trait link residual.
+## TRUE when extract_Sigma()'s default adds a non-zero or NA per-trait link
+## residual.
 .gllvmTMB_diag_has_link_residual <- function(object) {
   lr <- tryCatch(link_residual_per_trait(object), error = function(e) NULL)
-  any(lr != 0, na.rm = TRUE)
+  .has_link_residual(lr)
 }
 
 #' Diagnose a fitted model and suggest next actions

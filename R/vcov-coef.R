@@ -29,6 +29,8 @@
 #' Rows and columns for coefficients held fixed via `Xcoef_fixed` are `NA` --
 #' a fixed parameter was not estimated, so it has no sampling covariance.
 #' With `corr = TRUE` the entries are correlations and those rows stay `NA`.
+#' When the Hessian is not positive-definite (`pdHess = FALSE`) every entry is
+#' `NA`, with a warning, because the computed covariance is not reliable.
 #'
 #' @section Point estimates need no standard errors:
 #' `coef()` works on any fit, including one made with
@@ -126,6 +128,13 @@ vcov.gllvmTMB_multi <- function(object, corr = FALSE, ...) {
   ## no method argument, so do not offer method = "profile" (#1580).
   .confint_require_sdreport(object, method = "wald", caller = "vcov",
                             route = NULL)
+
+  if (!is.null(wald_bad <- .gllvmTMB_wald_unusable_reason(object))) {
+    out <- matrix(NA_real_, length(nm), length(nm), dimnames = list(nm, nm))
+    attr(out, "inference_status") <- wald_bad
+    .fixef_warn_nonpd_hessian()
+    return(out)
+  }
 
   cv <- object$sd_report$cov.fixed
   out <- matrix(NA_real_, length(nm), length(nm), dimnames = list(nm, nm))

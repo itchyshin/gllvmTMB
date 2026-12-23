@@ -168,7 +168,9 @@
     if (any(grepl("ridge tau", engines, fixed = TRUE))) {
       c(">" = "You can ask for quadrature without a ridge at every rank: {.code control = gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)}. It is slow and can fail to converge, above all from rank 3, so call {.fn select_lv} with a small {.arg d_max} and check that every rank converged. A rank that quadrature cannot fit is still a Laplace fit.")
     },
-    "!" = "{.code gllvmTMBcontrol(aghq = FALSE)} makes every rank a Laplace fit, but with binary responses the Laplace loadings can become extremely large. Check {.fn getLoadings} before you use such a fit.",
+    if (any(engines != "Laplace")) {
+      c("!" = "{.code gllvmTMBcontrol(aghq = FALSE)} makes every rank a Laplace fit, but with binary responses the Laplace loadings can become extremely large. Check {.fn getLoadings} before you use such a fit.")
+    },
     "i" = "None of these choices has been shown to find the true rank."
   )
 }
@@ -1062,6 +1064,12 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       "i" = paste(failed, collapse = "; ")
     ), class = "gllvmTMB_select_lv_no_eligible_fit")
   }
+  if (length(failed) > 0L) {
+    cli::cli_warn(c(
+      "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
+      stats::setNames(failed, rep("i", length(failed)))
+    ), class = "gllvmTMB_select_lv_some_failed")
+  }
   engines <- vapply(fits, function(f) {
     if (is.null(f)) NA_character_ else .aghq_engine_label(f)
   }, character(1L))
@@ -1078,12 +1086,6 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     }
     table$n_sites <- n_sites
     table$bic_sites <- -2 * table$logLik + table$npar * log(n_sites)
-  }
-  if (length(failed) > 0L) {
-    cli::cli_warn(c(
-      "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
-      stats::setNames(failed, rep("i", length(failed)))
-    ), class = "gllvmTMB_select_lv_some_failed")
   }
 
   crit_col <- table[[criterion]]

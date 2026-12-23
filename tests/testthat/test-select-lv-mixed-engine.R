@@ -113,9 +113,35 @@ test_that("bic_sites names the ridge when every rank is penalised", {
   expect_match(text, "not at its maximum", fixed = TRUE)
   expect_no_match(text, "unit identifiers", fixed = TRUE)
 
-  ## Mixed methods are reported first, whatever the ridge.
+  ## Every rank is already a Laplace fit, so `aghq = FALSE` would change nothing.
+  local_mocked_bindings(.aghq_engine_label = function(fit) "Laplace")
+  text <- flat(sweep_error(ridged, criterion = "bic_sites"))
+  expect_match(text, "leave out the ridge or prior that you set", fixed = TRUE)
+  expect_no_match(text, "aghq = FALSE", fixed = TRUE)
+})
+
+test_that("bic_sites reports mixed methods before the ridge", {
   err <- sweep_error(list(nested_aghq(ridge_tau = 2), laplace), criterion = "bic_sites")
   expect_s3_class(err, mixed_class)
+
+  ## Ridged ranks that share a method would stop `bic_sites` again, so a
+  ## smaller `d_max` is suggested only for the other criteria.
+  engines <- list(nested_aghq(ridge_tau = 2), nested_aghq(ridge_tau = 2), laplace)
+  expect_no_match(flat(sweep_error(engines, criterion = "bic_sites")), "share a method", fixed = TRUE)
+  expect_match(flat(sweep_error(engines, criterion = "bic")), "Ranks 1 and 2 share a method", fixed = TRUE)
+})
+
+test_that("a stopped sweep still names the ranks that were left out", {
+  for (criterion in c("bic", "bic_sites")) {
+    expect_warning(
+      expect_error(
+        sweep_mock(list(laplace, laplace, nested_aghq()), convergence = c(0L, 1L, 0L),
+                   criterion = criterion),
+        class = mixed_class
+      ),
+      "d = 2", class = "gllvmTMB_select_lv_some_failed"
+    )
+  }
 })
 
 test_that("bic_sites still names the unit count when that is the cause", {

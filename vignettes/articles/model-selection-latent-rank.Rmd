@@ -3072,8 +3072,9 @@ The restart changed the choice from (1,0) to (0,0) for R in the first
 pattern and for both packages in the second. In each case the restart
 reached a higher training log likelihood, and the held-out score at
 that better fit is worse than at the default fit. So the default choice
-of (1,0) rested on a fit below the best one found, not on better
-prediction. The restart is meant to bring both packages to nearly the
+of (1,0) came from a training fit that was not the best one found.
+Because only (1,0) is restarted, this does not show which rank predicts
+better. The restart is meant to bring both packages to nearly the
 same training fit so that their rank choices can be compared. It is not a way to
 favour any rank.
 

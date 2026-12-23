@@ -1,5 +1,7 @@
 # gllvmTMB development
 
+* **Changed return value:** Wald intervals for communality, from `extract_communality(ci = TRUE, method = "wald")` and `confint(parm = "communality:...")`, no longer treat an unavailable link residual as zero. A trait whose residual is `NA`, for example one with two binomial links, now gets `NA` for the estimate and both limits, as `extract_communality()` already gave for the point estimate. An unsupported link stops with the named error from `link_residual_per_trait()`. Before, the interval described a different quantity, often close to 1. `link_residual = "none"`, the phylogenetic tier and all other intervals are unchanged (refs #2134).
+
 * `predict(newdata = )` and `forecast_temporal()` now replace an `est` column that is already in `newdata` with the computed values, and say so in a message. Before, `out$est` returned the incoming column: `predict(type = "response")` even applied the inverse link to it, so passing one `predict()` result back as `newdata` gave wrong values without a message (refs #2132).
 
 * `?simulate.gllvmTMB_multi` now says how right-censored `censored_poisson()` rows are simulated: each count is drawn from the uncensored Poisson and capped at the row's limit, so values below the limit are expected. The draws are unchanged (refs #1987).

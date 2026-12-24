@@ -1,5 +1,14 @@
 # gllvmTMB (development version)
 
+* On some ordinal latent fits, `tidy(fit, "fixed", conf.int = TRUE)` and
+  `confint(fit, method = "wald")` now return `NA` limits when the profile
+  likelihood falls below the fitted objective. Those fits can still have
+  `convergence = 0` and a positive-definite Hessian, so the old Wald limits
+  were finite while default `confint()` was unbounded or reported a limit far
+  from the estimate. The two Wald surfaces now agree, and `confint()` no
+  longer treats a later climb back through the cutoff as a confidence limit
+  (refs #1924).
+
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
   and holds the fixed effects only: no offset, weights or latent variables.

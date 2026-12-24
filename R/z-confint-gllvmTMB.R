@@ -2211,6 +2211,15 @@ confint.gllvmTMB_multi <- function(
     } else {
       td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
     }
+    ## Same withhold as tidy(conf.int = TRUE): a finite Wald interval is
+    ## not reported when the profile fell below the fitted objective (#1924).
+    below <- .gllvmTMB_fixef_profile_below_fit(object, level = level)
+    if (length(below) == nrow(td) && any(below & is.finite(td$conf.low) & is.finite(td$conf.high))) {
+      hit <- below & is.finite(td$conf.low) & is.finite(td$conf.high)
+      td$conf.low[below] <- NA_real_
+      td$conf.high[below] <- NA_real_
+      .gllvmTMB_warn_wald_below_fit(td$term[hit])
+    }
   } else if (method == "profile") {
     ## Resolve `parm` first so only the requested rows are profiled.
     rows <- if (!missing(parm)) {

@@ -156,8 +156,22 @@
 #' ## numbers measure different things and need not agree. With 60 sites the
 #' ## range estimate is imprecise and depends on the mesh.
 spde <- function(coords, trait) {
-  ## Documentation-only stub. Never called at evaluation time —
-  ## parse_multi_formula() walks the AST of the gllvmTMB() formula and
-  ## recognises `spde(coords | trait)` as a covstruct keyword.
+  # Formula parsing normally handles this marker. Direct calls must not
+  # force the unquoted tokens, including the legacy coords | trait form.
+  invalid <- function() cli::cli_abort(c(
+    "Invalid {.fn spde} formula keyword: expected coordinate and trait tokens.",
+    ">" = "Use {.code spatial_indep(0 + trait | coords)} in a formula, or supply two unquoted tokens to {.fn spde}."
+  ), class = "gllvmTMB_spde_keyword_invalid")
+  if (missing(coords)) invalid()
+  x <- substitute(coords)
+  if (missing(trait)) {
+    if (!is.call(x) || length(x) != 3L || !identical(x[[1L]], as.name("|")) ||
+        !is.symbol(x[[3L]])) invalid()
+    lhs <- .strip_lhs_parens(x[[2L]])
+    if (!is.symbol(lhs) && !(is.call(lhs) && length(lhs) == 3L &&
+        identical(lhs[[1L]], as.name("+")) &&
+        (identical(lhs[[2L]], 0) || identical(lhs[[2L]], 0L)) &&
+        is.symbol(lhs[[3L]]))) invalid()
+  } else if (!is.symbol(x) || !is.symbol(substitute(trait))) invalid()
   invisible(NULL)
 }

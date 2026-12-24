@@ -142,6 +142,8 @@
 
 * A namespace-qualified covariance keyword on the formula RHS (for example `gllvmTMB::phylo_latent(...)`) now stops with a message to write the unqualified keyword instead of failing with an opaque `the condition has length > 1` parser error (refs #2056).
 
+* `select_lv(ranks = )`, `gllvmTMB(rank_candidates = )` and `d = "auto"` with structured sources now warn once when an information criterion could not compare every candidate. The warning names the candidates left out and why, and says that the choice is among the remaining candidates only, or that no rank was chosen. Before, the choice was only marked `provisional`, or missing, in the result. The warning also says when the reason is the automatic quadrature refit of `gllvmTMB()`, which is common with binary responses. The chosen ranks and the returned values are unchanged.
+
 * `gllvmTMB(missing = "include")` now stops with a message pointing to `miss_control(response = "include")` instead of "$ operator is invalid for atomic vectors". `missing = NULL` still means the default (refs #1912).
 
 * `gllvmTMB()` now names the wrong argument when a covariance keyword or a family is passed by position after the formula, for example "`unit_obs` must be a single column name", instead of failing with an opaque coercion error (refs #1906).

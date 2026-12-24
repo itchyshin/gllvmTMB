@@ -176,6 +176,92 @@
   formula
 }
 
+# The table keeps this message; the class tells the warning about the default
+# quadrature refit in gllvmTMB().
+.lv_stop_not_laplace <- function(fit) {
+  stop(errorCondition(
+    "Fit did not return a comparable unpenalized Laplace likelihood.",
+    class = if (isTRUE(fit$laplace_auto_refit$triggered)) "gllvmTMB_select_lv_refitted"
+  ))
+}
+
+# Warn once when candidates were left out of an information-criterion search.
+# A grid can have 100 candidates, so reasons are grouped and long lists are cut.
+.lv_warn_incomplete_grid <- function(grid, table, refitted, winner) {
+  left_out <- which(table$status != "ok")
+  if (!length(left_out)) return(invisible(NULL))
+  shorten <- function(x, width) ifelse(nchar(x) > width, paste0(substr(x, 1L, width - 3L), "..."), x)
+  escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE), fixed = TRUE)
+  label <- do.call(paste, c(Map(paste, names(grid), "=", grid), sep = ", "))
+  detail <- gsub("\\s+", " ", cli::ansi_strip(table$message))
+  prefix <- c(error = "could not be fitted or checked", nonconverged = "the optimizer did not converge",
+              diagnostic_failure = "failed a model check",
+              incomparable = "used a different number of responses, or has no finite likelihood")[table$status]
+  prefix[refitted] <- paste("automatically refitted by quadrature with a loading ridge, because the Laplace",
+                            "approximation was inaccurate. Such a fit cannot be compared with Laplace fits")
+  detail[refitted | table$status == "incomparable"] <- NA
+  # This message is long, and would be cut before the name of the trait.
+  screened <- startsWith(detail, "Binomial prevalence, loading and saturation screen did not pass.") %in% TRUE
+  prefix[screened] <- paste("the check for extreme prevalence, loadings or fitted probabilities did not pass.",
+                            "The message column of the table names the trait")
+  detail[screened] <- NA
+  # Messages that differ only in their numbers give one reason.
+  key <- paste(refitted, screened, table$status, gsub("[0-9.]+", "#", detail))
+  left_out <- left_out[order(!refitted[left_out])]
+  groups <- split(left_out, factor(key[left_out], unique(key[left_out])))
+  reasons <- vapply(utils::head(groups, 3L), function(rows) {
+    shown <- utils::head(rows, 4L)
+    paste0(
+      escape(shorten(paste(label[shown], collapse = "; "), 120L)),
+      if (length(rows) > 4L) paste(" and", length(rows) - 4L, "more"), ": ", prefix[rows[1L]],
+      if (is.na(detail[rows[1L]])) "." else {
+        paste0(if (length(unique(detail[rows])) > 1L) ", for example", ": ",
+               escape(shorten(detail[rows[1L]], 160L)))
+      }
+    )
+  }, character(1L))
+  n_other <- length(unlist(groups[-(1:3)]))
+  if (n_other) reasons <- c(reasons, paste(n_other, if (n_other == 1L) "more candidate was" else "more candidates were", "left out for other reasons."))
+  reasons <- stats::setNames(reasons, rep("x", length(reasons)))
+  own_rank <- "choose a rank from what you know about the system, fit it with {.fn gllvmTMB} and run {.fn check_gllvmTMB} on the fit."
+  advice <- c(
+    ">" = if (all(refitted[left_out])) {
+      paste(if (is.null(winner)) "You can" else "Or", own_rank)
+    } else {
+      paste("Where a reason can be fixed, fix it and search again. Otherwise,", own_rank)
+    },
+    if (any(refitted)) c("i" = "{.code laplace_auto_refit = FALSE} is not a fix: it keeps the inaccurate Laplace fit, which with binary responses can then fail the loading check."),
+    "i" = if (is.null(winner)) {
+      "Every candidate is listed in the {.field table} of the {.fn select_lv} result (from {.fn gllvmTMB}: in the {.field rank_selection} field of the error)."
+    } else {
+      "Every candidate is listed in the {.field table} of the result (from {.fn gllvmTMB}: {.code fit$select_lv$table})."
+    }
+  )
+  if (is.null(winner)) {
+    cli::cli_warn(c(
+      if (nrow(table) == 1L) {
+        "No rank was chosen: the only candidate did not pass the checks needed to choose it."
+      } else {
+        "No rank was chosen: none of the {nrow(table)} candidates could be compared."
+      },
+      reasons, advice
+    ), class = "gllvmTMB_select_lv_none_compared")
+  } else {
+    n_left <- nrow(table) - length(left_out)
+    cli::cli_warn(c(
+      "The rank choice is provisional: {length(left_out)} of {nrow(table)} candidates could not be compared.",
+      "!" = if (n_left == 1L) {
+        "The choice, {label[winner]}, is the only candidate left, so it was not compared with any other."
+      } else {
+        "The choice, {label[winner]}, is among the other {n_left} candidates only."
+      },
+      reasons,
+      ">" = "Run {.fn check_gllvmTMB} on the returned fit before you use it, and do not report its rank as the best of all the candidates.",
+      advice
+    ), class = "gllvmTMB_select_lv_provisional")
+  }
+}
+
 .lv_select_rank_grid <- function(grid, fit_candidate, cells, sites, criterion, tie_atol) {
   attempts <- lapply(seq_len(nrow(grid)), function(i) {
     candidate <- as.list(grid[i, , drop = FALSE])
@@ -204,10 +290,13 @@
     }, error = function(err) {
       list(status = "error", message = conditionMessage(err), loglik = NA_real_,
            npar = NA_integer_, nobs = NA_integer_, aic = NA_real_, bic = NA_real_,
-           bic_sites = NA_real_, fit = NULL)
+           bic_sites = NA_real_, fit = NULL,
+           refitted = inherits(err, "gllvmTMB_select_lv_refitted"))
     })
   })
-  audit <- do.call(rbind, lapply(attempts, function(row) as.data.frame(row[names(row) != "fit"])))
+  audit <- do.call(rbind, lapply(attempts, function(row) {
+    as.data.frame(row[!names(row) %in% c("fit", "refitted")])
+  }))
   table <- cbind(grid, audit)
   rownames(table) <- NULL
   eligible <- which(table$status == "ok")
@@ -220,6 +309,8 @@
     # Grid rows already follow lexicographic order in source declaration order.
     winner <- ties[which.min(rowSums(grid[ties, , drop = FALSE]))]
   }
+  refitted <- vapply(attempts, function(row) isTRUE(row$refitted), logical(1L))
+  .lv_warn_incomplete_grid(grid, table, refitted, winner)
   list(table = table, criterion = criterion, winner = winner, ties = ties, complete = complete,
        provisional = !complete && !is.null(winner),
        selected_fit = if (is.null(winner)) NULL else attempts[[winner]]$fit,
@@ -1999,10 +2090,12 @@
         fit <- restarted
       }
     }
+    # Before logLik(), which would warn about a fit that is not used.
+    if (isTRUE(fit$laplace_auto_refit$triggered)) .lv_stop_not_laplace(fit)
     ll <- stats::logLik(fit)
     if (!isTRUE(attr(ll, "at_maximum")) || !identical(tolower(attr(ll, "estimator")), "ml") ||
         !identical(attr(ll, "engine"), "Laplace")) {
-      stop("Fit did not return a comparable unpenalized Laplace likelihood.", call. = FALSE)
+      .lv_stop_not_laplace(fit)
     }
     diagnostic <- NULL
     if (mixed || poisson || zi_count || censored_poisson || truncated_count || binomial_trials ||

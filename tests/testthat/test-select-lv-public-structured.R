@@ -75,7 +75,8 @@ test_that("the fit shortcut compares the same named grid and retains failures", 
 
   limit <- gllvmTMBcontrol(se = FALSE, optimizer = "nlminb",
                            optArgs = list(control = list(iter.max = 1L, eval.max = 5L)))
-  failed <- tryCatch(shortcut(f_auto, limit), error = identity)
+  expect_warning(failed <- tryCatch(shortcut(f_auto, limit), error = identity),
+                 class = "gllvmTMB_select_lv_none_compared")
   expect_s3_class(failed, "gllvmTMB_rank_selection_no_fit")
   expect_false(failed$rank_selection$complete)
   expect_null(failed$rank_selection$winner)

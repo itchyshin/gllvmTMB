@@ -126,8 +126,9 @@ test_that("masked ZIP checks diagonal identifiability with either kernel argumen
   body(fitter) <- quote(stop("Entered the fitter before checking source diagonals"))
   local_mocked_bindings(gllvmTMB = fitter)
   for (formula in formulas) {
-    result <- select_lv(formula, data, unit = "group", cluster = "group",
-      ranks = list(phy = 0L, tip = 0L), criterion = "bic", family = zi_poisson())
+    expect_warning(result <- select_lv(formula, data, unit = "group", cluster = "group",
+      ranks = list(phy = 0L, tip = 0L), criterion = "bic", family = zi_poisson()),
+      class = "gllvmTMB_select_lv_none_compared")
     expect_null(result$selected_fit)
     expect_match(result$table$message, "distinct phylogenetic and ordinary kernels for trait t1")
   }

@@ -535,6 +535,10 @@
 #' With a single ordinary [latent()] term, `d = "auto"` calls [select_lv()]
 #' to compare ranks from one to `min(5, p - 1)` for `p` traits. It uses
 #' BIC with the number of observed units and returns the selected fit.
+#' It stops with an error when the ranks were fitted by different methods,
+#' or, with the default `bic_sites` criterion, with a ridge. Both are common
+#' with binary responses under the default settings. [select_lv()] explains
+#' what you can do.
 #' Inspect its comparison in `fit$select_lv`. Intervals are conditional
 #' on the selected rank. This workflow is exploratory.
 #' `rank_criterion` can also override BIC for ordinary or structured automatic fits.
@@ -1066,6 +1070,8 @@ gllvmTMB <- function(
       ), class = "gllvmTMB_julia_unsupported_control")
     }
   }
+  ## Kept for anova()'s `formula` column; `formula` itself is rewritten below.
+  user_formula <- formula
   structured_rho_capture <- .parse_structured_rho_formula(formula, trait_col = trait, strip = FALSE)
   if (!is.null(control$fixed_effect_priors) && !is.null(structured_rho_capture$spec)) {
     cli::cli_abort(c("Fixed-effect priors do not yet support structured source attenuation.",
@@ -1423,6 +1429,9 @@ gllvmTMB <- function(
     ## inspect fit$call_long_format directly.
     fit$call_wide <- .call_wide
     fit$call_long_format <- rewrite$formula_long
+    fit$user_formula_text <- .gllvmTMB_formula_text(
+      user_formula, auto_d = fit$select_lv$selected_d
+    )
     fit$traits_meta <- list(
       trait_cols = rewrite$trait_cols,
       n_dropped = rewrite$n_dropped,
@@ -2405,6 +2414,7 @@ gllvmTMB <- function(
       ), .frequency = "once", .frequency_id = "gllvmTMB-multinomial-degeneracy")
     }
   }
+  .fit$user_formula_text <- .gllvmTMB_formula_text(user_formula)
   .fit
 }
 

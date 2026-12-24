@@ -549,6 +549,45 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   invisible(NULL)
 }
 
+## The formula as the user wrote it, for anova()'s `formula` column. A rank
+## given as a variable (`d = K`) or chosen by `d = "auto"` is shown by its value,
+## because fits that differ only in rank would otherwise look the same (#2011).
+## An object spliced into the formula, such as a whole matrix, is shown as `...`.
+.gllvmTMB_formula_text <- function(formula, auto_d = NULL) {
+  env <- environment(formula)
+  show <- function(e) {
+    if (!is.call(e)) {
+      plain <- is.name(e) || is.null(e) ||
+        (is.atomic(e) && length(e) == 1L && !is.object(e))
+      return(if (plain) e else quote(...))
+    }
+    ## An inline function is shown as written; its argument list is not a call.
+    if (identical(e[[1L]], quote(`function`))) return(e)
+    arg_names <- names(e) %||% rep("", length(e))
+    for (i in seq_along(e)[-1L]) {
+      ## An empty argument, as in x[, 1], has nothing to show.
+      if (identical(e[[i]], quote(expr = ))) next
+      if (identical(arg_names[[i]], "d")) {
+        d <- tryCatch(eval(e[[i]], envir = env), error = function(err) NULL)
+        if (identical(d, "auto")) d <- auto_d
+        if (is.numeric(d) && length(d) == 1L) e[[i]] <- as.numeric(d)
+      }
+      e[i] <- list(show(e[[i]]))
+    }
+    e
+  }
+  tryCatch(
+    paste(trimws(deparse(show(formula), width.cutoff = 500L)), collapse = " "),
+    error = function(err) NULL
+  )
+}
+
+## `fit$formula` holds the fixed effects only. It is the fallback for a fit
+## without the user's formula, such as one saved by an earlier version.
+.gllvmTMB_anova_formula_display <- function(fit) {
+  fit$user_formula_text %||% paste(deparse(fit$formula), collapse = " ")
+}
+
 ## Classify one adjacent pair (already ordered by ascending npar) as an
 ## interior fixed-effect step, a single-dimension rank step, or a compound
 ## step this implementation refuses. Returns a list describing the step;
@@ -653,7 +692,9 @@ BIC.gllvmTMB_multi <- function(object, ...) {
 #' aid, not as a generally calibrated hypothesis test.
 #'
 #' @return A `data.frame` of class `c("anova.gllvmTMB_multi", "data.frame")`
-#'   with columns `model`, `formula`, `d` (latent rank, `NA` if not
+#'   with columns `model`, `formula` (the formula given to [gllvmTMB()], with
+#'   a rank `d` shown as a number; fixed effects only for a fit saved by an
+#'   earlier version), `d` (latent rank, `NA` if not
 #'   applicable), `npar`, `logLik`, `deviance`, `df` (parameter-count
 #'   change from the previous row), `LRT`, `test` (method actually used, or
 #'   `"refused"`), and `p.value`. An attribute `"note"` carries a per-row
@@ -789,7 +830,7 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
 
   out <- data.frame(
     model = paste0("Model ", seq_len(n_rows)),
-    formula = vapply(objs, function(f) paste(deparse(f$formula), collapse = " "), character(1L)),
+    formula = vapply(objs, .gllvmTMB_anova_formula_display, character(1L)),
     d = d_B_v,
     npar = npar_v,
     logLik = loglik_v,

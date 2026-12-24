@@ -300,6 +300,21 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
   )
 }
 
+## `pedigree = ped` is rewritten to `gllvmTMB::pedigree_to_Ainv_sparse(ped)`.
+.gllvm_is_pedigree_to_ainv_call <- function(expr) {
+  is.call(expr) &&
+    identical(expr[[1L]], quote(gllvmTMB::pedigree_to_Ainv_sparse))
+}
+
+## Raise the first pedigree error kept by parse_covstruct_call(). The fit calls
+## this only when nothing else supplies the relationship matrix (#1981).
+.gllvm_raise_pedigree_error <- function(covstructs) {
+  for (cs in covstructs) {
+    if (!is.null(cs$extra$.pedigree_error)) stop(cs$extra$.pedigree_error)
+  }
+  invisible(NULL)
+}
+
 #' Parse a single covstruct call expression
 #'
 #' Recognises the glmmTMB syntax `rr(0 + trait | site, d = 2)`,
@@ -336,8 +351,16 @@ parse_covstruct_call <- function(e, fn, eval_env = parent.frame(),
     extra_names <- names(extra_args)
     for (i in seq_along(extra_args)) {
       nm <- if (is.null(extra_names) || nchar(extra_names[i]) == 0L) NULL else extra_names[i]
-      val <- tryCatch(eval(extra_args[[i]], envir = eval_env),
-                      error = function(err) extra_args[[i]])
+      val <- tryCatch(
+        eval(extra_args[[i]], envir = eval_env),
+        error = function(err) {
+          ## Keep a pedigree error for the fit, which may not need this matrix.
+          if (.gllvm_is_pedigree_to_ainv_call(extra_args[[i]])) {
+            extra$.pedigree_error <<- err
+          }
+          extra_args[[i]]
+        }
+      )
       if (is.null(nm)) {
         ## Positional — for rr() this is the rank d
         if (fn == "rr") nm <- "d"

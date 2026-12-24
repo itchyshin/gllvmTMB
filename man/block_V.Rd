@@ -11,8 +11,9 @@ block_V(study_id, sampling_var, rho_within = 0.5)
 study each row belongs to. Rows with the same \code{study_id} form a
 block in V.}
 
-\item{sampling_var}{Numeric vector of per-row sampling variances,
-length \code{length(study_id)}.}
+\item{sampling_var}{Numeric vector of finite per-row sampling variances,
+length \code{length(study_id)}. Drop rows with a missing or infinite
+variance first.}
 
 \item{rho_within}{Either a single numeric in (-1, 1) used for every
 study's off-diagonals, or a named numeric vector with one entry

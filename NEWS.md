@@ -28,6 +28,54 @@
 
 * `extract_phylo_signal()` now warns (class `gllvmTMB_phylo_signal_omitted_term`) when the model has a `phylo_scalar()`, `(1 | species)` or species-level random-slope term, because the variance of such a term is not in `H2`. Point estimates are unchanged. No profile interval or curve is given for these fits: the interval is the labelled Wald one. The phylogenetic signal functions also warn (class `gllvmTMB_phylo_signal_residual_floor`) when the response is so small that the fixed residual SD of 1e-6 is more than a tenth of a trait's SD, because `H2` and its limits then depend on the units. Divide the response by its SD and refit.
 
+* `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
+  `gllvmTMB()` fits. The frame has one row per response cell the fit used,
+  and holds the fixed effects only: no offset, weights or latent variables.
+  `df.residual()` is `nobs(fit)` minus the number of parameters, a convention
+  that ignores latent variables. Because it is no longer `NULL`, functions such
+  as `lmtest::coeftest()` now use a t test instead of a z test, so their
+  p-values are larger in small samples (refs #1900, refs #1901).
+
+* `block_V()` now stops when `sampling_var` contains an infinite value, which
+  used to give `Inf` and `NaN` entries in the covariance matrix. Drop such rows
+  before calling it (refs #2126).
+
+* When a missing fixed covariate stops a temporal `gllvmTMB()` fit, the error
+  now names the covariate and the first affected series and time. Fits that ran
+  before still run (refs #1866).
+
+* The `formula` column of `anova()` now shows the formula given to
+  `gllvmTMB()`, with a rank `d` shown as a number, instead of the fixed effects
+  only. Fits that differ only in rank can now be told apart. When ranks were
+  chosen for you, it shows the formula of the chosen fit, which can be worded
+  differently from yours. The test statistics are unchanged (refs #2011).
+
+* A malformed `pedigree =` in an `animal_*()` term now stops with the pedigree
+  error instead of reporting that `phylo_vcv` is missing. A fit whose
+  relationship matrix comes from another source, such as `phylo_vcv =`, still
+  runs as before (refs #1981).
+
+* The argument checks behind `extract_Gamma()`,
+  `predict_cross_covariance()` and `extract_coevolution_modules()` now say
+  what to pass; the first line of each error is unchanged (refs #1247).
+
+* Some `select_lv()` calls now stop with an error instead of choosing a rank.
+  This happens when the compared ranks were fitted by different methods
+  (Laplace, or quadrature with other nodes or another loading ridge), because
+  their information criteria are not comparable. It is common with binary
+  responses under the default settings. The
+  error lists the method of each rank. You can fit one rank that you choose
+  yourself, compare only the lower ranks that share a method with a smaller
+  `d_max`, or ask for quadrature without a ridge at every rank with
+  `gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)`, which is slow and can fail to
+  converge, above all from rank 3. `gllvmTMBcontrol(aghq = FALSE)` makes every
+  rank a Laplace fit, but on binary responses its loadings can become extremely
+  large, so check them first.
+  `criterion = "bic_sites"`, which `latent(d = "auto")` uses, already stopped on
+  such fits, but told you to check responses and unit identifiers. It now says
+  that the methods differ, or that a loading ridge or prior is the reason. The
+  result has a new element `engines` with the method of each rank.
+
 * **Changed results:** `temporal_indep()`, `temporal_dep()` and `temporal_latent()` terms in a formula now read their arguments as the function signatures say, including by position. Before, an unnamed argument was ignored, so `temporal_indep(0 + trait | series, time = t, "ou")` silently fitted AR1. Earlier fits written with an unnamed `"ou"` were AR1 and should be refitted. An unnamed time column and shortened argument names are now accepted, and an unknown argument now stops the fit instead of being ignored.
 
 * `select_lv()` called on a fitted model, or without `formula`, `data` or `d_max`, now stops with a message that names the argument and shows `select_lv(formula, data, d_max = ...)`. It used to give R's "argument is missing, with no default" (refs #2002).

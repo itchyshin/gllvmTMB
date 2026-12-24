@@ -980,6 +980,27 @@ extract_correlations <- function(
 #' @param nsim number of parametric-bootstrap replicates when
 #'   `method = "bootstrap"`. Default 500.
 #' @param seed optional RNG seed for the bootstrap.
+#' @section How the intervals performed in one simulation:
+#' We simulated a three-category trait with one other trait, 5 observations per
+#' unit, 50 to 500 units and 500 data sets per setting, and built nominal 95%
+#' intervals. Bootstrap intervals used 200 refits and were run at 50 and 150
+#' units only.
+#'
+#' With a Gaussian partner, coverage for `multiple_r` was 92 to 100% for
+#' `"wald"` and 92 to 95% for `"bootstrap"`.
+#'
+#' With a binomial (logit) partner and a true `multiple_r` of 0.8, coverage was
+#' 72 to 93% for `"wald"` and 72 to 89% for `"bootstrap"`, and it fell as units
+#' were added. The estimates were about 0.02 to 0.03 too low and more units did
+#' not remove this bias. Its cause is not known. At 0.2 and 0.5 with a binomial
+#' partner, `"bootstrap"` coverage was 87 to 95%.
+#'
+#' For weak correlations `"wald"` intervals were wider than needed. For
+#' `contrast_r` in the settings with `multiple_r` of 0.8, `"wald"` coverage was
+#' 80 to 94%.
+#'
+#' In the binomial settings the underlying latent multiple correlation was 1
+#' throughout, so other designs may behave differently.
 #' @return a data.frame, one row per (nominal, partner) pair. With
 #'   `method = "point"` the columns are `nominal`, `partner`, `multiple_r`
 #'   (and `contrast_r` when `contrasts = TRUE`). With `method = "wald"`,

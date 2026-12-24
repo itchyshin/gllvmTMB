@@ -25,7 +25,9 @@ p-values).}
 }
 \value{
 A \code{data.frame} of class \code{c("anova.gllvmTMB_multi", "data.frame")}
-with columns \code{model}, \code{formula}, \code{d} (latent rank, \code{NA} if not
+with columns \code{model}, \code{formula} (the formula given to \code{\link[=gllvmTMB]{gllvmTMB()}}, with
+a rank \code{d} shown as a number; fixed effects only for a fit saved by an
+earlier version), \code{d} (latent rank, \code{NA} if not
 applicable), \code{npar}, \code{logLik}, \code{deviance}, \code{df} (parameter-count
 change from the previous row), \code{LRT}, \code{test} (method actually used, or
 \code{"refused"}), and \code{p.value}. An attribute \code{"note"} carries a per-row

@@ -239,5 +239,11 @@ test_that("the package-wide bare-abort count has not gone up", {
   ## #1247 follow-up 4: pedigree shape / duplicate-ID guards in
   ## R/animal-keyword.R (two call sites) and the n_sim >= 2 guard in
   ## R/check-consistency.R gain a ">" bullet -> 766.
-  expect_lte(length(hits), 766L)
+  ##
+  ## #1247 follow-up 5 (2026-11-20): 12 argument and stored-K checks in
+  ## R/extract-sigma.R (the `level`, `row_traits`/`col_traits`,
+  ## `n_modules`, `tol` and kernel-K validation behind extract_Gamma(),
+  ## predict_cross_covariance() and extract_coevolution_modules()) gain a
+  ## ">" bullet -> 754.
+  expect_lte(length(hits), 754L)
 })

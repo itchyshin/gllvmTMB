@@ -1025,9 +1025,11 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 #'   fail closed because the point is not the ordinary likelihood maximum and
 #'   repeated-sampling inference is not calibrated.
 #'
-#' @param x,object A fit returned by [gllvmTMB()].
+#' @param x,object,formula A fit returned by [gllvmTMB()]. `model.frame()`
+#'   names this argument `formula`, as its generic does.
 #' @param digits Decimal digits in the printed summary. Default 3.
-#' @param ... Currently unused.
+#' @param ... Passed on by `model.frame()` and `model.matrix()`; otherwise
+#'   unused.
 #' @name gllvmTMB_multi-methods
 #' @export
 print.gllvmTMB_multi <- function(x, ...) {
@@ -1758,6 +1760,92 @@ nobs.gllvmTMB_multi <- function(object, ...) {
     sum(iyo == 1L)
   }
 }
+
+.gllvmTMB_fit_training_frame <- function(object, ...) {
+  ## One row per likelihood row, so nrow() equals nobs(). R's default
+  ## na.action would also drop rows whose mi() predictor is missing, and the
+  ## fit does use those rows.
+  if (is.null(object$formula) || is.null(object$data)) {
+    cli::cli_abort(c(
+      "Cannot rebuild the fixed-effect model frame from this fit.",
+      "x" = "The fitted object stores no formula or training data.",
+      ">" = "Refit with the current package version if this object predates those slots."
+    ), class = "gllvmTMB_training_frame_unavailable")
+  }
+  observed <- object$tmb_data$is_y_observed
+  ## do.call() because model.frame() evaluates `subset` in the formula's
+  ## environment, where `observed` is not visible.
+  do.call(stats::model.frame, list(
+    object$formula,
+    data = object$data,
+    subset = if (is.null(observed)) NULL else observed == 1L,
+    na.action = stats::na.pass,
+    ...
+  ))
+}
+
+#' @rdname gllvmTMB_multi-methods
+#' @details
+#' `model.frame()`, `terms()`, and `model.matrix()` rebuild the fixed-effect
+#' design from `fit$formula` and `fit$data`. The frame has one row per
+#' likelihood-contributing row, so `nrow(model.frame(fit))` equals `nobs(fit)`.
+#' Rows with a masked response are left out. Rows with a missing `mi()`
+#' predictor are kept, because the fit uses them. Factors keep the contrasts
+#' used in the fit. An `offset()` term, weights and latent variables are not
+#' included, so a function that refits this frame by least squares, such as
+#' `lmtest::bptest()`, tests a different model.
+#' @exportS3Method stats::model.frame
+model.frame.gllvmTMB_multi <- function(formula, ...) {
+  ## With new data, stats' default method builds the frame, as it always has.
+  if ("data" %in% ...names()) return(NextMethod())
+  .gllvmTMB_fit_training_frame(formula, ...)
+}
+
+#' @rdname gllvmTMB_multi-methods
+#' @exportS3Method stats::terms
+terms.gllvmTMB_multi <- function(x, ...) {
+  stats::terms(.gllvmTMB_fit_training_frame(x))
+}
+
+#' @rdname gllvmTMB_multi-methods
+#' @exportS3Method stats::model.matrix
+model.matrix.gllvmTMB_multi <- function(object, ...) {
+  mf <- .gllvmTMB_fit_training_frame(object)
+  if ("contrasts.arg" %in% ...names()) {
+    return(stats::model.matrix(stats::terms(mf), mf, ...))
+  }
+  ## The coding used in the fit, not the current options("contrasts").
+  stats::model.matrix(
+    stats::terms(mf), mf,
+    contrasts.arg = attr(object$tmb_data$X_fix, "contrasts"), ...
+  )
+}
+
+#' @exportS3Method stats::model.frame
+model.frame.gllvmTMB_julia <- model.frame.gllvmTMB_multi
+
+#' @exportS3Method stats::terms
+terms.gllvmTMB_julia <- terms.gllvmTMB_multi
+
+#' @exportS3Method stats::model.matrix
+model.matrix.gllvmTMB_julia <- model.matrix.gllvmTMB_multi
+
+#' @rdname gllvmTMB_multi-methods
+#' @details
+#' `df.residual()` returns `nobs(fit)` minus the parameter count stored on
+#' [logLik()] as attribute `"df"` (the same count `logLik.gllvmTMB_multi()`
+#' attaches from `length(fit$opt$par)` plus any REML fixed-effect name count).
+#' This is a convention, not an exact residual degrees of freedom: the count
+#' ignores the latent variables and other random effects. It is negative when
+#' the model has more parameters than observations.
+#' @exportS3Method stats::df.residual
+df.residual.gllvmTMB_multi <- function(object, ...) {
+  ll <- stats::logLik(object, ...)
+  as.numeric(stats::nobs(object) - attr(ll, "df"))
+}
+
+#' @exportS3Method stats::df.residual
+df.residual.gllvmTMB_julia <- df.residual.gllvmTMB_multi
 
 #' Tidy a fitted gllvmTMB model
 #'

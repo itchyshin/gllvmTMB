@@ -216,16 +216,21 @@
   }
   for (p in seq_len(n_par)) {
     rep_plus <- report_at(p, eps)
-    if (is.null(rep_plus)) {
+    rep_minus <- report_at(p, -eps)
+    ## Neither step could be evaluated: the derivative is unknown, so mark the
+    ## column NA (the Wald variance becomes NA and the interval is withheld)
+    ## instead of treating it as zero.
+    if (is.null(rep_plus) && is.null(rep_minus)) {
+      J[, p] <- NA_real_
       next
     }
-    ## Backward report unavailable: use the one-sided difference.
-    rep_minus <- report_at(p, -eps)
-    width <- if (is.null(rep_minus)) eps else 2 * eps
+    ## One report unavailable: use the one-sided difference.
+    width <- if (is.null(rep_plus) || is.null(rep_minus)) eps else 2 * eps
+    rep_high <- rep_plus %||% rep_base
     rep_low <- rep_minus %||% rep_base
     drep <- lapply(
       stats::setNames(keys, keys),
-      function(key) (rep_plus[[key]] - rep_low[[key]]) / width
+      function(key) (rep_high[[key]] - rep_low[[key]]) / width
     )
     J[, p] <- .phylo_signal_dH2(rep_base, drep, T = T, unit_is_cluster = uic)
   }
@@ -267,6 +272,9 @@
 #' @noRd
 .phylo_signal_wald_ci <- function(fit, trait_idx = NULL, level = 0.95) {
   .phylo_signal_check_has_phy(fit)
+  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
+  .confint_require_sdreport(fit, "wald", caller = "extract_phylo_signal",
+                            route = "bootstrap")
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport")) {
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
@@ -279,9 +287,6 @@
       "Fit's {.code sd_report$cov.fixed} is missing; cannot compute Wald CI."
     )
   }
-  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
-  .confint_require_sdreport(fit, "wald", caller = "extract_phylo_signal",
-                            route = "bootstrap")
   .wald_warn_nonpd_hessian(fit, "phylogenetic-signal")
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)

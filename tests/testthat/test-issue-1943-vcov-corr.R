@@ -24,6 +24,18 @@ test_that("#1943 vcov(..., corr = TRUE) returns a correlation matrix", {
   free <- stats::complete.cases(diag(C))
   expect_equal(unname(diag(C)[free]), rep(1, sum(free)), tolerance = 1e-6)
   expect_equal(C, stats::cov2cor(V), tolerance = 1e-8, ignore_attr = TRUE)
+
+  ## A coefficient held fixed has no sampling covariance or correlation.
+  fixed_fit <- fit
+  fixed_fit$Xcoef_fixed$status <- c("estimated", "estimated", "fixed")
+  cv <- fixed_fit$sd_report$cov.fixed
+  idx <- which(rownames(cv) == "b_fix")
+  fixed_fit$sd_report$cov.fixed <- cv[-idx[3L], -idx[3L], drop = FALSE]
+  fixed_cor <- vcov(fixed_fit, corr = TRUE)
+  expect_true(all(is.na(fixed_cor[3L, ])))
+  expect_true(all(is.na(fixed_cor[, 3L])))
+  expect_equal(unname(fixed_cor[1:2, 1:2]),
+               unname(stats::cov2cor(V[1:2, 1:2])), tolerance = 1e-8)
 })
 
 test_that("#1943 vcov(..., corr = TRUE) keeps pinned coefficients NA without a warning", {
@@ -45,4 +57,22 @@ test_that("#1943 vcov(..., corr = TRUE) keeps pinned coefficients NA without a w
   expect_true(all(is.na(C[pinned, ])) && all(is.na(C[, pinned])))
   expect_equal(C[free, free], stats::cov2cor(V[free, free]), tolerance = 1e-8)
   expect_identical(dimnames(C), dimnames(V))
+})
+
+test_that("#1943 vcov(..., corr = TRUE) gives NA for a zero or negative variance", {
+  skip_on_cran()
+  set.seed(1943)
+  df <- expand.grid(trait = factor(c("a", "b")), site = factor(seq_len(40L)))
+  df$x <- rep(stats::rnorm(40L), each = 2L)
+  df$value <- stats::rnorm(nrow(df), 0.3 * df$x)
+  fit <- suppressMessages(gllvmTMB(
+    value ~ 0 + trait + trait:x,
+    data = df, unit = "site", family = stats::gaussian()
+  ))
+  idx <- which(rownames(fit$sd_report$cov.fixed) == "b_fix")
+  fit$sd_report$cov.fixed[idx[1L], idx[1L]] <- 0
+  fit$sd_report$cov.fixed[idx[2L], idx[2L]] <- -0.01
+  expect_no_warning(C <- vcov(fit, corr = TRUE))
+  expect_true(all(is.na(C[1:2, ])) && all(is.na(C[, 1:2])))
+  expect_equal(unname(diag(C)[3:4]), c(1, 1))
 })

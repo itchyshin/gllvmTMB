@@ -79,7 +79,8 @@ test_that("select_lv() does not stop when every rank used one method", {
   expect_no_warning(res <- sweep_mock(list(laplace, laplace, laplace)))
   expect_equal(res$selected_d, 2L)
   expect_named(res$table, c("d", "npar", "logLik", "aic", "bic", "aicc",
-                            "converged", "pd_hessian", "seconds", "error"))
+                            "converged", "pd_hessian", "seconds", "error",
+                            "logLik_gain", "rank_saturated"))
   expect_no_warning(res <- sweep_mock(list(nested_aghq(), nested_aghq(), nested_aghq())))
   expect_identical(unique(unname(res$engines)), "AGHQ (k = 9, free unique variances)")
 })

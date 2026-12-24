@@ -38,7 +38,11 @@ gllvmTMB(
   rank_candidates = NULL,
   rank_criterion = NULL,
   rank_folds = NULL,
-  max_candidates = NULL
+  max_candidates = NULL,
+  nb1_restarts = FALSE,
+  count_restarts = FALSE,
+  gaussian_restarts = FALSE,
+  site_groups = NULL
 )
 }
 \arguments{
@@ -456,11 +460,31 @@ The full grid is compared and omitted sources keep their formula ranks.}
 \code{fit$select_lv}. An unsuccessful grid raises an error with its comparison
 in the \code{rank_selection} field.}
 
-\item{max_candidates}{Maximum candidate grid size. The new automatic or positional workflows default to 100 candidates.}
-
 \item{rank_folds}{Required with \code{rank_criterion = "blocked_cv"}. Supply one
 fold label per input row, with all measurements of a group in one fold.
 See \code{\link[=select_lv]{select_lv()}} for supported models and the held-block score.}
+
+\item{max_candidates}{Maximum candidate grid size. Automatic structured and
+positional searches default to 100 candidates.}
+
+\item{nb1_restarts}{For supported NB1 blocked CV rank selection, use the
+training-only optimizer restart policy described in \code{\link[=select_lv]{select_lv()}}.
+If \code{d = "auto"} generates a wider grid, use \code{rank_candidates} to
+supply ranks zero or one for both kernel terms.}
+
+\item{count_restarts}{Enable bounded training-only restarts for supported
+masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+For NB1, the restart applies to the joint rank-one candidate on two
+named kernels. For zero-inflated NB2, use a rank-one relationship
+kernel and a rank-zero ordinary group effect on the same grouping.
+Inspect the restart attempts alongside the fold scores. An ineligible
+required fold withholds the selected fit.}
+
+\item{gaussian_restarts}{Enable bounded training-only restarts for
+supported two-kernel Gaussian blocked-CV rank comparisons. See \code{\link[=select_lv]{select_lv()}}.}
+
+\item{site_groups}{Site labels for crossed-kernel rank selection with
+\code{rank_criterion = "bic_sites"}. Supply one label per input row.}
 }
 \value{
 A \code{gllvmTMB} object. Every native fit, with or without
@@ -570,10 +594,12 @@ with binary responses under the default settings. \code{\link[=select_lv]{select
 what you can do.
 Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
 on the selected rank. This workflow is exploratory.
-The rank criterion can also override BIC for ordinary or structured automatic fits.
+\code{rank_criterion} can also override BIC for ordinary or structured automatic fits.
 With \code{rank_candidates}, a wide \code{traits()} formula can compare several
 covariance ranks with an explicit criterion. Give each
 \code{d = "auto"} term a candidate vector and set fixed ranks in the formula.
+For AIC and BIC, a warning names the candidates that could not be
+compared and why; see \code{\link[=select_lv]{select_lv()}}.
 For blocked cross-validation, pass \code{rank_criterion = "blocked_cv"} and
 \code{rank_folds}. The comparison in \code{fit$select_lv} includes the fold scores.
 

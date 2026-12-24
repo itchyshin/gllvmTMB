@@ -521,8 +521,9 @@ suggest_lambda_constraint <- function(
         M_test <- matrix(NA_real_, n_traits, K)
         M_test[i, j] <- 0
         lc_test <- stats::setNames(list(M_test), arg_canon)
+        ## The baseline fit has already warned about exact copies of rows.
         fit_test <- try(
-          gllvmTMB(
+          .gllvmTMB_no_copy_warning(gllvmTMB(
             formula = full_formula,
             data = fit$data,
             family = fit$family_input,
@@ -542,7 +543,7 @@ suggest_lambda_constraint <- function(
             },
             lambda_constraint = lc_test,
             silent = TRUE
-          ),
+          )),
           silent = TRUE
         )
         if (

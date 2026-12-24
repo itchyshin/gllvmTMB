@@ -17,6 +17,38 @@
   that the methods differ, or that a loading ridge or prior is the reason. The
   result has a new element `engines` with the method of each rank.
 
+* **Changed results:** `temporal_indep()`, `temporal_dep()` and `temporal_latent()` terms in a formula now read their arguments as the function signatures say, including by position. Before, an unnamed argument was ignored, so `temporal_indep(0 + trait | series, time = t, "ou")` silently fitted AR1. Earlier fits written with an unnamed `"ou"` were AR1 and should be refitted. An unnamed time column and shortened argument names are now accepted, and an unknown argument now stops the fit instead of being ignored.
+
+* `select_lv()` called on a fitted model, or without `formula`, `data` or `d_max`, now stops with a message that names the argument and shows `select_lv(formula, data, d_max = ...)`. It used to give R's "argument is missing, with no default" (refs #2002).
+
+* `predictive_check(type = "stat_grouped")` now draws each simulated band on its own group. Bands could sit on another group's position when the group order differed from text order, for numeric ids and for factors, including the default grouping by trait when its levels are not alphabetical.
+
+* `bootstrap_Sigma()`, the other refits and `predict_missing(se_route = "boot")` now find objects used in the model formula where the original fit found them, for example `pw` in `I(x^pw)` defined inside your own function. Before, the refits failed, or silently used a same-named object from the global workspace.
+
+* `confint()` now stops with an error for fractional indices in `parm`, such as `"Lambda:1.9,1"`. They used to be cut to whole numbers, giving the interval for another element without a message.
+
+* `chibar2_pvalue()` now returns a finite p-value for very large `q` (1030 or more) instead of `Inf` or `NaN`. Results for ordinary `q` are unchanged.
+
+* `vcov(fit, corr = TRUE)` now gives `NA` in the row and column of a coefficient whose estimated variance is zero or negative. It used to show 1 on the diagonal, with `NaN` elsewhere in the row and a warning (refs #1943).
+
+* Starting values for models with several latent axes now keep every loading when two leading traits have almost identical loadings. This applies to the loading rotation and to the SVD restart; a small nonzero loading could be dropped before. Only starting values are affected.
+
+* `loading_profile()` now stops, with class `gllvmTMB_loading_profile_fixed_entry`, when `entries` names a fixed loading (pinned by `lambda_constraint` or fixed at zero by the model). It used to replace the fixed value with each grid value and so profile a different model. `entries = NULL` still skips fixed loadings.
+
+* Wald intervals for phylogenetic signal are now `NA` when the model cannot be evaluated on either side of an estimate. The derivative used to be taken as zero, which could give a falsely narrow interval. When only one side fails, a one-sided difference is used.
+
+* Hurdle negative binomial (GLLVModels.jl `fit_hurdle_nb_gllvm()`) is recorded as a known parity gap, not a supported mapping: Julia fits one shared NB2 size, `truncated_nbinom2()` fits one per trait, and the Laplace curvature differs. A skipped test, `test-parity-jonly-hurdle-nb-known-gap.R`, carries the reason (#2063).
+
+* A regression test matches GLLVModels.jl's hurdle Poisson fit using separate `binomial()` and `truncated_poisson()` fits. It checks the joint log-likelihood and the shared covariance, and the mapping covers only this case: one latent factor on the positive counts, a separate presence intercept for each trait, and Laplace integration (#2063).
+
+* When a fit has no standard errors, or only non-finite ones, the error from `vcov()`, `confint()`, `extract_communality()`, `extract_repeatability()`, `extract_phylo_signal()` and `suggest_lambda_constraint()` is now headed by a function you can call, not an internal helper such as `.confint_require_sdreport()`. For communality, proportion and phylogenetic-signal Wald intervals on a fit without standard errors, the message now also says to run `standard_errors(fit)` or to use `method = "bootstrap"` (refs #1580).
+
+* **Changed status:** a fit with a variance held exactly at its lower limit of zero now reads `"boundary"` in `fit$fit_health$convergence_status` when the optimiser converged. It used to read `"not_converged"`, because the gradient check counted the positive gradient that such a variance has at a valid optimum. This applies to the Psi variances of the exact two-kernel Gaussian route (`known_sigma_eps = 0`) and to any parameter held by a limit given in `optArgs`. Other variances (phylogenetic, spatial, unit level) are fitted on the log scale, have no limit at zero, and are not affected. The check now uses the gradient projected onto the limits, so `fit_health$max_gradient`, `sanity_multi()` and `check_gllvmTMB()` report that value, and the new `fit_health$active_bounds` names the parameters held by a limit. A parameter on a limit whose gradient points back into the allowed region still counts, so a fit that failed still reads `"not_converged"`. Estimates are unchanged.
+
+* `gllvmTMB()` now gives one warning (class `gllvmTMB_exact_copy_rows`) when rows of the data you supplied are exact copies of another row: the same value in every column, the same weights or trial counts if you gave `weights`, and the same value in every vector that the formula takes from outside the data. For wide `traits()` input the rows compared are the wide rows, before they are stacked, so two rows that agree in one trait and differ in another, or have it missing, are not copies. The copies are still fitted, each as a separate observation, and the warning lists the first rows. Replicated data do not warn: rows that differ in any column, such as a visit number, are not copies, and when any unit and trait holds two different response values, repeated rows are taken as replicates. Some real double entries are therefore not reported: a row entered twice in data that have a row-number column, or in data that also hold replicates. Nothing is checked when `known_V` is given, when a column is a matrix or a list, or when the coordinates of `mesh` are not columns of the data. `select_lv()` gives the warning once for the whole sweep. Functions that refit a fitted model do not repeat it: cross-validation, `loading_profile()`, `suggest_lambda_constraint()` and the two-Psi cross-checks. Estimates are unchanged (refs #1907, #1951).
+
+* `BIC()` and the `bic` column of `select_lv()` now take their sample size from the observed rows that enter the likelihood with positive weight. `nobs()` is unchanged: it counts every observed response, including a row with weight zero, and does not count a masked response. No current fit changes value, because the two counts differ only for an observed row with weight zero, and a fit with such a row on a non-binomial trait is still refused by `logLik()` and `BIC()` as a weighted objective. `aicc` in `select_lv()` keeps `nobs()` (refs #1905).
+
 * Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
 
 * `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).
@@ -102,6 +134,8 @@
 * A long formula written the wrong way round, such as `0 + trait ~ x`, now stops with an error that says to put the response column on the left of `~`, in `gllvmTMB()` and `screen_gllvmTMB()`. It used to report "All response rows are missing" (refs #2001).
 
 * A namespace-qualified covariance keyword on the formula RHS (for example `gllvmTMB::phylo_latent(...)`) now stops with a message to write the unqualified keyword instead of failing with an opaque `the condition has length > 1` parser error (refs #2056).
+
+* `select_lv(ranks = )`, `gllvmTMB(rank_candidates = )` and `d = "auto"` with structured sources now warn once when an information criterion could not compare every candidate. The warning names the candidates left out and why, and says that the choice is among the remaining candidates only, or that no rank was chosen. Before, the choice was only marked `provisional`, or missing, in the result. The warning also says when the reason is the automatic quadrature refit of `gllvmTMB()`, which is common with binary responses. The chosen ranks and the returned values are unchanged.
 
 * `gllvmTMB(missing = "include")` now stops with a message pointing to `miss_control(response = "include")` instead of "$ operator is invalid for atomic vectors". `missing = NULL` still means the default (refs #1912).
 
@@ -254,8 +288,41 @@
   guide shows one simulated example for each family, so check your own fits and
   folds before relying on a selected rank.
 
+* `select_lv()` and `gllvmTMB()` (through `rank_candidates`) take four new
+  arguments for rank selection with named covariance sources:
+  `gaussian_restarts`, `count_restarts`, `nb1_restarts` and `site_groups`.
+  The three restart arguments are off by default, so no comparison changes
+  unless you turn one on. Each refits a candidate from extra starting values,
+  using only the training groups of each fold: `gaussian_restarts` for two
+  fixed kernels with Gaussian blocked cross-validation, `count_restarts` for
+  masked repeated NB1 and zero-inflated NB2 blocked cross-validation, and
+  `nb1_restarts` for masked NB1 with two named kernels. `site_groups` gives one
+  site label per row, so `criterion = "bic_sites"` can count sites when the
+  kernels are crossed; `select_lv()` refuses it elsewhere.
+
 * `simulate(newdata = ...)` draws Poisson counts for ordinary latent
   Poisson fits and matches new-data traits by their fitted labels (#2031).
+
+* The rank-selection article now has one table of the response families,
+  covariance-source layouts and scores that the named-source `select_lv()`
+  accepts in R and in the Julia package GLLVModels.jl, with each unavailable
+  combination marked. It also states that the optional restarts
+  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off by default,
+  that the default can pick a different rank from Julia on the shared count
+  examples and can withhold a winner on simulated Gaussian data, and how far
+  the second-mask comparisons reach. The table also records that R takes
+  COM-Poisson blocked CV for two fixed kernels at one
+  grouping. This table and the restarts change no default.
+
+* The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its
+  table gains `logLik_gain`, the increase in `logLik` over the best smaller
+  rank that fitted (`Inf` for the smallest rank; negative when the higher rank
+  fitted worse), and `rank_saturated`, `TRUE` only when a higher rank's
+  `logLik` is within numerical precision of that best smaller-rank value, so
+  the extra axis adds no empirical support. A higher rank that fits clearly
+  worse is not flagged. A saturated rank also raises a new default-on warning
+  of class `gllvmTMB_select_lv_rank_saturated`. Saved results created before this
+  diagnostic can still be printed (refs #1989).
 
 * Wald intervals for phylogenetic signal include the shared phylogenetic
   variance in paired latent and diagonal models (#2118).

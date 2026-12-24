@@ -56,7 +56,8 @@ test_that("structured rank audit retains failures and breaks ties deterministica
     if (ranks$phy == 1L && ranks$tip == 2L) stop("injected failure")
     list(loglik = -20, npar = 4L, nobs = 12L, converged = TRUE, fit = ranks)
   }
-  result <- .lv_select_rank_grid(grid, candidate, 12L, 4L, "bic", 1e-8)
+  expect_warning(result <- .lv_select_rank_grid(grid, candidate, 12L, 4L, "bic", 1e-8),
+                 class = "gllvmTMB_select_lv_provisional")
   expect_equal(result$table$bic[1L], 40 + 4 * log(12))
   expect_equal(result$table$bic_sites[1L], 40 + 4 * log(4))
   expect_identical(result$table$status, c("ok", "ok", "ok", "error"))
@@ -67,7 +68,8 @@ test_that("structured rank audit retains failures and breaks ties deterministica
   expect_true(result$provisional)
 
   wrong <- function(ranks) list(loglik = -20, npar = 4L, nobs = 11L, converged = TRUE, fit = ranks)
-  rejected <- .lv_select_rank_grid(grid, wrong, 12L, 4L, "aic", 1e-8)
+  expect_warning(rejected <- .lv_select_rank_grid(grid, wrong, 12L, 4L, "aic", 1e-8),
+                 class = "gllvmTMB_select_lv_none_compared")
   expect_true(all(rejected$table$status == "incomparable"))
   expect_null(rejected$selected_fit)
   expect_false(rejected$complete)
@@ -83,7 +85,8 @@ test_that("structured rank audit retains failures and breaks ties deterministica
     if (ranks$tip == 1L) row$diagnostic <- "Loading screen failed."
     row
   }
-  result <- .lv_select_rank_grid(grid[1:2, ], flagged, 12L, 4L, "bic", 1e-8)
+  expect_warning(result <- .lv_select_rank_grid(grid[1:2, ], flagged, 12L, 4L, "bic", 1e-8),
+                 class = "gllvmTMB_select_lv_provisional")
   expect_identical(result$table$status, c("diagnostic_failure", "ok"))
   expect_identical(result$table$message[1L], "Loading screen failed.")
   expect_equal(result$table$loglik[1L], -20)
@@ -285,9 +288,9 @@ test_that("Poisson blocked CV scores whole units and retains failures", {
   expect_null(separated$selected_fit)
 
   confounded$t1[2L] <- NA_integer_
-  ic <- suppressMessages(select_lv(f, confounded, unit = "species", cluster = "species",
+  expect_warning(ic <- suppressMessages(select_lv(f, confounded, unit = "species", cluster = "species",
     ranks = list(phy = 0L, tip = 0L), criterion = "bic", family = stats::poisson(),
-    control = gllvmTMBcontrol(se = FALSE)))
+    control = gllvmTMBcontrol(se = FALSE))), class = "gllvmTMB_select_lv_none_compared")
   expect_match(ic$table$message, "distinct phylogenetic and ordinary kernels for trait t1")
   expect_null(ic$selected_fit)
 
@@ -389,10 +392,10 @@ test_that("censored Poisson rank selection audits exact zeros, limits and missin
     }
     audit(fit, expected)
   }, .package = "gllvmTMB")
-  partial <- suppressMessages(select_lv(
+  expect_warning(partial <- suppressMessages(select_lv(
     f, d, trait = "taxon", unit = "species", cluster = "species", ranks = list(tip = 0:1),
     criterion = "bic", family = censored_poisson(), missing = missing, control = control
-  ))
+  )), class = "gllvmTMB_select_lv_provisional")
   expect_identical(partial$table$status, c("ok", "error"))
   expect_match(partial$table$message[2L], "expected right-censoring indicators and limits")
   expect_true(is.na(partial$table$bic[2L]))
@@ -588,13 +591,14 @@ test_that("truncated Poisson rates use observed cells and retain rejected scores
     expect_match(check(c(log_rate, 0)), "zero or nonfinite rate")
   }
   diagnostic <- check(c(-1000, 0))
-  audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
+  expect_warning(audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
     if (ranks$tip == 0L) {
       list(loglik = -5, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
     } else {
       list(loglik = -7, npar = 4L, nobs = 6L, converged = TRUE)
     }
-  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0),
+  class = "gllvmTMB_select_lv_provisional")
   expect_identical(audit$table$status, c("diagnostic_failure", "ok"))
   expect_lt(audit$table$bic[1L], audit$table$bic[2L])
   expect_identical(audit$selected_ranks, list(tip = 1L))
@@ -825,13 +829,14 @@ test_that("zero-truncated NB2 rank selection verifies a signed conditional Hessi
 
   diagnostic <- check(make_fit(curvature = -1))
   expect_match(diagnostic, "conditional Hessian is not positive-definite")
-  audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
+  expect_warning(audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
     if (ranks$tip == 0L) {
       list(loglik = -5, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
     } else {
       list(loglik = -7, npar = 4L, nobs = 6L, converged = TRUE)
     }
-  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0),
+  class = "gllvmTMB_select_lv_provisional")
   expect_identical(audit$table$status, c("diagnostic_failure", "ok"))
   expect_lt(audit$table$bic[1L], audit$table$bic[2L])
   expect_identical(audit$selected_ranks, list(tip = 1L))
@@ -950,13 +955,14 @@ test_that("NB1 rank selection checks response support and both dispersion bounda
   diagnostic <- check(c(1e-6, 1e4))
   expect_match(diagnostic, "Poisson-limit diagnostic.*y1")
   expect_match(diagnostic, "heavy-tail diagnostic.*y2")
-  audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
+  expect_warning(audit <- .lv_select_rank_grid(data.frame(tip = 0:1), function(ranks) {
     if (ranks$tip == 0L) {
       list(loglik = -5, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
     } else {
       list(loglik = -7, npar = 4L, nobs = 6L, converged = TRUE)
     }
-  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0),
+  class = "gllvmTMB_select_lv_provisional")
   expect_identical(audit$table$status, c("diagnostic_failure", "ok"))
   expect_lt(audit$table$bic[1L], audit$table$bic[2L])
   expect_identical(audit$selected_ranks, list(tip = 1L))
@@ -1254,8 +1260,12 @@ test_that("Gamma blocked CV validates data, geometry, and fold accounting", {
   informative <- K
   K[] <- diag(nrow(K))
   run_ic <- function(formula = f, data = d, ...) {
-    select_lv(formula, data, ranks = list(phy = 1L, tip = 1L), criterion = "bic",
-              family = stats::Gamma(link = "log"), unit = "species", ...)
+    expect_warning(
+      result <- select_lv(formula, data, ranks = list(phy = 1L, tip = 1L), criterion = "bic",
+                          family = stats::Gamma(link = "log"), unit = "species", ...),
+      class = "gllvmTMB_select_lv_none_compared"
+    )
+    result
   }
   alias_message <- "Gamma rank comparison needs distinct phylogenetic and ordinary kernels"
   expect_match(run_ic(cluster = "species")$table$message, alias_message)
@@ -1436,9 +1446,12 @@ test_that("Beta blocked CV checks measured interior responses and whole-unit fol
   expect_null(result$selected_fit)
 
   K[] <- diag(nrow(K))
-  aliased <- select_lv(with_predictor, transform(d, y1 = replace(y1, 1L, NA_real_)),
-                       ranks = list(phy = 0L, tip = 0L), criterion = "bic",
-                       family = Beta(), unit = "species")
+  expect_warning(
+    aliased <- select_lv(with_predictor, transform(d, y1 = replace(y1, 1L, NA_real_)),
+                         ranks = list(phy = 0L, tip = 0L), criterion = "bic",
+                         family = Beta(), unit = "species"),
+    class = "gllvmTMB_select_lv_none_compared"
+  )
   expect_match(aliased$table$message, "distinct phylogenetic and ordinary kernels")
   expect_null(aliased$selected_fit)
 })
@@ -1711,9 +1724,13 @@ test_that("mixed rank comparisons reject indistinguishable source variances", {
   local_mocked_bindings(gllvmTMB = before_fit, .package = "gllvmTMB")
   run <- function(data = d, formula = make_formula(kernel), criterion = "bic") {
     folds <- if (criterion == "blocked_cv") rep(1:2, each = 6L) else NULL
-    select_lv(formula, data, unit = "unit", cluster = "unit",
-              family = list(g = gaussian(), p = poisson(), q = poisson()),
-              criterion = criterion, folds = folds, ranks = list(phy = 0L, tip = 0L))
+    search <- quote(result <- select_lv(formula, data, unit = "unit", cluster = "unit",
+                                        family = list(g = gaussian(), p = poisson(), q = poisson()),
+                                        criterion = criterion, folds = folds, ranks = list(phy = 0L, tip = 0L)))
+    if (criterion == "blocked_cv") eval(search) else {
+      expect_warning(eval(search), class = "gllvmTMB_select_lv_none_compared")
+    }
+    result
   }
   validation <- "needs distinct phylogenetic and ordinary kernels for trait q"
   blocked <- run(criterion = "blocked_cv")
@@ -2227,9 +2244,10 @@ test_that("beta-binomial rank selection validates trial pairs and precision", {
   }
   diagnostic <- check(c(3, 1e4))
   expect_match(diagnostic, "binomial-limit diagnostic.*y2")
-  scored <- .lv_select_rank_grid(data.frame(tip = 1L), function(ranks) {
+  expect_warning(scored <- .lv_select_rank_grid(data.frame(tip = 1L), function(ranks) {
     list(loglik = -10, npar = 3L, nobs = 6L, converged = TRUE, diagnostic = diagnostic)
-  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0)
+  }, cells = 6L, sites = 3L, criterion = "bic", tie_atol = 0),
+  class = "gllvmTMB_select_lv_none_compared")
   expect_identical(scored$table$status, "diagnostic_failure")
   expect_true(is.finite(scored$table$bic))
   expect_null(scored$winner)

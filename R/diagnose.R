@@ -32,6 +32,75 @@
   max(abs(grad) * pmax(abs(par), 1)) / max(abs(obj_val), 1)
 }
 
+## Limits the optimiser ran under, one value per element of `opt$par`. The exact
+## two-kernel Gaussian route keeps every Psi variance at or above zero
+## (`bound_exact_psi()` in R/fit-multi.R); `optArgs$lower` and `optArgs$upper`
+## are the user's own limits. A limit that cannot be read is taken as absent.
+.gllvmTMB_optimizer_bounds <- function(object) {
+  par <- object$opt$par
+  n <- length(par)
+  expand <- function(bound, default) {
+    if (is.null(bound) || !is.numeric(bound)) return(rep(default, n))
+    if (length(bound) == 1L) bound <- rep(bound, n)
+    if (length(bound) != n || anyNA(bound)) rep(default, n) else as.numeric(bound)
+  }
+  opt_args <- object$control$optArgs
+  lower <- expand(opt_args$lower, -Inf)
+  upper <- expand(opt_args$upper, Inf)
+  if (identical(as.integer(object$tmb_data$use_exact_pair_marginal), 1L)) {
+    psi <- grep("^psi_kernel_variance", names(par))
+    lower[psi] <- pmax(lower[psi], 0)
+  }
+  list(lower = lower, upper = upper)
+}
+
+## Projected gradient for a box-constrained minimum. A parameter that sits
+## exactly on a limit, with the objective rising into the allowed region
+## (gradient > 0 on a lower limit, < 0 on an upper limit), satisfies the
+## first-order condition, so its component is set to zero and its index is
+## returned in `active`. Every other component is unchanged: a parameter on a
+## limit whose gradient points into the allowed region, and any parameter off
+## its limit, still counts in full. `par` is compared with the limit exactly,
+## because nlminb and L-BFGS-B place a bounded parameter on the limit itself.
+.gllvmTMB_project_gradient <- function(grad, par, lower, upper) {
+  grad <- as.numeric(grad)
+  par <- as.numeric(par)
+  n <- length(grad)
+  if (n == 0L || length(par) != n || length(lower) != n ||
+      length(upper) != n || any(!is.finite(grad)) || any(!is.finite(par))) {
+    return(list(gradient = grad, active = integer(0)))
+  }
+  active <- (par <= lower & grad > 0) | (par >= upper & grad < 0)
+  grad[active] <- 0
+  list(gradient = grad, active = which(active))
+}
+
+## Gradient that fit health judges: the gradient of the objective the fit
+## optimised (#1092), projected onto the optimiser's limits. Errors are left to
+## the caller.
+.gllvmTMB_health_gradient <- function(object) {
+  grad <- .gllvmTMB_penalised_gradient(
+    object$tmb_obj, object$opt$par, object$aghq$ridge_tau %||% Inf
+  )
+  bounds <- .gllvmTMB_optimizer_bounds(object)
+  .gllvmTMB_project_gradient(grad, object$opt$par, bounds$lower, bounds$upper)
+}
+
+## `boundary_params` rows for parameters held on an optimiser limit. A Psi
+## variance of the exact two-kernel route is reported under the name its
+## near-zero flag already uses, so it is listed once.
+.gllvmTMB_active_bound_params <- function(par_names) {
+  par_names <- unique(as.character(par_names))
+  if (!length(par_names)) return(NULL)
+  psi <- grepl("^psi_kernel_variance", par_names)
+  out <- data.frame(
+    name = ifelse(psi, "sd_kernel_diag", par_names),
+    kind = ifelse(psi, "sd", "other"),
+    stringsAsFactors = FALSE
+  )
+  out[!duplicated(out), , drop = FALSE]
+}
+
 ## One row per boundary parameter: `name` (the component) and `kind`
 ## (sd, loading, runaway_loading, dispersion, single_level or other). The existing
 ## `boundary_flags` strings are folded in, so a Heywood case (a unique SD
@@ -251,13 +320,18 @@
   ## accessor. The raw gradient stays reachable via `tmb_obj$gr()`;
   ## `gradient_is_penalised` in the list below discloses which objective this
   ## number describes.
-  ridge_tau <- object$aghq$ridge_tau %||% Inf
-  grad <- tryCatch(
-    .gllvmTMB_penalised_gradient(object$tmb_obj, object$opt$par, ridge_tau),
+  ##
+  ## The gradient is also projected onto the optimiser's limits: a variance held
+  ## exactly at its lower limit of zero has a positive gradient at a valid
+  ## optimum, and counting it made such a fit read "not_converged".
+  projected <- tryCatch(
+    .gllvmTMB_health_gradient(object),
     error = function(e) {
-      NA_real_
+      list(gradient = NA_real_, active = integer(0))
     }
   )
+  grad <- projected$gradient
+  active_bounds <- names(object$opt$par)[projected$active] %||% character(0)
   se <- if (!is.null(object$sd_report)) {
     tryCatch(
       .gllvmTMB_b_fix_se(object),
@@ -342,6 +416,7 @@
   ## the automatic warm restart runs, so adding them there would change estimates.
   extra <- rbind(
     extra,
+    .gllvmTMB_active_bound_params(active_bounds),
     .gllvmTMB_dispersion_ceiling_params(object),
     .gllvmTMB_single_level_params(object),
     .gllvmTMB_slope_correlation_params(object)
@@ -381,6 +456,7 @@
     converged = converged,
     convergence_status = convergence_status,
     boundary_params = boundary_params,
+    active_bounds = active_bounds,
     premature_termination = premature_termination,
     spatial_no_field_plateau = spatial_no_field_plateau,
     pd_hessian = pd_hessian,
@@ -1868,6 +1944,9 @@
 #' `convergence_status = "not_converged"`. Rescale the response to a standard
 #' deviation near 1 and refit before reading those estimates. If the rescaled
 #' fit still reports no field, the data may contain no detectable field.
+#' The row is not computed for other families or links, REML or adaptive
+#' Gauss-Hermite fits, weighted or penalised fits, or models with more than
+#' one spatial term or any other random effect.
 #'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
 #' errors or curvature-based inference need more care; it is not by

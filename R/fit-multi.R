@@ -5053,12 +5053,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## is K_t - 1 for a multinomial (pseudo-)trait, 0 otherwise; multinom_group_id
   ## is the per-row observation-group index (-1 off-family). The `.multinom_group_`
   ## data column, when present, is produced by the expansion pre-pass.
+  .multinomial_check_contrast_rows(
+    data, y, is_y_observed, trait_id, family_id_vec
+  )
   multinom_K_per_trait <- integer(n_traits)
   multinom_group_id    <- if (".multinom_group_" %in% names(data)) {
     as.integer(data[[".multinom_group_"]])
   } else {
     rep(-1L, n_obs)
   }
+  ## The template finds the first row of an observation by a change of id.
+  multinom_group_id[family_id_vec != 16L] <- -1L
   ## multinom_K_per_trait(t) = K-1 for each multinomial (pseudo-)trait, read
   ## from the `.multinom_L_` carrier the expansion writes on every fid-16 row.
   if (".multinom_L_" %in% names(data) && any(family_id_vec == 16L)) {

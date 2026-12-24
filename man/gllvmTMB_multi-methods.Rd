@@ -112,7 +112,10 @@ every fit without zero weights. \code{aicc} in \code{\link[=select_lv]{select_lv
 design from \code{fit$formula} and \code{fit$data}. The frame has one row per
 likelihood-contributing row, so \code{nrow(model.frame(fit))} equals \code{nobs(fit)}.
 Rows with a masked response are left out. Rows with a missing \code{mi()}
-predictor are kept, because the fit uses them.
+predictor are kept, because the fit uses them. Factors keep the contrasts
+used in the fit. An \code{offset()} term, weights and latent variables are not
+included, so a function that refits this frame by least squares, such as
+\code{lmtest::bptest()}, tests a different model.
 
 \code{df.residual()} returns \code{nobs(fit)} minus the parameter count stored on
 \code{\link[=logLik]{logLik()}} as attribute \code{"df"} (the same count \code{logLik.gllvmTMB_multi()}

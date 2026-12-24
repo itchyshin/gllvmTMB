@@ -1739,9 +1739,14 @@ nobs.gllvmTMB_multi <- function(object, ...) {
 #' design from `fit$formula` and `fit$data`. The frame has one row per
 #' likelihood-contributing row, so `nrow(model.frame(fit))` equals `nobs(fit)`.
 #' Rows with a masked response are left out. Rows with a missing `mi()`
-#' predictor are kept, because the fit uses them.
+#' predictor are kept, because the fit uses them. Factors keep the contrasts
+#' used in the fit. An `offset()` term, weights and latent variables are not
+#' included, so a function that refits this frame by least squares, such as
+#' `lmtest::bptest()`, tests a different model.
 #' @exportS3Method stats::model.frame
 model.frame.gllvmTMB_multi <- function(formula, ...) {
+  ## With new data, stats' default method builds the frame, as it always has.
+  if ("data" %in% ...names()) return(NextMethod())
   .gllvmTMB_fit_training_frame(formula, ...)
 }
 
@@ -1755,7 +1760,14 @@ terms.gllvmTMB_multi <- function(x, ...) {
 #' @exportS3Method stats::model.matrix
 model.matrix.gllvmTMB_multi <- function(object, ...) {
   mf <- .gllvmTMB_fit_training_frame(object)
-  stats::model.matrix(stats::terms(mf), mf, ...)
+  if ("contrasts.arg" %in% ...names()) {
+    return(stats::model.matrix(stats::terms(mf), mf, ...))
+  }
+  ## The coding used in the fit, not the current options("contrasts").
+  stats::model.matrix(
+    stats::terms(mf), mf,
+    contrasts.arg = attr(object$tmb_data$X_fix, "contrasts"), ...
+  )
 }
 
 #' @exportS3Method stats::model.frame

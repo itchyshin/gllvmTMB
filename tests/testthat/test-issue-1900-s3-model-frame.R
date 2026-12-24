@@ -106,3 +106,31 @@ test_that("#1900: model.matrix(fit) forwards contrasts.arg", {
       contrasts.arg = list(trait = "contr.sum"))
   )
 })
+
+test_that("#1900: model.matrix(fit) keeps the contrasts used in the fit", {
+  d <- .gllvm_1900_long()
+  d$group <- factor(rep(rep(c("a", "b", "c", "d"), 10L), each = 2L))
+  fit <- withr::with_options(
+    list(contrasts = c("contr.sum", "contr.poly")),
+    suppressMessages(suppressWarnings(gllvmTMB(
+      value ~ 0 + trait + group + indep(1 | site),
+      data = d, unit = "site", family = gaussian(),
+      control = gllvmTMBcontrol(se = FALSE)
+    )))
+  )
+  X <- withr::with_options(
+    list(contrasts = c("contr.treatment", "contr.poly")),
+    stats::model.matrix(fit)
+  )
+  expect_identical(colnames(X), names(stats::coef(fit)))
+  expect_equal(unname(X[, ]), unname(as.matrix(fit$tmb_data$X_fix)[, ]))
+})
+
+test_that("#1900: model.frame(fit, data = ) still builds a frame for new data", {
+  fit <- .gllvm_1900_fit()
+  new <- fit$data[1:5, ]
+  expect_equal(
+    stats::model.frame(fit, data = new),
+    stats::model.frame(fit$formula, data = new)
+  )
+})

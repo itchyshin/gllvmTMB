@@ -1,7 +1,8 @@
 # gllvmTMB development
 
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
-  `gllvmTMB()` fits. The frame has one row per response cell the fit used.
+  `gllvmTMB()` fits. The frame has one row per response cell the fit used,
+  and holds the fixed effects only: no offset, weights or latent variables.
   `df.residual()` is `nobs(fit)` minus the number of parameters, a convention
   that ignores latent variables. Because it is no longer `NULL`, functions such
   as `lmtest::coeftest()` now use a t test instead of a z test, so their
@@ -17,8 +18,9 @@
 
 * The `formula` column of `anova()` now shows the formula given to
   `gllvmTMB()`, with a rank `d` shown as a number, instead of the fixed effects
-  only. Fits that differ only in rank can now be told apart. The test
-  statistics are unchanged (refs #2011).
+  only. Fits that differ only in rank can now be told apart. When ranks were
+  chosen for you, it shows the formula of the chosen fit, which can be worded
+  differently from yours. The test statistics are unchanged (refs #2011).
 
 * A malformed `pedigree =` in an `animal_*()` term now stops with the pedigree
   error instead of reporting that `phylo_vcv` is missing. A fit whose

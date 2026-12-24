@@ -2824,6 +2824,9 @@ expand_multinomial_response <- function(formula, data, family, trait_col,
     mn_new[[".multinom_L_"]]     <- as.integer(L)
     other_lvls <- setdiff(unique(as.character(data[[trait_col]])), mn_trait)
     ps_levels  <- paste0(mn_trait, ":", cats[-1L])
+    .multinomial_check_contrast_names(
+      c(other_lvls, ps_levels), c(other_lvls, rep(mn_trait, L))
+    )
     combined <- rbind(other, mn_new)
     combined[[trait_col]] <- factor(as.character(combined[[trait_col]]),
                                     levels = c(other_lvls, ps_levels))
@@ -2919,6 +2922,7 @@ expand_multinomial_response <- function(formula, data, family, trait_col,
   orig_trait  <- as.character(data[[trait_col]])[idx]
   orig_levels <- unique(as.character(data[[trait_col]]))
   ps_levels   <- unlist(lapply(orig_levels, function(ol) paste0(ol, ":", cats[-1L])))
+  .multinomial_check_contrast_names(ps_levels, rep(orig_levels, each = L))
   new[[trait_col]] <- factor(paste0(orig_trait, ":", cats[contrast + 1L]),
                              levels = ps_levels)
   new[[resp]] <- as.numeric(yint[idx] == (contrast + 1L))   # 0/1 one-hot indicator
@@ -2928,6 +2932,22 @@ expand_multinomial_response <- function(formula, data, family, trait_col,
   list(data = new, family = multinomial(baseline = requested_baseline),
        expanded = TRUE, source_row = idx,
        K = K, categories = cats, baseline = cats[1L])
+}
+
+## Two traits must not get the same "<trait>:<category>" name. `traits` is the
+## user's trait behind each of `names`.
+.multinomial_check_contrast_names <- function(names, traits) {
+  clash <- names[duplicated(names)]
+  if (length(clash) > 0L) {
+    clash <- clash[[1L]]
+    from <- unique(traits[names == clash])
+    cli::cli_abort(c(
+      "Two traits would get the same name {.val {clash}}.",
+      "x" = "{.fn multinomial} names its contrasts {.val <trait>:<category>}, and that name fits the traits {.val {from}}.",
+      ">" = "Rename one of these traits or the category, for example without the colon."
+    ), class = "gllvmTMB_multinomial_name_clash", call = NULL)
+  }
+  invisible(NULL)
 }
 
 ## Guess a response-column name for long-format formula hints, never the trait

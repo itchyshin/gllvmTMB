@@ -14,6 +14,13 @@
 ## (1) Tensor-product Gauss-Hermite grid
 ## ---------------------------------------------------------------------------
 
+## Check representability before coercion: as.integer(Inf) and oversized
+## doubles otherwise produce a warning followed by an indeterminate guard.
+.aghq_is_count <- function(x, minimum = 1L) {
+  is.numeric(x) && !is.complex(x) && is.null(dim(x)) && length(x) == 1L &&
+    is.finite(x) && x >= minimum && x <= .Machine$integer.max && x == floor(x)
+}
+
 ## Physicists' Gauss-Hermite nodes/weights for weight function exp(-x^2), via
 ## Golub-Welsch: the nodes are eigenvalues of the symmetric tridiagonal Jacobi
 ## matrix for Hermite polynomials (zero diagonal, off-diagonal sqrt(i/2)), and
@@ -21,8 +28,26 @@
 ## adding `statmod` as a dependency (not currently in DESCRIPTION Imports) for
 ## ~15 lines of linear algebra.
 .gauss_hermite_physicist <- function(k) {
-  if (!is.numeric(k) || length(k) != 1L || !is.finite(k) || k < 1 || k != as.integer(k)) {
-    stop(".gauss_hermite_physicist: k must be a positive integer.", call. = FALSE)
+  if (!.aghq_is_count(k)) {
+    cli::cli_abort(c(
+      "{.fn .gauss_hermite_physicist}: k must be a positive integer.",
+      ">" = "Pass one finite whole node count, such as {.code 5L}."
+    ))
+  }
+  if (as.double(k)^2 > .Machine$integer.max) {
+    cli::cli_abort(c(
+      "The Gauss-Hermite Jacobi matrix is too large for the eigensolver.",
+      ">" = "Choose a smaller node count {.arg k}."
+    ))
+  }
+  ## At this order the outer physicists' weights are already below
+  ## double precision's subnormal range. Avoid a dense eigendecomposition
+  ## that cannot produce a usable rule, regardless of available memory.
+  if (k >= 512L) {
+    cli::cli_abort(c(
+      "The Gauss-Hermite rule has unrepresentable outer weights.",
+      ">" = "Choose a smaller node count {.arg k}."
+    ))
   }
   k <- as.integer(k)
   if (k == 1L) {
@@ -39,6 +64,28 @@
   nodes <- nodes[ord]
   first_row <- eig$vectors[1, ord]
   weights <- sqrt(pi) * first_row^2
+  ## Some LAPACK implementations zero small eigenvector components. Recover
+  ## those weights from the orthonormal Hermite recurrence (Christoffel sum).
+  lost <- which(weights == 0)
+  if (length(lost)) {
+    x <- nodes[lost]
+    prev <- rep(0, length(x))
+    cur <- rep(1, length(x))
+    ss <- cur
+    for (j in seq_len(k - 1L)) {
+      next_p <- sqrt(2 / j) * x * cur - sqrt((j - 1) / j) * prev
+      ss <- ss + next_p^2
+      prev <- cur
+      cur <- next_p
+    }
+    weights[lost] <- sqrt(pi) / ss
+  }
+  if (any(!is.finite(nodes)) || any(!is.finite(weights) | weights <= 0)) {
+    cli::cli_abort(c(
+      "The Gauss-Hermite rule has non-finite nodes or unrepresentable weights.",
+      ">" = "Choose a smaller node count {.arg k}."
+    ))
+  }
   list(nodes = nodes, weights = weights)
 }
 
@@ -78,10 +125,26 @@
 ##     dimension j's z-coordinate (probabilists' scale, unadapted at mode 0,
 ##     scale I), and logw is the log of the per-row product weight.
 .aghq_grid <- function(d, k) {
-  if (!is.numeric(d) || length(d) != 1L || !is.finite(d) || d < 1 || d != as.integer(d)) {
-    stop(".aghq_grid: d must be a positive integer.", call. = FALSE)
+  if (!.aghq_is_count(d)) {
+    cli::cli_abort(c(
+      "{.fn .aghq_grid}: d must be a positive integer.",
+      ">" = "Pass one finite whole latent dimension, such as {.code 2L}."
+    ))
+  }
+  if (!.aghq_is_count(k)) {
+    cli::cli_abort(c(
+      "{.fn .aghq_grid}: k must be a positive integer.",
+      ">" = "Pass one finite whole node count, such as {.code 5L}."
+    ))
   }
   d <- as.integer(d)
+  k <- as.integer(k)
+  if (as.double(k)^d * d > .Machine$integer.max) {
+    cli::cli_abort(c(
+      "The AGHQ tensor grid exceeds the supported matrix index range.",
+      ">" = "Choose a smaller dimension {.arg d} or node count {.arg k}."
+    ))
+  }
   gh <- .gauss_hermite_physicist(k)
   u <- gh$nodes            # physicists' 1-D nodes
   w <- gh$weights          # physicists' 1-D weights
@@ -94,8 +157,8 @@
 
   # Tensor product across d dimensions via expand.grid (k^d rows), keeping
   # column j = dimension j throughout.
-  idx <- do.call(expand.grid, rep(list(seq_len(k)), d))
-  idx <- as.matrix(idx)[, rev(seq_len(d)), drop = FALSE]  # dimension-1 varies fastest
+  idx <- expand.grid(rep(list(seq_len(k)), d), KEEP.OUT.ATTRS = FALSE)
+  idx <- as.matrix(idx)[, rev(seq_len(d)), drop = FALSE]  # preserve template row order
   nodes <- matrix(z1[idx], nrow = nrow(idx), ncol = d)
   logw <- rowSums(matrix(log_w1[idx], nrow = nrow(idx), ncol = d))
 
@@ -189,9 +252,14 @@
   tolower(paste(out, collapse = " "))
 }
 
+.aghq_tier_label <- function(tier) {
+  out <- tryCatch(as.character(tier), error = function(e) character(0))
+  tolower(paste(out[!is.na(out) & nzchar(out)], collapse = " "))
+}
+
 .aghq_start_index <- function(family, tier) {
   family <- .aghq_family_label(family)
-  tier <- tolower(as.character(tier))
+  tier <- .aghq_tier_label(tier)
 
   high_curvature <- c(
     "tweedie", "ordinal", "ordinal_probit", "ordinal_logit",
@@ -220,7 +288,7 @@
 ## cells default to nlminb as the safe choice.
 .aghq_optimizer_table <- function(family, tier) {
   family <- .aghq_family_label(family)  # same coercion defect as #844
-  tier <- tolower(as.character(tier))
+  tier <- .aghq_tier_label(tier)
 
   if (grepl("binomial", family) && grepl("jj", tier)) {
     return(list(optimizer = "lbfgsb", reason = "binomial-jj: lbfgsb measured 2.54x faster"))
@@ -254,8 +322,14 @@
     optArgs$factr <- 1e-12 / .Machine$double.eps
   }
 
-  user_k <- control$aghq
-  if (is.numeric(user_k) && length(user_k) == 1L && user_k >= 1) {
+  user_k <- control[["aghq"]]
+  if (is.numeric(user_k) && !.aghq_is_count(user_k, 0L)) {
+    cli::cli_abort(c(
+      "Numeric {.arg aghq} must be a single non-negative integer.",
+      ">" = "Pass a positive whole node count, or use {.code aghq = \"auto\"}."
+    ))
+  }
+  if (is.numeric(user_k) && user_k >= 1) {
     k <- as.integer(user_k)
     reason <- sprintf(
       "user override: aghq = %d (node ladder not consulted); optimizer = %s (%s)",
@@ -268,7 +342,9 @@
   k <- .AGHQ_K_LADDER[start_idx]
   reason <- sprintf(
     "family = %s, tier = %s: start k = %d on ladder {%s} (floor %d, RSP 2002); climb until objective stops moving; optimizer = %s (%s)",
-    family, tier, k, paste(.AGHQ_K_LADDER, collapse = ","), .AGHQ_K_FLOOR,
+    if (is.character(family) && length(family) == 1L && !is.na(family)) family else .aghq_family_label(family),
+    if (is.character(tier) && length(tier) == 1L && !is.na(tier)) tier else .aghq_tier_label(tier),
+    k, paste(.AGHQ_K_LADDER, collapse = ","), .AGHQ_K_FLOOR,
     opt$optimizer, opt$reason
   )
   list(k = k, optimizer = opt$optimizer, optArgs = optArgs, reason = reason)
@@ -309,7 +385,7 @@
 ## a deliberate request and is never vetoed here. The cutoff is a default, not a
 ## prohibition.
 .aghq_auto_gate <- function(control, gate_table, n_traits, q, n) {
-  if (!identical(control$aghq, "auto")) {
+  if (!identical(control[["aghq"]], "auto")) {
     return(NULL)
   }
   dec <- .aghq_auto_decide(gate_table, n_traits, q, n)
@@ -332,20 +408,32 @@
     return(decline("auto: gate table missing or empty -- reliability first, declining to Laplace"))
   }
   needed <- c("block", "size", "n_components", "treewidth", "route", "reason")
-  if (!all(needed %in% names(gate_table))) {
-    return(decline("auto: gate table missing expected columns -- reliability first, declining to Laplace"))
+  if (!all(needed %in% names(gate_table)) || anyDuplicated(names(gate_table))) {
+    return(decline("auto: gate table missing expected columns or has duplicate names -- reliability first, declining to Laplace"))
   }
-  quad_rows <- gate_table[gate_table$route == "quadrature", , drop = FALSE]
+  route <- gate_table$route
+  if ((!is.character(route) && !is.factor(route)) || !is.null(dim(route)) ||
+      anyNA(route) || !all(route %in% c("quadrature", "laplace"))) {
+    return(decline("auto: gate table has malformed routes -- reliability first, declining to Laplace"))
+  }
+  quad_rows <- gate_table[route == "quadrature", , drop = FALSE]
   if (nrow(quad_rows) == 0L) {
     return(decline("auto: gate found no affordable quadrature-routed block -- staying with Laplace"))
   }
-  if (!is.numeric(n_traits) || length(n_traits) != 1L || is.na(n_traits) || n_traits < 1) {
+  if (!.aghq_is_count(n_traits)) {
     return(decline("auto: n_traits not resolvable -- reliability first, declining to Laplace"))
   }
-  if (!is.numeric(q) || length(q) != 1L || is.na(q) || q < 1) {
+  if (!.aghq_is_count(q)) {
     return(decline("auto: latent dimension q not resolvable -- reliability first, declining to Laplace"))
   }
-  if (any(is.na(quad_rows$treewidth))) {
+  valid_counts <- function(x, minimum) {
+    is.numeric(x) && !is.complex(x) && is.null(dim(x)) &&
+      all(is.finite(x) & x >= minimum & x <= .Machine$integer.max & x == floor(x))
+  }
+  if (!valid_counts(quad_rows$size, 1L) || !valid_counts(quad_rows$n_components, 1L)) {
+    return(decline("auto: gate reports invalid component counts -- reliability first, declining to Laplace"))
+  }
+  if (!valid_counts(quad_rows$treewidth, 0L) || any(quad_rows$treewidth >= quad_rows$size)) {
     return(decline("auto: gate reports an unresolved treewidth -- reliability first, declining to Laplace"))
   }
 

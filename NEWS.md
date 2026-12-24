@@ -1,5 +1,10 @@
 # gllvmTMB (development version)
 
+* `meta_V(V = V)` in the model formula now supplies the sampling-covariance
+  matrix to the fit automatically. You no longer need to repeat the same matrix
+  as `known_V = V` unless you want to pass it explicitly; if both are given they
+  must match (refs #2157).
+
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
   and holds the fixed effects only: no offset, weights or latent variables.

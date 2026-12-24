@@ -6409,7 +6409,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (is.null(known_V))
       cli::cli_abort(c(
         "equalto() found in formula but {.arg known_V} is NULL.",
-        ">" = "Pass {.code known_V = V} to {.fn gllvmTMB} (e.g. built with {.fn block_V})."
+        ">" = "Add {.fn meta_V}(V = V) to the formula, or pass {.code known_V = V} to {.fn gllvmTMB} (e.g. built with {.fn block_V})."
       ))
     V <- as.matrix(known_V)
     if (!isTRUE(all.equal(nrow(V), n_obs)) || !isTRUE(all.equal(ncol(V), n_obs)))

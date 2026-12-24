@@ -7,10 +7,8 @@
 meta_V(V, type = "exact")
 }
 \arguments{
-\item{V}{Known sampling variance or covariance marker. In current
-exact-additive fits, pass the actual matrix via the top-level
-\verb{known_V =} argument to \code{\link[=gllvmTMB]{gllvmTMB()}}. Formula-level \code{V = V} names
-the marker and keeps the syntax aligned with \code{drmTMB::meta_V()}.}
+\item{V}{Square sampling-error covariance matrix (\code{n_obs} by \code{n_obs}),
+aligned to the stacked data rows. Evaluated in the formula environment.}
 
 \item{type}{Sampling-covariance mode. \code{"exact"} is implemented.
 \code{"proportional"} is not implemented and fails clearly in the formula
@@ -27,9 +25,11 @@ covariance). \code{\link[=meta_known_V]{meta_known_V()}} is retained as a soft-d
 names desugar identically in the formula parser.
 }
 \details{
-Pass the matrix \code{V} via the top-level \code{known_V = V} argument to
-\code{\link[=gllvmTMB]{gllvmTMB()}} when using the exact-additive (default) form. For
-block-diagonal within-study correlation, build \code{V} via \code{\link[=block_V]{block_V()}}.
+Pass the sampling-covariance matrix as \code{V = V} in the formula. The
+matrix is taken from the formula environment and wired automatically as
+\code{\link[=gllvmTMB]{gllvmTMB()}}'s \code{known_V}. You may still pass \code{known_V = V} explicitly
+(it must match). For block-diagonal within-study correlation, build \code{V}
+via \code{\link[=block_V]{block_V()}}.
 \code{type = "proportional"} is not implemented and is deliberately rejected
 rather than silently treated as exact.
 }
@@ -47,7 +47,7 @@ V <- diag(df$sampling_var)
 fit <- gllvmTMB(
   value ~ 0 + trait + latent(0 + trait | site, d = 1) +
     meta_V(V = V, type = "exact"),
-  data = df, trait = "trait", unit = "site", known_V = V
+  data = df, trait = "trait", unit = "site"
 )
 }
 }

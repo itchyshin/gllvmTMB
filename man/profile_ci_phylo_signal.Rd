@@ -41,6 +41,13 @@ near it do not converge, when they show that the fitted model is not at
 its maximum (a fit that never left its starting values, for example), or
 when the likelihood is the same at every value of \eqn{H^2_t}.
 
+Limits do not depend on the units of the response, with one exception. When
+the model holds the residual SD fixed, as it does with an observation-level
+\code{latent()}, it uses 1/1000 of the SD of the response but never less than
+1e-6. For a response with an SD near 1e-6 that is a different model, so the
+signal and its limits change. A warning says so when 1e-6 is more than a
+tenth of the SD of a trait. Divide such a response by its SD and refit.
+
 With \code{common = TRUE} the likelihood can have several maxima. The refits
 start from a range of shared variances, but a better solution can still be
 missed, and a limit would then be too close to the estimate.

@@ -536,6 +536,7 @@ profile_phylo_signal <- function(
       class = "gllvmTMB_phylo_signal_profile_unavailable"
     )
   }
+  .phylo_signal_warn_residual_floor(fit)
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)
   if (is.null(trait_idx)) {

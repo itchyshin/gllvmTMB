@@ -582,9 +582,10 @@ extract_phylo_signal <- function(
       class = "gllvmTMB_phylo_signal_no_phylo_tier"
     )
   }
-  ## With `ci = TRUE` the interval route gives this warning.
+  ## With `ci = TRUE` the interval route gives these warnings.
   if (!isTRUE(ci)) {
     .phylo_signal_warn_omitted_terms(fit)
+    .phylo_signal_warn_residual_floor(fit)
   }
   ## Liability-family advisory: for the fixed-latent-residual categorical
   ## families the conventional (Mizuno et al. 2025) H^2 denominator includes

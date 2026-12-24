@@ -63,17 +63,55 @@ extract_latent_scores <- function(x, level = c("unit", "unit_obs")) {
   UseMethod("extract_latent_scores")
 }
 
+.latent_scores_level <- function(level) {
+  if (identical(level, c("unit", "unit_obs")) || is.null(level)) {
+    return("unit")
+  }
+  choices <- c("unit", "unit_obs", "B", "W")
+  idx <- if (is.character(level) && length(level) == 1L && !is.na(level)) {
+    pmatch(level, choices)
+  } else {
+    NA_integer_
+  }
+  if (is.na(idx)) {
+    cli::cli_abort(c(
+      "Invalid latent score {.arg level}.",
+      ">" = "Choose one of {.val unit} or {.val unit_obs}."
+    ))
+  }
+  choices[[idx]]
+}
+
+.latent_scores_matrix <- function(z) {
+  if (is.null(z)) {
+    return(NULL)
+  }
+  checked <- if (inherits(z, "Matrix")) as.matrix(z) else z
+  if (!is.matrix(checked) || !is.numeric(checked) || any(!is.finite(checked))) {
+    cli::cli_abort(c(
+      "Latent scores must be a finite numeric matrix.",
+      ">" = "Supply the original fitted model or simulation with its intact latent score matrix."
+    ))
+  }
+  for (nm in dimnames(z)) {
+    if (!is.null(nm) && (anyNA(nm) || any(!nzchar(nm)) || anyDuplicated(nm))) {
+      cli::cli_abort(c(
+        "Latent score row or column names are missing or duplicated.",
+        ">" = "Supply scores with unique, non-empty unit and latent-axis names."
+      ))
+    }
+  }
+  z
+}
+
 #' @export
 extract_latent_scores.gllvmTMB_multi <- function(x, level = c("unit", "unit_obs")) {
-  if (length(level) > 1L) {
-    level <- match.arg(level)
-  }
-  level <- match.arg(level, c("unit", "unit_obs", "B", "W"))
+  level <- .latent_scores_level(level)
   ord <- extract_ordination(x, level = level, component = "innovation")
   if (is.null(ord)) {
     return(NULL)
   }
-  ord$scores
+  .latent_scores_matrix(ord[["scores"]])
 }
 
 #' @export
@@ -83,25 +121,22 @@ extract_latent_scores.gllvmTMB_va <- function(x, level = c("unit", "unit_obs")) 
 
 #' @export
 extract_latent_scores.gllvmTMB_site_trait_sim <- function(x, level = c("unit", "unit_obs")) {
-  if (length(level) > 1L) {
-    level <- match.arg(level)
+  level <- .normalise_level(.latent_scores_level(level), arg_name = "level")
+  truth <- if (is.list(x)) x[["truth"]] else NULL
+  if (!is.list(truth)) {
+    cli::cli_abort(c(
+      "The simulation has no valid {.field truth} list.",
+      ">" = "Supply an intact object returned by {.fn simulate_site_trait}."
+    ))
   }
-  level <- match.arg(level, c("unit", "unit_obs", "B", "W"))
-  level <- .normalise_level(level, arg_name = "level")
-  z <- if (level == "B") x$truth$z_B else x$truth$z_W
-  if (is.null(z)) {
-    return(NULL)
-  }
-  z
+  z <- if (level == "B") truth[["z_B"]] else truth[["z_W"]]
+  .latent_scores_matrix(z)
 }
 
 #' @export
 extract_latent_scores.default <- function(x, level = c("unit", "unit_obs")) {
   cli::cli_abort(c(
     "No method for {.fn extract_latent_scores} for objects of class {.cls {class(x)[1]}}.",
-    "i" = paste0(
-      "Expected a fitted {.cls gllvmTMB_multi} object or a ",
-      "{.cls gllvmTMB_site_trait_sim} from {.fn simulate_site_trait}."
-    )
+    ">" = "Pass a fitted {.cls gllvmTMB_multi} or {.cls gllvmTMB_va} object, or a {.cls gllvmTMB_site_trait_sim} from {.fn simulate_site_trait}."
   ))
 }

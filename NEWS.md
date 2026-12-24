@@ -1,5 +1,13 @@
 # gllvmTMB (development version)
 
+* `select_lv()` no longer changes the chosen rank, or stops with "no eligible
+  fit", just because the rows of the data are in a different order. The fits
+  themselves were already the same; what changed was the positive-definite
+  Hessian flag, which decided eligibility. A Hessian whose smallest eigenvalue
+  is negative only within numerical precision now stays eligible. A Hessian
+  that is clearly not positive-definite is still left out. The default
+  criterion, rank grid and other selection rules are unchanged (refs #2187).
+
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
   and holds the fixed effects only: no offset, weights or latent variables.

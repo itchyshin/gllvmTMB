@@ -5,7 +5,8 @@
 ## provides the profile path. The three CI methods together (profile +
 ## wald + bootstrap) complete Lane 1 / A3 of Phase B-INF (Design 58).
 ##
-## Policy (mirrors `profile_ci_phylo_signal`):
+## Policy. (`profile_ci_phylo_signal()` has its own rule: an exact profile for
+## a lone phylo_indep() + indep(), this Wald interval otherwise.)
 ##
 ## * 2-component case -- `use$phylo_diag && use$diag_species &&
 ##   !use$rr_B && !use$diag_B`: H^2 is a closed-form ratio of two
@@ -57,6 +58,8 @@
       "i" = "Refit with {.code phylo_latent()}."
     ))
   }
+  .phylo_signal_warn_omitted_terms(fit)
+  .phylo_signal_warn_residual_floor(fit)
   invisible(TRUE)
 }
 
@@ -241,8 +244,8 @@
 
 #' Wald (delta-method) CI for per-trait phylogenetic signal H^2
 #'
-#' Companion to [profile_ci_phylo_signal()]. Mirrors the same
-#' 2-component-vs-richer-case policy:
+#' Companion to [profile_ci_phylo_signal()], which returns this interval
+#' for every model it cannot profile. Two cases:
 #'
 #' * 2-component (`phylo_diag` + `diag_species`, no species-level
 #'   latent or additional diagonal-Psi term at the unit tier): closed-form delta-method on

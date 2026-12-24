@@ -375,7 +375,7 @@
 #' its raw logit parameter, by name, index, or linear combination, are rejected.
 #' Nonlinear targets such as communality, full-covariance repeatability, and
 #' correlations are not routed through this function. The phylogenetic-signal
-#' extractor documents its narrower two-component profile route; other
+#' extractor documents its own profile route, which covers one model; other
 #' nonlinear extractors state explicitly when only Wald, bootstrap, or point
 #' estimates are available.
 #'

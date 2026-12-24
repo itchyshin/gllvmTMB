@@ -721,7 +721,13 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
   far <- outside
   dev_far <- dev_outside
   thorough <- FALSE
-  for (iter in seq_len(60L)) {
+  for (iter in seq_len(80L)) {
+    if (iter == 21L && !thorough) {
+      ## Refits from one start are switching between solutions.
+      thorough <- TRUE
+      outside <- far
+      dev_outside <- dev_far
+    }
     fraction <- (sqrt(cutoff) - root(dev_inside)) /
       (root(dev_outside) - root(dev_inside))
     fraction <- if (iter %% 4L == 0L) 0.5 else min(max(fraction, 0.02), 0.98)

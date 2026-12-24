@@ -645,6 +645,19 @@ test_that("common = TRUE: no refit stops in a poor split of the shared variance"
   )
 })
 
+test_that("common = TRUE: refits that switch between two solutions still give the limit", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## The upper limit for trait 3 was NA: the search from one start closed in on
+  ## a false jump and used up its steps.
+  fit <- phylo_h2_common_fit(phylo_h2_obs_data(
+    41, n_sp = 30L, n_sites = 5L,
+    phy = c(0.3, 1, 2), non = c(1, 0.02, 0.1), load = c(0.8, 0.4, -0.3)
+  ))
+  expect_no_warning(ci <- profile_ci_phylo_signal(fit, trait_idx = 3L))
+  expect_equal(ci$upper, 0.959, tolerance = 2e-3)
+})
+
 ## ---- Units of the response -------------------------------------------------
 
 test_that("a fit that never left its starting values gives no limits", {

@@ -38,6 +38,13 @@ A bound is \code{NA}, with a warning that gives the reason, when the refits
 near it do not converge or when they show that the fitted model is not at
 its maximum.
 
+With few species a profile interval can cover less often than its level
+says. In one check with 40 species, 5 sites, 3 traits, an
+observation-level \code{latent()} and maximum likelihood (339 simulated
+datasets), 95\% intervals held the true \eqn{H^2} of 0.71, 0.56 and 0.25
+in 87\%, 79\% and 94\% of the datasets. Most misses were intervals that lay
+too low.
+
 For every other model, including
 \code{phylo_latent(species, d, unique = TRUE)} with
 \code{indep(0 + trait | species)}, no profile is available. The function says

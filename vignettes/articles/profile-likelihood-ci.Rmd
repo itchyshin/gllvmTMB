@@ -250,7 +250,9 @@ species-level variance. When `phylo_indep(0 + trait | species)` and
 refits the model with the signal held exactly at each candidate value and
 returns a profile-likelihood interval. Site-level terms may be present, and
 `unit` may or may not be the species column. A limit that the refits cannot
-establish is `NA`, with a warning that gives the reason. For every other model, including
+establish is `NA`, with a warning that gives the reason. With few species these intervals can
+cover too rarely; `?profile_ci_phylo_signal` gives the one check made so far.
+For every other model, including
 `phylo_latent(species, d, unique = TRUE)` with `indep(0 + trait | species)`,
 `extract_phylo_signal()` says that no profile is available and returns
 numerical-Wald bounds labelled `"wald(numeric)"`. No general profile is

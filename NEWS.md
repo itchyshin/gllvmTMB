@@ -1,5 +1,36 @@
 # gllvmTMB development
 
+* `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
+  `gllvmTMB()` fits. The frame has one row per response cell the fit used,
+  and holds the fixed effects only: no offset, weights or latent variables.
+  `df.residual()` is `nobs(fit)` minus the number of parameters, a convention
+  that ignores latent variables. Because it is no longer `NULL`, functions such
+  as `lmtest::coeftest()` now use a t test instead of a z test, so their
+  p-values are larger in small samples (refs #1900, refs #1901).
+
+* `block_V()` now stops when `sampling_var` contains an infinite value, which
+  used to give `Inf` and `NaN` entries in the covariance matrix. Drop such rows
+  before calling it (refs #2126).
+
+* When a missing fixed covariate stops a temporal `gllvmTMB()` fit, the error
+  now names the covariate and the first affected series and time. Fits that ran
+  before still run (refs #1866).
+
+* The `formula` column of `anova()` now shows the formula given to
+  `gllvmTMB()`, with a rank `d` shown as a number, instead of the fixed effects
+  only. Fits that differ only in rank can now be told apart. When ranks were
+  chosen for you, it shows the formula of the chosen fit, which can be worded
+  differently from yours. The test statistics are unchanged (refs #2011).
+
+* A malformed `pedigree =` in an `animal_*()` term now stops with the pedigree
+  error instead of reporting that `phylo_vcv` is missing. A fit whose
+  relationship matrix comes from another source, such as `phylo_vcv =`, still
+  runs as before (refs #1981).
+
+* The argument checks behind `extract_Gamma()`,
+  `predict_cross_covariance()` and `extract_coevolution_modules()` now say
+  what to pass; the first line of each error is unchanged (refs #1247).
+
 * Some `select_lv()` calls now stop with an error instead of choosing a rank.
   This happens when the compared ranks were fitted by different methods
   (Laplace, or quadrature with other nodes or another loading ridge), because

@@ -1070,6 +1070,8 @@ gllvmTMB <- function(
       ), class = "gllvmTMB_julia_unsupported_control")
     }
   }
+  ## Kept for anova()'s `formula` column; `formula` itself is rewritten below.
+  user_formula <- formula
   structured_rho_capture <- .parse_structured_rho_formula(formula, trait_col = trait, strip = FALSE)
   if (!is.null(control$fixed_effect_priors) && !is.null(structured_rho_capture$spec)) {
     cli::cli_abort(c("Fixed-effect priors do not yet support structured source attenuation.",
@@ -1426,6 +1428,9 @@ gllvmTMB <- function(
     ## inspect fit$call_long_format directly.
     fit$call_wide <- .call_wide
     fit$call_long_format <- rewrite$formula_long
+    fit$user_formula_text <- .gllvmTMB_formula_text(
+      user_formula, auto_d = fit$select_lv$selected_d
+    )
     fit$traits_meta <- list(
       trait_cols = rewrite$trait_cols,
       n_dropped = rewrite$n_dropped,
@@ -2396,6 +2401,7 @@ gllvmTMB <- function(
       ), .frequency = "once", .frequency_id = "gllvmTMB-multinomial-degeneracy")
     }
   }
+  .fit$user_formula_text <- .gllvmTMB_formula_text(user_formula)
   .fit
 }
 

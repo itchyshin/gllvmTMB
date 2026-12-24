@@ -26,21 +26,50 @@
 ## supported by this lightweight path; a future stage may add a full
 ## PARAMETER_MATRIX(Lambda) entry point for that case.
 
+## Reject lossy coercions, dimensioned scalars and non-finite counts before
+## calling seq_len(), performing integer arithmetic or allocating a matrix.
+.lambda_is_count <- function(x, minimum = 1L) {
+  is.numeric(x) && !is.object(x) && is.null(dim(x)) && length(x) == 1L &&
+    is.finite(x) && x >= minimum && x <= .Machine$integer.max && x == floor(x)
+}
+
+## Use double arithmetic for intermediate products, even for integer inputs.
+.lambda_packed_size <- function(p, rank) {
+  if (!.lambda_is_count(p) || !.lambda_is_count(rank) || rank > p)
+    cli::cli_abort(c(
+      "Loading dimensions must be positive integers with rank <= n_traits.",
+      ">" = "Pass a positive trait count and a rank between 1 and the trait count."
+    ))
+  size <- as.double(rank) * (as.double(p) - (rank - 1) / 2)
+  if (size > .Machine$integer.max)
+    cli::cli_abort(c(
+      "The packed loading vector exceeds the supported integer index range.",
+      ">" = "Reduce the number of traits or the loading rank."
+    ))
+  as.integer(size)
+}
+
+## Validated zero-based coordinates. Column j follows j complete strict-lower
+## columns, containing j * (p - 1) - j * (j - 1) / 2 entries in total.
+.lambda_packed_offset <- function(i, j, p, rank) {
+  if (j > i) return(NA_integer_)
+  if (i == j) return(as.integer(j + 1))
+  as.integer(as.double(rank) + as.double(j) * (p - 1) -
+               as.double(j) * (j - 1) / 2 + (i - j))
+}
+
 #' Translate a (i, j) Lambda position into the packed-theta index
 #' @keywords internal
 #' @noRd
 lambda_packed_index <- function(i, j, p, rank) {
-  if (j > i) return(NA_integer_)
-  if (i == j) return(j + 1L)         # 1-based for R
-  cursor <- rank + 1L                # first strict-lower coordinate in R
-  for (column in 0:(rank - 1L)) {
-    if (column >= p - 1L) next
-    for (row in seq.int(column + 1L, p - 1L)) {
-      if (row == i && column == j) return(cursor)
-      cursor <- cursor + 1L
-    }
-  }
-  cli::cli_abort("Internal loading coordinate is outside the packed triangle.")
+  .lambda_packed_size(p, rank)
+  if (!.lambda_is_count(i, 0L) || !.lambda_is_count(j, 0L) ||
+      i >= p || j >= rank)
+    cli::cli_abort(c(
+      "Internal loading coordinate is outside the packed triangle.",
+      ">" = "Pass zero-based integer coordinates with 0 <= i < p and 0 <= j < rank."
+    ))
+  .lambda_packed_offset(i, j, p, rank)
 }
 
 #' Build a TMB map + init pair from a Lambda constraint matrix
@@ -67,6 +96,13 @@ lambda_packed_index <- function(i, j, p, rank) {
 ## univariate random regressions (Design 79/80). Returns the 1-based indices
 ## into `theta_dep_chol` to pin (map off + init 0).
 dep_chol_crossblock_pins <- function(C, block_size) {
+  .lambda_packed_size(C, C)
+  if (!.lambda_is_count(block_size) || block_size > C || C %% block_size != 0)
+    cli::cli_abort(c(
+      "block_size must be a positive integer that divides C into complete blocks.",
+      ">" = "Pass the number of augmented columns per trait and a compatible total C."
+    ))
+  if (block_size == C) return(integer(0))
   blk <- (seq_len(C) - 1L) %/% block_size
   pins <- integer(0)
   idx <- C                              # diagonal entries occupy indices 1..C
@@ -93,6 +129,12 @@ dep_chol_crossblock_pins <- function(C, block_size) {
 ## T(T + 1) = two T x T Cholesky blocks. Same column-major packing as
 ## dep_chol_crossblock_pins(). Single-slope only (block_size = 2). Design 79 §4.
 dep_chol_parity_pins <- function(C) {
+  .lambda_packed_size(C, C)
+  if (C %% 2L != 0L)
+    cli::cli_abort(c(
+      "Parity pins require an even number of augmented columns C.",
+      ">" = "Pass two interleaved columns per trait (intercept and slope)."
+    ))
   pins <- integer(0)
   idx <- C                              # diagonal entries occupy indices 1..C
   for (j in seq_len(C)) {
@@ -114,6 +156,7 @@ dep_chol_parity_pins <- function(C) {
 .lambda_unestimable_rows <- function(M) {
   K <- ncol(M)
   rows <- integer(0)
+  if (K < 2L) return(rows)
   for (i in seq_len(min(nrow(M), K - 1L))) {
     lower <- M[i, seq_len(i)]
     upper <- M[i, (i + 1L):K]
@@ -128,7 +171,8 @@ dep_chol_parity_pins <- function(C) {
 .lambda_row_labels <- function(M, rows) {
   rn <- rownames(M)
   if (is.null(rn)) return(as.character(rows))
-  ifelse(nzchar(rn[rows]), rn[rows], as.character(rows))
+  labels <- rn[rows]
+  ifelse(!is.na(labels) & nzchar(trimws(labels)), labels, as.character(rows))
 }
 
 ## Column order for a constraint whose axis order carries no meaning (e.g.
@@ -168,12 +212,35 @@ dep_chol_parity_pins <- function(C) {
 }
 
 lambda_packed_map <- function(constraint, n_traits, rank, theta_init) {
+  expected <- .lambda_packed_size(n_traits, rank)
   if (!is.matrix(constraint))
-    cli::cli_abort("lambda_constraint entries must be matrices.")
+    cli::cli_abort(c(
+      "lambda_constraint entries must be matrices.",
+      ">" = "Pass an n_traits by rank matrix of numeric pins and NA entries."
+    ))
   if (nrow(constraint) != n_traits || ncol(constraint) != rank)
     cli::cli_abort(c(
       "lambda_constraint matrix has wrong dimensions.",
-      "i" = "expected {n_traits}x{rank}, got {nrow(constraint)}x{ncol(constraint)}."
+      "i" = "expected {n_traits}x{rank}, got {nrow(constraint)}x{ncol(constraint)}.",
+      ">" = "Supply one row per trait and one column per loading axis."
+    ))
+  ## matrix(NA, ...) is a common, valid all-free specification.
+  if (is.object(constraint) ||
+      !(is.numeric(constraint) || (is.logical(constraint) && all(is.na(constraint)))))
+    cli::cli_abort(c(
+      "lambda_constraint entries must be numeric matrices or all-NA logical matrices.",
+      ">" = "Use numeric values for pins and NA for free loadings."
+    ))
+  if (any(is.nan(constraint)) || any(is.infinite(constraint)))
+    cli::cli_abort(c(
+      "lambda_constraint pins must be finite numbers or NA, not NaN or Inf.",
+      ">" = "Replace non-finite pins with finite values or ordinary NA."
+    ))
+  if (!is.numeric(theta_init) || is.object(theta_init) || !is.null(dim(theta_init)) ||
+      length(theta_init) != expected || any(!is.finite(theta_init)))
+    cli::cli_abort(c(
+      "theta_init must be a finite numeric vector of packed length {expected}.",
+      ">" = "Supply the diagonal followed by the strict lower triangle in column-major order."
     ))
   map <- seq_along(theta_init)
   init <- theta_init
@@ -187,14 +254,14 @@ lambda_packed_map <- function(constraint, n_traits, rank, theta_init) {
       if (j > i) {
         ## Structural zero: a requested 0 is already satisfied.
         ## Any other pin has no packed-theta slot (#1418).
-        if (!isTRUE(all.equal(as.numeric(v), 0))) {
+        if (v != 0) {
           unsupported_i <- c(unsupported_i, i)
           unsupported_j <- c(unsupported_j, j)
           unsupported_v <- c(unsupported_v, as.numeric(v))
         }
         next
       }
-      idx <- lambda_packed_index(i - 1L, j - 1L, n_traits, rank)
+      idx <- .lambda_packed_offset(i - 1L, j - 1L, n_traits, rank)
       if (!is.na(idx)) {
         map[idx]  <- NA
         init[idx] <- v
@@ -210,19 +277,15 @@ lambda_packed_map <- function(constraint, n_traits, rank, theta_init) {
     if (is.na(d) || !isTRUE(all.equal(as.numeric(d), 0))) next
     for (i in seq_len(n_traits)) {
       if (i <= j || !is.na(constraint[i, j])) next
-      idx <- lambda_packed_index(i - 1L, j - 1L, n_traits, rank)
+      idx <- .lambda_packed_offset(i - 1L, j - 1L, n_traits, rank)
       if (!is.na(idx) && init[idx] == 0) init[idx] <- 0.5
     }
   }
   if (length(unsupported_i) > 0L) {
-    rn <- rownames(constraint)
-    row_lab <- if (!is.null(rn) && nzchar(rn[unsupported_i[1]])) {
-      rn[unsupported_i[1]]
-    } else {
-      as.character(unsupported_i[1])
-    }
+    row_lab <- .lambda_row_labels(constraint, unsupported_i[1])
     cn <- colnames(constraint)
-    col_lab <- if (!is.null(cn) && nzchar(cn[unsupported_j[1]])) {
+    col_lab <- if (!is.null(cn) && !is.na(cn[unsupported_j[1]]) &&
+                   nzchar(trimws(cn[unsupported_j[1]]))) {
       cn[unsupported_j[1]]
     } else {
       paste0("axis ", unsupported_j[1])

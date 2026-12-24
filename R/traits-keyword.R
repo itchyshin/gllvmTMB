@@ -74,6 +74,12 @@
 #' `traits(matches("^y[0-9]+$"))`, `traits(any_of(c("a", "b")))`, and
 #' bare names all work.
 #'
+#' With [ordinal_probit()] or [ordinal_logit()], a factor column is coded by its
+#' own `levels()`, in their own order, so the columns may have different
+#' levels. When the levels differ, the stacked response in `fit$data` holds the
+#' integer codes instead of the labels. Every trait of one [multinomial()] fit
+#' should have the same categories.
+#'
 #' Cells with `NA` responses are, by default, dropped via
 #' `pivot_longer(values_drop_na = TRUE)` -- the canonical complete-case
 #' behaviour. Passing `missing = miss_control(response = "include")` to
@@ -681,6 +687,11 @@ rewrite_traits_lhs <- function(
     is.na(as.matrix(data[trait_cols]))
   }
 
+  ## Levels of each factor response column, in that column's own order.
+  is_factor_traits <- !cbind_mode &&
+    all(vapply(data[trait_cols], is.factor, logical(1L)))
+  own_levels <- if (is_factor_traits) lapply(as.list(data)[trait_cols], levels)
+
   prepared_column_data <- .column_data_prepare(
     column_data = column_data,
     trait_col = "trait",
@@ -751,6 +762,16 @@ rewrite_traits_lhs <- function(
     data_long$.fail_wide_[cell_na] <- NA_real_
     if (drop_na_cells) data_long <- data_long[!cell_na, , drop = FALSE]
   } else {
+    ## pivot_longer() refuses to stack ordered factors whose levels differ.
+    ## Each trait is coded by its own column's levels below, so only the
+    ## "ordered" class has to go.
+    if (is_factor_traits && length(unique(lapply(data[trait_cols], class))) +
+          length(unique(own_levels)) > 2L) {
+      data[trait_cols] <- lapply(data[trait_cols], function(y) {
+        class(y) <- "factor"
+        y
+      })
+    }
     data_long <- tidyr::pivot_longer(
       data,
       cols = tidyselect::all_of(trait_cols),
@@ -836,15 +857,13 @@ rewrite_traits_lhs <- function(
     env = eval_env
   )
 
-  ## Stacking factor columns gives one factor with the union of their levels.
-  ## Keep each column's own levels when they differ from that union, so a trait
-  ## is not told that another column's levels are its unused ones (refs #1397).
-  if (!cbind_mode && is.factor(data_long$.y_wide_)) {
-    own_levels <- lapply(as.list(data)[trait_cols], levels)
-    stacked_levels <- levels(data_long$.y_wide_)
-    if (!all(vapply(own_levels, identical, logical(1L), stacked_levels))) {
-      attr(data_long, ".gllvmTMB_trait_levels") <- own_levels
-    }
+  ## Stacking factor columns gives one factor with the union of their levels,
+  ## in order of first appearance. That is not the order (or the coding) of
+  ## each column when the columns differ, so keep each column's own levels for
+  ## .traits_ordinal_codes() and expand_multinomial_response() (refs #1397).
+  if (length(unique(own_levels)) > 1L) {
+    attr(data_long, ".gllvmTMB_trait_levels") <-
+      structure(own_levels, response = ".y_wide_")
   }
 
   list(
@@ -860,6 +879,82 @@ rewrite_traits_lhs <- function(
     ## Traits written as cbind(successes, failures); empty when none.
     cbind_traits = cbind_traits
   )
+}
+
+## ---- Internal: categories of ordinal and multinomial responses ----------
+##
+## Family names in a resolved `family` argument (one family or a list).
+.gllvmTMB_family_names <- function(family) {
+  fams <- if (inherits(family, "family") || !is.list(family)) list(family) else family
+  vapply(fams, function(f) {
+    if (inherits(f, "family")) f <- f$family
+    if (is.character(f) && length(f)) f[[1L]] else NA_character_
+  }, character(1L), USE.NAMES = FALSE)
+}
+.gllvmTMB_ordinal_families <- c("ordinal_probit", "ordinal_logit")
+
+## Integer category codes of a stacked factor response: each trait is coded by
+## its own levels in their own order. `trait_levels` is a list by trait; a
+## trait without an entry uses the levels of the response factor.
+.ordinal_codes_by_trait <- function(y, trait, trait_levels = NULL) {
+  codes <- as.integer(y)
+  trait <- as.character(trait)
+  for (t in intersect(names(trait_levels), unique(trait))) {
+    rows <- which(trait == t)
+    codes[rows] <- match(as.character(y[rows]), trait_levels[[t]])
+  }
+  codes
+}
+
+## Wide traits() input, family known. Ordinal columns with different levels are
+## stacked as integer codes, so the coding survives any later subsetting. The
+## levels stay in the ".gllvmTMB_trait_levels" attribute. Columns that share
+## one level set are left alone. An ordinal list that also has multinomial() is
+## coded in expand_multinomial_response(), which needs the labels; any other
+## family still meets the factor-response error in the engine.
+.traits_ordinal_codes <- function(rewrite, data, family) {
+  d <- rewrite$data_long
+  fam <- .gllvmTMB_family_names(family)
+  if (!any(fam %in% .gllvmTMB_ordinal_families)) return(d)
+  cols <- intersect(rewrite$trait_cols, names(data))
+  is_fac <- vapply(data[cols], is.factor, logical(1L))
+  is_chr <- vapply(data[cols], is.character, logical(1L))
+  if (any(is_fac) && any(is_chr)) {
+    cli::cli_abort(c(
+      "{.fn traits}: factor and character columns cannot be combined for an ordinal family.",
+      "x" = "Character column{?s}: {.field {cols[is_chr]}}. Text does not say how its categories are ordered.",
+      ">" = "Make each one a factor with its levels in order, e.g. {.code factor(x, levels = c(\"low\", \"mid\", \"high\"))}."
+    ), class = "gllvmTMB_ordinal_order_unknown")
+  }
+  trait_levels <- attr(d, ".gllvmTMB_trait_levels", exact = TRUE)
+  if (!is.null(trait_levels) && all(fam %in% .gllvmTMB_ordinal_families)) {
+    d$.y_wide_ <- .ordinal_codes_by_trait(d$.y_wide_, d$trait, trait_levels)
+  }
+  d
+}
+
+## A character response that is not made of numbers has no known category
+## order. Stop before as.numeric() turns it into NA.
+.assert_ordinal_order_known <- function(formula, data, family) {
+  fam <- .gllvmTMB_family_names(family)
+  if (!any(fam %in% .gllvmTMB_ordinal_families) ||
+      !all(fam %in% c(.gllvmTMB_ordinal_families, "multinomial")) ||
+      !is.symbol(formula[[2L]])) {
+    return(invisible())
+  }
+  resp <- as.character(formula[[2L]])
+  y <- data[[resp]]
+  if (!is.character(y)) return(invisible())
+  text <- unique(y[!is.na(y) & is.na(suppressWarnings(as.numeric(y)))])
+  if (length(text)) {
+    cli::cli_abort(c(
+      "The ordinal response {.field {resp}} is text, so the order of its categories is not known.",
+      "x" = "Found {.val {utils::head(text, 5L)}}.",
+      ">" = "Make it a factor with its levels in order, e.g. {.code factor(x, levels = c(\"low\", \"mid\", \"high\"))}, or supply integer codes 1 to K.",
+      "i" = "In wide {.fn traits} data, do this for each response column."
+    ), class = "gllvmTMB_ordinal_order_unknown")
+  }
+  invisible()
 }
 
 ## ---- Internal: family-aware fix-up for wide cbind() calls (#1494) -------

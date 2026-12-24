@@ -1348,6 +1348,7 @@ gllvmTMB <- function(
         rewrite, family, family_long
       )
     }
+    rewrite$data_long <- .traits_ordinal_codes(rewrite, data, family)
     attr(
       rewrite$data_long,
       ".gllvmTMB_traits_n_dropped_response"
@@ -1875,9 +1876,13 @@ gllvmTMB <- function(
   ## Expand a multinomial() response into K-1 category-contrast pseudo-trait
   ## rows BEFORE desugar/parse so the ordinary trait grammar builds the
   ## per-category fixed-effect design. No-op for non-multinomial families.
-  .mn_expand <- expand_multinomial_response(formula, data, family, trait_col = trait)
+  .mn_expand <- expand_multinomial_response(
+    formula, data, family, trait_col = trait, trait_levels = trait_levels
+  )
   data   <- .mn_expand$data
   family <- .mn_expand$family
+  trait_levels <- .mn_expand$trait_levels %||% trait_levels
+  .assert_ordinal_order_known(formula, data, family)
 
   ## ---- Desugar brms-style sugar (phylo / gr / meta) ---------------------
   if (!is.null(column_coef_spec)) {
@@ -2650,7 +2655,12 @@ gllvmTMB <- function(
 ## `0 + trait + (0 + trait):x` grammar then builds the (K-1) per-category
 ## baseline-category logits, and the softmax likelihood (fid 16) is evaluated
 ## once per observation-group in the TMB engine. Tier 1: fixed-effects only.
-expand_multinomial_response <- function(formula, data, family, trait_col) {
+##
+## `trait_levels` holds the own levels of each wide traits() factor column, or
+## NULL. The stacked factor has the union of those levels, in an order that
+## need not be the order of any one column.
+expand_multinomial_response <- function(formula, data, family, trait_col,
+                                        trait_levels = NULL) {
   ## A single family object is itself a list, so test the class FIRST; only a
   ## bare list-of-families (mixed-family API) is treated as a list.
   ## Constructors are called first so `family = multinomial` is still expanded
@@ -2750,8 +2760,11 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     ## group-uniform masking under "include", whole-group removal under
     ## "drop". The C++ anchor gate (is_anchor && is_y_observed) then skips
     ## the grouped softmax density exactly once per masked observation.
-    yf <- droplevels(if (is.factor(data[[resp]])) data[[resp]][mn_rows]
-                     else factor(data[[resp]][mn_rows]))
+    if (!identical(attr(trait_levels, "response"), resp)) trait_levels <- NULL
+    yf <- data[[resp]][mn_rows]
+    yf <- droplevels(if (!is.null(trait_levels[[mn_trait]])) {
+      factor(as.character(yf), levels = trait_levels[[mn_trait]])
+    } else if (is.factor(yf)) yf else factor(yf))
     if (!is.null(requested_baseline)) {
       requested_baseline <- as.character(requested_baseline)
       if (!(requested_baseline %in% levels(yf))) {
@@ -2772,6 +2785,27 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     L <- K - 1L
     yint <- as.integer(yf)
     other <- data[-mn_rows, , drop = FALSE]
+    ## The indicator rows are numeric, so a factor response must be coded here.
+    ## rbind() would otherwise put 0 and 1 into the factor as unknown levels.
+    if (is.factor(data[[resp]])) {
+      if (!all(.gllvmTMB_family_names(fams[-mn_pos]) %in% .gllvmTMB_ordinal_families)) {
+        cli::cli_abort(c(
+          "The response {.field {resp}} is a factor column, which would be fitted as its integer level codes.",
+          "x" = "Only {.fn ordinal_probit}, {.fn ordinal_logit} and {.fn multinomial} traits take a factor response.",
+          ">" = "Use a numeric response column, with integer codes for the categorical traits."
+        ), class = "gllvmTMB_factor_response_unsupported")
+      }
+      other[[resp]] <- .ordinal_codes_by_trait(
+        other[[resp]], other[[trait_col]], trait_levels
+      )
+      if (is.null(trait_levels)) {
+        other_traits <- unique(as.character(other[[trait_col]]))
+        trait_levels <- stats::setNames(
+          rep(list(levels(data[[resp]])), length(other_traits)), other_traits
+        )
+        attr(trait_levels, "response") <- resp
+      }
+    }
     ## Tag off-family rows (rep() keeps the columns present even if nrow == 0, so
     ## the later rbind never column-mismatches).
     other[[trait_col]] <- as.character(other[[trait_col]])
@@ -2809,7 +2843,7 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
       attr(new_fam, "family_var") <- trait_col
       family <- new_fam
     }
-    return(list(data = combined,
+    return(list(data = combined, trait_levels = trait_levels,
                 family = family, expanded = TRUE,
                 K = K, categories = cats, baseline = cats[1L]))
   }
@@ -2831,6 +2865,22 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   ## src/gllvmTMB.cpp). A category observed ONLY in NA cells drops out of
   ## levels() the same way under both policies, so include == drop holds.
   yf   <- droplevels(if (is.factor(y_raw)) y_raw else factor(y_raw))
+  ## Every trait gets the same K - 1 contrasts. Wide columns with different
+  ## categories would get contrasts, or a baseline, that they never show.
+  if (identical(resp, ".y_wide_") &&
+      (is.character(y_raw) || identical(attr(trait_levels, "response"), resp))) {
+    seen <- lapply(split(as.character(yf), as.character(data[[trait_col]])),
+                   function(y) sort(unique(y)))
+    differs <- which(!vapply(seen, setequal, logical(1L), seen[[1L]]))
+    if (length(differs)) {
+      cli::cli_abort(c(
+        "{.fn multinomial}: the {.fn traits} columns do not have the same categories.",
+        "x" = "{.field {names(seen)[[1L]]}} has {.val {seen[[1L]]}}.",
+        "x" = "{.field {names(seen)[[differs[[1L]]]]}} has {.val {seen[[differs[[1L]]]]}}.",
+        ">" = "Fit columns with different categories in separate models."
+      ), class = "gllvmTMB_multinomial_trait_categories")
+    }
+  }
   cats <- levels(yf)
   K    <- length(cats)
   if (K < 3L) {

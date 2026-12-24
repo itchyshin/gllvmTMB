@@ -200,9 +200,9 @@ test_that("wide input: only a trait's own unused top level is named, also in a r
   expect_no_match(out$msgs, "\"5\"", fixed = TRUE)
   expect_identical(out$fit$ordinal_unused_top$unused, "4")
   expect_identical(out$fit$ordinal_unused_top$K, 3L)
-  ## droplevels() cannot help a trait that shares its levels, and the
-  ## message must not promise that it does.
-  expect_match(gsub("\\s+", " ", out$msgs), "If no other trait uses", fixed = TRUE)
+  ## droplevels() cannot help a long-data trait that shares its levels, and
+  ## the message must not promise that it does.
+  expect_match(gsub("\\s+", " ", out$msgs), "only if no other trait uses", fixed = TRUE)
   chk <- check_gllvmTMB(out$fit, laplace_accuracy = FALSE)
   row <- chk[chk$component == "ordinal_unused_top_level_a", ]
   expect_match(row$action, "no other trait uses", fixed = TRUE)

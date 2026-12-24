@@ -77,6 +77,12 @@ arguments to \code{tidyr::pivot_longer(cols = ...)}:
 \code{traits(matches("^y[0-9]+$"))}, \code{traits(any_of(c("a", "b")))}, and
 bare names all work.
 
+With \code{\link[=ordinal_probit]{ordinal_probit()}} or \code{\link[=ordinal_logit]{ordinal_logit()}}, a factor column is coded by its
+own \code{levels()}, in their own order, so the columns may have different
+levels. When the levels differ, the stacked response in \code{fit$data} holds the
+integer codes instead of the labels. Every trait of one \code{\link[=multinomial]{multinomial()}} fit
+should have the same categories.
+
 Cells with \code{NA} responses are, by default, dropped via
 \code{pivot_longer(values_drop_na = TRUE)} -- the canonical complete-case
 behaviour. Passing \code{missing = miss_control(response = "include")} to

@@ -57,6 +57,15 @@ maps probit to probit and does not route a logit ordinal response.
 The per-cell log-probability is floored at \code{log(1e-300)} only to avoid
 \code{-Inf} from underflow; this does not change fits in the ordinary range.
 
+\strong{Order of the categories.} The categories of a factor response are its
+\code{levels()}, in that order, for ordered and unordered factors alike. In wide
+\code{\link[=traits]{traits()}} data each trait uses the levels of its own column. In long data
+all traits share one response column, so its \code{levels()} must be in the right
+order for every trait; combining factors with different levels (for example
+with \code{\link[=c]{c()}} or \code{pivot_longer()}) can change the order, so check it with
+\code{levels()}. Text that is not made of numbers has no known order and stops
+with an error.
+
 \strong{Unobserved top category.} For each ordinal trait the engine sets K from
 the largest observed response (masked rows do not count). If the highest
 category in your coding never appears, the fit uses a smaller K and

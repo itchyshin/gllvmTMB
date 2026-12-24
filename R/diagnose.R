@@ -1961,9 +1961,10 @@
 #' factor with unused top levels, an `ordinal_unused_top_level_<trait>` row is
 #' `"WARN"`. The fit has fewer categories than the factor declares and
 #' estimates nothing for the unused levels, which no fitted parameter can
-#' show. If no other trait uses the unused levels, `droplevels()` removes them.
-#' If another trait does, supply integer codes 1 to K or keep the data as they
-#' are. The row is not available for integer-coded responses, which do
+#' show. In wide [traits()] data, `droplevels()` on the trait's own column
+#' removes them. In long data it does so only if no other trait uses them;
+#' otherwise supply integer codes 1 to K or keep the data as they are. The row
+#' is not available for integer-coded responses, which do
 #' not say how many categories were intended.
 #'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
@@ -2665,7 +2666,7 @@ check_gllvmTMB <- function(
         paste0("unused: ", unused_top$unused[[i]], "; fitted K = ", unused_top$K[[i]]),
         "every level observed",
         "the response factor has top levels with no observations for this trait, so the fit has fewer categories than the factor declares and estimates nothing for them",
-        "if no other trait uses the unused levels, remove them with droplevels(); otherwise supply integer codes 1 to K, or keep the data as they are; report that the top category was not observed; ignore this row if the trait has fewer categories by design"
+        "remove the unused levels with droplevels() on the trait's own column (wide data) or, if no other trait uses them, on the response (long data); otherwise supply integer codes 1 to K, or keep the data as they are; report that the top category was not observed; ignore this row if the trait has fewer categories by design"
       )))
     }
   }

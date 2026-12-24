@@ -309,9 +309,10 @@ For an \code{ordinal_probit()} or \code{ordinal_logit()} trait whose response is
 factor with unused top levels, an \verb{ordinal_unused_top_level_<trait>} row is
 \code{"WARN"}. The fit has fewer categories than the factor declares and
 estimates nothing for the unused levels, which no fitted parameter can
-show. If no other trait uses the unused levels, \code{droplevels()} removes them.
-If another trait does, supply integer codes 1 to K or keep the data as they
-are. The row is not available for integer-coded responses, which do
+show. In wide \code{\link[=traits]{traits()}} data, \code{droplevels()} on the trait's own column
+removes them. In long data it does so only if no other trait uses them;
+otherwise supply integer codes 1 to K or keep the data as they are. The row
+is not available for integer-coded responses, which do
 not say how many categories were intended.
 
 A \code{WARN} row, including \code{pdHess = FALSE}, means that Wald standard

@@ -991,6 +991,15 @@ delta_beta <- function(link1 = "logit", link2 = "logit") {
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
 #'
+#' **Order of the categories.** The categories of a factor response are its
+#' `levels()`, in that order, for ordered and unordered factors alike. In wide
+#' [traits()] data each trait uses the levels of its own column. In long data
+#' all traits share one response column, so its `levels()` must be in the right
+#' order for every trait; combining factors with different levels (for example
+#' with [c()] or `pivot_longer()`) can change the order, so check it with
+#' `levels()`. Text that is not made of numbers has no known order and stops
+#' with an error.
+#'
 #' **Unobserved top category.** For each ordinal trait the engine sets K from
 #' the largest observed response (masked rows do not count). If the highest
 #' category in your coding never appears, the fit uses a smaller K and
@@ -1101,6 +1110,15 @@ ordinal_probit <- function(link = "probit") {
 #' @details
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
+#'
+#' **Order of the categories.** The categories of a factor response are its
+#' `levels()`, in that order, for ordered and unordered factors alike. In wide
+#' [traits()] data each trait uses the levels of its own column. In long data
+#' all traits share one response column, so its `levels()` must be in the right
+#' order for every trait; combining factors with different levels (for example
+#' with [c()] or `pivot_longer()`) can change the order, so check it with
+#' `levels()`. Text that is not made of numbers has no known order and stops
+#' with an error.
 #'
 #' **Unobserved top category.** For each ordinal trait the engine sets K from
 #' the largest observed response (masked rows do not count). If the highest

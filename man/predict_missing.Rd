@@ -23,7 +23,8 @@ predict_missing(
 \item{type}{One of \code{"link"} (default; the linear predictor) or
 \code{"response"} (the inverse-link conditional mean; for
 \code{\link[=ordinal_probit]{ordinal_probit()}} / \code{\link[=ordinal_logit]{ordinal_logit()}} traits, the expected category
-instead -- see Details).}
+instead -- see Details). \code{"response"} stops for a fit with a
+\code{\link[=multinomial]{multinomial()}} trait; use \code{predict(fit, type = "response")} there.}
 
 \item{se}{EXPERIMENTAL, internal-only. If \code{TRUE}, appends \code{se_confidence}
 (delta-method SE of the reconstructed mean) and \code{se_prediction}

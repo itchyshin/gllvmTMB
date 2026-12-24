@@ -48,6 +48,13 @@ cutpoints (see \code{\link[=extract_cutpoints]{extract_cutpoints()}}), not a pro
 with and without \code{newdata}, and \code{se.fit} is the delta-method standard
 error of that expected category.
 
+For a \code{\link[=multinomial]{multinomial()}} trait the output has a \code{category} column.
+\code{"response"} gives one row per category of each observation, with the
+category probability; \code{"link"} gives one row per non-baseline category,
+with its logit against the baseline. In a family list, each row of the
+other traits is returned once, on the scale of its own family, with
+\code{category = NA}; for \code{"response"} these rows come first.
+
 On a mixed-family fit the returned \code{est} column mixes scales by design
 (expected counts beside probabilities). The fit's family/source column
 is returned alongside it so each row's scale is identifiable.}

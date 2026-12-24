@@ -593,6 +593,46 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   out
 }
 
+## The same for a family list that contains multinomial(). `out` is the
+## ordinary per-row prediction (labels plus `est`), right for every row that is
+## not multinomial, and `eta` the linear predictor. Those rows are kept, one
+## each, with category NA. They all carry group id -1, so they must never
+## enter the softmax. As in .predict_multinomial(), `type = "response"` gives
+## K rows per multinomial observation, after the other rows.
+.predict_multinomial_mixed <- function(object, type, out, eta) {
+  gid <- object$data[[".multinom_group_"]]
+  mn <- which(object$tmb_data$family_id_vec == 16L)
+  other <- setdiff(seq_len(nrow(out)), mn)
+  trait_lbl <- object$trait_col %||% "trait"
+  labels <- out[setdiff(names(out), "est")]
+  ptrait <- as.character(labels[[trait_lbl]])
+  category <- rep(NA_character_, nrow(out))
+  category[mn] <- sub("^.*:", "", ptrait[mn])
+  ptrait[mn] <- sub(":[^:]*$", "", ptrait[mn])
+  labels[[trait_lbl]] <- ptrait
+  est <- out$est
+  row <- seq_len(nrow(out))
+  if (identical(type, "response")) {
+    parts <- lapply(split(mn, gid[mn]), function(rows) {
+      e <- c(0, eta[rows])
+      p <- exp(e - max(e))
+      list(row = rows[c(1L, seq_along(rows))],
+           category = c(object$multinomial_meta$baseline %||% NA_character_,
+                        category[rows]),
+           est = p / sum(p))
+    })
+    pull <- function(name) unlist(lapply(parts, `[[`, name), use.names = FALSE)
+    row <- c(other, pull("row"))
+    category <- c(category[other], pull("category"))
+    est <- c(est[other], pull("est"))
+  }
+  out <- labels[row, , drop = FALSE]
+  out$category <- category
+  out$est <- est
+  rownames(out) <- NULL
+  out
+}
+
 .apply_linkinv_per_row <- function(eta, family_id, link_id, sigma_eps = NULL,
                                    zi = NULL, tab_delta = NULL,
                                    tab_phi = NULL) {
@@ -3891,6 +3931,13 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #'   with and without `newdata`, and `se.fit` is the delta-method standard
 #'   error of that expected category.
 #'
+#'   For a [multinomial()] trait the output has a `category` column.
+#'   `"response"` gives one row per category of each observation, with the
+#'   category probability; `"link"` gives one row per non-baseline category,
+#'   with its logit against the baseline. In a family list, each row of the
+#'   other traits is returned once, on the scale of its own family, with
+#'   `category = NA`; for `"response"` these rows come first.
+#'
 #'   On a mixed-family fit the returned `est` column mixes scales by design
 #'   (expected counts beside probabilities). The fit's family/source column
 #'   is returned alongside it so each row's scale is identifiable.
@@ -4002,15 +4049,18 @@ predict.gllvmTMB_multi <- function(
   ## would be silently wrong, so predict() is fenced for multinomial fits until
   ## the per-category-probability path lands. Fixed-effect coefficients (the
   ## Tier-1 estimand) are available via summary() / broom::tidy().
-  if (!is.null(object$tmb_data$family_id_vec) &&
-      any(object$tmb_data$family_id_vec == 16L)) {
+  has_multinomial <- any(object$tmb_data$family_id_vec == 16L)
+  if (has_multinomial) {
     if (!is.null(newdata)) {
       cli::cli_abort(c(
         "{.fn predict} with {.arg newdata} is not yet supported for {.fn multinomial} fits.",
         "i" = "Training-row per-category predictions are available with the default {.code newdata = NULL}."
       ), class = "gllvmTMB_multinomial_predict_newdata")
     }
-    return(.predict_multinomial(object, type))
+    ## In a family list the other traits follow the ordinary route below.
+    if (all(object$tmb_data$family_id_vec == 16L)) {
+      return(.predict_multinomial(object, type))
+    }
   }
   ## #1132: `re_form` is normalised once, for BOTH branches. It used to be
   ## read only on the newdata path, and there only as the literal `~0`, so on
@@ -4786,6 +4836,9 @@ predict.gllvmTMB_multi <- function(
       }
     }
   }
+  if (has_multinomial) {
+    return(.predict_multinomial_mixed(object, type, out, eta))
+  }
   if (isTRUE(se.fit)) {
     ## `.gllvmTMB_predict_se_guard()` already required `newdata = NULL`, so
     ## `eta` here is the training-row link-scale predictor built above --
@@ -4851,7 +4904,8 @@ predict.gllvmTMB_multi <- function(
 #'   `predict()`, with `se.fit.scale` and `se.fit.conditional` copied from
 #'   that call. **For a `multinomial()` fit** the vector follows
 #'   `.predict_multinomial()`'s row order (K values per observation on
-#'   `type = "response"`, K-1 on `type = "link"`).
+#'   `type = "response"`, K-1 on `type = "link"`). In a family list with a
+#'   `multinomial()` trait it follows the rows of `predict()`.
 #' @export
 fitted.gllvmTMB_multi <- function(object, type = c("response", "link"), ...) {
   type <- match.arg(type)
@@ -5939,7 +5993,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
 #' @param type One of `"link"` (default; the linear predictor) or
 #'   `"response"` (the inverse-link conditional mean; for
 #'   [ordinal_probit()] / [ordinal_logit()] traits, the expected category
-#'   instead -- see Details).
+#'   instead -- see Details). `"response"` stops for a fit with a
+#'   [multinomial()] trait; use `predict(fit, type = "response")` there.
 #' @param se EXPERIMENTAL, internal-only. If `TRUE`, appends `se_confidence`
 #'   (delta-method SE of the reconstructed mean) and `se_prediction`
 #'   (`se_confidence` combined with the family noise variance) columns.
@@ -6014,6 +6069,14 @@ predict_missing <- function(
       ">" = "Use {.code se = FALSE} for point predictions, or refit with Laplace."
     ), class = c("gllvmTMB_aghq_inference_unsupported",
                  "gllvmTMB_aghq_missing_se_unsupported"))
+  }
+
+  if (identical(type, "response") && any(object$tmb_data$family_id_vec == 16L)) {
+    cli::cli_abort(c(
+      "{.fn predict_missing} has no {.code type = \"response\"} for a fit with a {.fn multinomial} trait.",
+      "i" = "A missing multinomial response has one probability per category, not one value per model row.",
+      ">" = "Use {.code predict(fit, type = \"response\")}, which also returns the missing cells, or {.code type = \"link\"}."
+    ), class = "gllvmTMB_predict_missing_multinomial_response")
   }
 
   md <- object$missing_data

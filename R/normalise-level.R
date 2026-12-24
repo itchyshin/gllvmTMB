@@ -43,8 +43,8 @@
   if (!is.character(level) || length(level) != 1L)
     return(level)  # vector / non-character — let downstream handle
 
-  ## Canonical names that ARE the legacy/internal already
-  if (level %in% c("phy", "cluster", "cluster2", "B_slope")) return(level)
+  ## Recognized slots must be plain scalars for downstream identical() checks.
+  if (level %in% c("phy", "cluster", "cluster2", "B_slope")) return(as.vector(level, mode = "character"))
 
   ## Legacy aliases -> emit one-shot soft deprecation message and
   ## return legacy as-is so the function body stays unchanged.
@@ -59,6 +59,22 @@
   legacy_to_canonical <- c(B = "unit", W = "unit_obs",
                            spde = "spatial", total = "Omega")
   if (level %in% names(legacy_to_canonical)) {
+    if (!is.logical(.skip_warn) || !is.null(dim(.skip_warn)) ||
+        length(.skip_warn) != 1L || is.na(.skip_warn)) {
+      cli::cli_abort(c(
+        "{.arg .skip_warn} must be a single nonmissing logical value.",
+        ">" = "Set {.arg .skip_warn} to TRUE or FALSE."
+      ))
+    }
+    if (!is.character(arg_name) || !is.null(dim(arg_name)) ||
+        length(arg_name) != 1L || is.na(arg_name) || !nzchar(trimws(arg_name))) {
+      cli::cli_abort(c(
+        "{.arg arg_name} must be a single nonempty argument name.",
+        ">" = "Supply the calling argument name, for example {.code 'level'} or {.code 'tier'}."
+      ))
+    }
+    level <- as.vector(level, mode = "character")
+    arg_name <- unname(arg_name)
     new_name <- legacy_to_canonical[[level]]
     opt_key  <- paste0("gllvmTMB.warned_", arg_name, "_", level)
     if (!.skip_warn && !isTRUE(getOption(opt_key))) {
@@ -95,6 +111,9 @@
                              spde = "spatial", total = "Omega")
   if (level %in% names(internal_to_canonical)) {
     return(unname(internal_to_canonical[[level]]))
+  }
+  if (level %in% c(unname(internal_to_canonical), "phy", "cluster", "cluster2")) {
+    return(as.vector(level, mode = "character"))
   }
   level
 }

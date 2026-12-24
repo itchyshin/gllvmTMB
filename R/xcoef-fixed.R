@@ -10,27 +10,39 @@
   if (is.null(Xcoef_fixed)) {
     return(out)
   }
-  if (isTRUE(REML)) {
+  if (!isFALSE(REML) || !is.null(dim(REML))) {
     cli::cli_abort(c(
       "{.arg Xcoef_fixed} is not yet available for {.code REML = TRUE}.",
-      "i" = "Fit with {.code REML = FALSE} when pinning fixed-effect coefficients."
+      ">" = "Fit with {.code REML = FALSE} when pinning fixed-effect coefficients."
     ))
   }
-  if (!is.numeric(Xcoef_fixed) || is.null(names(Xcoef_fixed))) {
+  if (!is.numeric(Xcoef_fixed) || !is.null(dim(Xcoef_fixed)) ||
+      !length(Xcoef_fixed) || is.null(names(Xcoef_fixed))) {
     cli::cli_abort(c(
       "{.arg Xcoef_fixed} must be a named numeric vector.",
-      "i" = "Use expanded fixed-effect column names, for example {.code c(\"traitB:x\" = 0)}."
+      ">" = "Supply at least one expanded fixed-effect column, for example {.code c(\"traitB:x\" = 0)}, or use NULL."
+    ))
+  }
+  if (!is.character(x_names) || !is.null(dim(x_names)) || anyNA(x_names) ||
+      any(!nzchar(trimws(x_names)))) {
+    cli::cli_abort(c(
+      "Expanded fixed-effect column names must be nonmissing, nonempty character strings.",
+      ">" = "Supply the expanded fixed-effect column names as a character vector."
     ))
   }
   terms <- names(Xcoef_fixed)
-  if (any(!nzchar(terms))) {
-    cli::cli_abort("{.arg Xcoef_fixed} entries must all have non-empty names.")
+  if (anyNA(terms) || any(!nzchar(trimws(terms)))) {
+    cli::cli_abort(c(
+      "{.arg Xcoef_fixed} entries must all have non-empty names.",
+      ">" = "Give every constraint a nonmissing expanded fixed-effect column name."
+    ))
   }
   if (anyDuplicated(terms)) {
     dup <- unique(terms[duplicated(terms)])
     cli::cli_abort(c(
       "{.arg Xcoef_fixed} names must be unique.",
-      "x" = "Duplicated name(s): {.val {dup}}."
+      "x" = "Duplicated name(s): {.val {dup}}.",
+      ">" = "Supply each fixed-effect column name only once."
     ))
   }
   bad <- setdiff(terms, x_names)
@@ -38,7 +50,8 @@
     cli::cli_abort(c(
       "{.arg Xcoef_fixed} names must match expanded fixed-effect columns.",
       "x" = "Unknown name(s): {.val {bad}}.",
-      "i" = "Available fixed-effect columns include: {.val {head(x_names, 12)}}."
+      "i" = "Available fixed-effect columns include: {.val {head(x_names, 12)}}.",
+      ">" = "Use exact expanded fixed-effect column names."
     ))
   }
   ambiguous <- intersect(terms, x_names[duplicated(x_names)])
@@ -52,12 +65,16 @@
   }
   vals <- as.numeric(Xcoef_fixed)
   if (any(!is.finite(vals))) {
-    cli::cli_abort("{.arg Xcoef_fixed} values must be finite numbers.")
+    cli::cli_abort(c(
+      "{.arg Xcoef_fixed} values must be finite numbers.",
+      ">" = "Supply a finite zero for each constrained coefficient."
+    ))
   }
   if (any(vals != 0)) {
     cli::cli_abort(c(
       "{.arg Xcoef_fixed} currently supports only structural-zero constraints.",
-      "x" = "Non-zero fixed values are not implemented in this first slice."
+      "x" = "Non-zero fixed values are not implemented in this first slice.",
+      ">" = "Set each constrained coefficient to zero or omit the constraint."
     ))
   }
 
@@ -75,8 +92,10 @@
 
 .gllvmTMB_xcoef_status <- function(fit) {
   n <- length(fit$X_fix_names %||% character(0))
-  status <- fit$Xcoef_fixed$status
-  if (is.null(status) || length(status) != n) {
+  constraints <- fit$Xcoef_fixed
+  status <- if (is.list(constraints) || is.environment(constraints)) constraints$status
+  if (!is.character(status) || !is.null(dim(status)) || length(status) != n ||
+      anyNA(status) || any(!status %in% c("estimated", "fixed"))) {
     return(rep("estimated", n))
   }
   status
@@ -91,15 +110,22 @@
   if (n == 0L) {
     return(integer(0))
   }
-  status <- .gllvmTMB_xcoef_status(fit)
-  free <- status != "fixed"
   out <- rep(NA_integer_, n)
+  constraints <- fit$Xcoef_fixed
+  if (!is.null(constraints) && !is.list(constraints) && !is.environment(constraints)) {
+    return(out)
+  }
+  status <- .gllvmTMB_xcoef_status(fit)
+  if (!is.null(constraints$status) && !identical(status, constraints$status)) {
+    return(out)
+  }
+  free <- status != "fixed"
   n_free <- sum(free)
   if (n_free == 0L) {
     return(out)
   }
-  n_bfix <- sum(names(fit$opt$par) == "b_fix")
-  if (n_bfix != n_free) {
+  par_names <- names(fit$opt$par)
+  if (anyNA(par_names) || sum(par_names == "b_fix") != n_free) {
     return(out)
   }
   out[free] <- seq_len(n_free)
@@ -109,11 +135,12 @@
 ## Wald standard error for one `opt$par` position from `sd_report$cov.fixed`.
 .gllvmTMB_sdreport_se_index <- function(fit, idx_par) {
   cv <- fit$sd_report$cov.fixed
-  if (is.null(cv) || !is.matrix(cv)) {
+  if (!is.matrix(cv) || !is.numeric(cv) || nrow(cv) != ncol(cv)) {
     return(NA_real_)
   }
-  idx_par <- as.integer(idx_par)
-  if (length(idx_par) != 1L || idx_par < 1L || idx_par > nrow(cv)) {
+  if (!is.numeric(idx_par) || !is.null(dim(idx_par)) || length(idx_par) != 1L ||
+      !is.finite(idx_par) || idx_par < 1L || idx_par > nrow(cv) ||
+      idx_par != floor(idx_par)) {
     return(NA_real_)
   }
   val <- unname(cv[idx_par, idx_par])

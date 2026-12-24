@@ -33,12 +33,16 @@ dispersion_trait_family_mask <- function(trait_id, family_id_vec, fids, n_traits
   if (length(trait_id) != length(family_id_vec))
     cli::cli_abort(c(
       "{.arg trait_id} and {.arg family_id_vec} must have the same length.",
-      "x" = "Got {length(trait_id)} and {length(family_id_vec)} entries, respectively."
+      "x" = "Got {length(trait_id)} and {length(family_id_vec)} entries, respectively.",
+      ">" = "Supply one trait identifier and one family identifier per observation."
     ))
   if (!is.numeric(n_traits) || length(n_traits) != 1L ||
       !is.null(dim(n_traits)) || !is.finite(n_traits) || n_traits < 0 ||
       n_traits != floor(n_traits) || n_traits > .Machine$integer.max)
-    cli::cli_abort("{.arg n_traits} must be a single non-negative integer.")
+    cli::cli_abort(c(
+      "{.arg n_traits} must be a single non-negative integer.",
+      ">" = "Set {.arg n_traits} to the total number of traits."
+    ))
 
   ## Integer-valued doubles are legitimate identifiers. Do not silently
   ## coerce logical flags, character labels or matrices into row indices.
@@ -48,11 +52,20 @@ dispersion_trait_family_mask <- function(trait_id, family_id_vec, fids, n_traits
     all(is.finite(x) & x == floor(x))
   }
   if (!valid_ids(trait_id))
-    cli::cli_abort("{.arg trait_id} must be a numeric vector of whole-number identifiers or missing values.")
+    cli::cli_abort(c(
+      "{.arg trait_id} must be a numeric vector of whole-number identifiers or missing values.",
+      ">" = "Supply zero-based integer trait indices, using {.code NA_integer_} for missing identifiers."
+    ))
   if (!valid_ids(family_id_vec))
-    cli::cli_abort("{.arg family_id_vec} must be a numeric vector of whole-number identifiers or missing values.")
+    cli::cli_abort(c(
+      "{.arg family_id_vec} must be a numeric vector of whole-number identifiers or missing values.",
+      ">" = "Supply integer family identifiers for each observation, using {.code NA_integer_} for missing identifiers."
+    ))
   if (!valid_ids(fids))
-    cli::cli_abort("{.arg fids} must be a numeric vector of whole-number identifiers or missing values.")
+    cli::cli_abort(c(
+      "{.arg fids} must be a numeric vector of whole-number identifiers or missing values.",
+      ">" = "Supply a vector of integer identifiers for the target families."
+    ))
 
   ## NA matches NA under %in%, but a row with an unknown family cannot
   ## establish that a trait uses a particular dispersion parameter.
@@ -86,18 +99,25 @@ dispersion_trait_map <- function(family_mask, user_pin_mask = NULL) {
   n_traits <- length(family_mask)
   if (!is.logical(family_mask) || !is.null(dim(family_mask)) ||
       n_traits == 0L || anyNA(family_mask))
-    cli::cli_abort("{.arg family_mask} must be a non-empty logical vector without {.code NA} values.")
+    cli::cli_abort(c(
+      "{.arg family_mask} must be a non-empty logical vector without {.code NA} values.",
+      ">" = "Supply one {.code TRUE} or {.code FALSE} per trait to indicate whether it uses the target family."
+    ))
 
   if (is.null(user_pin_mask)) {
     user_pin_mask <- rep(FALSE, n_traits)
   } else {
     if (!is.logical(user_pin_mask) || !is.null(dim(user_pin_mask)) ||
         anyNA(user_pin_mask))
-      cli::cli_abort("{.arg user_pin_mask} must be a logical vector without {.code NA} values.")
+      cli::cli_abort(c(
+        "{.arg user_pin_mask} must be a logical vector without {.code NA} values.",
+        ">" = "Use {.code TRUE} for pinned traits and {.code FALSE} for unpinned traits, or pass {.code NULL}."
+      ))
     if (length(user_pin_mask) != n_traits)
       cli::cli_abort(c(
         "{.arg user_pin_mask} must have the same length as {.arg family_mask}.",
-        "x" = "Got {length(user_pin_mask)} entries for {n_traits} trait{?s}."
+        "x" = "Got {length(user_pin_mask)} entries for {n_traits} trait{?s}.",
+        ">" = "Supply one pin flag per entry of {.arg family_mask}, or pass {.code NULL}."
       ))
   }
   free_mask <- family_mask & !user_pin_mask

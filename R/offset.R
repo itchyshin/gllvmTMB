@@ -53,7 +53,10 @@
 #' @noRd
 .gllvmTMB_offset_newdata <- function(fit, newdata) {
   if (!is.data.frame(newdata))
-    cli::cli_abort("{.arg newdata} must be a data frame.")
+    cli::cli_abort(c(
+      "{.arg newdata} must be a data frame.",
+      ">" = "Supply {.arg newdata} as a data frame with one row per prediction."
+    ))
   n_obs <- nrow(newdata)
   expr <- fit$offset_expr
   if (is.null(expr)) return(rep(0.0, n_obs))
@@ -83,18 +86,23 @@
       err_msg <- conditionMessage(e)
       cli::cli_abort(c(
         "Could not evaluate the offset {.code {expr_text}} against {.arg newdata}.",
-        "x" = "{err_msg}"
+        "x" = "{err_msg}",
+        ">" = "Check that the offset expression evaluates successfully using the columns of {.arg newdata}."
       ))
     }
   )
   if (!is.numeric(off))
-    cli::cli_abort("The offset {.code {expr_text}} is not numeric in {.arg newdata}.")
+    cli::cli_abort(c(
+      "The offset {.code {expr_text}} is not numeric in {.arg newdata}.",
+      ">" = "Supply numeric offset values in {.arg newdata}."
+    ))
   ## A scalar also broadcasts to zero rows, yielding numeric(0).
   if (length(off) == 1L) off <- rep(off, n_obs)
   if (length(off) != n_obs)
-    cli::cli_abort(
-      "The offset {.code {expr_text}} has length {length(off)} but {.arg newdata} has {n_obs} row{?s}."
-    )
+    cli::cli_abort(c(
+      "The offset {.code {expr_text}} has length {length(off)} but {.arg newdata} has {n_obs} row{?s}.",
+      ">" = "Supply a numeric offset of length 1 or {.code nrow(newdata)}."
+    ))
   off <- as.numeric(off)
   bad_val <- !is.finite(off)
   if (any(bad_val))
@@ -144,7 +152,8 @@ gll_prepare_offset <- function(offset_expr, data, formula_env,
       cli::cli_abort(c(
         "{.fn offset} could not evaluate {.code {expr_text}}.",
         "x" = "{err_msg}",
-        "i" = "The offset is evaluated against {.arg data}, like any other term in the formula."
+        "i" = "The offset is evaluated against {.arg data}, like any other term in the formula.",
+        ">" = "Check the variable names and functions in the offset expression against {.arg data}."
       ))
     }
   )
@@ -153,7 +162,8 @@ gll_prepare_offset <- function(offset_expr, data, formula_env,
     cli::cli_abort(c(
       "{.fn offset} must be numeric.",
       "x" = "{.code {expr_text}} is {.cls {class(off)}}.",
-      "i" = "An offset is added to the linear predictor, so on a log link supply it already logged, e.g. {.code offset(log(effort))}."
+      "i" = "An offset is added to the linear predictor, so on a log link supply it already logged, e.g. {.code offset(log(effort))}.",
+      ">" = "Use an offset expression that returns a numeric vector."
     ))
   if (length(off) == 1L) off <- rep(off, n_obs)
   if (length(off) != n_obs)
@@ -170,7 +180,8 @@ gll_prepare_offset <- function(offset_expr, data, formula_env,
     cli::cli_abort(c(
       "{.fn offset} has {sum(bad_val)} non-finite value{?s}.",
       "x" = "First at row {which(bad_val)[1]}.",
-      "i" = "A non-finite offset would enter the linear predictor and return a {.code NaN} objective. Note {.code log(0)} is {.code -Inf}; an exposure of zero needs the row dropped, not offset."
+      "i" = "A non-finite offset would enter the linear predictor and return a {.code NaN} objective. Note {.code log(0)} is {.code -Inf}; an exposure of zero needs the row dropped, not offset.",
+      ">" = "Correct non-finite offset values or remove the affected rows from {.arg data}."
     ))
 
   ## ---- Count families and binomial(cloglog) ----------------------------

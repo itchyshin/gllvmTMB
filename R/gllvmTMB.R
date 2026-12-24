@@ -1598,6 +1598,17 @@ gllvmTMB <- function(
     return(fit)
   }
 
+  ## Invalid duplicate observation rows are refused before the likelihood is
+  ## assembled. The later exact-copy warning remains for any copies the
+  ## uniqueness check still allows through.
+  if (is.data.frame(data)) {
+    .gllvmTMB_abort_duplicate_observation_rows(
+      data, formula, trait = trait, unit = site,
+      unit_obs = unit_obs, cluster = cluster, cluster2 = cluster2,
+      weights = weights
+    )
+  }
+
   ## Rows that are exact copies of another row are fitted, with one warning for
   ## the whole fit (in place of the refusals of #1907 and #1951).
   .gllvmTMB_warn_exact_copy_rows(
@@ -4188,6 +4199,122 @@ gllvmTMBcontrol <- function(
     }
     rows[duplicated(id)]
   }, error = function(e) integer(0))
+}
+
+## Observation-index columns that distinguish repeated measurements of the
+## same (unit, trait) cell. Predictors and the response are not indices.
+.gllvmTMB_formula_replicate_columns <- function(formula) {
+  found <- character()
+  walk <- function(x) {
+    if (!is.call(x)) {
+      return(invisible(NULL))
+    }
+    nms <- names(x)
+    if (!is.null(nms) && "replicate" %in% nms) {
+      val <- x[["replicate"]]
+      if (is.name(val)) {
+        found <<- c(found, as.character(val))
+      } else if (is.character(val) && length(val) == 1L && !is.na(val)) {
+        found <<- c(found, val)
+      }
+    }
+    for (i in seq_along(x)) {
+      walk(x[[i]])
+    }
+    invisible(NULL)
+  }
+  walk(formula)
+  unique(found)
+}
+
+.gllvmTMB_observation_index_columns <- function(data, unit, trait,
+                                                unit_obs = NULL,
+                                                cluster = NULL,
+                                                cluster2 = NULL,
+                                                formula = NULL) {
+  ## `species` / `cluster` are not enough on their own: ordinary
+  ## site-species tables repeat (unit, trait) across species, and a
+  ## copied row is still warned rather than refused when the only extra
+  ## column is species. `site_species` and within-unit observation ids
+  ## are the keys that make a repeated cell invalid.
+  ## Only columns that identify a repeated measurement belong here.
+  ## Generic labels such as `species`, `individual`, or `visit` can sit
+  ## on copied rows that existing fits still accept with a warning.
+  ## A user-supplied `unit_obs` column is included when it is present.
+  candidates <- unique(c(
+    unit_obs, cluster2,
+    "observation", "unit_observation", "site_species",
+    "series", "time", "occasion", "measurement", "rep",
+    .gllvmTMB_formula_replicate_columns(formula)
+  ))
+  candidates <- setdiff(candidates, c(unit, trait, NA_character_, ""))
+  cols <- intersect(candidates, names(data))
+  ## The engine synthesises `site_species` as unit x placeholder species
+  ## when the caller did not supply a within-unit index. That column is
+  ## constant inside each unit, so it cannot tell repeated (unit, trait)
+  ## rows apart and must not turn unlabeled replicates into refusals.
+  if ("site_species" %in% cols && unit %in% names(data)) {
+    ss <- as.character(data$site_species)
+    uu <- as.character(data[[unit]])
+    n_ss <- tapply(ss, uu, function(z) length(unique(z)))
+    if (length(n_ss) && all(n_ss <= 1L)) {
+      cols <- setdiff(cols, "site_species")
+    }
+  }
+  cols
+}
+
+.gllvmTMB_row_key <- function(data, cols) {
+  cols <- intersect(cols, names(data))
+  if (!length(cols)) {
+    return(rep.int("row", nrow(data)))
+  }
+  parts <- lapply(cols, function(nm) {
+    x <- data[[nm]]
+    if (is.factor(x)) as.character(x) else as.character(x)
+  })
+  do.call(paste, c(parts, sep = "\r"))
+}
+
+.gllvmTMB_abort_duplicate_observation_rows <- function(data, formula, trait, unit,
+                                                       unit_obs = NULL,
+                                                       cluster = NULL,
+                                                       cluster2 = NULL,
+                                                       weights = NULL) {
+  if (!is.data.frame(data) || nrow(data) < 2L) {
+    return(invisible(NULL))
+  }
+  ## Wide `traits()` input is stacked with a synthetic `site_species`
+  ## that does not distinguish a second visit. Copied or partial wide
+  ## rows stay on the exact-copy warning.
+  if (!is.null(attr(data, ".gllvmTMB_traits_source_row", exact = TRUE))) {
+    return(invisible(NULL))
+  }
+  if (!unit %in% names(data) || !trait %in% names(data)) {
+    return(invisible(NULL))
+  }
+  id_cols <- .gllvmTMB_observation_index_columns(
+    data, unit, trait, unit_obs, cluster, cluster2, formula
+  )
+  ## Without an observation index, repeated (unit, trait) rows can be
+  ## unlabeled replicates. Those stay on the existing exact-copy warning.
+  if (!length(id_cols)) {
+    return(invisible(NULL))
+  }
+  key <- .gllvmTMB_row_key(data, c(unit, trait, id_cols))
+  if (!anyDuplicated(key)) {
+    return(invisible(NULL))
+  }
+  dup_raw <- key[duplicated(key)][[1L]]
+  n_dup <- sum(key == dup_raw)
+  dup_key <- gsub("\r", " / ", dup_raw, fixed = TRUE)
+  cli::cli_abort(c(
+    "Long-format data has duplicate observation rows.",
+    "x" = "Observation key {.val {dup_key}} appears on {n_dup} rows.",
+    "i" = "Each observation key must appear once. Repeated ({.field {unit}}, {.field {trait}}) rows are valid only when an observation index distinguishes them.",
+    "i" = "Repeated measurements need a column that distinguishes them, such as {.arg unit_obs}, {.field observation}, {.field site_species}, or {.field time}.",
+    ">" = "Remove the duplicate rows, or add the observation index that identifies each repeated measurement."
+  ), class = "gllvmTMB_duplicate_observation_rows")
 }
 
 ## The `state` of the call that is refitting the same data (see

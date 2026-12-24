@@ -15,7 +15,8 @@ profile_ci_phylo_signal(fit, trait_idx = NULL, level = 0.95)
 }
 \value{
 A data frame with columns \code{trait}, \code{H2}, \code{lower}, \code{upper},
-\code{method}. \code{method} is \code{"profile"} or \code{"wald(numeric)"}.
+\code{method}. \code{method} is \code{"profile"} or \code{"wald(numeric)"}. A profile bound
+that could not be found is \code{NA}.
 }
 \description{
 Phylogenetic signal is
@@ -33,6 +34,9 @@ may or may not be the species column, and \code{indep()} may use
 \code{common = TRUE}. There \eqn{H^2_t} depends on two parameters, and
 the model is refitted with \eqn{H^2_t} held exactly at each candidate
 value. A bound is 0 or 1 when the likelihood does not rule out that end.
+A bound is \code{NA}, with a warning that gives the reason, when the refits
+near it do not converge or when they show that the fitted model is not at
+its maximum.
 
 For every other model, including
 \code{phylo_latent(species, d, unique = TRUE)} with

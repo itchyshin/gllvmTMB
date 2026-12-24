@@ -223,20 +223,64 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 ## has not crossed the cutoff by then reports the boundary 0 or 1.
 .phylo_signal_profile_floor <- 1e-4
 
-## Returns function(q): the negative log-likelihood minimised under
-## H^2_t = q, or NA when that constrained fit did not converge.
+## Tolerances, all on the deviance or gradient scale of the constrained refit.
+.phylo_signal_profile_tol <- list(
+  ## nlminb can stop with "false convergence" at a true minimum, for example
+  ## when the residual SD is held near zero and the likelihood is only accurate
+  ## to about 1e-8. Such a refit counts only when every gradient element is
+  ## below this, the limit check_gllvmTMB() uses for a fitted model.
+  gradient = 0.01,
+  ## Two starts agree when their negative log-likelihoods differ by less.
+  agree = 1e-5,
+  ## A returned bound has |deviance - cutoff| below this.
+  bound = 5e-4,
+  ## A refit whose deviance is below minus this has a higher likelihood than
+  ## the fitted model, so the fitted model is not at its maximum.
+  below_fit = 0.01
+)
+
+## Returns function(q, thorough = FALSE): the negative log-likelihood minimised
+## under H^2_t = q, or NA when no start gave an acceptable refit. Every solution
+## is kept, and the nearest one starts the next refit. `thorough = TRUE` also
+## starts from the fitted model with collapsed variances opened up; when the
+## starts disagree or fail, more are tried and the lowest value is kept.
 #' @keywords internal
 #' @noRd
 .phylo_signal_constrained_nll <- function(fit, ix_phy, ix_non) {
   obj <- fit$tmb_obj
   par_hat <- fit$opt$par
   sgn <- if (par_hat[ix_phy] < 0) -1 else 1
-  total <- par_hat[ix_phy]^2 + exp(2 * par_hat[ix_non])
-  function(q) {
+  phy_hat <- par_hat[ix_phy]^2
+  non_hat <- exp(2 * par_hat[ix_non])
+  not_evaluable <- .Machine$double.xmax / 1e3
+  solved_q <- numeric(0)
+  solved_free <- list()
+
+  ## The fitted values with every collapsed variance opened up to half of its
+  ## trait's species-level total. The gradient is zero at a loading of zero, so
+  ## an optimiser started there cannot leave it, but another trait's loading
+  ## can move away from zero once H^2_t is held fixed.
+  lifted <- par_hat
+  loadings <- which(names(par_hat) == "theta_rr_phy")
+  log_sds <- which(names(par_hat) == names(par_hat)[ix_non])
+  half_total <- (par_hat[loadings]^2 + exp(2 * par_hat[log_sds])) / 2
+  low <- par_hat[loadings]^2 < half_total
+  lifted[loadings[low]] <- sqrt(half_total[low])
+  if (length(log_sds) == length(loadings)) {
+    lifted[log_sds] <- pmax(par_hat[log_sds], log(half_total) / 2)
+  }
+  for (name in setdiff(
+    grep("^theta_diag_", names(par_hat), value = TRUE), names(par_hat)[ix_non]
+  )) {
+    ix <- which(names(par_hat) == name)
+    lifted[ix] <- pmax(par_hat[ix], max(par_hat[ix]) - 2)
+  }
+
+  function(q, thorough = FALSE) {
     checkpoint <- .gllvmTMB_profile_tmb_checkpoint(obj)
     on.exit(.gllvmTMB_restore_profile_tmb_checkpoint(obj, checkpoint))
     half_logit <- stats::qlogis(q) / 2
-    ## `free` is the parameter vector without theta_diag_species[t], holding
+    ## `free` is the parameter vector without the species log-SD, holding
     ## log|loading| where the loading was.
     expand <- function(free) {
       par <- par_hat
@@ -245,7 +289,6 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
       par[ix_phy] <- sgn * exp(par[ix_phy])
       par
     }
-    not_evaluable <- .Machine$double.xmax / 1e3
     fn <- function(free) {
       val <- tryCatch(obj$fn(expand(free)), error = function(e) NA_real_)
       if (is.finite(val)) val else not_evaluable
@@ -256,68 +299,337 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
       g[ix_phy] <- g[ix_phy] * par[ix_phy] + g[ix_non]
       g[-ix_non]
     }
-    ## Start from the fitted model with the same total variance split as q.
-    start <- par_hat
-    start[ix_phy] <- log(q * total) / 2
-    start <- start[-ix_non]
-    opt <- NULL
-    for (attempt in 1:2) {
-      opt <- tryCatch(
-        .phylo_signal_nlminb(start, fn, gr),
-        error = function(e) NULL
-      )
-      if (is.null(opt) || identical(as.integer(opt$convergence), 0L)) {
-        break
-      }
-      start <- opt$par
+    start_at <- function(par, phy) {
+      par[ix_phy] <- log(phy) / 2
+      par[-ix_non]
     }
-    if (is.null(opt) || !identical(as.integer(opt$convergence), 0L) ||
-          !is.finite(opt$objective) || opt$objective >= not_evaluable) {
+    refits <- list()
+    run <- function(starts) {
+      for (start in starts) {
+        if (all(is.finite(start))) {
+          refits[[length(refits) + 1L]] <<-
+            .phylo_signal_refit(start, fn, gr, not_evaluable)
+        }
+      }
+    }
+    accepted <- function() {
+      Filter(function(r) r$ok, refits)
+    }
+
+    total <- q * (phy_hat + non_hat)
+    nearest <- if (length(solved_q) > 0L) {
+      which.min(abs(stats::qlogis(solved_q) - stats::qlogis(q)))
+    }
+    values <- function(x) vapply(x, `[[`, numeric(1), "value")
+    if (is.null(nearest)) {
+      run(list(start_at(par_hat, total)))
+    } else {
+      run(solved_free[nearest])
+      if (thorough || length(accepted()) == 0L) {
+        run(list(start_at(par_hat, total)))
+      }
+    }
+    if (thorough || length(accepted()) == 0L) {
+      run(list(start_at(lifted, total)))
+      good <- accepted()
+      if (length(good) < length(refits) || length(good) < 2L ||
+            diff(range(values(good))) > .phylo_signal_profile_tol$agree) {
+        run(list(
+          start_at(par_hat, phy_hat),
+          start_at(par_hat, non_hat * q / (1 - q))
+        ))
+      }
+    }
+
+    good <- accepted()
+    if (length(good) == 0L) {
       return(NA_real_)
     }
-    opt$objective
+    best <- good[[which.min(values(good))]]
+    ## A failed refit that got lower shows that `best` is not the minimum.
+    if (best$value - min(values(refits)) > .phylo_signal_profile_tol$bound / 2) {
+      return(NA_real_)
+    }
+    if (q %in% solved_q) {
+      solved_free[[which(solved_q == q)]] <<- best$free
+    } else {
+      solved_q <<- c(solved_q, q)
+      solved_free <<- c(solved_free, list(best$free))
+    }
+    best$value
   }
 }
 
+## One constrained refit from one start: nlminb, then BFGS when nlminb does not
+## report convergence. Returns list(value, free, ok), or NULL when nothing
+## could be evaluated.
 #' @keywords internal
 #' @noRd
-.phylo_signal_nlminb <- function(start, fn, gr) {
-  withCallingHandlers(
-    stats::nlminb(
-      start, fn, gr,
-      control = list(eval.max = 1000, iter.max = 1000)
-    ),
-    warning = function(w) {
-      if (grepl("NA/NaN function evaluation", conditionMessage(w), fixed = TRUE)) {
-        invokeRestart("muffleWarning")
+.phylo_signal_refit <- function(start, fn, gr, not_evaluable) {
+  quiet <- function(expr) {
+    tryCatch(
+      withCallingHandlers(expr, warning = function(w) {
+        if (grepl("NA/NaN", conditionMessage(w), fixed = TRUE)) {
+          invokeRestart("muffleWarning")
+        }
+      }),
+      error = function(e) NULL
+    )
+  }
+  small_gradient <- function(free) {
+    g <- quiet(gr(free))
+    !is.null(g) && all(is.finite(g)) &&
+      max(abs(g)) <= .phylo_signal_profile_tol$gradient
+  }
+  result <- NULL
+  free <- start
+  for (attempt in 1:2) {
+    opt <- quiet(stats::nlminb(
+      free, fn, gr, control = list(eval.max = 1000, iter.max = 1000)
+    ))
+    if (!is.null(opt) && opt$objective < not_evaluable) {
+      free <- opt$par
+      result <- list(value = opt$objective, free = free)
+      result$ok <- identical(as.integer(opt$convergence), 0L) ||
+        small_gradient(free)
+      if (result$ok) {
+        return(result)
       }
     }
-  )
+    opt <- quiet(stats::optim(
+      free, fn, gr, method = "BFGS",
+      control = list(maxit = 1000, reltol = 1e-12)
+    ))
+    if (!is.null(opt) && opt$value < not_evaluable &&
+          (is.null(result) || opt$value <= result$value)) {
+      free <- opt$par
+      result <- list(value = opt$value, free = free, ok = small_gradient(free))
+      if (result$ok) {
+        return(result)
+      }
+    }
+  }
+  result
 }
 
-## Exact profile bounds for one trait: list(lower, upper).
+## Exact profile bounds for one trait: list(lower, upper, reason). A bound that
+## could not be established is NA, and `reason` says why.
 #' @keywords internal
 #' @noRd
 .phylo_signal_profile_bounds <- function(fit, route, t, level) {
   floor <- .phylo_signal_profile_floor
-  bounds <- .profile_ci_via_refit(
-    fit,
-    target_fn = NULL,
-    q_hat = min(max(route$H2[t], floor), 1 - floor),
-    level = level,
-    constrained_nll = .phylo_signal_constrained_nll(
-      fit, route$ix_phy[t], route$ix_non[t]
-    ),
-    q_lo_floor = floor,
-    q_hi_ceiling = 1 - floor,
-    root_tol = 1e-5,
-    root_maxiter = 100L
+  tol <- .phylo_signal_profile_tol
+  missing_both <- function(reason) {
+    list(lower = NA_real_, upper = NA_real_, reason = reason)
+  }
+  ref <- as.numeric(fit$opt$objective)
+  checkpoint <- .gllvmTMB_profile_tmb_checkpoint(fit$tmb_obj)
+  at_fit <- tryCatch(
+    as.numeric(fit$tmb_obj$fn(fit$opt$par)), error = function(e) NA_real_
   )
-  lower <- bounds$lower
-  upper <- bounds$upper
+  .gllvmTMB_restore_profile_tmb_checkpoint(fit$tmb_obj, checkpoint)
+  if (!is.finite(at_fit) || 2 * abs(at_fit - ref) > tol$below_fit) {
+    return(missing_both("other_objective"))
+  }
+
+  nll <- .phylo_signal_constrained_nll(fit, route$ix_phy[t], route$ix_non[t])
+  lowest <- Inf
+  deviance <- function(q, thorough = FALSE) {
+    dev <- 2 * (nll(q, thorough) - ref)
+    lowest <<- min(lowest, dev, na.rm = TRUE)
+    dev
+  }
+  q_hat <- min(max(route$H2[t], floor), 1 - floor)
+  cutoff <- 2 * .qchisq_threshold(level)
+  dev_hat <- deviance(q_hat, thorough = TRUE)
+  if (is.na(dev_hat) || dev_hat >= cutoff) {
+    return(missing_both("refit_failed"))
+  }
+  lower <- .phylo_signal_profile_bound(deviance, q_hat, dev_hat, floor, cutoff)
+  upper <- .phylo_signal_profile_bound(
+    deviance, q_hat, dev_hat, 1 - floor, cutoff
+  )
+  if (lowest < -tol$below_fit) {
+    return(missing_both("fit_not_at_maximum"))
+  }
   if (!is.na(lower) && lower <= floor) lower <- 0
   if (!is.na(upper) && upper >= 1 - floor) upper <- 1
-  list(lower = lower, upper = upper)
+  list(
+    lower = lower, upper = upper,
+    reason = if (is.na(lower) || is.na(upper)) "refit_failed" else NA_character_
+  )
+}
+
+## The value of H^2 between `q_hat` and `limit` where the constrained deviance
+## equals `cutoff`; `limit` when the deviance is still within the cutoff there;
+## NA when it cannot be established. Works on the logit scale with the square
+## root of the deviance, which is close to linear. A value whose refit failed is
+## stepped around and never interpolated over.
+#' @keywords internal
+#' @noRd
+.phylo_signal_profile_bound <- function(deviance, q_hat, dev_hat, limit,
+                                        cutoff) {
+  tol <- .phylo_signal_profile_tol$bound
+  root <- function(dev) sqrt(max(dev, 0))
+  if (q_hat == limit) {
+    return(limit)
+  }
+  inside <- stats::qlogis(q_hat)
+  dev_inside <- dev_hat
+  end <- stats::qlogis(limit)
+  ## A value within the cutoff is conclusive from one start, because further
+  ## starts can only lower it.
+  dev_end <- deviance(limit)
+  if (is.na(dev_end) || dev_end > cutoff) {
+    dev_end <- deviance(limit, thorough = TRUE)
+  }
+  if (!is.na(dev_end) && dev_end <= cutoff) {
+    return(limit)
+  }
+  outside <- end
+  dev_outside <- dev_end
+  if (is.na(dev_end)) {
+    ## The limit itself cannot be evaluated: look for a crossing before it.
+    steps <- inside + (end - inside) * c(0.05, 0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 0.9)
+    for (x in steps) {
+      dev <- deviance(stats::plogis(x), thorough = TRUE)
+      if (is.na(dev)) {
+        next
+      }
+      if (dev > cutoff) {
+        outside <- x
+        dev_outside <- dev
+        break
+      }
+      inside <- x
+      dev_inside <- dev
+    }
+    if (is.na(dev_outside)) {
+      return(NA_real_)
+    }
+  }
+  far <- outside
+  dev_far <- dev_outside
+  thorough <- FALSE
+  for (iter in seq_len(60L)) {
+    fraction <- (sqrt(cutoff) - root(dev_inside)) /
+      (root(dev_outside) - root(dev_inside))
+    fraction <- if (iter %% 4L == 0L) 0.5 else min(max(fraction, 0.02), 0.98)
+    dev <- NA_real_
+    for (f in c(fraction, 0.5, 0.3, 0.7, 0.1, 0.9)) {
+      x <- inside + f * (outside - inside)
+      dev <- deviance(stats::plogis(x), thorough = thorough)
+      if (!is.na(dev)) {
+        break
+      }
+    }
+    if (is.na(dev)) {
+      return(NA_real_)
+    }
+    if (abs(dev - cutoff) <= tol) {
+      ## Accept only if no other start finds a lower value here. If one does,
+      ## earlier values may be too high as well, so search again from the outer
+      ## end with every start.
+      dev <- deviance(stats::plogis(x), thorough = TRUE)
+      if (is.na(dev)) {
+        return(NA_real_)
+      }
+      if (abs(dev - cutoff) <= tol) {
+        return(stats::plogis(x))
+      }
+      thorough <- TRUE
+      outside <- far
+      dev_outside <- dev_far
+    }
+    if (abs(outside - inside) < 1e-6) {
+      ## The deviance jumps over the cutoff. That can be one start caught in a
+      ## poor solution; with every start tried, there is no exact crossing.
+      if (thorough) {
+        return(NA_real_)
+      }
+      thorough <- TRUE
+      outside <- far
+      dev_outside <- dev_far
+      next
+    }
+    if (dev > cutoff) {
+      outside <- x
+      dev_outside <- dev
+    } else {
+      inside <- x
+      dev_inside <- dev
+    }
+  }
+  NA_real_
+}
+
+## Bounds for the requested traits: list(lower, upper, reason), one value per
+## trait. A fit that is not at its maximum gives a wrong cutoff for every trait,
+## so evidence of that from any trait, requested or not, removes all bounds.
+#' @keywords internal
+#' @noRd
+.phylo_signal_profile_all <- function(fit, route, trait_idx, level) {
+  bounds <- lapply(trait_idx, function(t) {
+    .phylo_signal_profile_bounds(fit, route, t, level)
+  })
+  out <- list(
+    lower = vapply(bounds, `[[`, numeric(1), "lower"),
+    upper = vapply(bounds, `[[`, numeric(1), "upper"),
+    reason = vapply(bounds, `[[`, character(1), "reason")
+  )
+  not_at_maximum <- "fit_not_at_maximum" %in% out$reason
+  for (t in setdiff(seq_along(route$H2), trait_idx)) {
+    if (not_at_maximum) {
+      break
+    }
+    ## The usual poor solution keeps a small phylogenetic variance where the
+    ## maximum has none.
+    nll <- .phylo_signal_constrained_nll(fit, route$ix_phy[t], route$ix_non[t])
+    dev <- 2 * (nll(.phylo_signal_profile_floor) - fit$opt$objective)
+    not_at_maximum <- isTRUE(dev < -.phylo_signal_profile_tol$below_fit)
+  }
+  if (not_at_maximum) {
+    out$lower[] <- NA_real_
+    out$upper[] <- NA_real_
+    out$reason[] <- "fit_not_at_maximum"
+  }
+  out
+}
+
+## One warning for all bounds that could not be established.
+#' @keywords internal
+#' @noRd
+.phylo_signal_warn_missing_bounds <- function(traits, reasons) {
+  missing <- !is.na(reasons)
+  if (!any(missing)) {
+    return(invisible(NULL))
+  }
+  text <- c(
+    other_objective = "the fit was not made by maximising the likelihood that is profiled here",
+    refit_failed = "the refits with the signal held fixed did not converge near the limit",
+    fit_not_at_maximum = "a refit with the signal held fixed has a higher likelihood than the fitted model, so the fitted model is not at its maximum"
+  )
+  lines <- vapply(unique(reasons[missing]), function(reason) {
+    paste0(
+      paste(traits[reasons %in% reason], collapse = ", "), ": ",
+      text[[reason]], "."
+    )
+  }, character(1))
+  not_at_maximum <- any(reasons[missing] == "fit_not_at_maximum")
+  cli::cli_warn(
+    c(
+      "Some profile limits for phylogenetic signal could not be found and are {.code NA}.",
+      stats::setNames(
+        gsub("}", "}}", gsub("{", "{{", lines, fixed = TRUE), fixed = TRUE),
+        rep("i", length(lines))
+      ),
+      if (not_at_maximum) {
+        c(">" = "Refit from several starting points with {.code control = gllvmTMBcontrol(n_init = 10)}, then ask for the interval again. This does not always find the maximum.")
+      },
+      ">" = "{.code confint(fit, parm = \"phylo_signal\", method = \"wald\")} and {.code method = \"bootstrap\"} do not use these refits, but their coverage has not been established."
+    ),
+    class = "gllvmTMB_phylo_signal_profile_incomplete"
+  )
 }
 
 .phylo_signal_no_profile_reason <- paste(
@@ -342,6 +654,9 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 #' `common = TRUE`. There \eqn{H^2_t} depends on two parameters, and
 #' the model is refitted with \eqn{H^2_t} held exactly at each candidate
 #' value. A bound is 0 or 1 when the likelihood does not rule out that end.
+#' A bound is `NA`, with a warning that gives the reason, when the refits
+#' near it do not converge or when they show that the fitted model is not at
+#' its maximum.
 #'
 #' For every other model, including
 #' `phylo_latent(species, d, unique = TRUE)` with
@@ -360,7 +675,8 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 #' @param trait_idx Integer index of the trait, or `NULL` for all.
 #' @param level Confidence level. Default 0.95.
 #' @return A data frame with columns `trait`, `H2`, `lower`, `upper`,
-#'   `method`. `method` is `"profile"` or `"wald(numeric)"`.
+#'   `method`. `method` is `"profile"` or `"wald(numeric)"`. A profile bound
+#'   that could not be found is `NA`.
 #'
 #' @keywords internal
 #' @export
@@ -388,19 +704,20 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
   route <- .phylo_signal_profile_route(fit)
   if (!is.null(route)) {
     out_list <- vector("list", length(trait_idx))
+    bounds <- .phylo_signal_profile_all(fit, route, trait_idx, level)
     for (k in seq_along(trait_idx)) {
       t <- trait_idx[k]
-      bounds <- .phylo_signal_profile_bounds(fit, route, t, level)
       out_list[[k]] <- data.frame(
         trait = trait_names[t],
         H2 = route$H2[t],
-        lower = bounds$lower,
-        upper = bounds$upper,
+        lower = bounds$lower[k],
+        upper = bounds$upper[k],
         method = "profile",
         stringsAsFactors = FALSE,
         row.names = NULL
       )
     }
+    .phylo_signal_warn_missing_bounds(trait_names[trait_idx], bounds$reason)
     return(do.call(rbind, out_list))
   }
 
@@ -557,8 +874,7 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
   lambda = 1e6,
   max_expand = 8L,
   root_tol = 0.005,
-  root_maxiter = 25L,
-  constrained_nll = NULL
+  root_maxiter = 25L
 ) {
   ## Default reference is chi-square_1 (on the L_max - L_c scale). The internal
   ## B_lv prototype can pass an explicit t-sensitivity cutoff, but that route is
@@ -566,17 +882,10 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
   if (is.null(crit)) crit <- .qchisq_threshold(level)
   mle_val <- as.numeric(fit$opt$objective)
   ## Build a fast deviance-excess function for uniroot
-  ## `constrained_nll`, when given, is a function(q_0) returning the negative
-  ## log-likelihood minimised under an EXACT constraint. It replaces the
-  ## penalty refit; the bracketing below is the same.
   excess <- function(q_0) {
-    nll <- if (is.null(constrained_nll)) {
-      .fix_and_refit_nll(
-        fit, target_fn, q_0, lambda = lambda, target_grad = target_grad
-      )
-    } else {
-      constrained_nll(q_0)
-    }
+    nll <- .fix_and_refit_nll(
+      fit, target_fn, q_0, lambda = lambda, target_grad = target_grad
+    )
     if (is.na(nll)) {
       return(NA_real_)
     }

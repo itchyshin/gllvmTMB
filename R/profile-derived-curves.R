@@ -500,7 +500,8 @@ profile_repeatability <- function(
 #'
 #' @return A data.frame of class `profile_phylo_signal`,
 #'   `profile_derived`, `data.frame`. `objective` and `delta_deviance` are
-#'   `NA` at a grid value where the constrained refit did not converge.
+#'   `NA` at a grid value where the constrained refit did not converge, with
+#'   a warning that counts them.
 #'
 #' @seealso [profile_ci_phylo_signal()], [plot.profile_derived()].
 #'
@@ -547,6 +548,8 @@ profile_phylo_signal <- function(
 
   out_list <- vector("list", length(trait_idx))
   bounds_list <- vector("list", length(trait_idx))
+  bounds <- .phylo_signal_profile_all(fit, route, trait_idx, conf_level)
+  n_failed <- 0L
   for (k in seq_along(trait_idx)) {
     t <- trait_idx[k]
     H2_hat <- route$H2[t]
@@ -559,7 +562,8 @@ profile_phylo_signal <- function(
     constrained_nll <- .phylo_signal_constrained_nll(
       fit, route$ix_phy[t], route$ix_non[t]
     )
-    obj <- vapply(grid, constrained_nll, numeric(1))
+    obj <- vapply(grid, constrained_nll, numeric(1), thorough = TRUE)
+    n_failed <- n_failed + sum(is.na(obj))
     target_lab <- paste0("phylo_signal:", trait_names[t])
     out_list[[k]] <- data.frame(
       target = target_lab,
@@ -571,14 +575,20 @@ profile_phylo_signal <- function(
       stringsAsFactors = FALSE,
       row.names = NULL
     )
-    ci <- .phylo_signal_profile_bounds(fit, route, t, conf_level)
     bounds_list[[k]] <- data.frame(
       target = target_lab,
-      lower = ci$lower,
-      upper = ci$upper,
+      lower = bounds$lower[k],
+      upper = bounds$upper[k],
       stringsAsFactors = FALSE
     )
   }
+  if (n_failed > 0L) {
+    cli::cli_warn(c(
+      "The curve has {n_failed} grid value{?s} set to {.code NA} because the refit there did not converge.",
+      ">" = "Read the curve from the other values, or change {.arg n_grid}."
+    ))
+  }
+  .phylo_signal_warn_missing_bounds(trait_names[trait_idx], bounds$reason)
   out <- do.call(rbind, out_list)
   attr(out, "n_grid") <- n_grid
   attr(out, "conf_level") <- conf_level

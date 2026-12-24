@@ -27,7 +27,8 @@ robust scale (default 4).}
 \value{
 A data.frame of class \code{profile_phylo_signal},
 \code{profile_derived}, \code{data.frame}. \code{objective} and \code{delta_deviance} are
-\code{NA} at a grid value where the constrained refit did not converge.
+\code{NA} at a grid value where the constrained refit did not converge, with
+a warning that counts them.
 }
 \description{
 For each requested trait, the model is refitted with the phylogenetic

@@ -302,3 +302,313 @@ test_that("phylo_indep() + indep(common = TRUE): one shared species variance is 
   expect_equal(sum(names(fit$opt$par) == "theta_diag_species"), 1L)
   expect_exact_phylo_h2_profile(fit, non = "theta_diag_species", traits = 1:2)
 })
+
+## ---- unit = species with an observation-level latent() --------------------
+## The residual SD is held near zero in this model, so the likelihood carries
+## numerical noise and nlminb often reports "false convergence" at a true
+## minimum. Those refits used to be dropped, and the limit was then a straight
+## line between two distant points, or NA where the answer is 0.
+
+## Balanced data: 3 traits, every species at every site, one shared
+## observation-level factor.
+phylo_h2_obs_data <- function(seed, n_sp, n_sites, phy, non, load) {
+  set.seed(seed)
+  tree <- ape::rcoal(n_sp)
+  tree$tip.label <- paste0("sp", seq_len(n_sp))
+  half <- t(chol(ape::vcv(tree, corr = TRUE)))
+  species <- sapply(seq_along(phy), function(t) {
+    sqrt(phy[t]) * half %*% stats::rnorm(n_sp) +
+      sqrt(non[t]) * stats::rnorm(n_sp)
+  })
+  grid <- expand.grid(
+    site = seq_len(n_sites), sp = seq_len(n_sp), tr = seq_along(phy)
+  )
+  score <- matrix(stats::rnorm(n_sites * n_sp), n_sites)
+  df <- data.frame(
+    site = factor(grid$site),
+    species = factor(tree$tip.label[grid$sp], levels = tree$tip.label),
+    trait = factor(paste0("t", grid$tr)),
+    value = species[cbind(grid$sp, grid$tr)] +
+      load[grid$tr] * score[cbind(grid$site, grid$sp)] +
+      stats::rnorm(nrow(grid), sd = 0.5)
+  )
+  df$obs <- factor(paste(df$site, df$species))
+  list(df = df, tree = tree, n_sp = n_sp, n_sites = n_sites)
+}
+
+## The exact multivariate-normal likelihood of that model, written without the
+## package: rotate the species means by the eigenvectors of the phylogenetic
+## correlation, and maximise over everything else with numerical gradients.
+## Returns the maximised log-likelihood and a function giving the deviance at a
+## fixed H^2.
+phylo_h2_exact_profile <- function(d) {
+  n <- d$n_sp
+  ns <- d$n_sites
+  eig <- eigen(ape::vcv(d$tree, corr = TRUE), symmetric = TRUE)
+  y <- array(d$df$value, c(ns, n, 3L))
+  means <- apply(y, 2:3, mean)
+  within <- Reduce(`+`, lapply(seq_len(n), function(i) {
+    crossprod(sweep(y[, i, ], 2, means[i, ]))
+  }))
+  u <- crossprod(eig$vectors, means)
+  one <- colSums(eig$vectors)
+  nll <- function(phy, non, resid) {
+    ch_r <- tryCatch(chol(resid), error = function(e) NULL)
+    if (is.null(ch_r)) return(1e10)
+    logdet <- quad <- 0
+    xx <- matrix(0, 3, 3)
+    xy <- numeric(3)
+    for (j in seq_len(n)) {
+      ch <- tryCatch(
+        chol(resid / ns + diag(phy * max(eig$values[j], 0) + non)),
+        error = function(e) NULL
+      )
+      if (is.null(ch)) return(1e10)
+      inv <- chol2inv(ch)
+      logdet <- logdet + 2 * sum(log(diag(ch)))
+      quad <- quad + sum(u[j, ] * (inv %*% u[j, ]))
+      xx <- xx + one[j]^2 * inv
+      xy <- xy + one[j] * as.numeric(inv %*% u[j, ])
+    }
+    out <- 0.5 * (
+      logdet + quad - sum(xy * solve(xx, xy)) +
+        n * (ns - 1) * 2 * sum(log(diag(ch_r))) +
+        sum(chol2inv(ch_r) * within) +
+        3 * n * log(ns) + 3 * n * ns * log(2 * pi)
+    )
+    if (is.finite(out)) out else 1e10
+  }
+  variance <- function(x) exp(pmin(pmax(x, -25), 8))
+  resid_of <- function(p) tcrossprod(p[7:9]) + diag(variance(p[10:12]))
+  minimise <- function(f, starts) {
+    min_par <- NULL
+    value <- Inf
+    for (start in starts) {
+      for (k in 1:2) {
+        opt <- stats::nlminb(
+          start, f,
+          control = list(eval.max = 6000, iter.max = 800, rel.tol = 1e-12)
+        )
+        start <- opt$par
+        if (opt$objective < value) {
+          value <- opt$objective
+          min_par <- opt$par
+        }
+      }
+    }
+    list(par = min_par, value = value)
+  }
+  r_hat <- within / (n * (ns - 1))
+  s_hat <- log(pmax(apply(u, 2, stats::var) - diag(r_hat) / ns, 0.02))
+  r_start <- c(
+    sqrt(0.6 * diag(r_hat)) * sign(eigen(r_hat)$vectors[, 1]),
+    log(0.6 * diag(r_hat))
+  )
+  full <- minimise(
+    function(p) nll(variance(p[1:3]), variance(p[4:6]), resid_of(p)),
+    list(
+      c(s_hat - 0.7, s_hat - 0.7, r_start),
+      c(s_hat, s_hat - 3, r_start),
+      c(s_hat - 3, s_hat, r_start)
+    )
+  )
+  deviance <- function(t, h2) {
+    f <- function(p) {
+      phy <- variance(p[1:3])
+      non <- variance(p[4:6])
+      total <- phy[t]
+      phy[t] <- h2 * total
+      non[t] <- (1 - h2) * total
+      nll(phy, non, resid_of(p))
+    }
+    start <- full$par
+    start[t] <- log(sum(variance(full$par[c(t, 3 + t)])))
+    start[1:6] <- pmax(start[1:6], -3)
+    start[3 + t] <- 0
+    high <- low <- start
+    high[t] <- start[t] + 1.5
+    low[t] <- start[t] - 1.5
+    2 * (minimise(f, list(start, high, low))$value - full$value)
+  }
+  list(nll = full$value, deviance = deviance)
+}
+
+expect_bounds_match_exact_likelihood <- function(d) {
+  df <- d$df
+  tree <- d$tree
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species) + latent(0 + trait | obs, d = 1),
+    data = df, trait = "trait", unit = "species", unit_obs = "obs",
+    cluster = "species"
+  )))
+  expect_equal(fit$opt$convergence, 0L)
+  exact <- phylo_h2_exact_profile(d)
+  expect_equal(fit$opt$objective, exact$nll, tolerance = 1e-7)
+  expect_no_warning(ci <- profile_ci_phylo_signal(fit))
+  expect_true(all(ci$method == "profile"))
+  expect_false(anyNA(ci[, c("lower", "upper")]))
+  cutoff <- stats::qchisq(0.95, df = 1)
+  for (t in 1:3) {
+    for (b in c(ci$lower[t], ci$upper[t])) {
+      dev <- exact$deviance(t, min(max(b, 1e-4), 1 - 1e-4))
+      if (b > 0 && b < 1) {
+        expect_equal(dev, cutoff, tolerance = 0.005)
+      } else {
+        expect_lte(dev, cutoff)
+      }
+    }
+  }
+  list(fit = fit, ci = ci)
+}
+
+test_that("unit = species with an observation-level latent(): limits match an exact likelihood", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## Two limits were interpolated here (0.291 for 0.327, 0.534 for 0.512).
+  r <- expect_bounds_match_exact_likelihood(phylo_h2_obs_data(
+    21, n_sp = 45L, n_sites = 10L,
+    phy = c(1, 0, 0.3), non = c(0.5, 1, 0.05), load = c(0.8, 0.4, -0.3)
+  ))
+  ex <- extract_phylo_signal(r$fit, ci = TRUE)
+  expect_equal(ex$H2_lower, r$ci$lower)
+  expect_equal(ex$H2_upper, r$ci$upper)
+  cu <- profile_phylo_signal(r$fit, trait_idx = 1L, n_grid = 7L)
+  expect_false(anyNA(cu$delta_deviance))
+})
+
+test_that("unit = species with an observation-level latent(): the lower limit is 0 when H2 is near 0", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## Both lower limits were NA here.
+  r <- expect_bounds_match_exact_likelihood(phylo_h2_obs_data(
+    16, n_sp = 30L, n_sites = 10L,
+    phy = c(1, 0.5, 0.2), non = c(0.4, 0.4, 0.6), load = c(0.8, 0.4, -0.3)
+  ))
+  expect_true(all(r$ci$H2[2:3] < 1e-4))
+  expect_equal(r$ci$lower[2:3], c(0, 0))
+})
+
+test_that("a limit is found exactly or is NA, never interpolated over failed refits", {
+  cutoff <- stats::qchisq(0.95, df = 1)
+  floor <- .phylo_signal_profile_floor
+  find <- function(dev, limit) {
+    .phylo_signal_profile_bound(dev, 0.5, 0, limit, cutoff)
+  }
+  curve <- function(q) 8 * stats::qlogis(q)^2
+  root <- stats::plogis(-sqrt(cutoff / 8))
+  clean <- function(q, thorough = FALSE) curve(q)
+  expect_equal(find(clean, floor), root, tolerance = 1e-3)
+  expect_equal(find(clean, 1 - floor), 1 - root, tolerance = 1e-3)
+  ## Failed refits away from the crossing, at the limit itself included.
+  holes <- function(q, thorough = FALSE) {
+    if (q < 0.01 || (q > 0.4 && q < 0.45)) NA_real_ else curve(q)
+  }
+  expect_equal(find(holes, floor), root, tolerance = 1e-3)
+  ## Failed refits all around the crossing.
+  gap <- function(q, thorough = FALSE) {
+    if (q > root - 0.1 && q < root + 0.1) NA_real_ else curve(q)
+  }
+  expect_true(is.na(find(gap, floor)))
+  ## Refits fail before the deviance reaches the cutoff: not the boundary 0.
+  cut_off <- function(q, thorough = FALSE) if (q < 0.45) NA_real_ else curve(q)
+  expect_true(is.na(find(cut_off, floor)))
+  ## The deviance jumps over the cutoff.
+  jump <- function(q, thorough = FALSE) if (q < 0.3) 10 else 0
+  expect_true(is.na(find(jump, floor)))
+  ## The deviance never reaches the cutoff.
+  flat <- function(q, thorough = FALSE) 0.1 * curve(q) / curve(floor)
+  expect_equal(find(flat, floor), floor)
+  ## One start gives a value that is too high; the thorough refit corrects it.
+  poor <- function(q, thorough = FALSE) curve(q) + if (thorough) 0 else 1
+  expect_equal(find(poor, floor), root, tolerance = 1e-3)
+})
+
+test_that("a fit that is not at its maximum gets NA limits and a reason", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  d <- phylo_h2_profile_data(6, n_sp = 40L, n_sites = 6L, sd_phy = c(1.2, 0.8))
+  df <- d$df
+  tree <- d$tree
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species),
+    data = df, trait = "trait", unit = "site", cluster = "species"
+  )))
+  i <- which(names(fit$opt$par) == "b_fix")[1L]
+  fit$opt$par[i] <- fit$opt$par[i] + 1
+  fit$opt$objective <- as.numeric(fit$tmb_obj$fn(fit$opt$par))
+  w <- expect_warning(
+    ci <- profile_ci_phylo_signal(fit),
+    class = "gllvmTMB_phylo_signal_profile_incomplete"
+  )
+  expect_match(conditionMessage(w), "not at its maximum")
+  expect_true(all(is.na(ci$lower)) && all(is.na(ci$upper)))
+  expect_true(all(is.finite(ci$H2)))
+  w <- expect_warning(
+    profile_phylo_signal(fit, trait_idx = 1L, n_grid = 3L),
+    class = "gllvmTMB_phylo_signal_profile_incomplete"
+  )
+})
+
+## The two cases below add a site effect that the model leaves out.
+phylo_h2_common_fit <- function(d) {
+  df <- d$df
+  df$value <- df$value + stats::rnorm(10, sd = 0.5)[as.integer(df$site)]
+  tree <- d$tree
+  suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species, common = TRUE),
+    data = df, trait = "trait", unit = "site", cluster = "species"
+  )))
+}
+
+test_that("a fit caught in a poor solution gives no limits, whichever trait is asked for", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## The fit keeps H2 = 0.158 for trait 3, but the likelihood is higher at 0.
+  fit <- phylo_h2_common_fit(phylo_h2_obs_data(
+    16, n_sp = 30L, n_sites = 10L,
+    phy = c(1, 0.5, 0.2), non = c(0.4, 0.4, 0.6), load = c(0.8, 0.4, -0.3)
+  ))
+  skip_if(extract_phylo_signal(fit)$H2[3] < 0.01, "the fit found its maximum")
+  for (idx in list(1:3, 1L, 3L)) {
+    expect_warning(
+      ci <- profile_ci_phylo_signal(fit, trait_idx = idx),
+      class = "gllvmTMB_phylo_signal_profile_incomplete"
+    )
+    expect_true(all(is.na(ci$lower)) && all(is.na(ci$upper)))
+  }
+})
+
+test_that("common = TRUE: another trait's collapsed loading is freed in the refits", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## The upper limit for trait 3 was 0.494, where the best refit has deviance
+  ## 3.48: refits stayed at zero loadings for traits 1 and 2.
+  fit <- phylo_h2_common_fit(phylo_h2_obs_data(
+    5, n_sp = 45L, n_sites = 10L,
+    phy = c(1, 0, 0.3), non = c(0.5, 1, 0.05), load = c(0.6, 0.6, 0.6)
+  ))
+  ci <- profile_ci_phylo_signal(fit)
+  ## Best of several gradient-free refits, with every trait given phylogenetic
+  ## variance.
+  obj <- fit$tmb_obj
+  par_hat <- fit$opt$par
+  i_phy <- which(names(par_hat) == "theta_rr_phy")
+  i_non <- which(names(par_hat) == "theta_diag_species")
+  best <- min(vapply(c(0.5, 1, 2), function(size) {
+    start <- par_hat
+    start[i_phy] <- size
+    stats::nlminb(start[-i_non], function(free) {
+      par <- par_hat
+      par[-i_non] <- free
+      par[i_non] <- log(abs(par[i_phy[3]])) - stats::qlogis(ci$upper[3]) / 2
+      obj$fn(par)
+    }, control = list(eval.max = 4000, iter.max = 2000))$objective
+  }, numeric(1)))
+  expect_equal(
+    2 * (best - fit$opt$objective), stats::qchisq(0.95, df = 1),
+    tolerance = 0.005
+  )
+})

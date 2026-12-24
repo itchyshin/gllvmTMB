@@ -55,9 +55,13 @@ match the profile column.
    returns nothing; the term appears only in planning prose
    (`docs/dev-log/while-away/2026-07-04-gllvmtmb-completion-ultra-plan.md`,
    the 2026-07-05 handover). It is `planned` across the entire matrix.
-4. Multi-component (3+) phylogenetic signal profile is not implemented and
-   degrades to a labelled `wald(numeric)` delta-method interval
-   (`R/profile-derived.R:244`). This is the only live `fallback` behaviour.
+4. The phylogenetic-signal profile exists only when `phylo_indep()` and
+   `indep()` are the only species-level terms. Every other fit, including
+   `phylo_indep()` alone and `phylo_latent(unique = TRUE)` with `indep()`,
+   gets a delta-method interval labelled `wald(numeric)` from
+   `profile_ci_phylo_signal()`. This is the only live `fallback` behaviour.
+   Within the profile, a limit whose refits fail is `NA` with a warning; it is
+   never interpolated and never replaced by the Wald limit.
 
 Recommended (Fisher lane, handed to Codex, not done here): extend
 `.profile_route_matrix()` to carry `wald`, `bootstrap`, and

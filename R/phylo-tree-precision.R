@@ -18,11 +18,22 @@
   if (is.null(species)) {
     return(NULL)
   }
-  species <- as.character(species)
+  if (!is.atomic(species) || !is.null(dim(species))) {
+    cli::cli_abort("{.arg species} must be an atomic vector without dimensions.")
+  }
   if (length(species) == 0L) {
     cli::cli_abort("{.arg species} must contain at least one observed species.")
   }
-  if (anyNA(species) || any(!nzchar(species))) {
+  if (anyNA(species)) {
+    cli::cli_abort("{.arg species} must not contain missing or empty labels.")
+  }
+  if ((is.numeric(species) || is.complex(species)) &&
+      any(!is.finite(species))) {
+    cli::cli_abort("{.arg species} must not contain non-finite labels.")
+  }
+  species <- as.character(species)
+  if (anyNA(species) ||
+      any(!nzchar(trimws(species, whitespace = "[\\h\\v]")))) {
     cli::cli_abort("{.arg species} must not contain missing or empty labels.")
   }
   species_levels <- unique(species)
@@ -42,16 +53,28 @@
   children <- split(seq_len(nrow(edge)), edge[, 1L])
   depths <- rep(NA_real_, n_total)
   depths[[root]] <- 0
-  stack <- root
-  while (length(stack) > 0L) {
-    node <- stack[[length(stack)]]
-    stack <- stack[-length(stack)]
+  ## A node is marked on discovery, not on removal from the stack. Even a
+  ## direct call with a reachable cycle cannot repeatedly enqueue nodes.
+  stack <- integer(n_total)
+  stack[[1L]] <- root
+  top <- 1L
+  while (top > 0L) {
+    node <- stack[[top]]
+    top <- top - 1L
     child_edges <- children[[as.character(node)]]
     if (is.null(child_edges)) next
     for (edge_id in child_edges) {
       child <- edge[edge_id, 2L]
-      depths[[child]] <- depths[[node]] + edge_length[[edge_id]]
-      stack <- c(stack, child)
+      if (!is.na(depths[[child]])) {
+        cli::cli_abort("{.arg tree} is invalid: a cycle or repeated child was found.")
+      }
+      depth <- depths[[node]] + edge_length[[edge_id]]
+      if (!is.finite(depth)) {
+        cli::cli_abort("{.arg tree} must have finite root-to-node distances.")
+      }
+      depths[[child]] <- depth
+      top <- top + 1L
+      stack[[top]] <- child
     }
   }
   depths
@@ -80,12 +103,22 @@
   if (!is.list(tree)) {
     cli::cli_abort("{.arg tree} must be a list-like {.cls phylo} object.")
   }
-  edge <- tree$edge
-  edge_length <- tree$edge.length
-  tip_label <- tree$tip.label
-  n_node <- tree$Nnode
-  if (!is.character(tip_label) || length(tip_label) < 2L ||
-        anyNA(tip_label) || any(!nzchar(tip_label))) {
+  if (!is.numeric(tolerance) || !is.null(dim(tolerance)) ||
+      length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0) {
+    cli::cli_abort("{.arg tolerance} must be a finite non-negative numeric scalar.")
+  }
+  if (!is.logical(require_ultrametric) || !is.null(dim(require_ultrametric)) ||
+      length(require_ultrametric) != 1L || is.na(require_ultrametric)) {
+    cli::cli_abort("{.arg require_ultrametric} must be {.code TRUE} or {.code FALSE}.")
+  }
+  ## Use exact extraction: a missing edge must not partially match edge.length.
+  edge <- tree[["edge"]]
+  edge_length <- tree[["edge.length"]]
+  tip_label <- tree[["tip.label"]]
+  n_node <- tree[["Nnode"]]
+  if (!is.character(tip_label) || !is.null(dim(tip_label)) ||
+      length(tip_label) < 2L || anyNA(tip_label) ||
+      any(!nzchar(trimws(tip_label, whitespace = "[\\h\\v]")))) {
     cli::cli_abort("{.arg tree} must contain at least two non-missing tip labels.")
   }
   if (anyDuplicated(tip_label)) {
@@ -96,22 +129,25 @@
     ))
   }
   n_tip <- length(tip_label)
-  if (!is.numeric(n_node) || length(n_node) != 1L || is.na(n_node) ||
-        n_node < 1L || n_node != as.integer(n_node)) {
-    cli::cli_abort("{.arg tree} must contain a scalar positive integer {.field Nnode}.")
+  ## Validate the combined count before integer coercion or allocation.
+  if (!is.numeric(n_node) || !is.null(dim(n_node)) || length(n_node) != 1L ||
+      !is.finite(n_node) || n_node < 1 ||
+      n_node > .Machine$integer.max - n_tip || n_node != floor(n_node)) {
+    cli::cli_abort("{.arg tree} must contain a scalar positive integer {.field Nnode} within the supported node index range.")
   }
   n_node <- as.integer(n_node)
   n_total <- n_tip + n_node
   if (!is.matrix(edge) || ncol(edge) != 2L || nrow(edge) < 2L ||
-        !is.numeric(edge) || anyNA(edge)) {
+      !is.numeric(edge) || anyNA(edge)) {
     cli::cli_abort("{.arg tree$edge} must be a two-column numeric matrix.")
   }
-  if (any(edge != as.integer(edge)) || any(edge < 1L) || any(edge > n_total)) {
+  if (any(!is.finite(edge)) || any(edge < 1) || any(edge > n_total) ||
+      any(edge != floor(edge))) {
     cli::cli_abort("{.arg tree$edge} contains invalid node indices.")
   }
   edge <- matrix(as.integer(edge), ncol = 2L)
-  if (!is.numeric(edge_length) || length(edge_length) != nrow(edge) ||
-        anyNA(edge_length) || any(!is.finite(edge_length))) {
+  if (!is.numeric(edge_length) || !is.null(dim(edge_length)) ||
+      length(edge_length) != nrow(edge) || any(!is.finite(edge_length))) {
     cli::cli_abort("{.arg tree} must contain finite branch lengths for every edge.")
   }
   if (any(edge_length < 0)) {
@@ -119,6 +155,9 @@
   }
   parent <- edge[, 1L]
   child <- edge[, 2L]
+  if (any(parent == child)) {
+    cli::cli_abort("{.arg tree} is invalid: self-loops are not allowed; a node cannot be its own parent.")
+  }
   if (any(parent <= n_tip)) {
     cli::cli_abort("{.arg tree} is invalid: tip nodes cannot be parent nodes.")
   }
@@ -127,28 +166,41 @@
   }
   root <- setdiff(unique(parent), child)
   if (length(root) != 1L) {
-    cli::cli_abort("{.arg tree} must have exactly one root node.")
+    cli::cli_abort("{.arg tree} must have exactly one root node and contain no cycles.")
+  }
+  ## Reject inconsistent counts before allocating storage indexed by Nnode.
+  ## A disconnected cycle can still have the correct edge count, so also
+  ## check reachability after traversing from the unique root.
+  if (nrow(edge) != n_total - 1L) {
+    cli::cli_abort("{.arg tree} must be connected from a single root, with exactly one edge per non-root node; check {.field Nnode} and {.field edge}.")
+  }
+  if (any(!seq.int(n_tip + 1L, n_total) %in% parent)) {
+    cli::cli_abort("{.arg tree} is invalid: every internal node must have at least one child.")
   }
   root <- root[[1L]]
   depths <- .gllvm_phylo_node_depths(edge, edge_length, n_total, root)
   if (anyNA(depths)) {
-    cli::cli_abort("{.arg tree} must be connected from a single root.")
+    cli::cli_abort("{.arg tree} must be connected from a single root and contain no disconnected cycles.")
   }
   tip_depths <- depths[seq_len(n_tip)]
   height <- tip_depths[[1L]]
-  scale <- max(1, abs(height), abs(tip_depths))
-  is_ultrametric <- max(abs(tip_depths - height)) <= tolerance * scale
-  if (require_ultrametric && !is_ultrametric) {
-    cli::cli_abort(c(
-      "{.arg tree} must be ultrametric.",
-      "x" = "Root-to-tip distances differ by more than {.val {tolerance}}."
-    ))
-  }
   if (any(tip_depths <= 0)) {
     cli::cli_abort("{.arg tree} must have positive root-to-tip height.")
   }
-  species_values <- if (is.null(species)) NULL else as.character(species)
-  species_levels <- .gllvm_validate_phylo_species(species_values, tip_label)
+  ## Ultrametricity is invariant to the units of branch length. Divide by
+  ## the maximum positive depth instead of multiplying a possibly subnormal
+  ## height by tolerance, or imposing an absolute tolerance floor of one.
+  relative_difference <- max(abs(tip_depths - height)) / max(tip_depths)
+  is_ultrametric <- relative_difference <= tolerance
+  if (require_ultrametric && !is_ultrametric) {
+    cli::cli_abort(c(
+      "{.arg tree} must be ultrametric.",
+      "x" = "Root-to-tip distances differ by more than the relative tolerance {.val {tolerance}}."
+    ))
+  }
+  ## Validate before conversion so matrices and lists cannot be flattened.
+  species_levels <- .gllvm_validate_phylo_species(species, tip_label)
+  species_values <- if (is.null(species_levels)) NULL else as.character(species)
   species_index <- if (is.null(species_levels)) NULL else match(species_levels, tip_label)
   observation_species_index <- if (is.null(species_levels)) NULL else match(species_values, species_levels)
   list(
@@ -174,7 +226,8 @@
 #' @param correlation If \code{TRUE} (default) scale to the correlation (unit
 #'   root-to-tip height) form, which requires an ultrametric tree; \code{FALSE}
 #'   keeps the raw branch-length Brownian precision.
-#' @param tolerance Ultrametricity tolerance.
+#' @param tolerance Relative ultrametricity tolerance, measured against the
+#'   maximum root-to-tip depth.
 #' @return A list with `precision` (sparse \eqn{A^{-1}}, a `dgCMatrix`),
 #'   `log_det_precision` (\eqn{\log\det A^{-1}}), `node_labels`,
 #'   `tip_node_index`, `species_node_index`, and related index maps.
@@ -183,13 +236,14 @@
 .gllvm_phylo_tree_precision <- function(tree, species = NULL,
                                         correlation = TRUE,
                                         tolerance = sqrt(.Machine$double.eps)) {
-  if (!is.logical(correlation) || length(correlation) != 1L || is.na(correlation)) {
+  if (!is.logical(correlation) || !is.null(dim(correlation)) ||
+      length(correlation) != 1L || is.na(correlation)) {
     cli::cli_abort("{.arg correlation} must be {.code TRUE} or {.code FALSE}.")
   }
   info <- .gllvm_validate_phylo_tree(tree, species = species, tolerance = tolerance,
                                      require_ultrametric = correlation)
-  edge <- matrix(as.integer(tree$edge), ncol = 2L)
-  edge_length <- tree$edge.length
+  edge <- matrix(as.integer(tree[["edge"]]), ncol = 2L)
+  edge_length <- tree[["edge.length"]]
   if (any(edge_length <= 0)) {
     cli::cli_abort("{.arg tree} branch lengths must be positive to build sparse precision.")
   }
@@ -206,12 +260,25 @@
   node_index[included_nodes] <- seq_along(included_nodes)
   n_aug <- length(included_nodes)
 
+  scale <- if (isTRUE(correlation)) info$height else 1
+  ## Retain the original reciprocal-then-scale arithmetic for ordinary trees.
+  ## For subnormal lengths the reciprocal alone can overflow even when the
+  ## scaled weight is representable, so retry those entries as a direct ratio.
+  weights <- scale * (1 / edge_length)
+  retry <- !is.finite(weights) | weights <= 0
+  if (any(retry)) {
+    weights[retry] <- scale / edge_length[retry]
+  }
+  if (any(!is.finite(weights)) || any(weights <= 0)) {
+    cli::cli_abort("{.arg tree} branch lengths must yield finite positive precision weights.")
+  }
+
   rows <- integer(0); cols <- integer(0); values <- numeric(0)
   for (edge_id in seq_len(nrow(edge))) {
     parent <- edge[edge_id, 1L]
     child <- edge[edge_id, 2L]
     child_index <- node_index[[child]]
-    weight <- 1 / edge_length[[edge_id]]
+    weight <- weights[[edge_id]]
     rows <- c(rows, child_index); cols <- c(cols, child_index); values <- c(values, weight)
     if (parent != info$root) {
       parent_index <- node_index[[parent]]
@@ -220,12 +287,15 @@
       values <- c(values, weight, -weight, -weight)
     }
   }
-  scale <- if (isTRUE(correlation)) info$height else 1
   node_labels <- .gllvm_phylo_augmented_node_labels(included_nodes, info$tip_label)
   precision <- Matrix::drop0(Matrix::sparseMatrix(
-    i = rows, j = cols, x = scale * values,
+    i = rows, j = cols, x = values,
     dims = c(n_aug, n_aug), dimnames = list(node_labels, node_labels)
   ))
+  ## Repeated diagonal triplets may overflow even if each weight is finite.
+  if (any(!is.finite(precision@x))) {
+    cli::cli_abort("{.arg tree} branch lengths yield non-finite sparse precision entries.")
+  }
   tip_node_index <- node_index[seq_len(info$n_tip)]
   names(tip_node_index) <- info$tip_label
   species_node_index <- if (is.null(info$species_index)) {
@@ -235,6 +305,8 @@
     names(out) <- info$species_levels
     out
   }
+  ## One independent increment per non-root node. The edge-to-node change
+  ## of basis has determinant +/-1, including for non-ultrametric raw trees.
   list(
     precision = precision,
     log_det_precision = n_aug * log(scale) - sum(log(edge_length)),

@@ -77,8 +77,16 @@
 #' With [ordinal_probit()] or [ordinal_logit()], a factor column is coded by its
 #' own `levels()`, in their own order, so the columns may have different
 #' levels. When the levels differ, the stacked response in `fit$data` holds the
-#' integer codes instead of the labels. Every trait of one [multinomial()] fit
-#' should have the same categories.
+#' integer codes instead of the labels.
+#'
+#' All columns of one [multinomial()] fit get the same contrasts, so factor
+#' columns with different levels, or text columns, stop with an error when their
+#' observed categories differ. If the columns share one set of categories and
+#' one was only not observed, give every column the same `levels()` in the same
+#' order. The contrast for the unobserved category is then not estimable in that
+#' column, so choose a `baseline` that every column has observed. If the sets of
+#' categories truly differ, fit the columns in separate models, which then share
+#' no latent term.
 #'
 #' Cells with `NA` responses are, by default, dropped via
 #' `pivot_longer(values_drop_na = TRUE)` -- the canonical complete-case

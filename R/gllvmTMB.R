@@ -2877,7 +2877,9 @@ expand_multinomial_response <- function(formula, data, family, trait_col,
         "{.fn multinomial}: the {.fn traits} columns do not have the same categories.",
         "x" = "{.field {names(seen)[[1L]]}} has {.val {seen[[1L]]}}.",
         "x" = "{.field {names(seen)[[differs[[1L]]]]}} has {.val {seen[[differs[[1L]]]]}}.",
-        ">" = "Fit columns with different categories in separate models."
+        ">" = "If the columns share one set of categories and one was only not observed, make each column a factor with the same {.fn levels} in the same order.",
+        "i" = "The contrast for the unobserved category is then not estimable, so choose a {.arg baseline} that every column has observed.",
+        "i" = "If the sets of categories truly differ, fit the columns in separate models; the models then share no latent term."
       ), class = "gllvmTMB_multinomial_trait_categories")
     }
   }

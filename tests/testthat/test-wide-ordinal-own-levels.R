@@ -199,6 +199,15 @@ test_that("multinomial columns with different categories stop", {
   w <- .own_levels_data()
   expect_error(.own_levels_fit(traits(b, m) ~ 1, w, multinomial()),
                class = "gllvmTMB_multinomial_trait_categories")
+  ## The way round named in the message: the same levels, in the same order.
+  w$m3 <- w$m
+  w$m3[w$m3 == "x"] <- "y"
+  own <- w
+  own$m3 <- droplevels(own$m3)
+  expect_error(.own_levels_fit(traits(m, m3) ~ 1, own, multinomial()),
+               "levels", class = "gllvmTMB_multinomial_trait_categories")
+  same <- suppressWarnings(.own_levels_fit(traits(m, m3) ~ 1, w, multinomial()))
+  expect_identical(levels(same$data$trait), c("m:y", "m:x", "m3:y", "m3:x"))
   w$m2 <- factor(as.character(w$m), levels = c("x", "y", "z"))
   expect_s3_class(.own_levels_fit(traits(m, m2) ~ 1, w, multinomial()),
                   "gllvmTMB_multi")

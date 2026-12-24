@@ -561,6 +561,8 @@ BIC.gllvmTMB_multi <- function(object, ...) {
         (is.atomic(e) && length(e) == 1L && !is.object(e))
       return(if (plain) e else quote(...))
     }
+    ## An inline function is shown as written; its argument list is not a call.
+    if (identical(e[[1L]], quote(`function`))) return(e)
     arg_names <- names(e) %||% rep("", length(e))
     for (i in seq_along(e)[-1L]) {
       ## An empty argument, as in x[, 1], has nothing to show.

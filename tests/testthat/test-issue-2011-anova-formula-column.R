@@ -107,6 +107,13 @@ test_that("the stored formula text stays short and never stops a fit (#2011)", {
     text(y ~ m[, 1] + latent(1 | g, d = not_defined)),
     "y ~ m[, 1] + latent(1 | g, d = not_defined)"
   )
+  g <- eval(parse(
+    text = "y ~ sapply(x, function(u, k = 2) u^k) + latent(1 | g, d = 2)",
+    keep.source = FALSE
+  ))
+  expect_identical(
+    text(g), "y ~ sapply(x, function(u, k = 2) u^k) + latent(1 | g, d = 2)"
+  )
   ## A fit without the stored text falls back to its fixed-effect formula.
   old <- list(formula = quote(value ~ 0 + trait))
   expect_identical(

@@ -566,7 +566,7 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   part      <- .predict_multinomial_labels(object, ptrait)
   row_cat   <- part$category                            # non-baseline category label
   orig_tr   <- part$trait                               # original trait name
-  base      <- object$multinomial_meta$baseline
+  base      <- object$multinomial_meta$baseline %||% NA_character_
 
   if (identical(type, "link")) {
     out <- data.frame(units, orig_tr, row_cat, est = eta, stringsAsFactors = FALSE)
@@ -6045,7 +6045,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
 #'   `original_row` (the supplied long-data row, the supplied wide-data row
 #'   before `traits()` stacking, or -- for a [multinomial()] fit -- the
 #'   pre-expansion row of the user's data that the K-1 category-contrast
-#'   pseudo-row belongs to),
+#'   pseudo-row belongs to; `NA`, with a warning, for a [multinomial()] fit
+#'   saved by a version that did not keep these rows),
 #'   `model_row` (the row index into the fitted long-format data / response),
 #'   the unit / cluster / trait identifier columns, `est` (the prediction
 #'   on the requested scale), and, when `se = TRUE`, `se_confidence` and
@@ -6135,18 +6136,22 @@ predict_missing <- function(
   ## moves those rows behind the other traits. `md$original_row` above counts
   ## rows of the ALREADY-EXPANDED data, so go back through the row map of the
   ## expansion, and then to the wide row for `traits()` input. Data that the
-  ## user expanded have no map; there the 0-based `.multinom_group_` stands in
-  ## for the row of a multinomial observation (`-1` tags other traits).
+  ## user expanded have no map and need none. A fit saved by a version that
+  ## expanded the data but kept no map (it has `categories`) cannot be mapped.
   expansion_row <- object$multinomial_meta$source_row
-  mn_gid <- object$data[[".multinom_group_"]]
   if (!is.null(expansion_row)) {
     long_row <- expansion_row[as.integer(md$original_row)]
     original_row <- if (is.null(wide_source_row)) long_row else
       as.integer(wide_source_row)[long_row]
-  } else if (!is.null(mn_gid) && length(mn_gid) == n_model) {
-    mn_gid <- as.integer(mn_gid)
-    is_mn_row <- !is.na(mn_gid) & mn_gid >= 0L
-    original_row[is_mn_row] <- mn_gid[is_mn_row] + 1L
+  } else if (!is.null(object$multinomial_meta$categories)) {
+    original_row <- rep(NA_integer_, n_model)
+    if (length(masked) > 0L) {
+      cli::cli_warn(c(
+        "{.field original_row} is {.val {NA}}: this fit was saved by an older version of gllvmTMB, which did not keep the row numbers of a {.fn multinomial} trait.",
+        "i" = "The predictions are right.",
+        ">" = "Refit the model to get {.field original_row}."
+      ), class = "gllvmTMB_multinomial_original_row_unknown")
+    }
   }
 
   ## Cell identifiers: reuse the user's column names where available.

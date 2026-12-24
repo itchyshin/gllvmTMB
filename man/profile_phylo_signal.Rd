@@ -33,9 +33,9 @@ a warning that counts them.
 \description{
 For each requested trait, the model is refitted with the phylogenetic
 signal \eqn{H^2_t = P_t / (P_t + N_t)} held exactly at each value of a
-grid, and the likelihood-ratio curve is returned. \eqn{P_t} is all the
-phylogenetic variance of trait \eqn{t} and \eqn{N_t} its non-phylogenetic
-variance at the species level, as in \code{\link[=extract_phylo_signal]{extract_phylo_signal()}}.
+grid, and the likelihood-ratio curve is returned. \eqn{P_t} is the
+phylogenetic and \eqn{N_t} the non-phylogenetic species-level variance that
+the model estimates for trait \eqn{t}, as in \code{\link[=extract_phylo_signal]{extract_phylo_signal()}}.
 }
 \details{
 The curve is available when \code{phylo_indep(0 + trait | species)} and

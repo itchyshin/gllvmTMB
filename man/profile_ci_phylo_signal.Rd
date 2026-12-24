@@ -21,9 +21,11 @@ that could not be found is \code{NA}.
 \description{
 Phylogenetic signal is
 \eqn{H^2_t = P_t / (P_t + N_t)}, where \eqn{P_t} is all the phylogenetic
-variance of trait \eqn{t} (shared \code{phylo_latent()} loadings plus the
-phylogenetic \code{Psi}) and \eqn{N_t} is its non-phylogenetic variance at the
-species level. The interval is always for this \eqn{H^2_t}, the value that
+variance that the model estimates for trait \eqn{t} itself (shared
+\code{phylo_latent()} loadings plus the phylogenetic \code{Psi}) and \eqn{N_t} is its
+non-phylogenetic variance at the species level. The variance of a
+\code{phylo_scalar()}, \code{(1 | species)} or random-slope term is in neither, and a
+warning says so. The interval is always for this \eqn{H^2_t}, the value that
 \code{\link[=extract_phylo_signal]{extract_phylo_signal()}} reports.
 }
 \details{
@@ -35,15 +37,26 @@ may or may not be the species column, and \code{indep()} may use
 the model is refitted with \eqn{H^2_t} held exactly at each candidate
 value. A bound is 0 or 1 when the likelihood does not rule out that end.
 A bound is \code{NA}, with a warning that gives the reason, when the refits
-near it do not converge or when they show that the fitted model is not at
-its maximum.
+near it do not converge, when they show that the fitted model is not at
+its maximum (a fit that never left its starting values, for example), or
+when the likelihood is the same at every value of \eqn{H^2_t}.
 
-With few species a profile interval can cover less often than its level
-says. In one check with 40 species, 5 sites, 3 traits, an
-observation-level \code{latent()} and maximum likelihood (339 simulated
-datasets), 95\% intervals held the true \eqn{H^2} of 0.71, 0.56 and 0.25
-in 87\%, 79\% and 94\% of the datasets. Most misses were intervals that lay
-too low.
+With \code{common = TRUE} the likelihood can have several maxima. The refits
+start from a range of shared variances, but a better solution can still be
+missed, and a limit would then be too close to the estimate.
+
+With few species, limits from maximum likelihood cover less often than their
+level says, and most misses are intervals that lie too low. All figures here
+come from small simulations with 5 sites and true \eqn{H^2} of 0.71, 0.56
+and 0.25. In 339 datasets with 40 species and an observation-level
+\code{latent()}, 95\% intervals held the true value in 87\%, 79\% and 94\% of the
+datasets. For a Gaussian fit, \code{REML = TRUE} in \code{\link[=gllvmTMB]{gllvmTMB()}} largely repairs
+this: a separate REML likelihood, applied to the same simulated data one
+trait at a time, gave 95.6\%, 95.3\% and 98.5\%. More species help only slowly.
+In simulations of one trait at a time (about 1900 datasets for each number of
+species, coalescent trees), maximum likelihood covered 86\%, 84\% and 94\% with
+40 species, 89\%, 89\% and 82\% with 100, and 93\%, 92\% and 87\% with 400. REML
+covered 92\% to 98\% with 40 to 400 species.
 
 For every other model, including
 \code{phylo_latent(species, d, unique = TRUE)} with

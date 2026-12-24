@@ -612,3 +612,177 @@ test_that("common = TRUE: another trait's collapsed loading is freed in the refi
     tolerance = 0.005
   )
 })
+
+test_that("common = TRUE: no refit stops in a poor split of the shared variance", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## The lower limit for trait 1 was 0.116, where the best refit has a deviance
+  ## below the cutoff: the refits near it kept a poor solution for other traits.
+  fit <- phylo_h2_common_fit(phylo_h2_obs_data(
+    1, n_sp = 30L, n_sites = 5L,
+    phy = c(1, 0, 0.3), non = c(0.5, 1, 0.05), load = c(0.8, 0.4, -0.3)
+  ))
+  ci <- profile_ci_phylo_signal(fit, trait_idx = 1L)
+  obj <- fit$tmb_obj
+  par_hat <- fit$opt$par
+  i_phy <- which(names(par_hat) == "theta_rr_phy")
+  i_non <- which(names(par_hat) == "theta_diag_species")
+  ## Every split of the other two traits, at several sizes of trait 1.
+  starts <- expand.grid(a = c(0.3, 1, 2), b = c(0.05, 1), c = c(0.05, 1))
+  best <- min(apply(starts, 1, function(size) {
+    start <- par_hat
+    start[i_phy] <- size
+    stats::nlminb(start[-i_non], function(free) {
+      par <- par_hat
+      par[-i_non] <- free
+      par[i_non] <- log(abs(par[i_phy[1]])) - stats::qlogis(ci$lower) / 2
+      obj$fn(par)
+    }, control = list(eval.max = 4000, iter.max = 2000))$objective
+  }))
+  expect_equal(
+    2 * (best - fit$opt$objective), stats::qchisq(0.95, df = 1),
+    tolerance = 0.005
+  )
+})
+
+## ---- Units of the response -------------------------------------------------
+
+test_that("a fit that never left its starting values gives no limits", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## Every trait had H2 = 0.2 and an interval from 0 to 1, without a warning.
+  d <- phylo_h2_profile_data(6, n_sp = 40L, n_sites = 6L, sd_phy = c(1.2, 0.8))
+  df <- d$df
+  df$value <- 1e6 * df$value
+  tree <- d$tree
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+      indep(0 + trait | species),
+    data = df, trait = "trait", unit = "site", cluster = "species"
+  )))
+  skip_if(
+    max(abs(extract_phylo_signal(fit)$H2 - 0.2)) > 1e-3,
+    "the fit left its starting values"
+  )
+  for (idx in list(1:2, 2L)) {
+    expect_warning(
+      ci <- profile_ci_phylo_signal(fit, trait_idx = idx),
+      class = "gllvmTMB_phylo_signal_profile_incomplete"
+    )
+    expect_true(all(is.na(ci$lower)) && all(is.na(ci$upper)))
+  }
+})
+
+test_that("a likelihood that does not depend on H2 gives no limits, a wide interval stays", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  d <- phylo_h2_profile_data(6, n_sp = 30L, n_sites = 5L, sd_phy = c(1, 1))
+  df <- d$df
+  fit_tree <- function(tree) {
+    suppressMessages(suppressWarnings(gllvmTMB(
+      value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+        indep(0 + trait | species),
+      data = df, trait = "trait", unit = "site", cluster = "species"
+    )))
+  }
+  ## With a star tree the two species variances cannot be told apart.
+  star <- ape::stree(30L, "star")
+  star$tip.label <- d$tree$tip.label
+  star$edge.length <- rep(1, 30L)
+  w <- expect_warning(
+    ci <- profile_ci_phylo_signal(fit_tree(star)),
+    class = "gllvmTMB_phylo_signal_profile_incomplete"
+  )
+  expect_match(conditionMessage(w), "same at every value")
+  expect_true(all(is.na(ci$lower)) && all(is.na(ci$upper)))
+  ## A tree that is almost a star says very little, but not nothing.
+  near <- d$tree
+  tip <- near$edge[, 2] <= 30L
+  near$edge.length[!tip] <- near$edge.length[!tip] * 0.1
+  near$edge.length[tip] <- near$edge.length[tip] +
+    max(ape::node.depth.edgelength(near)) -
+    ape::node.depth.edgelength(near)[near$edge[tip, 2]] +
+    5 * max(d$tree$edge.length)
+  expect_no_warning(ci <- profile_ci_phylo_signal(fit_tree(near)))
+  expect_equal(ci$lower, c(0, 0))
+  expect_equal(ci$upper, c(1, 1))
+})
+
+test_that("limits do not depend on the units of the response", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  ## In units 1000 times larger both limits for trait 3 were NA.
+  d <- phylo_h2_obs_data(
+    10, n_sp = 30L, n_sites = 5L,
+    phy = c(1, 0, 0.3), non = c(0.5, 1, 0.05), load = c(0.8, 0.4, -0.3)
+  )
+  tree <- d$tree
+  limits <- lapply(c(1, 1e-3), function(unit) {
+    df <- d$df
+    df$value <- unit * df$value
+    fit <- suppressMessages(suppressWarnings(gllvmTMB(
+      value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
+        indep(0 + trait | species) + latent(0 + trait | obs, d = 1),
+      data = df, trait = "trait", unit = "species", unit_obs = "obs",
+      cluster = "species"
+    )))
+    expect_no_warning(ci <- profile_ci_phylo_signal(fit))
+    c(ci$lower, ci$upper)
+  })
+  expect_false(anyNA(unlist(limits)))
+  expect_equal(limits[[1]], limits[[2]], tolerance = 1e-3)
+})
+
+## ---- Species-level terms that H2 leaves out --------------------------------
+
+test_that("other species-level terms refuse the profile and warn that H2 leaves them out", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  d <- phylo_h2_profile_data(6, n_sp = 40L, n_sites = 6L, sd_phy = c(1.2, 0.8))
+  df <- d$df
+  tree <- d$tree
+  set.seed(1)
+  df$x <- stats::rnorm(nrow(df))
+  df$grp <- factor(sample(letters[1:8], nrow(df), TRUE))
+  fit_with <- function(term) {
+    f <- stats::as.formula(paste(
+      "value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +",
+      "indep(0 + trait | species) +", term
+    ))
+    suppressMessages(suppressWarnings(gllvmTMB(
+      f, data = df, trait = "trait", unit = "site", cluster = "species"
+    )))
+  }
+  cases <- c(
+    "phylo_scalar(species, tree = tree)" = "phylo_scalar()",
+    "(1 | species)" = "(1 | species)",
+    "phylo_slope(x | species, tree = tree)" = "phylogenetic random slope"
+  )
+  for (term in names(cases)) {
+    fit <- fit_with(term)
+    expect_null(.phylo_signal_profile_route(fit))
+    w <- expect_warning(
+      extract_phylo_signal(fit),
+      class = "gllvmTMB_phylo_signal_omitted_term"
+    )
+    expect_match(conditionMessage(w), cases[[term]], fixed = TRUE)
+    err <- expect_error(
+      suppressWarnings(profile_phylo_signal(fit, trait_idx = 1L, n_grid = 3L)),
+      class = "gllvmTMB_phylo_signal_profile_unavailable"
+    )
+    expect_match(
+      gsub("\\s+", " ", conditionMessage(err)), cases[[term]], fixed = TRUE
+    )
+  }
+  ## The interval request falls back, labelled, with the same warning.
+  fit <- fit_with("(1 | species)")
+  expect_warning(
+    ci <- suppressMessages(profile_ci_phylo_signal(fit)),
+    class = "gllvmTMB_phylo_signal_omitted_term"
+  )
+  expect_true(all(ci$method == "wald(numeric)"))
+  ## An intercept for another grouping is not a species-level term.
+  fit <- fit_with("(1 | grp)")
+  expect_no_warning(ci <- profile_ci_phylo_signal(fit))
+  expect_true(all(ci$method == "profile"))
+})

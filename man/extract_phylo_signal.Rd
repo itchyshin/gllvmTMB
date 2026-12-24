@@ -72,7 +72,9 @@ species latent variance attributable to phylogenetically structured
 variation ("evolutionary conservatism"). When the model uses the folded
 \code{phylo_latent(..., unique = TRUE)} decomposition, \eqn{\boldsymbol\Sigma_\text{phy}}
 is the sum \eqn{\boldsymbol\Lambda_\text{phy} \boldsymbol\Lambda_\text{phy}^{\!\top} + \boldsymbol\Psi_\text{phy}}
-and \eqn{H_t^2} reflects the \emph{total} phylogenetic variance.}
+and \eqn{H_t^2} reflects both parts. The variance of a
+\code{phylo_scalar()}, \code{(1 | species)} or random-slope term is not included in
+any of the three proportions, and a warning says so.}
 \item{\eqn{C^2_{\text{non},t}}}{non-phylogenetic communality —
 proportion of variance attributable to shared non-phylogenetic
 axes ("coordinated tip-level lability" across traits).}

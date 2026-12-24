@@ -58,6 +58,7 @@
       "i" = "Refit with {.code phylo_latent()}."
     ))
   }
+  .phylo_signal_warn_omitted_terms(fit)
   invisible(TRUE)
 }
 

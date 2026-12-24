@@ -475,9 +475,9 @@ profile_repeatability <- function(
 #'
 #' For each requested trait, the model is refitted with the phylogenetic
 #' signal \eqn{H^2_t = P_t / (P_t + N_t)} held exactly at each value of a
-#' grid, and the likelihood-ratio curve is returned. \eqn{P_t} is all the
-#' phylogenetic variance of trait \eqn{t} and \eqn{N_t} its non-phylogenetic
-#' variance at the species level, as in [extract_phylo_signal()].
+#' grid, and the likelihood-ratio curve is returned. \eqn{P_t} is the
+#' phylogenetic and \eqn{N_t} the non-phylogenetic species-level variance that
+#' the model estimates for trait \eqn{t}, as in [extract_phylo_signal()].
 #'
 #' The curve is available when `phylo_indep(0 + trait | species)` and
 #' `indep(0 + trait | species)` are the only species-level terms; site-level
@@ -530,7 +530,7 @@ profile_phylo_signal <- function(
     cli::cli_abort(
       c(
         "No profile-likelihood curve for phylogenetic signal in this model.",
-        "i" = .phylo_signal_no_profile_reason,
+        "i" = .phylo_signal_no_profile_reason(fit),
         ">" = "Use {.code confint(fit, parm = \"phylo_signal\", method = \"wald\")} or {.code method = \"bootstrap\"} for an interval."
       ),
       class = "gllvmTMB_phylo_signal_profile_unavailable"

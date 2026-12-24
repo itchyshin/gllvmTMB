@@ -142,3 +142,39 @@ test_that("re_form is honoured when every trait is multinomial", {
   expect_equal(pr$est, as.vector(by_hand))
   expect_identical(fitted(fit, re_form = ~0), pr$est)
 })
+
+test_that("predict_missing() gives the supplied row beside multinomial, wide and long", {
+  skip_on_cran()
+  w <- .mn_mixed_data()
+  ## Units are not in row order, so a row number cannot pass as a unit.
+  w$unit <- factor(rev(seq_len(nrow(w))))
+  w$m2 <- rev(w$m)
+  w$o[c(3L, 7L)] <- NA
+  w$g[11L] <- NA
+  w$m[c(5L, 7L)] <- NA
+  keep <- miss_control(response = "include")
+  check <- function(fit, data, traits, response = NULL) {
+    pm <- predict_missing(fit)
+    tr <- sub(":.*", "", as.character(pm$trait))
+    expect_setequal(unique(tr), traits)
+    expect_identical(as.character(pm$unit), as.character(data$unit[pm$original_row]))
+    if (is.null(response)) {
+      expect_true(all(is.na(data[cbind(pm$original_row, match(tr, names(data)))])))
+    } else {
+      expect_true(all(is.na(data[[response]][pm$original_row])))
+      expect_identical(tr, as.character(data$trait[pm$original_row]))
+    }
+  }
+  fams <- list(o = ordinal_probit(), m = multinomial(), g = stats::gaussian())
+  check(.mn_mixed_fit(traits(o, m, g) ~ x, w, fams, missing = keep), w, names(fams))
+  check(.mn_mixed_fit(traits(m, m2) ~ x, w, multinomial(), missing = keep), w, "m")
+
+  long <- data.frame(
+    unit = rep(w$unit, each = 3L), x = rep(w$x, each = 3L),
+    trait = factor(rep(c("o", "m", "g"), nrow(w)), levels = c("o", "m", "g")),
+    y = as.vector(t(as.matrix(w[c("o", "m", "g")])))
+  )
+  attr(fams, "family_var") <- "trait"
+  check(.mn_mixed_fit(y ~ 0 + trait + (0 + trait):x, long, fams, missing = keep),
+        long, names(fams), "y")
+})

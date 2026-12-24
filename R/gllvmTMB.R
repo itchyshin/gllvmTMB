@@ -2230,6 +2230,9 @@ gllvmTMB <- function(
   ## probabilities from the K-1 pseudo-trait rows.
   if (isTRUE(.mn_expand$expanded)) {
     .fit$multinomial_meta <- .mn_expand[c("K", "categories", "baseline")]
+    ## Row before the expansion, for predict_missing(); NULL when the caller
+    ## supplied data that were already expanded.
+    .fit$multinomial_meta$source_row <- .mn_expand$source_row
   }
   ## The variational route is built inside gllvmTMB_multi_fit(), which cannot
   ## see the user's call. Attach it here, where match.call() is the call the
@@ -2825,6 +2828,8 @@ expand_multinomial_response <- function(formula, data, family, trait_col,
     combined[[trait_col]] <- factor(as.character(combined[[trait_col]]),
                                     levels = c(other_lvls, ps_levels))
     rownames(combined) <- NULL
+    ## Row of `data` that each expanded row comes from.
+    source_row <- c(setdiff(seq_len(nrow(data)), mn_rows), mn_rows[rep_idx])
     ## Family list keyed by the trait column: carry the multinomial entry
     ## through to each of its K-1 contrast pseudo-traits so the list matches
     ## the expanded trait levels one-to-one.
@@ -2844,7 +2849,7 @@ expand_multinomial_response <- function(formula, data, family, trait_col,
       family <- new_fam
     }
     return(list(data = combined, trait_levels = trait_levels,
-                family = family, expanded = TRUE,
+                family = family, expanded = TRUE, source_row = source_row,
                 K = K, categories = cats, baseline = cats[1L]))
   }
   ## The user-requested reference category, if any (multinomial(baseline=)).
@@ -2921,7 +2926,8 @@ expand_multinomial_response <- function(formula, data, family, trait_col,
   new[[".multinom_L_"]]     <- as.integer(L)                # K-1, per multinomial row
   rownames(new) <- NULL
   list(data = new, family = multinomial(baseline = requested_baseline),
-       expanded = TRUE, K = K, categories = cats, baseline = cats[1L])
+       expanded = TRUE, source_row = idx,
+       K = K, categories = cats, baseline = cats[1L])
 }
 
 ## Guess a response-column name for long-format formula hints, never the trait

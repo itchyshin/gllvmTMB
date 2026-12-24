@@ -6120,16 +6120,19 @@ predict_missing <- function(
   }
 
   ## Multinomial (fid 16) fits expand each observation into K-1
-  ## category-contrast pseudo-rows before fitting; `md$original_row` above
-  ## is computed on the ALREADY-EXPANDED data, so it degenerates to
-  ## `model_row` for these rows and does not map back to the user's
-  ## pre-expansion data row. `.multinom_group_` (0-based, set by
-  ## `expand_multinomial_response()`) is exactly that pre-expansion row
-  ## index and survives on `object$data`, so use it to override
-  ## `original_row` for the multinomial pseudo-rows (`-1` tags a
-  ## non-multinomial row in a mixed-family fit and is left untouched).
+  ## category-contrast pseudo-rows before fitting, and a family list also
+  ## moves those rows behind the other traits. `md$original_row` above counts
+  ## rows of the ALREADY-EXPANDED data, so go back through the row map of the
+  ## expansion, and then to the wide row for `traits()` input. Data that the
+  ## user expanded have no map; there the 0-based `.multinom_group_` stands in
+  ## for the row of a multinomial observation (`-1` tags other traits).
+  expansion_row <- object$multinomial_meta$source_row
   mn_gid <- object$data[[".multinom_group_"]]
-  if (!is.null(mn_gid) && length(mn_gid) == n_model) {
+  if (!is.null(expansion_row)) {
+    long_row <- expansion_row[as.integer(md$original_row)]
+    original_row <- if (is.null(wide_source_row)) long_row else
+      as.integer(wide_source_row)[long_row]
+  } else if (!is.null(mn_gid) && length(mn_gid) == n_model) {
     mn_gid <- as.integer(mn_gid)
     is_mn_row <- !is.na(mn_gid) & mn_gid >= 0L
     original_row[is_mn_row] <- mn_gid[is_mn_row] + 1L

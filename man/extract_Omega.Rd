@@ -2,7 +2,7 @@
 % Please edit documentation in R/extract-omega.R
 \name{extract_Omega}
 \alias{extract_Omega}
-\title{Total trait covariance Omega summed across requested tiers}
+\title{Total trait covariance and correlation across the levels of a model}
 \usage{
 extract_Omega(fit, tiers = NULL, link_residual = c("auto", "none"))
 }
@@ -31,20 +31,37 @@ A list with \code{Omega} (T × T summed covariance), \code{R_Omega}
 from \code{\link[=extract_residual_split]{extract_residual_split()}}.
 }
 \description{
-Sum of \eqn{\boldsymbol\Sigma_\text{tier}} matrices across the user-
-selected tiers. The canonical PGLLVM use case is the species-level
-three-piece decomposition:
-\deqn{\boldsymbol\Omega \;=\; \boldsymbol\Sigma_\text{phy} \;+\; \boldsymbol\Sigma_\text{non,shared} \;+\; \boldsymbol\Psi_\text{non}.}
-Here \code{tiers = c("phy", "B")} returns
-\eqn{\boldsymbol\Sigma_\text{phy} + \boldsymbol\Sigma_\text{B}} where
-\eqn{\boldsymbol\Sigma_B = \boldsymbol\Lambda_B \boldsymbol\Lambda_B^{\!\top} + \boldsymbol\Psi_B}
-aggregates the non-phylogenetic shared and unique components.
+Adds up the trait covariance matrices from the levels (tiers) of a fitted
+model and returns the total, both as a covariance matrix (\code{Omega}) and as a
+correlation matrix (\code{R_Omega}). Use it when you want one overall
+trait-by-trait summary rather than a separate matrix for each level.
 }
 \details{
-For two-level behavioural-syndrome fits, \code{tiers = c("B", "W")}
-returns the \strong{phenotypic} trait covariance
-\eqn{\boldsymbol\Sigma_P = \boldsymbol\Sigma_B + \boldsymbol\Sigma_W}
-.
+What the total means depends on the tiers you add:
+\itemize{
+\item \strong{Two-level model, \code{tiers = c("B", "W")}:} the \strong{phenotypic} trait
+covariance and correlation, between plus within,
+\eqn{\boldsymbol\Sigma_P = \boldsymbol\Sigma_B + \boldsymbol\Sigma_W}.
+For example, \code{B} can be individuals and \code{W} the repeated occasions within
+them.
+\item \strong{Phylogenetic model, \code{tiers = c("phy", "B")}:} the \strong{species-level}
+total when \code{B} is the species level, not a phenotypic total. It adds the
+phylogenetic part to the shared and trait-specific non-phylogenetic parts:
+\deqn{\boldsymbol\Omega \;=\; \boldsymbol\Sigma_\text{phy} \;+\; \boldsymbol\Sigma_\text{non,shared} \;+\; \boldsymbol\Psi_\text{non},}
+where
+\eqn{\boldsymbol\Sigma_B = \boldsymbol\Lambda_B \boldsymbol\Lambda_B^{\!\top} + \boldsymbol\Psi_B}
+holds the two non-phylogenetic parts.
+}
+
+For non-Gaussian traits, the variance implied by the family and link is added
+once to the total, not once per tier (see \code{link_residual}).
+
+A Gaussian or lognormal residual variance that the model estimates
+separately (\code{sigma_eps}) is not included. The between plus within total is
+therefore the full phenotypic covariance only when the within tier already
+takes in the residual, as it does with one row per trait and occasion and a
+trait-specific term at the occasion level. \code{\link[=extract_proportions]{extract_proportions()}} reports
+that residual as its own component.
 }
 \examples{
 \dontrun{

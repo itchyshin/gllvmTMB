@@ -791,11 +791,13 @@
 ## Refuse contrast rows that the template would misread. It evaluates the
 ## softmax of one observation at the first row of its `.multinom_group_` and
 ## reads the next K-1 rows, without checking what they are: other rows there
-## give a wrong likelihood, or a read past the end of the data (a crash). Rows
+## give a wrong likelihood, or a read past the end of the data (a crash). It
+## also uses the weight of the first row only. `weights` are the likelihood
+## weights, not the trial counts of a binomial trait in the same model. Rows
 ## that gllvmTMB() expanded itself always pass; the check is for data that were
 ## expanded by hand. The contrasts may come in any order within an observation.
 .multinomial_check_contrast_rows <- function(data, y, is_observed, trait_id,
-                                             family_id_vec) {
+                                             family_id_vec, unit_id, weights) {
   mn <- which(family_id_vec == 16L)
   if (length(mn) == 0L) {
     return(invisible(NULL))
@@ -804,7 +806,7 @@
     cli::cli_abort(c(
       "The contrast rows of the {.fn multinomial} trait cannot be used.",
       "x" = problem,
-      "i" = "Each observation needs its K - 1 contrast rows directly after each other, one per contrast, with one {.field .multinom_group_} number that no other observation has and {.field .multinom_L_} equal to K - 1.",
+      "i" = "Each observation needs its K - 1 contrast rows directly after each other, one per contrast, with one {.field .multinom_group_} number that no other observation has, {.field .multinom_L_} equal to K - 1, and the same unit and weight.",
       ">" = "Supply the original categorical response and let {.fn gllvmTMB} make these rows, or sort the data by {.field .multinom_group_} and complete each observation."
     ), class = "gllvmTMB_multinomial_contrast_rows", call = NULL)
   }
@@ -836,6 +838,14 @@
   observed <- is_observed[mn] == 1L
   if (!all(stats::ave(as.numeric(observed), run) %in% c(0, 1))) {
     stop_rows("The response is missing in some but not all contrast rows of an observation.")
+  }
+  first <- which(new_run)[run]
+  if (any(unit_id[mn] != unit_id[mn][first])) {
+    stop_rows("The contrast rows of at least one observation belong to different units.")
+  }
+  w <- weights[mn]
+  if (any(abs(w - w[first]) > sqrt(.Machine$double.eps) * pmax(w, w[first]))) {
+    stop_rows("The {.arg weights} differ between the contrast rows of an observation; an observation has one weight, repeated on each of its rows.")
   }
   y <- y[mn]
   if (any(!y[observed] %in% c(0, 1)) ||

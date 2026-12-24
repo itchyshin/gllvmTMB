@@ -133,6 +133,48 @@ test_that("contrast rows that would be misread stop before the template is calle
   expect_identical(predict_missing(fit)$original_row, first)
 })
 
+test_that("the contrast rows of one observation need one unit and one weight", {
+  skip_on_cran()
+  d <- .mn_hand_data()
+  rows <- d$rows
+  first <- which(rows$.multinom_group_ == 5L)
+  moved <- rows
+  moved$unit[first[3L]] <- "9"
+  expect_error(.mn_hand_fit(.mn_hand_formula, moved, d$families), "different units",
+               class = "gllvmTMB_multinomial_contrast_rows")
+  w <- rep(1, nrow(rows))
+  uneven <- replace(w, which(rows$fam == "m" & rows$y == 1), 3)
+  expect_error(.mn_hand_fit(.mn_hand_formula, rows, d$families, weights = uneven), "differ",
+               class = "gllvmTMB_multinomial_contrast_rows")
+  expect_error(
+    .mn_hand_fit(.mn_hand_formula, rows, d$families, weights = replace(w, first[2L], 0)),
+    "differ", class = "gllvmTMB_multinomial_contrast_rows"
+  )
+  ## One weight per observation, up to rounding, is right: weight 2 on every
+  ## observation of a fixed-effects model doubles the log-likelihood.
+  only <- droplevels(rows[rows$fam == "m", ])
+  fixed <- y ~ 0 + trait + (0 + trait):x
+  one <- .mn_hand_fit(fixed, only, multinomial())
+  two <- .mn_hand_fit(fixed, only, multinomial(),
+                      weights = 2 * (1 + rep(c(0, 1e-12, -1e-12), nrow(only) / 3L)))
+  expect_equal(two$opt$objective, 2 * one$opt$objective, tolerance = 1e-8)
+})
+
+test_that("binomial trial counts in `weights` are not held to the contrast-row rule", {
+  skip_on_cran()
+  d <- .mn_hand_data()
+  rows <- d$rows
+  other <- rows$fam == "g"
+  set.seed(5)
+  trials <- ifelse(other, sample(3:8, nrow(rows), TRUE), 1)
+  rows$y[other] <- stats::rbinom(sum(other), trials[other], 0.4)
+  families <- list(g = stats::binomial(), m = multinomial())
+  attr(families, "family_var") <- "fam"
+  fit <- .mn_hand_fit(.mn_hand_formula, rows, families, weights = trials)
+  expect_identical(fit$tmb_data$n_trials[other], as.numeric(trials[other]))
+  expect_true(all(fit$tmb_data$weights_i == 1))
+})
+
 test_that("a single multinomial family works on hand-expanded data", {
   skip_on_cran()
   d <- .mn_hand_data()

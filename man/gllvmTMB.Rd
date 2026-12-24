@@ -588,6 +588,10 @@ mixtures, and interval inference remain unavailable.
 With a single ordinary \code{\link[=latent]{latent()}} term, \code{d = "auto"} calls \code{\link[=select_lv]{select_lv()}}
 to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses
 BIC with the number of observed units and returns the selected fit.
+It stops with an error when the ranks were fitted by different methods,
+or, with the default \code{bic_sites} criterion, with a ridge. Both are common
+with binary responses under the default settings. \code{\link[=select_lv]{select_lv()}} explains
+what you can do.
 Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
 on the selected rank. This workflow is exploratory.
 \code{rank_criterion} can also override BIC for ordinary or structured automatic fits.

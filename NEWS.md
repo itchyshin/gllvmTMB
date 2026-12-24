@@ -1,5 +1,22 @@
 # gllvmTMB development
 
+* Some `select_lv()` calls now stop with an error instead of choosing a rank.
+  This happens when the compared ranks were fitted by different methods
+  (Laplace, or quadrature with other nodes or another loading ridge), because
+  their information criteria are not comparable. It is common with binary
+  responses under the default settings. The
+  error lists the method of each rank. You can fit one rank that you choose
+  yourself, compare only the lower ranks that share a method with a smaller
+  `d_max`, or ask for quadrature without a ridge at every rank with
+  `gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)`, which is slow and can fail to
+  converge, above all from rank 3. `gllvmTMBcontrol(aghq = FALSE)` makes every
+  rank a Laplace fit, but on binary responses its loadings can become extremely
+  large, so check them first.
+  `criterion = "bic_sites"`, which `latent(d = "auto")` uses, already stopped on
+  such fits, but told you to check responses and unit identifiers. It now says
+  that the methods differ, or that a loading ridge or prior is the reason. The
+  result has a new element `engines` with the method of each rank.
+
 * **Changed results:** `temporal_indep()`, `temporal_dep()` and `temporal_latent()` terms in a formula now read their arguments as the function signatures say, including by position. Before, an unnamed argument was ignored, so `temporal_indep(0 + trait | series, time = t, "ou")` silently fitted AR1. Earlier fits written with an unnamed `"ou"` were AR1 and should be refitted. An unnamed time column and shortened argument names are now accepted, and an unknown argument now stops the fit instead of being ignored.
 
 * `select_lv()` called on a fitted model, or without `formula`, `data` or `d_max`, now stops with a message that names the argument and shows `select_lv(formula, data, d_max = ...)`. It used to give R's "argument is missing, with no default" (refs #2002).

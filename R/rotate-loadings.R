@@ -118,31 +118,67 @@ rotate_loadings <- function(
     .gllvmTMB_abort_not_multi_fit(fit)
   }
 
+  if (method != "none" && (!is.logical(order_axes) || length(order_axes) != 1L ||
+                           !is.null(dim(order_axes)) || is.na(order_axes))) {
+    cli::cli_abort(c(
+      "{.arg order_axes} must be a single non-missing logical value.",
+      ">" = "Set {.code order_axes = TRUE} or {.code order_axes = FALSE}."
+    ))
+  }
   ord <- extract_ordination(fit, level = .canonical_level_name(level))
   if (is.null(ord)) {
     level_label <- .canonical_level_name(level)
-    cli::cli_abort(
-      "latent() not active at level {.val {level_label}}; nothing to rotate."
-    )
+    cli::cli_abort(c(
+      "latent() not active at level {.val {level_label}}; nothing to rotate.",
+      ">" = "Choose a level with a fitted {.fn latent} term."
+    ))
   }
   Lambda <- ord$loadings
   Z <- ord$scores
+  if (inherits(Lambda, "Matrix")) Lambda <- as.matrix(Lambda)
+  if (inherits(Z, "Matrix")) Z <- as.matrix(Z)
+  if (!is.matrix(Lambda) || !is.numeric(Lambda) || any(dim(Lambda) == 0L) ||
+      any(!is.finite(Lambda)) || !is.matrix(Z) || !is.numeric(Z) ||
+      nrow(Z) == 0L || ncol(Z) != ncol(Lambda) || any(!is.finite(Z))) {
+    cli::cli_abort(c(
+      "Loadings and scores must be non-empty finite numeric matrices with the same number of axes.",
+      ">" = "Check {.fn extract_ordination} at the requested level and refit if necessary."
+    ))
+  }
   d <- ncol(Lambda)
+  if (is.null(rownames(Lambda)) && method != "none" && sign_anchor == "auto") {
+    traits <- if (!is.null(fit$trait_col)) levels(fit$data[[fit$trait_col]])
+    if (length(traits) == nrow(Lambda)) rownames(Lambda) <- traits
+  }
+  if (method != "none" && sign_anchor == "auto" &&
+      (is.null(rownames(Lambda)) || anyNA(rownames(Lambda)) ||
+       any(!nzchar(rownames(Lambda))) || anyDuplicated(rownames(Lambda)))) {
+    cli::cli_abort(c(
+      "Automatic sign anchoring requires unique, non-empty trait names.",
+      ">" = "Check the fitted trait labels or set {.code sign_anchor = \"none\"}."
+    ))
+  }
 
   if (!is.null(anchor_traits)) {
-    if (!is.character(anchor_traits)) {
-      cli::cli_abort("{.arg anchor_traits} must be a character vector.")
+    if (!is.character(anchor_traits) || !is.null(dim(anchor_traits))) {
+      cli::cli_abort(c(
+        "{.arg anchor_traits} must be a character vector.",
+        ">" = "Pass trait names, using {.code NA_character_} for automatic anchors."
+      ))
     }
     if (length(anchor_traits) > d) {
-      cli::cli_abort(
-        "{.arg anchor_traits} must have at most one trait name per axis."
-      )
+      cli::cli_abort(c(
+        "{.arg anchor_traits} must have at most one trait name per axis.",
+        ">" = "Supply at most {d} anchor names."
+      ))
     }
-    bad_anchor <- setdiff(stats::na.omit(anchor_traits), rownames(Lambda))
+    supplied <- !is.na(anchor_traits) & nzchar(anchor_traits)
+    bad_anchor <- setdiff(anchor_traits[supplied], rownames(Lambda))
     if (length(bad_anchor) > 0L) {
       cli::cli_abort(c(
         "{.arg anchor_traits} must be trait names in the loading matrix.",
-        "x" = "Unknown trait{?s}: {.val {bad_anchor}}."
+        "x" = "Unknown trait{?s}: {.val {bad_anchor}}.",
+        ">" = "Choose names from the loading matrix or use {.code NA_character_} for automatic anchoring."
       ))
     }
   }
@@ -163,16 +199,40 @@ rotate_loadings <- function(
     T <- diag(1L)
     Lambda_rot <- Lambda
     Z_rot <- Z
-  } else if (method == "varimax") {
-    rt <- stats::varimax(Lambda, normalize = TRUE)
-    T <- as.matrix(rt$rotmat) # orthogonal
+  } else {
+    ## Kaiser normalization divides by each row norm. Structural zero rows
+    ## contribute nothing to the rotation and remain zero after applying T.
+    active <- rowSums(Lambda != 0) > 0L
+    rotation_input <- Lambda[active, , drop = FALSE]
+    if (!any(active) || (method == "promax" && nrow(rotation_input) < d)) {
+      cli::cli_abort(c(
+        "Insufficient non-zero loading rows for {.val {method}} rotation.",
+        ">" = "Use {.code method = \"none\"} or fit fewer latent axes."
+      ))
+    }
+    transform <- tryCatch({
+      rt <- if (method == "varimax") {
+        stats::varimax(rotation_input, normalize = TRUE)
+      } else {
+        stats::promax(rotation_input)
+      }
+      T <- as.matrix(rt$rotmat)
+      if (method == "varimax") T else solve(t(T))
+    }, error = function(e) {
+      cli::cli_abort(c(
+        "Could not compute a usable {.val {method}} rotation.",
+        ">" = "Check for redundant axes or use {.code method = \"none\"}."
+      ), parent = e)
+    })
+    if (!identical(dim(T), c(d, d)) || any(!is.finite(T)) ||
+        any(!is.finite(transform))) {
+      cli::cli_abort(c(
+        "The {.val {method}} rotation returned an invalid transform.",
+        ">" = "Use {.code method = \"none\"} and check the fitted loadings."
+      ))
+    }
     Lambda_rot <- Lambda %*% T
-    Z_rot <- Z %*% T
-  } else if (method == "promax") {
-    rt <- stats::promax(Lambda)
-    T <- as.matrix(rt$rotmat) # oblique
-    Lambda_rot <- Lambda %*% T
-    Z_rot <- Z %*% solve(t(T)) # complementary transform
+    Z_rot <- Z %*% transform
   }
 
   axis_order <- seq_len(d)
@@ -326,8 +386,16 @@ extract_rotated_loadings_table <- function(
     anchor_traits = anchor_traits
   )
   Lambda <- rotation_info$Lambda
-  if (is.null(rownames(Lambda))) {
-    rownames(Lambda) <- levels(fit$data[[fit$trait_col]])
+  if (is.null(rownames(Lambda)) && !is.null(fit$trait_col)) {
+    traits <- levels(fit$data[[fit$trait_col]])
+    if (length(traits) == nrow(Lambda)) rownames(Lambda) <- traits
+  }
+  if (is.null(rownames(Lambda)) || anyNA(rownames(Lambda)) ||
+      any(!nzchar(rownames(Lambda))) || anyDuplicated(rownames(Lambda))) {
+    cli::cli_abort(c(
+      "The rotated loading table requires unique, non-empty trait names.",
+      ">" = "Check that the fitted trait factor has one level per loading row."
+    ))
   }
 
   if (identical(loading_scale, "standardized")) {
@@ -340,7 +408,8 @@ extract_rotated_loadings_table <- function(
 
   trait_names <- rownames(Lambda)
   axis_names <- colnames(Lambda)
-  if (is.null(axis_names) || any(!nzchar(axis_names))) {
+  if (is.null(axis_names) || anyNA(axis_names) || any(!nzchar(axis_names)) ||
+      anyDuplicated(axis_names)) {
     axis_names <- paste0("LV", seq_len(ncol(Lambda)))
   }
   axis_variance <- as.numeric(rotation_info$axis_variance)
@@ -411,26 +480,57 @@ extract_rotated_loadings_table <- function(
     arg_name = "level",
     .skip_warn = TRUE
   ))
-  if (is.null(sigma_out)) {
-    cli::cli_abort(
-      "Cannot standardize loadings because Sigma is unavailable at level {.val {level_label}}."
-    )
+  if (is.null(sigma_out) || is.null(sigma_out$Sigma)) {
+    cli::cli_abort(c(
+      "Cannot standardize loadings because Sigma is unavailable at level {.val {level_label}}.",
+      ">" = "Use raw loadings or choose a level with an available total covariance."
+    ))
   }
-  denom <- sqrt(diag(sigma_out$Sigma))
-  if (anyNA(denom)) {
-    no_var <- rownames(sigma_out$Sigma)[is.na(denom)]
+  Sigma <- sigma_out$Sigma
+  if (inherits(Lambda, "Matrix")) Lambda <- as.matrix(Lambda)
+  if (inherits(Sigma, "Matrix")) Sigma <- as.matrix(Sigma)
+  if (!is.matrix(Lambda) || !is.numeric(Lambda) || any(dim(Lambda) == 0L) ||
+      any(!is.finite(Lambda)) || !is.matrix(Sigma) || !is.numeric(Sigma) ||
+      !identical(dim(Sigma), rep(nrow(Lambda), 2L))) {
+    cli::cli_abort(c(
+      "Standardization requires finite numeric loadings and a square total covariance with one row per trait.",
+      ">" = "Check the loading and covariance dimensions or use raw loadings."
+    ))
+  }
+  traits <- rownames(Lambda)
+  rn <- rownames(Sigma)
+  cn <- colnames(Sigma)
+  labels <- Filter(Negate(is.null), list(traits, rn, cn))
+  if (length(labels) && any(vapply(labels, function(x) {
+    anyNA(x) || any(!nzchar(x)) || anyDuplicated(x) || !setequal(x, labels[[1L]])
+  }, logical(1)))) {
+    cli::cli_abort(c(
+      "Loading and total covariance trait names must be unique and match.",
+      ">" = "Check the trait labels on both covariance margins and the loading rows."
+    ))
+  }
+  if (!is.null(rn) && !is.null(cn)) Sigma <- Sigma[, match(rn, cn), drop = FALSE]
+  variance <- diag(Sigma)
+  sigma_traits <- if (!is.null(rn)) rn else cn
+  if (!is.null(traits) && !is.null(sigma_traits)) {
+    variance <- variance[match(traits, sigma_traits)]
+  }
+  if (anyNA(variance)) {
+    trait_labels <- if (!is.null(traits)) traits else if (!is.null(sigma_traits)) sigma_traits else seq_along(variance)
+    no_var <- trait_labels[is.na(variance)]
     cli::cli_abort(c(
       "Cannot standardize loadings because the total variance is unavailable for trait{?s} {.val {no_var}}.",
       "i" = "The link residual is not defined there, for example because the trait has rows from more than one family, as in {.fn isdm_sources} fits.",
       ">" = "Use the raw loadings: {.code loading_scale = \"raw\"}, or {.code standardize_loadings = FALSE} in {.fn plot}. In {.fn suggest_lambda_constraint}, use {.code convention = \"lower_triangular\"}."
     ))
   }
-  if (any(!is.finite(denom) | denom <= 0)) {
-    cli::cli_abort(
-      "Cannot standardize loadings because at least one trait has non-positive total variance."
-    )
+  if (any(!is.finite(variance) | variance <= 0)) {
+    cli::cli_abort(c(
+      "Cannot standardize loadings because at least one trait has non-positive total variance or non-finite total variance.",
+      ">" = "Use raw loadings or check the fitted total variances."
+    ))
   }
-  sweep(Lambda, 1L, denom, "/")
+  sweep(Lambda, 1L, sqrt(variance), "/")
 }
 
 
@@ -487,10 +587,22 @@ extract_rotated_loadings_table <- function(
 #' round(compare_loadings(L_rot, L_hat)$frobenius, 6)
 compare_loadings <- function(Lambda_a, Lambda_b) {
   if (!is.matrix(Lambda_a) || !is.matrix(Lambda_b)) {
-    cli::cli_abort("Lambda_a and Lambda_b must be matrices.")
+    cli::cli_abort(c(
+      "Lambda_a and Lambda_b must be matrices.",
+      ">" = "Pass two trait-by-factor loading matrices."
+    ))
   }
   if (!all(dim(Lambda_a) == dim(Lambda_b))) {
-    cli::cli_abort("Lambda_a and Lambda_b must have the same dimensions.")
+    cli::cli_abort(c(
+      "Lambda_a and Lambda_b must have the same dimensions.",
+      ">" = "Supply the same number of traits and factors in both matrices."
+    ))
+  }
+  if (nrow(Lambda_a) == 0L) {
+    cli::cli_abort(c(
+      "Lambda_a and Lambda_b must have at least one row (trait).",
+      ">" = "Pass loading matrices containing at least one trait."
+    ))
   }
   if (ncol(Lambda_a) == 0L) {
     cli::cli_abort(c(
@@ -510,7 +622,8 @@ compare_loadings <- function(Lambda_a, Lambda_b) {
   rn_a <- rownames(Lambda_a)
   rn_b <- rownames(Lambda_b)
   if (!is.null(rn_a) && !is.null(rn_b)) {
-    if (anyDuplicated(rn_a) || anyDuplicated(rn_b) || !setequal(rn_a, rn_b)) {
+    if (anyNA(rn_a) || anyNA(rn_b) || any(!nzchar(rn_a)) || any(!nzchar(rn_b)) ||
+        anyDuplicated(rn_a) || anyDuplicated(rn_b) || !setequal(rn_a, rn_b)) {
       cli::cli_abort(c(
         "{.arg Lambda_a} and {.arg Lambda_b} have row names for different traits.",
         "x" = "Row names must be unique and name the same set of traits in both matrices.",
@@ -519,17 +632,33 @@ compare_loadings <- function(Lambda_a, Lambda_b) {
     }
     Lambda_a <- Lambda_a[match(rn_b, rn_a), , drop = FALSE]
   }
-  M <- crossprod(Lambda_b, Lambda_a)
+  ## Positive rescaling preserves the optimum and prevents both overflow
+  ## and underflow in the cross-product. Keep zero matrices unchanged.
+  scale_a <- max(abs(Lambda_a))
+  scale_b <- max(abs(Lambda_b))
+  M <- crossprod(
+    if (scale_b > 0) Lambda_b / scale_b else Lambda_b,
+    if (scale_a > 0) Lambda_a / scale_a else Lambda_a
+  )
   sv <- svd(M)
   R <- sv$v %*% t(sv$u)
   Lambda_a_rot <- Lambda_a %*% R
   list(
     R = R,
     Lambda_a_rot = Lambda_a_rot,
-    frobenius = sqrt(sum((Lambda_a_rot - Lambda_b)^2)),
+    frobenius = {
+      residual <- Lambda_a_rot - Lambda_b
+      scale <- max(abs(residual))
+      if (scale == 0 || !is.finite(scale)) scale else scale * sqrt(sum((residual / scale)^2))
+    },
     cor_per_factor = vapply(
       seq_len(ncol(Lambda_a)),
-      function(k) stats::cor(Lambda_a_rot[, k], Lambda_b[, k]),
+      function(k) {
+        a <- Lambda_a_rot[, k]
+        b <- Lambda_b[, k]
+        if (length(a) < 2L || all(a == a[1L]) || all(b == b[1L])) return(NA_real_)
+        stats::cor(a, b)
+      },
       numeric(1)
     )
   )

@@ -16,17 +16,17 @@
   }
   formula[[2L]] <- as.name(name)
   td <- fit$tmb_data
-  binomial <- td$family_id_vec %in% c(1L, 8L, 19L)
   # family_id_vec is the engine's per-row vector, never trait-level family.
-  if (!length(binomial)) {
-    binomial <- rep(FALSE, nrow(data))
+  family_id <- td$family_id_vec
+  if (!length(family_id)) {
+    family_id <- rep(NA_integer_, nrow(data))
   }
   observed <- td$is_y_observed
   if (is.null(observed)) {
     observed <- rep(1L, nrow(data))
   }
   weights <- NULL
-  trial_weights <- td$family_id_vec %in% c(1L, 8L)
+  trial_weights <- family_id %in% c(1L, 8L)
   if (!paired && any(trial_weights)) {
     weights <- td$weights_i %||% rep(1, nrow(data))
     weights[trial_weights] <- td$n_trials[trial_weights]
@@ -45,7 +45,9 @@
     name = name,
     paired = paired,
     second = if (paired) raw[, 2L] else NULL,
-    binomial = binomial,
+    binomial = family_id %in% c(1L, 8L, 19L),
+    censored_poisson = family_id %in% 21L,
+    cens_limit = td$cens_limit %||% rep(0, nrow(data)),
     trials = td$n_trials,
     observed = observed,
     weights = weights,
@@ -70,6 +72,16 @@
     second <- response$second
     b <- response$binomial
     second[b] <- response$trials[b] - y[b]
+    # The censoring limit is fixed, but the indicator depends on the draw.
+    cp <- response$censored_poisson
+    if (any(cp)) {
+      C <- response$cens_limit[cp]
+      y_cp <- y[cp]
+      second[cp] <- as.numeric(
+        is.finite(C) & C >= 1 & !is.na(y_cp) & y_cp >= C
+      )
+    }
+    second[is.na(y)] <- NA_real_
     second[response$observed == 0L] <- NA_real_
     data[[response$name]] <- cbind(y, second)
   } else {

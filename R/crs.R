@@ -33,7 +33,7 @@ add_utm_columns <- function(
   if (!.gllvm_valid_coordinate_names(utm_names)) {
     cli::cli_abort(c(
       "{.arg utm_names} must contain two distinct output names.",
-      ">" = "Pass two non-missing, non-empty names, e.g. {.code utm_names = c(\"X\", \"Y\")} (the default)."
+      ">" = "Pass e.g. {.code utm_names = c(\"X\", \"Y\")} (the default)."
     ))
   }
   if (any(utm_names %in% names(dat))) {
@@ -154,7 +154,7 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
   ) {
     cli::cli_abort(c(
       "{.arg {argument}} must name two distinct columns in {.arg dat}.",
-      ">" = "Pass two non-missing, non-empty names that each occur exactly once in {.arg dat}, e.g. {.code ll_names = c(\"longitude\", \"latitude\")}."
+      ">" = "Pass two column names that both exist in {.arg dat}, e.g. {.code ll_names = c(\"longitude\", \"latitude\")}."
     ))
   }
   invisible(NULL)

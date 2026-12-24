@@ -1,9 +1,48 @@
+.gllvmTMB_kernel_psi_prior_vector <- function(x, n) {
+  is.atomic(x) && is.null(dim(x)) && length(x) == n
+}
+
+.gllvmTMB_kernel_psi_prior_names <- function(x) {
+  is.character(x) && is.null(dim(x)) && length(x) > 0L &&
+    !anyNA(x) && all(nzchar(trimws(x))) && !anyDuplicated(x)
+}
+
+.gllvmTMB_kernel_psi_prior_density <- function(priors) {
+  n <- nrow(priors)
+  valid <- function(x) {
+    .gllvmTMB_kernel_psi_prior_vector(x, n) && is.numeric(x) &&
+      all(is.finite(x))
+  }
+  if ("scale" %in% names(priors)) {
+    scale <- priors[["scale"]]
+    if (!valid(scale) || any(scale <= 0) ||
+        any(!is.finite(1 / scale^2)) || any(1 / scale^2 <= 0)) {
+      cli::cli_abort(c(
+        "Kernel Psi prior scales must be finite positive values with finite precision.",
+        ">" = "Use response-scale values that are neither extremely small nor extremely large."
+      ), class = "gllvmTMB_kernel_psi_prior_invalid")
+    }
+    return(FALSE)
+  }
+  shape <- priors[["shape"]]
+  rate <- priors[["rate"]]
+  if (!valid(shape) || !valid(rate) || any(shape <= 1) || any(rate <= 0)) {
+    cli::cli_abort(c(
+      "Kernel Psi Gamma priors require finite shape greater than one and finite positive rate.",
+      ">" = "Specify the rate in inverse response units; the target is an SD, not a variance or log-SD."
+    ), class = "gllvmTMB_kernel_psi_prior_invalid")
+  }
+  TRUE
+}
+
 .gllvmTMB_resolve_kernel_psi_sd_prior <- function(
     priors, kernel_names, kernel_has_psi, trait_names, multi_kernel) {
   if (is.null(priors)) return(NULL)
-  half_normal <- is.data.frame(priors) &&
+  schema <- is.data.frame(priors) && !anyNA(names(priors)) &&
+    !anyDuplicated(names(priors)) && length(names(priors)) == ncol(priors)
+  half_normal <- schema &&
     identical(sort(names(priors)), sort(c("kernel", "trait", "scale")))
-  gamma <- is.data.frame(priors) &&
+  gamma <- schema &&
     identical(sort(names(priors)), sort(c("kernel", "trait", "shape", "rate")))
   if (!half_normal && !gamma) {
     cli::cli_abort(c(
@@ -13,45 +52,41 @@
     ), class = "gllvmTMB_kernel_psi_prior_invalid")
   }
   if (!nrow(priors) || !is.character(priors$kernel) ||
-      !is.character(priors$trait) || anyNA(priors$kernel) ||
-      anyNA(priors$trait) || any(!nzchar(priors$trait))) {
+      !is.character(priors$trait) ||
+      !.gllvmTMB_kernel_psi_prior_vector(priors$kernel, nrow(priors)) ||
+      !.gllvmTMB_kernel_psi_prior_vector(priors$trait, nrow(priors)) ||
+      anyNA(priors$kernel) || anyNA(priors$trait) ||
+      any(nzchar(priors$kernel) & !nzchar(trimws(priors$kernel))) ||
+      any(!nzchar(trimws(priors$trait)))) {
     cli::cli_abort(c(
       "Kernel Psi prior targets must be distinct, non-empty kernel and trait names.",
       ">" = "Supply each named-kernel and trait pair at most once."
     ), class = "gllvmTMB_kernel_psi_prior_invalid")
   }
-  if (half_normal && (!is.numeric(priors$scale) || anyNA(priors$scale) ||
-      any(!is.finite(priors$scale)) || any(priors$scale <= 0) ||
-      any(!is.finite(1 / priors$scale^2)) ||
-      any(1 / priors$scale^2 <= 0))) {
-    cli::cli_abort(c(
-      "Kernel Psi prior scales must be finite positive values with finite precision.",
-      ">" = "Use response-scale values that are neither extremely small nor extremely large."
-    ), class = "gllvmTMB_kernel_psi_prior_invalid")
-  }
-  if (gamma && (!is.numeric(priors$shape) || !is.numeric(priors$rate) ||
-      anyNA(priors$shape) || anyNA(priors$rate) ||
-      any(!is.finite(priors$shape)) || any(!is.finite(priors$rate)) ||
-      any(priors$shape <= 1) || any(priors$rate <= 0))) {
-    cli::cli_abort(c(
-      "Kernel Psi Gamma priors require finite shape greater than one and finite positive rate.",
-      ">" = "Specify the rate in inverse response units; the target is an SD, not a variance or log-SD."
-    ), class = "gllvmTMB_kernel_psi_prior_invalid")
-  }
+  .gllvmTMB_kernel_psi_prior_density(priors)
   if (!length(kernel_names)) {
     cli::cli_abort(c(
       "{.arg kernel_psi_sd_prior} requires at least one named kernel term.",
       ">" = "Add kernel_latent(..., name = ...) to the formula or omit this prior."
     ), class = "gllvmTMB_kernel_psi_prior_target_unknown")
   }
-  if (length(kernel_names) != length(kernel_has_psi) ||
-      anyDuplicated(kernel_names)) {
+  if (!.gllvmTMB_kernel_psi_prior_names(kernel_names) ||
+      !.gllvmTMB_kernel_psi_prior_names(trait_names) ||
+      !.gllvmTMB_kernel_psi_prior_vector(kernel_has_psi, length(kernel_names)) ||
+      !(is.logical(kernel_has_psi) || is.numeric(kernel_has_psi)) ||
+      anyNA(kernel_has_psi) || !all(kernel_has_psi %in% c(0L, 1L)) ||
+      !is.logical(multi_kernel) || length(multi_kernel) != 1L ||
+      !is.null(dim(multi_kernel)) || is.na(multi_kernel) ||
+      (!multi_kernel && length(kernel_names) > 1L)) {
     cli::cli_abort(c(
       "Internal kernel Psi prior registry is inconsistent.",
       ">" = "Please report this error with the formula and prior table you supplied."
     ),
                    class = "gllvmTMB_kernel_psi_prior_internal")
   }
+  ## The registry is positional. Normalize accepted double/logical flags
+  ## before computing cumulative offsets for the active Psi blocks.
+  kernel_has_psi <- as.integer(kernel_has_psi)
   missing_kernel <- !nzchar(priors$kernel)
   if (any(missing_kernel)) {
     if (length(kernel_names) != 1L) {
@@ -62,7 +97,8 @@
     }
     priors$kernel[missing_kernel] <- kernel_names[[1L]]
   }
-  if (anyDuplicated(paste(priors$kernel, priors$trait, sep = "\r"))) {
+  if (anyDuplicated(data.frame(kernel = priors$kernel, trait = priors$trait,
+                               stringsAsFactors = FALSE))) {
     cli::cli_abort(c(
       "Kernel Psi prior targets must be distinct after resolving omitted single-kernel selectors.",
       ">" = "Remove duplicate kernel/trait rows or change the target names."
@@ -85,10 +121,15 @@
     ), class = "gllvmTMB_kernel_psi_prior_without_psi")
   }
   prior_parameter_index <- if (isTRUE(multi_kernel)) {
-    vapply(seq_len(nrow(priors)), function(i) {
-      sum(kernel_has_psi[seq_len(kernel_index[i] - 1L)]) * length(trait_names) +
-        trait_index[i]
-    }, integer(1L))
+    offsets <- c(0, cumsum(kernel_has_psi))
+    index <- offsets[kernel_index] * length(trait_names) + trait_index
+    if (any(!is.finite(index)) || any(index > .Machine$integer.max)) {
+      cli::cli_abort(c(
+        "Internal kernel Psi prior parameter indices exceed the supported range.",
+        ">" = "Reduce the number of kernel or trait levels and refit."
+      ), class = "gllvmTMB_kernel_psi_prior_internal")
+    }
+    as.integer(index)
   } else {
     trait_index
   }
@@ -106,19 +147,27 @@
 .gllvmTMB_kernel_psi_sd_prior_route <- function(priors, engine, estimator,
                                                  REML, control) {
   if (is.null(priors)) return(invisible(NULL))
+  flag <- function(x) {
+    is.logical(x) && length(x) == 1L && is.null(dim(x)) && !is.na(x)
+  }
   if (!identical(engine, "tmb") || !identical(estimator, "ml") ||
-      isTRUE(REML) ||
-      !identical(control$integration %||% "laplace", "laplace") ||
-      isTRUE(control$aghq)) {
+      !flag(REML) || REML ||
+      !(is.null(control) || is.list(control) || is.environment(control)) ||
+      !identical(control[["integration"]] %||% "laplace", "laplace") ||
+      (!is.null(control[["aghq"]]) &&
+       (!flag(control[["aghq"]]) || control[["aghq"]])) ||
+      (!is.null(control[["aghq_ridge_explicit"]]) &&
+       !flag(control[["aghq_ridge_explicit"]]))) {
     cli::cli_abort(c(
       "{.arg kernel_psi_sd_prior} currently requires native TMB ML Laplace estimation with REML = FALSE.",
       "i" = "Julia, MSPL, REML, AGHQ, and variational fits do not yet support this prior.",
       ">" = "Use engine = 'tmb', estimator = 'ml', REML = FALSE, and integration = 'laplace'."
     ), class = "gllvmTMB_kernel_psi_prior_unsupported")
   }
-  if (!is.null(control$loading_ridge) ||
-      (isTRUE(control$aghq_ridge_explicit) &&
-       is.numeric(control$aghq_ridge) && any(is.finite(control$aghq_ridge)))) {
+  if (!is.null(control[["loading_ridge"]]) ||
+      (isTRUE(control[["aghq_ridge_explicit"]]) &&
+       is.numeric(control[["aghq_ridge"]]) &&
+       any(is.finite(control[["aghq_ridge"]])))) {
     cli::cli_abort(c(
       "{.arg kernel_psi_sd_prior} cannot be combined with a loading ridge.",
       "i" = "Fixed-effect priors may be combined; loading-ridge composition remains unsupported.",
@@ -130,26 +179,50 @@
 
 .gllvmTMB_attach_kernel_psi_sd_prior <- function(obj, priors) {
   if (is.null(priors)) return(obj)
-  block_name <- unique(priors$parameter_name)
-  if (length(block_name) != 1L) {
+  required <- c("kernel", "trait", "parameter_name", "parameter_index")
+  if (!is.data.frame(priors) || !nrow(priors) || anyNA(names(priors)) ||
+      anyDuplicated(names(priors)) || !all(required %in% names(priors)) ||
+      !is.character(priors$parameter_name) ||
+      !.gllvmTMB_kernel_psi_prior_vector(priors$parameter_name, nrow(priors)) ||
+      anyNA(priors$parameter_name) ||
+      !all(priors$parameter_name %in% c("log_sd_kernel_diag", "log_sd_phy_diag")) ||
+      length(unique(priors$parameter_name)) != 1L ||
+      !is.character(priors$kernel) || !is.character(priors$trait) ||
+      !.gllvmTMB_kernel_psi_prior_vector(priors$kernel, nrow(priors)) ||
+      !.gllvmTMB_kernel_psi_prior_vector(priors$trait, nrow(priors)) ||
+      anyNA(priors$kernel) || anyNA(priors$trait) ||
+      any(!nzchar(trimws(priors$kernel))) || any(!nzchar(trimws(priors$trait)))) {
     cli::cli_abort(c(
       "Kernel Psi prior targets do not share one parameter block.",
       ">" = "Please report this error with the formula and prior table you supplied."
     ),
                    class = "gllvmTMB_kernel_psi_prior_internal")
   }
+  block_name <- priors$parameter_name[[1L]]
+  density_fields <- intersect(c("scale", "shape", "rate"), names(priors))
+  if (!(identical(density_fields, "scale") ||
+        identical(density_fields, c("shape", "rate")))) {
+    cli::cli_abort(c(
+      "Kernel Psi prior targets must share one complete density specification.",
+      ">" = "Use scale alone or supply both shape and rate."
+    ), class = "gllvmTMB_kernel_psi_prior_invalid")
+  }
+  gamma <- .gllvmTMB_kernel_psi_prior_density(priors)
   block <- which(names(obj$par) == block_name)
-  if (!length(block) || max(priors$parameter_index) > length(block)) {
+  index <- priors$parameter_index
+  if (!length(block) || !is.numeric(index) ||
+      !.gllvmTMB_kernel_psi_prior_vector(index, nrow(priors)) ||
+      any(!is.finite(index)) || any(index < 1 | index > length(block)) ||
+      any(index != floor(index)) || anyDuplicated(index)) {
     cli::cli_abort(c(
       "The fitted objective does not contain the requested kernel Psi SD parameters.",
       ">" = "Refit with a named kernel that has kernel_latent(..., unique = TRUE)."
     ), class = "gllvmTMB_kernel_psi_prior_parameter_missing")
   }
-  idx <- block[priors$parameter_index]
-  scale <- priors$scale
-  gamma <- all(c("shape", "rate") %in% names(priors))
-  shape <- priors$shape
-  rate <- priors$rate
+  idx <- block[index]
+  scale <- priors[["scale"]]
+  shape <- priors[["shape"]]
+  rate <- priors[["rate"]]
   base_fn <- obj$fn
   base_gr <- obj$gr
   base_he <- obj$he
@@ -170,7 +243,7 @@
     sigma <- exp(p[idx])
     g[idx] <- g[idx] + if (gamma) {
       rate * sigma - (shape - 1)
-    } else sigma^2 / scale^2
+    } else (sigma / scale)^2
     g
   }
   if (is.function(base_he)) obj$he <- function(p = obj$par, ...) {
@@ -178,7 +251,7 @@
     sigma <- exp(p[idx])
     H[cbind(idx, idx)] <- H[cbind(idx, idx)] + if (gamma) {
       rate * sigma
-    } else 2 * sigma^2 / scale^2
+    } else 2 * (sigma / scale)^2
     H
   }
   obj$kernel_psi_sd_prior <- list(

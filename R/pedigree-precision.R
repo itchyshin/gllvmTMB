@@ -43,33 +43,38 @@
   if (length(missing) > 0L) {
     cli::cli_abort(c(
       "{.fn animal} pedigree {.field {object}} must contain {.field id}, {.field dam}, and {.field sire} columns.",
-      "x" = "Missing column{?s}: {.field {missing}}."
+      "x" = "Missing column{?s}: {.field {missing}}.",
+      ">" = "Add the missing columns to the pedigree data frame."
     ))
   }
   if (anyDuplicated(names(pedigree)[names(pedigree) %in% required])) {
-    cli::cli_abort(
-      "{.fn animal} pedigree {.field {object}} must have exactly one column for each of {.field id}, {.field dam}, and {.field sire}."
-    )
+    cli::cli_abort(c(
+      "{.fn animal} pedigree {.field {object}} must have exactly one column for each of {.field id}, {.field dam}, and {.field sire}.",
+      ">" = "Rename or remove duplicate pedigree columns."
+    ))
   }
   ## Check the original columns: as.character() otherwise flattens matrices,
   ## stringifies list elements, and turns numeric NaN/Inf into ordinary labels.
   for (field in required) {
     x <- pedigree[[field]]
     if (!is.atomic(x) || !is.null(dim(x)) || length(x) != nrow(pedigree)) {
-      cli::cli_abort(
-        "{.fn animal} pedigree {.field {object}} column {.field {field}} must be an atomic vector without dimensions."
-      )
+      cli::cli_abort(c(
+        "{.fn animal} pedigree {.field {object}} column {.field {field}} must be an atomic vector without dimensions.",
+        ">" = "Supply {.field {field}} as a vector with one label per individual."
+      ))
     }
     if (field == "id" && anyNA(x)) {
-      cli::cli_abort(
-        "{.fn animal} pedigree {.field {object}} {.field id} values must be non-missing labels."
-      )
+      cli::cli_abort(c(
+        "{.fn animal} pedigree {.field {object}} {.field id} values must be non-missing labels.",
+        ">" = "Replace missing IDs with unique individual labels."
+      ))
     }
     if ((is.numeric(x) || is.complex(x)) &&
         any(is.nan(x) | is.infinite(x))) {
-      cli::cli_abort(
-        "{.fn animal} pedigree {.field {object}} column {.field {field}} must contain finite labels or missing parents."
-      )
+      cli::cli_abort(c(
+        "{.fn animal} pedigree {.field {object}} column {.field {field}} must contain finite labels or missing parents.",
+        ">" = "Replace non-finite labels with valid IDs or {.code NA} for unknown parents."
+      ))
     }
   }
   ped <- data.frame(
@@ -82,21 +87,24 @@
   ped$sire <- .gllvm_normalize_pedigree_parent(ped$sire)
 
   if (nrow(ped) < 2L) {
-    cli::cli_abort(
-      "{.fn animal} pedigree {.field {object}} must contain at least two individuals."
-    )
+    cli::cli_abort(c(
+      "{.fn animal} pedigree {.field {object}} must contain at least two individuals.",
+      ">" = "Supply pedigree rows for at least two distinct individuals."
+    ))
   }
   if (anyNA(ped$id) ||
       any(!nzchar(trimws(ped$id, whitespace = "[\\h\\v]")))) {
-    cli::cli_abort(
-      "{.fn animal} pedigree {.field {object}} {.field id} values must be non-missing labels."
-    )
+    cli::cli_abort(c(
+      "{.fn animal} pedigree {.field {object}} {.field id} values must be non-missing labels.",
+      ">" = "Replace missing or blank IDs with unique individual labels."
+    ))
   }
   if (anyDuplicated(ped$id)) {
     duplicate <- ped$id[duplicated(ped$id)][[1L]]
     cli::cli_abort(c(
       "{.fn animal} pedigree {.field {object}} {.field id} values must be unique.",
-      "x" = "Duplicated id: {.val {duplicate}}."
+      "x" = "Duplicated id: {.val {duplicate}}.",
+      ">" = "Correct duplicate IDs so each individual has exactly one row."
     ))
   }
   ## Selfing (the same earlier individual in both parent columns) is valid;
@@ -107,7 +115,8 @@
     individual <- ped$id[which(self)[[1L]]]
     cli::cli_abort(c(
       "{.fn animal} pedigree {.field {object}} must not contain parent-offspring cycles.",
-      "x" = "Individual {.val {individual}} cannot be its own parent (self-parenting)."
+      "x" = "Individual {.val {individual}} cannot be its own parent (self-parenting).",
+      ">" = "Correct the parent ID or enter {.code NA} if the parent is unknown."
     ))
   }
   parents <- unique(stats::na.omit(c(ped$dam, ped$sire)))
@@ -115,7 +124,8 @@
   if (length(missing_parents) > 0L) {
     cli::cli_abort(c(
       "{.fn animal} pedigree {.field {object}} parents must appear in the {.field id} column.",
-      "x" = "Missing parent id{?s}: {.val {missing_parents}}."
+      "x" = "Missing parent id{?s}: {.val {missing_parents}}.",
+      ">" = "Add a pedigree row for each missing parent or correct the parent IDs."
     ))
   }
   ped
@@ -136,7 +146,8 @@
       stuck <- ped$id[unresolved]
       cli::cli_abort(c(
         "{.fn animal} pedigree {.field {object}} must not contain parent-offspring cycles.",
-        "x" = "Could not resolve individual{?s}: {.val {stuck}}."
+        "x" = "Could not resolve individual{?s}: {.val {stuck}}.",
+        ">" = "Trace the listed individuals' parent IDs and correct any circular ancestry."
       ))
     }
     out <- c(out, ready)
@@ -156,9 +167,10 @@
   sire_index <- match(ped$sire, ped$id)
   if (any(is.na(dam_index) & !is.na(ped$dam)) ||
       any(is.na(sire_index) & !is.na(ped$sire))) {
-    cli::cli_abort(
-      "{.fn animal} pedigree {.field {object}} parents must appear in the {.field id} column."
-    )
+    cli::cli_abort(c(
+      "{.fn animal} pedigree {.field {object}} parents must appear in the {.field id} column.",
+      ">" = "Add rows for missing parents or mark unknown parents as {.code NA}."
+    ))
   }
   A <- matrix(0, nrow = n, ncol = n)
   rownames(A) <- colnames(A) <- ped$id
@@ -207,9 +219,10 @@
   dam <- match(ped$dam, ids)
   if (any(is.na(sire) & !is.na(ped$sire)) ||
       any(is.na(dam) & !is.na(ped$dam))) {
-    cli::cli_abort(
-      "{.fn animal} pedigree {.field {object}} parents must appear in the {.field id} column."
-    )
+    cli::cli_abort(c(
+      "{.fn animal} pedigree {.field {object}} parents must appear in the {.field id} column.",
+      ">" = "Add rows for missing parents or mark unknown parents as {.code NA}."
+    ))
   }
   sire[is.na(sire)] <- 0L
   dam[is.na(dam)] <- 0L
@@ -328,9 +341,10 @@
   dam <- match(ped$dam, ids)
   if (any(is.na(sire) & !is.na(ped$sire)) ||
       any(is.na(dam) & !is.na(ped$dam))) {
-    cli::cli_abort(
-      "{.fn animal} pedigree {.field {object}} parents must appear in the {.field id} column."
-    )
+    cli::cli_abort(c(
+      "{.fn animal} pedigree {.field {object}} parents must appear in the {.field id} column.",
+      ">" = "Add rows for missing parents or mark unknown parents as {.code NA}."
+    ))
   }
   if (any(sire >= seq_len(n), na.rm = TRUE) ||
       any(dam >= seq_len(n), na.rm = TRUE)) {
@@ -343,9 +357,10 @@
   eps <- sqrt(.Machine$double.eps)
   if (!is.numeric(Finb) || !is.null(dim(Finb)) || length(Finb) != n ||
       any(!is.finite(Finb)) || any(Finb < -eps | Finb > 1 + eps)) {
-    cli::cli_abort(
-      "{.arg Finb} must be a finite numeric vector of inbreeding coefficients between zero and one, one per individual."
-    )
+    cli::cli_abort(c(
+      "{.arg Finb} must be a finite numeric vector of inbreeding coefficients between zero and one, one per individual.",
+      ">" = "Supply one numeric coefficient in [0, 1] per pedigree row, in row order."
+    ))
   }
 
   ## Preallocate triplets: each individual contributes at most 9 entries.
@@ -376,9 +391,10 @@
     }
     if (!is.finite(d_i) || d_i <= 0) {
       individual <- ids[[i]]
-      cli::cli_abort(
-        "{.fn animal} pedigree {.field {object}} has a non-positive or non-finite Mendelian sampling variance for individual {.val {individual}}."
-      )
+      cli::cli_abort(c(
+        "{.fn animal} pedigree {.field {object}} has a non-positive or non-finite Mendelian sampling variance for individual {.val {individual}}.",
+        ">" = "Check the individual's parent IDs and recompute the parental inbreeding coefficients."
+      ))
     }
     b <- 1 / d_i
     push(i, i, b)

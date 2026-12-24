@@ -9,6 +9,10 @@
 \alias{print.summary.gllvmTMB_multi}
 \alias{logLik.gllvmTMB_multi}
 \alias{nobs.gllvmTMB_multi}
+\alias{model.frame.gllvmTMB_multi}
+\alias{terms.gllvmTMB_multi}
+\alias{model.matrix.gllvmTMB_multi}
+\alias{df.residual.gllvmTMB_multi}
 \title{Methods on a fitted gllvmTMB model}
 \usage{
 \method{AIC}{gllvmTMB_multi}(object, ..., k = 2)
@@ -24,13 +28,23 @@
 \method{logLik}{gllvmTMB_multi}(object, ...)
 
 \method{nobs}{gllvmTMB_multi}(object, ...)
+
+\method{model.frame}{gllvmTMB_multi}(formula, ...)
+
+\method{terms}{gllvmTMB_multi}(x, ...)
+
+\method{model.matrix}{gllvmTMB_multi}(object, ...)
+
+\method{df.residual}{gllvmTMB_multi}(object, ...)
 }
 \arguments{
-\item{...}{Currently unused.}
+\item{...}{Passed on by \code{model.frame()} and \code{model.matrix()}; otherwise
+unused.}
 
 \item{k}{Penalty per parameter for \code{\link[=AIC]{AIC()}}; default \code{2} (ordinary AIC).}
 
-\item{x, object}{A fit returned by \code{\link[=gllvmTMB]{gllvmTMB()}}.}
+\item{x, object, formula}{A fit returned by \code{\link[=gllvmTMB]{gllvmTMB()}}. \code{model.frame()}
+names this argument \code{formula}, as its generic does.}
 
 \item{digits}{Decimal digits in the printed summary. Default 3.}
 }
@@ -93,4 +107,17 @@ column of \code{\link[=select_lv]{select_lv()}} do not: their sample size is the
 rows that enter the likelihood with positive weight, because a row with
 weight zero adds nothing to the likelihood. The two counts are equal for
 every fit without zero weights. \code{aicc} in \code{\link[=select_lv]{select_lv()}} uses \code{nobs()}.
+
+\code{model.frame()}, \code{terms()}, and \code{model.matrix()} rebuild the fixed-effect
+design from \code{fit$formula} and \code{fit$data}. The frame has one row per
+likelihood-contributing row, so \code{nrow(model.frame(fit))} equals \code{nobs(fit)}.
+Rows with a masked response are left out. Rows with a missing \code{mi()}
+predictor are kept, because the fit uses them.
+
+\code{df.residual()} returns \code{nobs(fit)} minus the parameter count stored on
+\code{\link[=logLik]{logLik()}} as attribute \code{"df"} (the same count \code{logLik.gllvmTMB_multi()}
+attaches from \code{length(fit$opt$par)} plus any REML fixed-effect name count).
+This is a convention, not an exact residual degrees of freedom: the count
+ignores the latent variables and other random effects. It is negative when
+the model has more parameters than observations.
 }

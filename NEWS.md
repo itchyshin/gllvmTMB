@@ -1,5 +1,12 @@
 # gllvmTMB (development version)
 
+* Parametric bootstrap and other response-refit helpers now re-decide the
+  right-censoring indicator of a `censored_poisson()` fit from each simulated
+  count. A previously censored row whose new count is below its stored limit,
+  including a zero, is refitted as an ordinary uncensored count. Previously
+  the original indicator was reused, so those refits failed or treated
+  uncensored draws as right-censored (refs #2177).
+
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
   and holds the fixed effects only: no offset, weights or latent variables.

@@ -1880,6 +1880,24 @@ tidy.gllvmTMB_multi <- function(
       crit <- stats::qnorm((1 + conf.level) / 2)
       out$conf.low <- out$estimate - crit * out$std.error
       out$conf.high <- out$estimate + crit * out$std.error
+      ## On an ordinal ridge the Laplace Hessian can be positive-definite
+      ## while the profile falls below the fit. Keep tidy() aligned with
+      ## confint(method = "wald") by withholding those Wald limits (#1924).
+      if (!weighted &&
+          is.null(.gllvmTMB_wald_unusable_reason(x)) &&
+          any(is.finite(out$std.error))) {
+        below <- .gllvmTMB_fixef_profile_below_fit(x, level = conf.level)
+        if (length(below) == nrow(out) && any(below)) {
+          out$std.error[below] <- NA_real_
+          out$conf.low[below] <- NA_real_
+          out$conf.high[below] <- NA_real_
+          if (!"inference_status" %in% names(out)) {
+            out$inference_status <- rep(NA_character_, nrow(out))
+          }
+          out$inference_status[below] <- "profile_below_fit"
+          .gllvmTMB_warn_wald_below_fit(out$term[below])
+        }
+      }
     }
     out
   } else if (effects == "cutpoint") {

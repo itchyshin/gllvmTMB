@@ -222,6 +222,26 @@
     }
     p_sub <- pars[idx]
     v_sub <- vals[idx]
+    ## A later climb through the cutoff is not a confidence limit when the
+    ## trace first fell below the fitted objective. The cutoff is measured
+    ## from that fit, so a dip below it means the reported optimum is not
+    ## the lowest point on this side. On the #1924 ordinal ridge the old
+    ## rule read that later climb as a finite bound far from the estimate
+    ## (-17.8 beside an estimate of 0.006). Only the stretch from the
+    ## estimate out to the first point above the cutoff is judged, so a
+    ## dip beyond a genuine crossing keeps its bound. The margin is 5% of
+    ## the cutoff, above the tiny amount by which a converged fit can miss
+    ## its own optimum.
+    outward <- order(abs(p_sub - mle_par))
+    first_above <- which(v_sub[outward] > thresh)
+    inner <- if (length(first_above)) {
+      outward[seq_len(first_above[[1L]])]
+    } else {
+      outward
+    }
+    if (any(is.finite(v_sub[inner]) & v_sub[inner] < mle_val - 0.05 * crit)) {
+      return(list(value = NA_real_, status = "below_fit"))
+    }
     e_sub <- v_sub - thresh
     pos <- which(e_sub > 0) # outside CI
     neg <- which(e_sub <= 0) # inside CI
@@ -604,4 +624,66 @@ tmbprofile_wrapper <- function(
     stringsAsFactors = FALSE,
     row.names = NULL
   )
+}
+
+## Ordinal fixed-effect Wald intervals use the Laplace Hessian. On a ridge
+## that Hessian can be positive-definite while the profile falls below the
+## fitted objective, so a finite Wald interval and an NA profile interval
+## describe the same coefficient (#1924). These helpers mark those rows.
+.gllvmTMB_fit_has_ordinal <- function(fit) {
+  fids <- fit$tmb_data$family_id_vec
+  !is.null(fids) && any(fids %in% c(14L, 20L))
+}
+
+.gllvmTMB_fixef_profile_below_fit <- function(fit, level = 0.95) {
+  n <- length(fit$X_fix_names %||% character(0))
+  out <- rep(FALSE, n)
+  if (!.gllvmTMB_fit_has_ordinal(fit) || is.null(fit$tmb_obj) || n == 0L) {
+    return(out)
+  }
+  k_of_row <- .gllvmTMB_b_fix_profile_which(fit)
+  if (length(k_of_row) != n || all(is.na(k_of_row))) {
+    return(out)
+  }
+  crit <- .qchisq_threshold(level)
+  mle_val <- as.numeric(fit$opt$objective)
+  checkpoint <- .gllvmTMB_profile_tmb_checkpoint(fit$tmb_obj)
+  on.exit(.gllvmTMB_restore_profile_tmb_checkpoint(fit$tmb_obj, checkpoint), add = TRUE)
+  for (r in which(!is.na(k_of_row))) {
+    idx <- .resolve_param_index(fit, name = "b_fix", which = k_of_row[[r]])
+    prof <- tryCatch(
+      .tmbprofile_quiet(
+        fit$tmb_obj,
+        name = idx,
+        ystep = 0.5,
+        ytol = .profile_ytol(level),
+        trace = FALSE
+      ),
+      error = function(e) NULL
+    )
+    if (is.null(prof) || nrow(prof) < 3L) {
+      next
+    }
+    bounds <- .profile_bounds(
+      prof,
+      mle_val = mle_val,
+      mle_par = as.numeric(fit$opt$par[idx]),
+      crit = crit
+    )
+    out[[r]] <- identical(bounds$lower_status, "below_fit") ||
+      identical(bounds$upper_status, "below_fit")
+  }
+  out
+}
+
+.gllvmTMB_warn_wald_below_fit <- function(terms) {
+  cli::cli_warn(
+    c(
+      "Wald intervals are {.code NA} for {.val {terms}}.",
+      "i" = "The profile likelihood fell below the fitted objective, so the cutoff measured from that fit has no meaning. A positive-definite Laplace Hessian can still give a finite standard error on that ridge.",
+      ">" = "Do not report the finite Wald limits for these terms."
+    ),
+    class = "gllvmTMB_wald_profile_below_fit"
+  )
+  invisible(NULL)
 }

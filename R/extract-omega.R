@@ -355,7 +355,8 @@ extract_Omega <- function(
     ## so the full added residual is (pi^2/6)(I + J). Without this, Omega would
     ## silently disagree with extract_Sigma(level, part = "total").
     mn_off <- .multinomial_link_residual_offdiag(
-      trait_names, fit$tmb_data$multinom_K_per_trait
+      trait_names, fit$tmb_data$multinom_K_per_trait,
+      .multinomial_blocks(trait_names, fit$tmb_data)$block
     )
     if (any(mn_off != 0)) {
       Omega <- Omega + mn_off

@@ -1409,12 +1409,12 @@
   trait_names <- .gllvmTMB_trait_names(object)
   ids <- which(is_mn)
   labels <- vapply(
-    ids, function(id) .gllvmTMB_trait_label(trait_names, id), character(1)
+    seq_along(mnK), function(id) .gllvmTMB_trait_label(trait_names, id), character(1)
   )
-  ## Group K-1 contrast pseudo-traits into one response's block by their
-  ## shared "<base>:" prefix (expand_multinomial_response() names each
-  ## contrast "<base>:<category>").
-  block <- sub(":[^:]*$", "", labels)
+  ## Group the K-1 contrast pseudo-traits of one response into a block.
+  block <- .multinomial_blocks(
+    labels, tmb, object$multinomial_meta$categories
+  )$base[ids]
 
   ## Tiers read DIRECTLY from the report -- see roxygen Details above for why
   ## `.gllvmTMB_latent_specs()` is not used here.

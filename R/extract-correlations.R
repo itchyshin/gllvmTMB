@@ -1088,8 +1088,7 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
     cli::cli_abort("No {.fn multinomial} trait in this fit; use {.fn extract_correlations}.")
   }
   is_mn <- mnK > 0L
-  base  <- sub(":[^:]*$", "", tn)
-  mn_bases <- unique(base[is_mn])
+  mn <- .multinomial_blocks(tn, fit$tmb_data, fit$multinomial_meta$categories)
   partners <- which(!is_mn)
   if (length(partners) == 0L) {
     cli::cli_abort("No non-nominal partner trait to correlate the {.fn multinomial} trait with.")
@@ -1125,8 +1124,9 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
   } else NA_integer_
 
   out <- list()
-  for (b in mn_bases) {
-    blk <- which(is_mn & base == b)
+  for (id in unique(mn$block[is_mn])) {
+    blk <- which(is_mn & mn$block == id)
+    b <- mn$base[blk[1L]]
     Scc <- Sigma[blk, blk, drop = FALSE]
     Scc_inv <- tryCatch(solve(Scc), error = function(e) MASS::ginv(Scc))
     for (p in partners) {

@@ -563,8 +563,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   trait_lbl <- if (!is.null(object$trait_col)) object$trait_col else "trait"
   units     <- object$data[[unit_lbl]]
   ptrait    <- as.character(object$data[[trait_lbl]])   # "<orig-trait>:<category>"
-  row_cat   <- sub("^.*:", "", ptrait)                  # non-baseline category label
-  orig_tr   <- sub(":[^:]*$", "", ptrait)               # original trait name
+  part      <- .predict_multinomial_labels(object, ptrait)
+  row_cat   <- part$category                            # non-baseline category label
+  orig_tr   <- part$trait                               # original trait name
   base      <- object$multinomial_meta$baseline
 
   if (identical(type, "link")) {
@@ -593,6 +594,15 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   out
 }
 
+## Trait and category of the "<trait>:<category>" labels in `ptrait`.
+.predict_multinomial_labels <- function(object, ptrait) {
+  trait_names <- .gllvmTMB_trait_names(object)
+  part <- .multinomial_blocks(trait_names, object$tmb_data,
+                              object$multinomial_meta$categories)
+  at <- match(ptrait, trait_names)
+  list(trait = part$base[at], category = part$category[at])
+}
+
 ## The same for a family list that contains multinomial(). `out` is the
 ## ordinary per-row prediction (labels plus `est`), right for every row that is
 ## not multinomial, and `eta` the linear predictor. Those rows are kept, one
@@ -607,8 +617,9 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   labels <- out[setdiff(names(out), "est")]
   ptrait <- as.character(labels[[trait_lbl]])
   category <- rep(NA_character_, nrow(out))
-  category[mn] <- sub("^.*:", "", ptrait[mn])
-  ptrait[mn] <- sub(":[^:]*$", "", ptrait[mn])
+  part <- .predict_multinomial_labels(object, ptrait[mn])
+  category[mn] <- part$category
+  ptrait[mn] <- part$trait
   labels[[trait_lbl]] <- ptrait
   est <- out$est
   row <- seq_len(nrow(out))

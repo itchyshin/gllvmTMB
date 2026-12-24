@@ -54,8 +54,9 @@
 .lambda_packed_offset <- function(i, j, p, rank) {
   if (j > i) return(NA_integer_)
   if (i == j) return(as.integer(j + 1))
-  as.integer(as.double(rank) + as.double(j) * (p - 1) -
-               as.double(j) * (j - 1) / 2 + (i - j))
+  cursor <- rank + 1L
+  as.integer(cursor + as.double(j) * (p - 1) -
+               as.double(j) * (j - 1) / 2 + (i - j - 1))
 }
 
 #' Translate a (i, j) Lambda position into the packed-theta index
@@ -63,8 +64,9 @@
 #' @noRd
 lambda_packed_index <- function(i, j, p, rank) {
   .lambda_packed_size(p, rank)
-  if (!.lambda_is_count(i, 0L) || !.lambda_is_count(j, 0L) ||
-      i >= p || j >= rank)
+  valid <- .lambda_is_count(i, 0L) && .lambda_is_count(j, 0L) && i < p
+  if (valid && j > i && j < p) return(NA_integer_)
+  if (!valid || j >= rank)
     cli::cli_abort(c(
       "Internal loading coordinate is outside the packed triangle.",
       ">" = "Pass zero-based integer coordinates with 0 <= i < p and 0 <= j < rank."

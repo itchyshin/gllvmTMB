@@ -280,15 +280,17 @@ confirmatory_lambda <- function(species,
     }
   }
 
-  for (j in seq_len(d)) {
+  ## Check all structural constraints before checking loads_on conflicts.
+  anchored_axes <- which(!is.na(anchors) & anchors != "")
+  anchor_rows <- match(anchors, species)
+  for (j in anchored_axes) {
     sp <- anchors[j]
-    if (is.na(sp) || sp == "") next
-    if (!sp %in% species)
+    i <- anchor_rows[j]
+    if (is.na(i))
       cli::cli_abort(c(
         "Anchor species {.val {sp}} for axis {.val {j}} not in {.code species}.",
         ">" = "Use an exact species name or NA to skip this axis."
       ))
-    i <- match(sp, species)
     if (j > i) {
       cli::cli_abort(c(
         "Anchor species {.val {sp}} for axis {.val {j}} sits at row {.val {i}}, which is the strict upper triangle of Lambda.",
@@ -296,6 +298,11 @@ confirmatory_lambda <- function(species,
         ">" = "Choose an anchor at or below row {.val {j}}, or reorder {.code species} so {.val {sp}} is on or below the diagonal."
       ))
     }
+  }
+
+  for (j in anchored_axes) {
+    sp <- anchors[j]
+    i <- anchor_rows[j]
     if (!is.na(M[i, j]) && M[i, j] == 0)
       cli::cli_abort(c(
         "Anchor species {.val {sp}} for axis {.val {j}} conflicts with a zero imposed by {.code loads_on}.",

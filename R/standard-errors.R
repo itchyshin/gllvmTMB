@@ -121,27 +121,36 @@
 #' ## before standard_errors() ran).
 #' summary(fit)
 standard_errors <- function(fit) {
-  if (!inherits(fit, "gllvmTMB_multi")) {
-    cli::cli_abort(
+  if (missing(fit) || !inherits(fit, "gllvmTMB_multi") || !is.list(fit)) {
+    cli::cli_abort(c(
       "{.arg fit} must be a {.cls gllvmTMB_multi} fit (as returned by {.fn gllvmTMB}).",
-      class = "gllvmTMB_standard_errors_bad_fit"
-    )
+      ">" = "Pass the fitted model returned by {.fn gllvmTMB}."
+    ), class = "gllvmTMB_standard_errors_bad_fit")
   }
   .gllvmTMB_mspl_assert_inference(fit, "standard_errors")
 
   .gllvmTMB_require_unweighted_inference(fit, "standard_errors()", prior_curvature = TRUE)
 
   ## Already computed at fitting time (or by an earlier call) -- nothing to do.
-  if (!is.null(fit$sd_report)) {
+  if (!is.null(fit[["sd_report"]])) {
     return(fit)
   }
 
-  obj <- fit$tmb_obj
-  opt <- fit$opt
-  if (is.null(obj) || is.null(opt$par)) {
+  obj <- fit[["tmb_obj"]]
+  opt <- fit[["opt"]]
+  par <- if (is.list(opt)) opt[["par"]] else NULL
+  template <- if (is.list(obj)) obj[["par"]] else NULL
+  ## Repeated parameter names are normal for TMB vector and matrix blocks.
+  ## A zero-length fixed vector is valid only with a matching TMB template.
+  if (!is.list(obj) || !is.numeric(par) || !is.null(dim(par)) ||
+      any(!is.finite(par)) ||
+      (!length(par) && is.null(template)) ||
+      (!is.null(template) &&
+       (!is.numeric(template) || !is.null(dim(template)) ||
+        length(par) != length(template)))) {
     cli::cli_abort(c(
       "{.fn standard_errors} needs the fit's TMB object and optimiser result.",
-      "x" = "This fit is missing {.field tmb_obj} or {.field opt$par}.",
+      "x" = "This fit is missing {.field tmb_obj} or has an invalid or mismatched {.field opt$par} vector.",
       ">" = "Refit with {.code control = gllvmTMBcontrol(se = TRUE)} (the default)."
     ), class = "gllvmTMB_standard_errors_no_tmb_obj")
   }
@@ -151,9 +160,22 @@ standard_errors <- function(fit) {
   ## `last.par` away from `opt$par`.
   forced <- tryCatch(
     {
-      invisible(obj$fn(opt$par))
-      obj$env$last.par.best <- obj$env$last.par
-      TRUE
+      if (!is.function(obj[["fn"]]) || !is.environment(obj[["env"]])) {
+        "The TMB objective or its environment is unavailable."
+      } else {
+        value <- obj$fn(par)
+        last <- obj$env$last.par
+        if (!is.numeric(value) || length(value) != 1L ||
+            !is.null(dim(value)) || !is.finite(value)) {
+          "The TMB objective did not return a finite scalar."
+        } else if (!is.numeric(last) || !is.null(dim(last)) ||
+                   length(last) < length(par) || any(!is.finite(last))) {
+          "The TMB objective did not establish a valid parameter vector."
+        } else {
+          obj$env$last.par.best <- last
+          TRUE
+        }
+      }
     },
     error = function(e) conditionMessage(e)
   )
@@ -170,7 +192,7 @@ standard_errors <- function(fit) {
   }
 
   sd_rep <- tryCatch(
-    .gllvmTMB_sdreport_loading_ridge(obj, opt$par, fit$aghq$ridge_tau,
+    .gllvmTMB_sdreport_loading_ridge(obj, par, fit$aghq$ridge_tau,
       getJointPrecision = FALSE,
       getReportCovariance = !isTRUE(fit$integrated_gaussian_diag_B)),
     error = function(e) {
@@ -179,7 +201,8 @@ standard_errors <- function(fit) {
         "x" = "TMB reported: {conditionMessage(e)}",
         "i" = "This is the same calculation {.fn gllvmTMB} runs at fitting time,
                so the fit itself would have recorded the same failure with
-               {.code se = TRUE}."
+               {.code se = TRUE}.",
+        ">" = "Inspect the TMB error and refit in this session before retrying."
       ), class = "gllvmTMB_standard_errors_sdreport_failed")
     }
   )

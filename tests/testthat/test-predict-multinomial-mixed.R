@@ -115,3 +115,30 @@ test_that("predict_missing(type = 'response') stops clearly with multinomial", {
   pr <- predict(fit, type = "response")
   expect_identical(sum(pr$trait == "o"), nrow(w))
 })
+
+test_that("re_form is honoured when every trait is multinomial", {
+  skip_on_cran()
+  set.seed(6)
+  n <- 150L
+  u <- stats::rnorm(n)
+  gumbel <- matrix(-log(-log(stats::runif(3L * n))), n)
+  w <- data.frame(unit = factor(seq_len(n)), x = stats::rnorm(n))
+  w$m <- max.col(cbind(0, 1.5 * u, -1.2 * u) + gumbel)
+  w$m2 <- max.col(cbind(0, 1.2 * u, u) + matrix(-log(-log(stats::runif(3L * n))), n))
+  fit <- .mn_mixed_fit(traits(m, m2) ~ x + latent(1 | unit, d = 1, unique = FALSE),
+                     w, multinomial())
+  eta0 <- as.numeric(fit$X_fix %*% fit$opt$par[names(fit$opt$par) == "b_fix"])
+  lk <- predict(fit, re_form = ~0)
+  expect_equal(lk$est, eta0)
+  expect_gt(max(abs(eta0 - predict(fit)$est)), 0.1)
+  expect_identical(predict(fit)$est, as.numeric(fit$report$eta))
+  expect_identical(predict(fit, re_form = NA)$est, lk$est)
+  expect_identical(predict(fit, re.form = ~0)$est, lk$est)
+  expect_identical(fitted(fit, type = "link", re_form = ~0), lk$est)
+
+  pr <- predict(fit, type = "response", re_form = ~0)
+  e <- matrix(eta0, nrow = 2L)
+  by_hand <- rbind(1, exp(e)) / rep(1 + colSums(exp(e)), each = 3L)
+  expect_equal(pr$est, as.vector(by_hand))
+  expect_identical(fitted(fit, re_form = ~0), pr$est)
+})

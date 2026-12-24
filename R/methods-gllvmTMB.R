@@ -556,8 +556,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 ## the per-observation softmax over all K categories (baseline first).
 ##   type = "response": K rows per observation, est = P(category); sums to 1.
 ##   type = "link":     K-1 rows per observation, est = baseline-category logit.
-.predict_multinomial <- function(object, type) {
-  eta       <- as.numeric(object$report$eta)
+.predict_multinomial <- function(object, type,
+                                 eta = as.numeric(object$report$eta)) {
   gid       <- object$data[[".multinom_group_"]]
   unit_lbl  <- if (!is.null(object$unit_col)) object$unit_col else "site"
   trait_lbl <- if (!is.null(object$trait_col)) object$trait_col else "trait"
@@ -4059,7 +4059,13 @@ predict.gllvmTMB_multi <- function(
     }
     ## In a family list the other traits follow the ordinary route below.
     if (all(object$tmb_data$family_id_vec == 16L)) {
-      return(.predict_multinomial(object, type))
+      if (!.gllvmTMB_re_form_is_zero(re_form)) {
+        return(.predict_multinomial(object, type))
+      }
+      return(.predict_multinomial(
+        object, type,
+        eta = .gllvmTMB_predict_fixed_eta(object, .gllvmTMB_training_X_fix(object))
+      ))
     }
   }
   ## #1132: `re_form` is normalised once, for BOTH branches. It used to be

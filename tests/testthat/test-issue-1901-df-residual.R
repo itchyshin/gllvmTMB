@@ -33,3 +33,10 @@ test_that("#1901: df.residual(fit) is nobs(fit) - attr(logLik(fit), 'df')", {
   expect_equal(dfr, stats::nobs(fit) - attr(ll, "df"))
   expect_true(is.finite(stats::deviance(fit)))
 })
+
+test_that("#1901: df.residual(fit) is negative when parameters exceed rows", {
+  fit <- .gllvm_1901_fit()
+  npar <- attr(stats::logLik(fit), "df")
+  fit$missing_data$counts$likelihood_rows <- npar - 2L
+  expect_equal(stats::df.residual(fit), -2)
+})

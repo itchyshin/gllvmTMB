@@ -295,6 +295,8 @@
     return(do.call(rbind, out_rows))
   }
 
+  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
+  .confint_require_sdreport(fit, "wald", caller = "confint", route = "bootstrap")
   ## sdreport (asymptotic covariance of the fixed parameters) is
   ## required for the delta-method Jacobian. If absent, abort with the
   ## same message as `.lambda_se_at_mle()`.
@@ -305,8 +307,6 @@
     ))
   }
 
-  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
-  .confint_require_sdreport(fit, "wald", caller = "confint", route = "bootstrap")
   .wald_warn_nonpd_hessian(fit, "proportion")
 
   cov_fix <- fit$sd_report$cov.fixed

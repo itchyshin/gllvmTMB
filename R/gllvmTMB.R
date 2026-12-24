@@ -1408,7 +1408,15 @@ gllvmTMB <- function(
     ## load-bearing for the legacy REML route: passing the default "ml"
     ## explicitly would turn an omitted estimator into an API conflict.
     if (!estimator_missing) recurse_args$estimator <- estimator
-    fit <- do.call(gllvmTMB, recurse_args)
+    ## Exact copies are judged on the wide rows the user supplied, weights
+    ## included, before the stacked fit. The stacked rows are not checked: two
+    ## wide rows can agree in one trait and differ in another.
+    .gllvmTMB_warn_exact_copy_rows(
+      formula, data, trait, wide_unit, unit_obs, cluster,
+      weights = weights, known_V = known_V, response = rewrite$trait_cols,
+      mesh = mesh
+    )
+    fit <- .gllvmTMB_no_copy_warning(do.call(gllvmTMB, recurse_args))
     ## Round-trip metadata: print method shows the wide form by default
     ## for readability; users who want to see the engine-level long form
     ## inspect fit$call_long_format directly.
@@ -1563,6 +1571,13 @@ gllvmTMB <- function(
     )
     return(fit)
   }
+
+  ## Rows that are exact copies of another row are fitted, with one warning for
+  ## the whole fit (in place of the refusals of #1907 and #1951).
+  .gllvmTMB_warn_exact_copy_rows(
+    formula, data, trait, unit, unit_obs, cluster,
+    weights = weights, known_V = known_V, mesh = mesh
+  )
 
   ## #1752: a documented one-grouping kernel call names its own grouping
   ## (`kernel_indep(unit, K = K)`) and does not pass `cluster`. The dense
@@ -4037,6 +4052,181 @@ gllvmTMBcontrol <- function(
     .frequency_id = "gllvmTMB-site-deprecation"
   )
   site
+}
+
+## Rows of the data the user supplied that are exact copies of an earlier row:
+## the same value in every column, and the same weights. Returns their row
+## numbers. `response` names the response columns; wide `traits()` input passes
+## its trait columns, and the rows compared are then the wide rows.
+##
+## Ordinary replicated data must come back empty. Replicates share a unit and a
+## trait and can share a response value by chance (counts, binary responses,
+## rounded measurements). Two rules keep them out. A column that tells two rows
+## apart (a visit or sample number, say) means they are not copies, whether or
+## not the model uses it. And copies are reported only when they are the only
+## repeats in the data: if any unit and trait, with the same predictor values,
+## holds two different response values, the data are replicated by design and
+## nothing is reported. Rows with a missing response are left out (wide rows
+## with every trait missing).
+##
+## Nothing is reported where the rows cannot be compared in full: a matrix or
+## list column, weights that are not one value (or one row) per row of the
+## data, a `known_V`, which gives each row its own sampling variance, or a mesh
+## whose coordinates are not columns of the data.
+##
+## The formula can also use vectors that are not columns of the data (trial
+## counts, an offset or a predictor in the workspace). Those with one value per
+## row are compared like the columns the model does not use.
+##
+## Cost: the rows are grouped one column at a time and only rows that still
+## have a partner go on to the next column, so data without repeats are done
+## after the unit and trait columns.
+.gllvmTMB_exact_copy_rows <- function(formula, data, trait, unit,
+                                      unit_obs = NULL, cluster = NULL,
+                                      weights = NULL, known_V = NULL,
+                                      response = NULL, mesh = NULL) {
+  if (!inherits(formula, "formula") || length(formula) < 3L ||
+      !is.data.frame(data) || nrow(data) < 2L || !is.null(known_V)) {
+    return(integer(0))
+  }
+  if (is.list(mesh) && !all(mesh$xy_cols %in% names(data))) {
+    return(integer(0))
+  }
+  n <- nrow(data)
+  wide <- !is.null(response)
+  outside <- lapply(
+    setdiff(all.vars(formula), names(data)), get0,
+    envir = environment(formula) %||% globalenv()
+  )
+  outside <- outside[vapply(outside, NROW, integer(1L)) == n]
+  response <- intersect(c(response, all.vars(formula[[2L]])), names(data))
+  groupings <- intersect(c(unit, trait, unit_obs, cluster), names(data))
+  key <- setdiff(
+    c(groupings, intersect(names(data), all.vars(formula))), response
+  )
+  if (!length(response) || !length(key)) return(integer(0))
+  weight_columns <- if (is.null(weights)) {
+    list()
+  } else if (is.numeric(weights) && is.null(dim(weights)) && length(weights) == n) {
+    list(weights)
+  } else if (is.numeric(weights) && is.matrix(weights) && nrow(weights) == n) {
+    lapply(seq_len(ncol(weights)), function(j) weights[, j])
+  } else {
+    return(integer(0))
+  }
+  ## Split the groups `id` of `rows` by one more column. Values are matched as
+  ## they are, not as text. A group is numbered by its first member, so `id`
+  ## must not exceed `length(rows)`; `with_partner()` renumbers after it drops
+  ## rows.
+  split_by <- function(id, x, rows) {
+    if (!is.atomic(x) || !is.null(dim(x)) || length(x) != n) {
+      stop("column cannot be compared row by row")
+    }
+    x <- if (is.factor(x)) as.integer(x)[rows] else x[rows]
+    both <- as.numeric(id) + (match(x, x) - 1) * length(rows)
+    match(both, both)
+  }
+  tryCatch({
+    seen <- !is.na(data[response])
+    rows <- unname(which(
+      if (wide) rowSums(seen) > 0L else rowSums(seen) == ncol(seen)
+    ))
+    id <- rep.int(1L, length(rows))
+    with_partner <- function() {
+      keep <- duplicated(id) | duplicated(id, fromLast = TRUE)
+      rows <<- rows[keep]
+      id <<- match(id[keep], id[keep])
+      length(rows) > 0L
+    }
+    ## Rows that share unit, trait and predictors with another row.
+    for (column in key) {
+      id <- split_by(id, data[[column]], rows)
+      if (!with_partner()) return(integer(0))
+    }
+    ## Two such rows with different responses: replicated data.
+    for (column in response) {
+      split <- split_by(id, data[[column]], rows)
+      if (!identical(split, id)) return(integer(0))
+    }
+    ## The remaining rows agree in the model's columns. Copies also agree in
+    ## every other column and in the weights.
+    others <- c(
+      unname(as.list(data)[setdiff(names(data), c(key, response))]),
+      outside,
+      weight_columns
+    )
+    for (x in others) {
+      id <- split_by(id, x, rows)
+      if (!with_partner()) return(integer(0))
+    }
+    rows[duplicated(id)]
+  }, error = function(e) integer(0))
+}
+
+## The `state` of the call that is refitting the same data (see
+## `.gllvmTMB_copy_warning_once()`), or NULL for a single fit.
+.gllvmTMB_copy_check <- new.env(parent = emptyenv())
+
+.gllvmTMB_warn_exact_copy_rows <- function(formula, data, trait, unit,
+                                           unit_obs = NULL, cluster = NULL,
+                                           weights = NULL, known_V = NULL,
+                                           response = NULL, mesh = NULL) {
+  ## One warning for each call the user makes: once a fit of a sweep has
+  ## warned, the later fits of the same data skip the check, as do refits of a
+  ## fit that has already been checked.
+  state <- .gllvmTMB_copy_check$state
+  if (isTRUE(state$seen)) return(invisible(NULL))
+  rows <- .gllvmTMB_exact_copy_rows(
+    formula, data, trait, unit, unit_obs, cluster,
+    weights = weights, known_V = known_V, response = response, mesh = mesh
+  )
+  if (!length(rows)) return(invisible(NULL))
+  if (!is.null(state)) state$seen <- TRUE
+  n <- length(rows)
+  shown <- utils::head(rows, 5L)
+  ## Plain text, so that cli does not read the row numbers as a quantity.
+  what <- if (n == 1L) {
+    "1 row of {.arg data} is an exact copy"
+  } else {
+    paste(n, "rows of {.arg data} are exact copies")
+  }
+  where <- paste0(
+    if (n == 1L) "Row " else "Rows ",
+    paste(shown, collapse = ", "),
+    if (n > length(shown)) paste0(" and ", n - length(shown), " more") else ""
+  )
+  cli::cli_warn(c(
+    paste0(
+      what, " of another row: the same value in every column",
+      if (is.null(weights)) "" else ", and the same {.arg weights}", "."
+    ),
+    "i" = "Each copy is fitted as a separate observation, so a row entered twice counts twice.",
+    "i" = paste0(where, "."),
+    ">" = "Remove the copies if rows were entered twice. If they are separate measurements that happen to agree, keep them and ignore this warning."
+  ), class = "gllvmTMB_exact_copy_rows")
+  invisible(NULL)
+}
+
+## Evaluate `expr`, a call that fits the same data again (one rank of a sweep,
+## one candidate of a selection). After the first warning about exact copies
+## of rows, the later fits skip the check, so the user gets at most one
+## warning. `state` is an environment made once for the whole sweep. A sweep
+## inside another sweep shares the outer state.
+.gllvmTMB_copy_warning_once <- function(expr, state) {
+  outer <- .gllvmTMB_copy_check$state
+  .gllvmTMB_copy_check$state <-
+    if (isTRUE(state$seen) || is.null(outer)) state else outer
+  on.exit(.gllvmTMB_copy_check$state <- outer, add = TRUE)
+  expr
+}
+
+## Evaluate `expr`, a refit of data that have already been checked (a fit the
+## user holds, a fold of it, or the stacked form of wide data): no check and
+## no warning.
+.gllvmTMB_no_copy_warning <- function(expr) {
+  .gllvmTMB_copy_warning_once(
+    expr, list2env(list(seen = TRUE), parent = emptyenv())
+  )
 }
 
 ## Catch covariance keywords or family objects passed as positional arguments

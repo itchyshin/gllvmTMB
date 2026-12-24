@@ -804,6 +804,21 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
                       ranks = NULL, tie_atol = 1e-8, folds = NULL,
                       max_candidates = NULL, nb1_restarts = FALSE, count_restarts = FALSE,
                       gaussian_restarts = FALSE, site_groups = NULL) {
+  usage <- "Call {.code select_lv(formula, data, d_max = ...)}; it refits the model at each rank."
+  if (!missing(formula) &&
+      inherits(formula, c("gllvmTMB_multi", "gllvmTMB"))) {
+    cli::cli_abort(c(
+      "{.fn select_lv} takes a formula, not a fitted model.",
+      ">" = usage
+    ), class = "gllvmTMB_select_lv_bad_args")
+  }
+  absent <- c("formula", "data")[c(missing(formula), missing(data))]
+  if (length(absent)) {
+    cli::cli_abort(c(
+      "{.fn select_lv} needs {.arg {absent}}.",
+      ">" = usage
+    ), class = "gllvmTMB_select_lv_bad_args")
+  }
   if (!is.null(site_groups) && is.null(ranks)) {
     stop("site_groups requires structured candidate ranks.", call. = FALSE)
   }
@@ -888,6 +903,12 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       ">" = "Refit with unit likelihood weights before likelihood-based model comparison."
     ), class = "gllvmTMB_weighted_objective_no_information_criterion")
   }
+  if (missing(d_max)) {
+    cli::cli_abort(c(
+      "{.fn select_lv} needs {.arg d_max}, the largest latent rank to try.",
+      ">" = usage
+    ), class = "gllvmTMB_select_lv_bad_args")
+  }
   if (!is.numeric(d_max) || length(d_max) != 1L || is.na(d_max) ||
       d_max != as.integer(d_max) || d_max < 1L) {
     cli::cli_abort(
@@ -943,13 +964,19 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   fits <- vector("list", d_max)
   names(fits) <- as.character(ks)
   failed <- character(0L)
+  copy_state <- new.env(parent = emptyenv())
   if (use_bic_sites) n_sites <- rep(NA_integer_, d_max)
 
   for (k in ks) {
     f_k <- .select_lv_set_d(formula, k)
     t0 <- proc.time()[["elapsed"]]
+    ## Every rank refits the same data, so the warning about exact copies of
+    ## rows is given once and the later ranks skip the check.
     fit_k <- tryCatch(
-      do.call(gllvmTMB, c(list(formula = f_k, data = data), dots)),
+      .gllvmTMB_copy_warning_once(
+        do.call(gllvmTMB, c(list(formula = f_k, data = data), dots)),
+        copy_state
+      ),
       error = function(e) e
     )
     elapsed <- proc.time()[["elapsed"]] - t0
@@ -997,7 +1024,10 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       n_sites[k] <- .select_lv_observed_units(fit_k)
     }
     aic_k <- -2 * ll_k + 2 * npar_k
-    bic_k <- -2 * ll_k + npar_k * log(n_k)
+    ## BIC counts rows that enter the likelihood with positive weight (#1905);
+    ## AICc below keeps `nobs`.
+    n_bic_k <- if (inherits(fit_k, "gllvmTMB_multi")) .gllvmTMB_bic_n(fit_k) else n_k
+    bic_k <- -2 * ll_k + npar_k * log(n_bic_k)
     rows[[k]] <- data.frame(
       d = k, npar = npar_k, logLik = ll_k,
       aic = aic_k, bic = bic_k,

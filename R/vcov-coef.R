@@ -163,10 +163,15 @@ vcov.gllvmTMB_multi <- function(object, corr = FALSE, ...) {
     out[] <- cv[keep, keep, drop = FALSE]
   }
   if (isTRUE(corr)) {
-    ## Coefficients without a finite variance (held fixed via `Xcoef_fixed`)
-    ## stay NA. Assigning in place keeps the names and `inference_status`.
-    ok <- is.finite(diag(out))
-    out[ok, ok] <- stats::cov2cor(out[ok, ok, drop = FALSE])
+    ## Coefficients without a finite, positive variance (for example held
+    ## fixed via `Xcoef_fixed`) are NA. Assigning in place keeps the names
+    ## and `inference_status`.
+    valid <- is.finite(diag(out)) & diag(out) > 0
+    if (any(valid)) {
+      out[valid, valid] <- stats::cov2cor(out[valid, valid, drop = FALSE])
+    }
+    out[!valid, ] <- NA_real_
+    out[, !valid] <- NA_real_
   }
   out
 }

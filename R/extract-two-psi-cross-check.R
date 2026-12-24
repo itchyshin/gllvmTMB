@@ -341,7 +341,8 @@
   if (!is.null(inputs$unit_obs) && inputs$unit_obs %in% all.vars(alt_form)) {
     call_args$unit_obs <- inputs$unit_obs
   }
-  tryCatch(do.call(gllvmTMB, call_args), error = function(e) {
+  ## The two-Psi fit has already warned about exact copies of rows.
+  tryCatch(.gllvmTMB_no_copy_warning(do.call(gllvmTMB, call_args)), error = function(e) {
     cli::cli_warn(c(
       "Refit under {.code {kind}} covstruct failed: {.val {conditionMessage(e)}}.",
       "i" = "The cross-check returns {.code NULL} for this side. The refit may have failed because of a layout or data restriction as well as numerical trouble, so read the message above before drawing a conclusion; this is not a clean disagreement."

@@ -95,14 +95,14 @@
       "{.arg trait_idx} must be in 1:{T_n}; got {trait_idx}."
     )
 
+  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
+  .confint_require_sdreport(fit, "wald", caller = "extract_communality",
+                            route = "bootstrap")
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport"))
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
       i = "Refit so {.code fit$sd_report} is populated."
     ))
-  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
-  .confint_require_sdreport(fit, "wald", caller = "extract_communality",
-                            route = "bootstrap")
   .wald_warn_nonpd_hessian(fit, "communality")
 
   lam_name <- switch(

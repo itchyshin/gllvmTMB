@@ -87,4 +87,10 @@ the observed-response cells. This equals
 row is observed, so it equals \code{length(fit$tmb_data$y)}; under
 \code{response = "include"} the masked rows are excluded. Original-row counts
 live in \code{fit$missing_data}, never in \code{nobs()}.
+
+\code{nobs()} counts an observed row whose weight is zero. \code{\link[=BIC]{BIC()}} and the \code{bic}
+column of \code{\link[=select_lv]{select_lv()}} do not: their sample size is the number of observed
+rows that enter the likelihood with positive weight, because a row with
+weight zero adds nothing to the likelihood. The two counts are equal for
+every fit without zero weights. \code{aicc} in \code{\link[=select_lv]{select_lv()}} uses \code{nobs()}.
 }

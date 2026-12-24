@@ -22,7 +22,8 @@ loading_profile(
 \item{entries}{Optional matrix or data.frame of \verb{(i, k)} index
 pairs specifying which Lambda entries to profile. Default \code{NULL}
 profiles every entry that is NOT pinned (i.e. every free entry
-the data informs). Pinned entries are skipped.}
+the data informs), so pinned entries are skipped. An explicit
+selector that names a pinned or engine-fixed entry is an error.}
 
 \item{n_grid}{Integer; number of grid points per entry. Default 11.}
 

@@ -123,6 +123,11 @@ test_that("#1748 the tail is accurate far from the mean the tape was built at", 
       expect_equal(gr, fd(function(x) -as.numeric(obj$fn(c(x, x))) / n, eta, 1e-5),
                    tolerance = 1e-4)
     }
+    ## A rate far above the limit, where the survival probability is 1.
+    if (C == 1000L) {
+      expect_equal(as.numeric(obj$fn(c(39, 39))), 0)
+      expect_true(all(is.finite(obj$gr(c(39, 39)))))
+    }
   }
 })
 

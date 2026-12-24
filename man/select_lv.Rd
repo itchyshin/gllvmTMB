@@ -18,7 +18,8 @@ select_lv(
   nb1_restarts = FALSE,
   count_restarts = FALSE,
   gaussian_restarts = FALSE,
-  site_groups = NULL
+  site_groups = NULL,
+  delta_restarts = FALSE
 )
 
 \method{print}{gllvmTMB_select_lv}(x, ...)
@@ -110,6 +111,23 @@ supported two-kernel Gaussian blocked-CV rank comparisons.}
 \item{site_groups}{For crossed kernels with \code{criterion = "bic_sites"}, one
 site label per input row. The BIC sample size counts distinct labels among
 rows with at least one measured response.}
+
+\item{delta_restarts}{Enable one bounded training-only restart for masked
+delta Gamma blocked-CV rank comparisons. Off by default. The restart
+applies to the rank-one phylogenetic, rank-zero ordinary candidate (the
+\code{phy = 1}, \code{tip = 0} cell), which the default fit can leave short of its
+optimum. Use \code{phylo_latent()} and \code{latent()} terms with trait-specific
+diagonals, at least one missing response cell, trait intercepts, and
+candidate ranks zero or one. In each training fold the native fit
+competes with two fits started from the rank (0, 0) and rank (0, 1)
+training fits. The attempt with the highest eligible training likelihood
+is kept, and a later attempt must improve it by more than \code{1e-8}. Every
+attempt is listed in \code{restart_attempts}. The full-data refit is not
+restarted. Where the restart does not improve the native fit, the scores
+are unchanged. An ineligible required fold withholds the selected fit.
+The restarts use \code{nlminb}, so a \code{control} that sets another optimizer is
+refused. The option cannot be combined with \code{count_restarts},
+\code{nb1_restarts} or \code{gaussian_restarts}.}
 
 \item{x}{A \code{"gllvmTMB_select_lv"} object.}
 }

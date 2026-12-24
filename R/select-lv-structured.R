@@ -1269,7 +1269,8 @@
 .lv_select_structured <- function(formula, data, ranks, criterion, unit, ...,
                                   family = stats::gaussian(), tie_atol = 1e-8, folds = NULL,
                                   max_candidates = Inf, gaussian_restarts = FALSE,
-                                  nb1_restarts = FALSE, count_restarts = FALSE, site_groups = NULL) {
+                                  nb1_restarts = FALSE, count_restarts = FALSE, site_groups = NULL,
+                                  delta_restarts = FALSE) {
   criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   if (!is.null(site_groups) && criterion != "bic_sites") {
     stop("site_groups requires crossed kernels with criterion = 'bic_sites'.", call. = FALSE)
@@ -1286,6 +1287,12 @@
       !(zinb2_restarts || (inherits(family, "family") &&
        identical(family$family, "nbinom1") && identical(family$link, "log"))))) {
     stop("count_restarts requires log-link NB1 or ZINB2 with blocked CV.", call. = FALSE)
+  }
+  # The public name is mapped here, so renaming the option changes this line only.
+  delta_restart <- delta_restarts
+  if (delta_restart &&
+      (criterion != "blocked_cv" || !.lv_is_delta_gamma_family(family))) {
+    stop("delta_restarts requires delta Gamma with blocked CV.", call. = FALSE)
   }
   nb1_restarts <- nb1_restarts || (count_restarts && !zinb2_restarts)
   if (nb1_restarts &&
@@ -1458,14 +1465,15 @@
   } else if (!wide) {
     stop("Structured rank selection requires a wide traits() formula.", call. = FALSE)
   }
-  if (nb1_restarts || zinb2_restarts) {
+  if (nb1_restarts || zinb2_restarts || delta_restart) {
     explicit_intercept <- FALSE
     .lv_map_terms(formula[[3L]], function(term) {
       if (identical(term, 1)) explicit_intercept <<- TRUE
       term
     })
     if (!explicit_intercept || !identical(attr(stats::terms(formula), "intercept"), 1L)) {
-      stop("Count kernel restarts require trait intercepts. Include an explicit 1 + before the kernel terms.",
+      stop(if (delta_restart) "Delta Gamma restarts" else "Count kernel restarts",
+           " require trait intercepts. Include an explicit 1 + before the kernel terms.",
            call. = FALSE)
     }
   }
@@ -1473,6 +1481,10 @@
     stop("Supply distinct response columns and a nonmissing unit column.", call. = FALSE)
   }
   dots <- list(...)
+  if (delta_restart && !is.null(dots$control) &&
+      !identical(dots$control$optimizer %||% "nlminb", "nlminb")) {
+    stop("delta_restarts requires the default nlminb optimizer.", call. = FALSE)
+  }
   if (isTRUE(gaussian_restarts)) {
     default_control <- is.null(dots$control) ||
       identical(dots$control, gllvmTMBcontrol(se = dots$control$se))
@@ -2053,6 +2065,24 @@
              chosen_start = result$chosen_start, attempts = result$attempts)
       if (is.null(result$fit)) stop("No eligible count kernel fit after bounded restarts.", call. = FALSE)
       result$fit
+    } else if (delta_restart && !is.null(restart_fold) &&
+               isTRUE(configuration$phy == 1L) && isTRUE(configuration$tip == 0L)) {
+      fit_rank <- function(ranks, arguments) {
+        .gllvmTMB_copy_warning_once(
+          do.call(gllvmTMB, c(list(
+            formula = .lv_rank_formula(formula, fit_terms, c(ranks, fixed_animal_ranks), phy_kernel,
+                                       censored_cv = censored_poisson_cv),
+            data = fit_data, unit = unit, family = family, REML = FALSE, estimator = "ml", engine = "tmb"
+          ), arguments)),
+          copy_state
+        )
+      }
+      result <- .lv_fit_delta_gamma_restarts(fit_model, fit_rank, fit_args, fit_expected, phy_kernel)
+      restart_attempts[[length(restart_attempts) + 1L]] <<-
+        list(ranks = configuration, fold = restart_fold, observations = sum(!is.na(fit_data[responses])),
+             chosen_start = result$chosen_start, attempts = result$attempts)
+      if (is.null(result$fit)) stop("No eligible delta Gamma fit after bounded restarts.", call. = FALSE)
+      result$fit
     } else fit_model(fit_args)
     if (beta_binomial && crossed_terms &&
         identical(fit$opt$convergence, 1L) &&
@@ -2321,6 +2351,15 @@
          !setequal(names(grid), c("phy", "tip")) ||
          !all(vapply(grid, function(rank) all(rank %in% 0:1), logical(1L))))) {
       stop("ZINB2 count restarts require masked repeated phylo_latent() and latent() with trait-specific diagonals and ranks zero or one.",
+           call. = FALSE)
+    }
+    if (delta_restart &&
+        (!delta_cv || !delta_gamma || !any(!measured) || !setequal(names(terms), c("phy", "tip")) ||
+         !isTRUE(terms$phy$unique) || !isTRUE(terms$tip$unique) ||
+         isTRUE(terms$phy$common) || isTRUE(terms$tip$common) ||
+         !setequal(names(grid), c("phy", "tip")) ||
+         !all(vapply(grid, function(rank) all(rank %in% 0:1), logical(1L))))) {
+      stop("Delta Gamma restarts require at least one missing response cell, phylo_latent() and latent() with trait-specific diagonals, and ranks zero or one.",
            call. = FALSE)
     }
     if (nb1_restarts &&
@@ -2626,7 +2665,7 @@
                         occurrence = train_occurrence, original = train_hurdle_y)
         } else {
           fit_candidate(configuration, train_data, expected_train, train_kernel,
-                        restart_fold = if (nb1_restarts || zinb2_restarts) unique(folds[!training]))
+                        restart_fold = if (nb1_restarts || zinb2_restarts || delta_restart) unique(folds[!training]))
         }
         retry_default <- !isTRUE(result$converged) && !isTRUE(settings$optimizer_explicit) &&
           !length(settings$optArgs)
@@ -2726,7 +2765,7 @@
                                      } else if (masked_amounts) {
                                        list(zeros = as.matrix(data[responses]) == 0)
                                      })
-      if (nb1_restarts || zinb2_restarts) selection$restart_attempts <- restart_attempts
+      if (nb1_restarts || zinb2_restarts || delta_restart) selection$restart_attempts <- restart_attempts
       return(selection)
     }
     score <- function(configuration, training) {
@@ -2913,6 +2952,156 @@
   if (enabled && nb1_restarts) {
     stop("Supply only one of count_restarts and nb1_restarts.", call. = FALSE)
   }
+}
+
+.lv_validate_delta_restarts <- function(enabled, count_restarts, nb1_restarts) {
+  if (!is.logical(enabled) || length(enabled) != 1L || is.na(enabled)) {
+    stop("delta_restarts must be TRUE or FALSE.", call. = FALSE)
+  }
+  if (enabled && (isTRUE(count_restarts) || isTRUE(nb1_restarts))) {
+    stop("Supply only one of delta_restarts and the count restart options.", call. = FALSE)
+  }
+}
+
+.lv_is_delta_gamma_family <- function(family) {
+  inherits(family, "family") && isTRUE(family$delta) &&
+    identical(family$family, c("binomial", "Gamma")) &&
+    identical(family$type, "standard") && identical(family$link, c("logit", "log"))
+}
+
+# Training-only restart for a rank (1, 0) delta Gamma fold. The native fit is
+# compared with two fits started from the lower-rank training fits (rank (0, 0)
+# and rank (0, 1)), whose ordinary tier is converted into a phylogenetic
+# loading and a smaller diagonal. An attempt wins only if it is eligible and its
+# training likelihood is higher by more than 1e-8. Every attempt is recorded.
+.lv_fit_delta_gamma_restarts <- function(fit_model, fit_rank, fit_args, expected, kernel) {
+  budget <- list(iter.max = 250L, eval.max = 1000L)
+  assess <- function(fit) {
+    if (inherits(fit, "error")) {
+      return(list(loglik = NA_real_, eligible = FALSE, message = conditionMessage(fit)))
+    }
+    tryCatch({
+      .lv_check_rank_cells(fit, expected)
+      ll <- stats::logLik(fit)
+      diagnostic <- if (isTRUE(fit$opt$convergence == 0L)) {
+        .lv_delta_rank_diagnostic(fit, expected, "Delta Gamma", gamma = TRUE)
+      } else paste("Delta Gamma optimization did not converge.", fit$opt$message %||% "")
+      comparable <- isTRUE(attr(ll, "at_maximum")) && identical(attr(ll, "engine"), "Laplace") &&
+        identical(tolower(attr(ll, "estimator")), "ml")
+      list(loglik = as.numeric(ll),
+           eligible = isTRUE(fit$opt$convergence == 0L) && is.finite(ll) && comparable &&
+             is.null(diagnostic),
+           message = diagnostic %||% fit$opt$message)
+    }, error = function(err) list(loglik = NA_real_, eligible = FALSE, message = conditionMessage(err)))
+  }
+  skipped <- function(message) {
+    list(budget = budget, optimizer = "nlminb", started = FALSE, start_loglik = NA_real_,
+         loglik = NA_real_, eligible = FALSE, message = message)
+  }
+  native <- tryCatch(fit_model(fit_args), error = identity)
+  if (inherits(native, "error")) stop(native)
+  attempts <- list(native = c(list(budget = NA_integer_, optimizer = "default", started = TRUE,
+                                   start_loglik = NA_real_), assess(native)))
+  best <- if (attempts$native$eligible) native
+  chosen <- if (attempts$native$eligible) "native"
+  best_ll <- if (attempts$native$eligible) attempts$native$loglik else -Inf
+  labels <- c("transferred_0.7", "transferred_1")
+  starts <- tryCatch(.lv_delta_gamma_transfer_starts(native, fit_rank, fit_args, expected, kernel),
+                     error = function(err) list(message = conditionMessage(err)))
+  if (!is.null(starts$message)) {
+    for (label in labels) attempts[[label]] <- skipped(starts$message)
+    return(list(fit = best, chosen_start = chosen, attempts = attempts))
+  }
+  start_objective <- function(x) {
+    obj <- native$tmb_obj
+    checkpoint <- .gllvmTMB_warm_restart_checkpoint(native, obj)
+    on.exit(.gllvmTMB_restore_warm_restart_checkpoint(native, obj, checkpoint))
+    -obj$fn(x)
+  }
+  for (label in labels) {
+    theta <- starts[[label]]
+    start_value <- tryCatch(start_objective(theta), error = function(err) NA_real_)
+    if (!is.finite(start_value)) {
+      attempts[[label]] <- skipped("Nonfinite transferred start or training likelihood.")
+      next
+    }
+    initial <- native
+    initial$opt$par <- theta
+    args <- fit_args
+    # Keep the selector's own controls (they retain the trait-specific diagonals).
+    args$control <- utils::modifyList(fit_args$control, gllvmTMBcontrol(
+      se = fit_args$control$se %||% TRUE, aghq = FALSE, n_init = 1L, svd_start = FALSE,
+      start_from = initial, optimizer = "nlminb", optimizer_passes = 1L,
+      optArgs = list(control = c(budget, list(sing.tol = 1e-14)))
+    ))
+    args$control$.internal_continuation <- FALSE
+    candidate <- tryCatch(fit_model(args), error = identity)
+    evidence <- assess(candidate)
+    attempts[[label]] <- c(list(budget = budget, optimizer = "nlminb", started = TRUE,
+                                start_loglik = start_value), evidence)
+    if (evidence$eligible && evidence$loglik > best_ll + 1e-8) {
+      best <- candidate
+      best_ll <- evidence$loglik
+      chosen <- label
+    }
+  }
+  list(fit = best, chosen_start = chosen, attempts = attempts)
+}
+
+.lv_delta_gamma_transfer_starts <- function(native, fit_rank, fit_args, expected, kernel) {
+  theta <- native$opt$par
+  blocks <- split(seq_along(theta), names(theta))
+  traits <- expected$traits
+  p <- length(traits)
+  required <- c("b_fix", "theta_rr_phy", "log_sd_phy_diag", "theta_diag_B", "log_phi_gamma_delta")
+  if (isTRUE(native$use$phylo_indep) || !isTRUE(native$use$indep_B) ||
+      !isTRUE(native$tmb_data$d_phy == 1L) || !setequal(names(blocks), required) ||
+      !all(lengths(blocks[required]) == p)) {
+    stop("Unexpected delta Gamma restart ranks or parameter layout.", call. = FALSE)
+  }
+  lower <- function(tip_rank) {
+    fit <- fit_rank(list(phy = 0L, tip = tip_rank), fit_args)
+    if (!isTRUE(attr(stats::logLik(fit), "at_maximum")) ||
+        sum(fit$tmb_data$is_y_observed) != sum(native$tmb_data$is_y_observed)) {
+      stop("A lower-rank training fit was not comparable.", call. = FALSE)
+    }
+    fit
+  }
+  diagonal <- lower(0L)
+  tip_rank_one <- lower(1L)
+  covariance <- function(fit, level) {
+    extract_Sigma(fit, level = level, part = "total", link_residual = "none")$Sigma[traits, traits]
+  }
+  phy_variance <- diag(covariance(diagonal, "phy"))
+  tip_covariance <- covariance(tip_rank_one, "unit")
+  tip_factor <- unname(tip_rank_one$opt$par[names(tip_rank_one$opt$par) == "theta_rr_B"])
+  if (length(tip_factor) != p || !all(is.finite(tip_factor))) {
+    stop("The rank-one training fit returned no loading for every trait.", call. = FALSE)
+  }
+  off_diagonal <- row(tip_covariance) != col(tip_covariance)
+  if (max(abs((tip_covariance - tcrossprod(tip_factor))[off_diagonal])) >= 1e-7) {
+    stop("The rank-one training covariance is not a single loading.", call. = FALSE)
+  }
+  measured <- which(tip_rank_one$tmb_data$is_y_observed == 1L)
+  beta <- .lv_blocked_trait_means(tip_rank_one, measured, tip_rank_one$tmb_data$trait_id[measured] + 1L, p)
+  scale <- tip_rank_one$report$phi_gamma_delta
+  kernel_diagonal <- mean(diag(kernel))
+  if (!all(is.finite(phy_variance)) || any(phy_variance < 0) || !all(scale > 0) ||
+      !is.finite(kernel_diagonal) || kernel_diagonal <= 0) {
+    stop("The lower-rank training fits did not give a usable start.", call. = FALSE)
+  }
+  theta[blocks$b_fix] <- beta
+  theta[blocks$log_sd_phy_diag] <- log(sqrt(pmax(phy_variance, 1e-4)))
+  theta[blocks$log_phi_gamma_delta] <- log(scale)
+  start <- function(fraction) {
+    loading <- fraction * tip_factor / sqrt(kernel_diagonal)
+    if (loading[1L] < 0) loading <- -loading
+    out <- theta
+    out[blocks$theta_rr_phy] <- loading
+    out[blocks$theta_diag_B] <- log(sqrt(pmax(diag(tip_covariance) - kernel_diagonal * loading^2, 1e-4)))
+    out
+  }
+  list(`transferred_0.7` = start(0.7), transferred_1 = start(1))
 }
 
 .lv_validate_nb1_restarts <- function(enabled) {

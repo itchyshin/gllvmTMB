@@ -1,4 +1,4 @@
-# gllvmTMB development
+# gllvmTMB (development version)
 
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
@@ -338,11 +338,11 @@
   covariance-source layouts and scores that the named-source `select_lv()`
   accepts in R and in the Julia package GLLVModels.jl, with each unavailable
   combination marked. It also states that the optional restarts
-  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off by default,
-  that the default can pick a different rank from Julia on the shared count
-  examples and can withhold a winner on simulated Gaussian data, and how far
-  the second-mask comparisons reach. The table also records that R takes
-  COM-Poisson blocked CV for two fixed kernels at one
+  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`, `delta_restarts`) are
+  off by default, that the default can pick a different rank from Julia on the
+  shared count examples and can withhold a winner on simulated Gaussian data,
+  and how far the second-mask comparisons reach. The table also records that R
+  takes COM-Poisson blocked CV for two fixed kernels at one
   grouping. This table and the restarts change no default.
 
 * The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its
@@ -354,6 +354,18 @@
   worse is not flagged. A saturated rank also raises a new default-on warning
   of class `gllvmTMB_select_lv_rank_saturated`. Saved results created before this
   diagnostic can still be printed (refs #1989).
+
+* `select_lv()` and `gllvmTMB()` gain `delta_restarts = TRUE`, an optional
+  training-only restart for masked delta Gamma blocked-CV rank comparisons.
+  It applies to the rank-one phylogenetic, rank-zero ordinary candidate: the
+  default fit competes with two fits started from the lower-rank training
+  fits, and a restart replaces it only if the training log likelihood rises by
+  more than 1e-8. Every attempt is listed in `restart_attempts`. The default is
+  `FALSE` and leaves every score unchanged. The restarts use `nlminb`, so a
+  `control` that sets another optimizer is refused, and the option cannot be
+  combined with `count_restarts`, `nb1_restarts` or `gaussian_restarts`. On the
+  recorded masked fixture the option makes the R and Julia selectors agree on
+  both omission patterns (both select (0,0), largest fold-score gap 0.047).
 
 * Wald intervals for phylogenetic signal include the shared phylogenetic
   variance in paired latent and diagonal models (#2118).

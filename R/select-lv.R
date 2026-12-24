@@ -323,6 +323,22 @@
 #'   kernel and a rank-zero ordinary group effect on the same grouping.
 #'   Inspect the restart attempts alongside the fold scores. An ineligible
 #'   required fold withholds the selected fit.
+#' @param delta_restarts Enable one bounded training-only restart for masked
+#'   delta Gamma blocked-CV rank comparisons. Off by default. The restart
+#'   applies to the rank-one phylogenetic, rank-zero ordinary candidate (the
+#'   `phy = 1`, `tip = 0` cell), which the default fit can leave short of its
+#'   optimum. Use `phylo_latent()` and `latent()` terms with trait-specific
+#'   diagonals, at least one missing response cell, trait intercepts, and
+#'   candidate ranks zero or one. In each training fold the native fit
+#'   competes with two fits started from the rank (0, 0) and rank (0, 1)
+#'   training fits. The attempt with the highest eligible training likelihood
+#'   is kept, and a later attempt must improve it by more than `1e-8`. Every
+#'   attempt is listed in `restart_attempts`. The full-data refit is not
+#'   restarted. Where the restart does not improve the native fit, the scores
+#'   are unchanged. An ineligible required fold withholds the selected fit.
+#'   The restarts use `nlminb`, so a `control` that sets another optimizer is
+#'   refused. The option cannot be combined with `count_restarts`,
+#'   `nb1_restarts` or `gaussian_restarts`.
 #' @param nb1_restarts Enable training-only optimizer restarts for log-link NB1
 #'   blocked CV with missing response cells and two named fixed kernel terms at
 #'   the same repeated unit. Include an explicit `1 +` for trait intercepts.
@@ -904,7 +920,7 @@
 select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "aicc"),
                       ranks = NULL, tie_atol = 1e-8, folds = NULL,
                       max_candidates = NULL, nb1_restarts = FALSE, count_restarts = FALSE,
-                      gaussian_restarts = FALSE, site_groups = NULL) {
+                      gaussian_restarts = FALSE, site_groups = NULL, delta_restarts = FALSE) {
   usage <- "Call {.code select_lv(formula, data, d_max = ...)}; it refits the model at each rank."
   if (!missing(formula) &&
       inherits(formula, c("gllvmTMB_multi", "gllvmTMB"))) {
@@ -928,9 +944,13 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
   }
   .lv_validate_count_restarts(count_restarts, nb1_restarts)
+  .lv_validate_delta_restarts(delta_restarts, count_restarts, nb1_restarts)
   if ((nb1_restarts || count_restarts) && is.null(ranks)) {
     stop(if (count_restarts) "count_restarts" else "nb1_restarts",
          " requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  if (delta_restarts && is.null(ranks)) {
+    stop("delta_restarts requires candidate ranks with blocked CV.", call. = FALSE)
   }
   if (!is.null(ranks)) {
     if (!missing(d_max) || missing(criterion)) {
@@ -960,6 +980,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
                                                 criterion = criterion, tie_atol = tie_atol, folds = folds,
                                                 nb1_restarts = nb1_restarts, count_restarts = count_restarts,
                                                 gaussian_restarts = gaussian_restarts, site_groups = site_groups,
+                                                delta_restarts = delta_restarts,
                                                 max_candidates = max_candidates %||%
                                                   if (is.null(names(ranks))) 100L else Inf),
                                            dots))

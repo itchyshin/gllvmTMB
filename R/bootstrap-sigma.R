@@ -287,6 +287,7 @@
     nb1_restarts = NULL,
     count_restarts = NULL,
     gaussian_restarts = NULL,
+    delta_restarts = NULL,
     site_groups = NULL
   )
 }

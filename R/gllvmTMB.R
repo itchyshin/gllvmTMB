@@ -457,6 +457,13 @@
 #'   kernel and a rank-zero ordinary group effect on the same grouping.
 #'   Inspect the restart attempts alongside the fold scores. An ineligible
 #'   required fold withholds the selected fit.
+#' @param delta_restarts Enable one bounded training-only restart for the
+#'   rank-one phylogenetic, rank-zero ordinary candidate of a masked delta
+#'   Gamma blocked-CV comparison. Off by default. Each training fold keeps the
+#'   native fit and adds two fits started from the lower-rank training fits. The
+#'   attempt with the highest eligible training likelihood is used. The result
+#'   records every attempt in `restart_attempts`. It cannot be combined with
+#'   `count_restarts`, `nb1_restarts` or `gaussian_restarts`. See [select_lv()].
 #' @param nb1_restarts For supported NB1 blocked CV rank selection, use the
 #'   training-only optimizer restart policy described in [select_lv()].
 #'   If `d = "auto"` generates a wider grid, use `rank_candidates` to
@@ -890,10 +897,11 @@ gllvmTMB <- function(
   rank_folds = NULL,
   max_candidates = NULL,
   nb1_restarts = FALSE, count_restarts = FALSE, gaussian_restarts = FALSE,
-  site_groups = NULL
+  site_groups = NULL, delta_restarts = FALSE
 ) {
   .lv_validate_gaussian_restarts(gaussian_restarts)
   .lv_validate_count_restarts(count_restarts, nb1_restarts)
+  .lv_validate_delta_restarts(delta_restarts, count_restarts, nb1_restarts)
   # deprecated alias for `cluster`
 
   .gllvmTMB_check_top_level_call_slots(data, trait, unit, unit_obs, cluster)
@@ -1218,6 +1226,10 @@ gllvmTMB <- function(
                  "With nb1_restarts, supply rank_candidates of zero or one for both NB1 kernel terms."
                }, call. = FALSE)
         }
+        if (delta_restarts && any(vapply(generated, function(rank) any(rank > 1L), logical(1L)))) {
+          stop("The automatic rank grid includes a rank above one. Supply rank_candidates of zero or one for both delta Gamma terms.",
+               call. = FALSE)
+        }
         automatic_structured <- TRUE
         rank_candidates <- generated
         rank_criterion <- rank_criterion %||% "bic"
@@ -1228,6 +1240,9 @@ gllvmTMB <- function(
   if ((nb1_restarts || count_restarts) && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
     stop(if (count_restarts) "count_restarts" else "nb1_restarts",
          " requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  if (delta_restarts && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
+    stop("delta_restarts requires candidate ranks with blocked CV.", call. = FALSE)
   }
   if (gaussian_restarts && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
     stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
@@ -1265,11 +1280,13 @@ gllvmTMB <- function(
     forwarded <- setdiff(names(as.list(match.call())[-1L]),
                          c("formula", "data", "unit", "site", "family", "REML", "engine",
                            "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds", "max_candidates",
-                           "nb1_restarts", "count_restarts", "gaussian_restarts", "site_groups"))
+                           "nb1_restarts", "count_restarts", "gaussian_restarts", "site_groups",
+                           "delta_restarts"))
     selector_args <- c(list(formula = formula, data = data, unit = unit, family = family,
                             ranks = rank_candidates, criterion = rank_criterion, folds = rank_folds,
                             nb1_restarts = nb1_restarts, count_restarts = count_restarts,
                             gaussian_restarts = gaussian_restarts, site_groups = site_groups,
+                            delta_restarts = delta_restarts,
                             max_candidates = max_candidates %||% if (automatic_structured) 100L),
                        mget(forwarded, envir = environment(), inherits = FALSE))
     selection <- do.call(select_lv, selector_args)

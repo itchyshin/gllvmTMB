@@ -25,27 +25,10 @@
 ## truncated_nbinom1 is not in the engine at all, so it is not a candidate.
 .gll_offset_count_family_ids <- c(2L, 5L, 10L, 11L, 15L)
 
-#' Evaluate and validate a formula offset
-#'
-#' Turns `parsed$offset_expr` into a per-row numeric vector, and refuses a
-#' nonzero offset on any row whose family is not a count family.
-#'
-#' A zero offset is always allowed. That is not a loophole: an offset of 0 is a
-#' multiplier of 1 on the response scale, so it genuinely does nothing. It is
-#' also what makes a mixed-family fit expressible -- the user zeroes the offset
-#' on the non-count traits and keeps it on the counts.
-#'
-#' @param offset_expr The inner expression of the `offset(...)` term, or `NULL`.
-#' @param data The (long-format) model data.
-#' @param formula_env Environment to fall back on when evaluating `offset_expr`.
-#' @param family_id_vec Per-row family ids.
-#' @param family_per_row Per-row family objects, used to name the offending
-#'   family in the error.
-#' @param trait_vec Per-row trait labels, used to name the offending trait.
-#'
-#' @return A numeric vector of length `nrow(data)`; all zeros when
-#'   `offset_expr` is `NULL`.
-#'
+## Expressions, evaluation errors and user-supplied labels can contain literal
+## braces or quotes. Interpolate them as values in static cli templates rather
+## than embedding them in the templates themselves.
+
 #' The training-row offset stored on a fit
 #'
 #' Row-aligned with `fit$tmb_data$X_fix`. Returns zeros for a fit made before
@@ -69,9 +52,13 @@
 #' @keywords internal
 #' @noRd
 .gllvmTMB_offset_newdata <- function(fit, newdata) {
+  if (!is.data.frame(newdata))
+    cli::cli_abort("{.arg newdata} must be a data frame.")
+  n_obs <- nrow(newdata)
   expr <- fit$offset_expr
-  if (is.null(expr)) return(rep(0.0, nrow(newdata)))
+  if (is.null(expr)) return(rep(0.0, n_obs))
 
+  expr_text <- deparse1(expr)
   vars <- all.vars(expr)
   absent <- setdiff(vars, names(newdata))
   ## `.offset_wide_` is synthesised by the traits() expander when the fit used
@@ -86,27 +73,61 @@
   if (length(absent))
     cli::cli_abort(c(
       "{.arg newdata} is missing the offset variable{?s} {.val {absent}}.",
-      "i" = "The model was fitted with {.code offset({deparse(expr)})}, so predicting new rows needs the same offset supplied for them.",
+      "i" = "The model was fitted with {.code offset({expr_text})}, so predicting new rows needs the same offset supplied for them.",
       ">" = "Add {.val {absent}} to {.arg newdata}."
     ))
 
   off <- tryCatch(
     eval(expr, newdata, environment(fit$formula)),
-    error = function(e) cli::cli_abort(c(
-      "Could not evaluate the offset {.code {deparse(expr)}} against {.arg newdata}.",
-      "x" = conditionMessage(e)
-    ))
+    error = function(e) {
+      err_msg <- conditionMessage(e)
+      cli::cli_abort(c(
+        "Could not evaluate the offset {.code {expr_text}} against {.arg newdata}.",
+        "x" = "{err_msg}"
+      ))
+    }
   )
   if (!is.numeric(off))
-    cli::cli_abort("The offset {.code {deparse(expr)}} is not numeric in {.arg newdata}.")
-  if (length(off) == 1L) off <- rep(off, nrow(newdata))
-  if (length(off) != nrow(newdata))
+    cli::cli_abort("The offset {.code {expr_text}} is not numeric in {.arg newdata}.")
+  ## A scalar also broadcasts to zero rows, yielding numeric(0).
+  if (length(off) == 1L) off <- rep(off, n_obs)
+  if (length(off) != n_obs)
+    cli::cli_abort(
+      "The offset {.code {expr_text}} has length {length(off)} but {.arg newdata} has {n_obs} row{?s}."
+    )
+  off <- as.numeric(off)
+  bad_val <- !is.finite(off)
+  if (any(bad_val))
     cli::cli_abort(c(
-      "The offset {.code {deparse(expr)}} has length {length(off)} but {.arg newdata} has {nrow(newdata)} row{?s}."
+      "The offset {.code {expr_text}} has {sum(bad_val)} non-finite value{?s} in {.arg newdata}.",
+      "x" = "First at row {which(bad_val)[1]}.",
+      "i" = "Supply finite offsets for prediction. Note {.code log(0)} is {.code -Inf}."
     ))
-  as.numeric(off)
+  off
 }
 
+#' Evaluate and validate a formula offset
+#'
+#' Turns `parsed$offset_expr` into a per-row numeric vector, and refuses a
+#' nonzero offset on any row whose family is not a count family or a
+#' cloglog-linked binomial family.
+#'
+#' A zero offset is always allowed. That is not a loophole: an offset of 0 is a
+#' multiplier of 1 on the response scale, so it genuinely does nothing. It is
+#' also what makes a mixed-family fit expressible -- the user zeroes the offset
+#' on the non-count traits and keeps it on the counts.
+#'
+#' @param offset_expr The inner expression of the `offset(...)` term, or `NULL`.
+#' @param data The (long-format) model data.
+#' @param formula_env Environment to fall back on when evaluating `offset_expr`.
+#' @param family_id_vec Per-row family ids.
+#' @param link_id_vec Per-row link ids.
+#' @param family_per_row Per-row family objects, used to name the offending
+#'   family in the error.
+#' @param trait_vec Per-row trait labels, used to name the offending trait.
+#'
+#' @return A numeric vector of length `nrow(data)`; all zeros when
+#'   `offset_expr` is `NULL`.
 #' @keywords internal
 #' @noRd
 gll_prepare_offset <- function(offset_expr, data, formula_env,
@@ -115,19 +136,23 @@ gll_prepare_offset <- function(offset_expr, data, formula_env,
   n_obs <- nrow(data)
   if (is.null(offset_expr)) return(rep(0.0, n_obs))
 
+  expr_text <- deparse1(offset_expr)
   off <- tryCatch(
     eval(offset_expr, data, formula_env),
-    error = function(e) cli::cli_abort(c(
-      "{.fn offset} could not evaluate {.code {deparse(offset_expr)}}.",
-      "x" = conditionMessage(e),
-      "i" = "The offset is evaluated against {.arg data}, like any other term in the formula."
-    ))
+    error = function(e) {
+      err_msg <- conditionMessage(e)
+      cli::cli_abort(c(
+        "{.fn offset} could not evaluate {.code {expr_text}}.",
+        "x" = "{err_msg}",
+        "i" = "The offset is evaluated against {.arg data}, like any other term in the formula."
+      ))
+    }
   )
 
   if (!is.numeric(off))
     cli::cli_abort(c(
       "{.fn offset} must be numeric.",
-      "x" = "{.code {deparse(offset_expr)}} is {.cls {class(off)}}.",
+      "x" = "{.code {expr_text}} is {.cls {class(off)}}.",
       "i" = "An offset is added to the linear predictor, so on a log link supply it already logged, e.g. {.code offset(log(effort))}."
     ))
   if (length(off) == 1L) off <- rep(off, n_obs)
@@ -166,12 +191,6 @@ gll_prepare_offset <- function(offset_expr, data, formula_env,
       as.character(trait_vec)[idx]
     }
     fams <- vapply(idx, fam_name, character(1))
-    ## Braces in a trait label would be read as cli interpolation and abort
-    ## with "Invalid cli literal" INSTEAD of this message -- a guard that
-    ## fires but says nothing useful. Escape them.
-    cli_safe <- function(x) gsub("\\}", "}}", gsub("\\{", "{{", x))
-    labs <- cli_safe(labs)
-    fams <- cli_safe(fams)
     ## Every distinct offending (trait, family) pair, so a fit with several
     ## non-count traits names all of them rather than only the first.
     pairs <- unique(data.frame(trait = labs, family = fams,

@@ -135,6 +135,14 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
   ## must never reach model.matrix().
   offset_expr <- NULL
 
+  abort_subtracted_covstruct <- function(e) {
+    cli::cli_abort(c(
+      "A subtracted random-effect or covariance-structure term is not supported.",
+      "x" = "Found {.code {deparse(e)}}.",
+      ">" = "Use {.code +} to include the term, or omit it entirely."
+    ), class = "gllvmTMB_subtracted_covstruct")
+  }
+
   walk <- function(e, sign = 1L) {
     if (is.call(e)) {
       .gllvmTMB_abort_namespaced_covstruct_call(e)
@@ -156,6 +164,7 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       }
       if (fn %in% c("rr", "diag", "propto", "equalto", "spde", "phylo_rr",
                     "phylo_slope")) {
+        if (sign < 0) abort_subtracted_covstruct(e)
         cs <- parse_covstruct_call(e, fn, eval_env = formula_env,
           trait_col = trait_col)
         covstructs[[length(covstructs) + 1L]] <<- cs
@@ -168,6 +177,7 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       ## are not yet supported — see ?re_int.
       if (fn == "(" && length(e) == 2L && is.call(e[[2L]])
           && identical(e[[2L]][[1L]], as.name("|"))) {
+        if (sign < 0) abort_subtracted_covstruct(e)
         cs <- parse_re_int_call(e[[2L]], trait_col = trait_col)
         covstructs[[length(covstructs) + 1L]] <<- cs
         return(invisible())

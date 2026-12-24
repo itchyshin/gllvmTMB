@@ -160,3 +160,48 @@ test_that("temporal bootstrap recovers locally scoped fitting arguments", {
   expect_true(all(is.finite(out$time_estimate)))
   expect_true(all(abs(out$time_estimate) < 1))
 })
+
+test_that("temporal bootstrap with seed = NULL leaves the caller's RNG state unchanged", {
+  fit <- .temporal_edge_fit()
+  set.seed(11L)
+  before <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  out <- bootstrap_temporal(fit, n_boot = 2L, seed = NULL)
+  expect_identical(get(".Random.seed", envir = globalenv(), inherits = FALSE), before)
+  expect_identical(out$replicate, 1:2)
+
+  # The NULL-seed draws still continue the caller's stream.
+  set.seed(11L)
+  expected_seeds <- sample.int(.Machine$integer.max, size = 2L)
+  set.seed(11L)
+  out <- bootstrap_temporal(fit, n_boot = 2L, seed = NULL)
+  expect_equal(out$seed, expected_seeds)
+  expect_identical(get(".Random.seed", envir = globalenv(), inherits = FALSE)[1:2],
+                   before[1:2])
+
+  # A supplied seed is still restored as before.
+  set.seed(12L)
+  before <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  invisible(bootstrap_temporal(fit, n_boot = 2L, seed = 7L))
+  expect_identical(get(".Random.seed", envir = globalenv(), inherits = FALSE), before)
+})
+
+test_that("temporal bootstrap with seed = NULL does not create .Random.seed", {
+  fit <- .temporal_edge_fit()
+  had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  old_seed <- if (had_seed) get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  withr::defer({
+    if (had_seed) {
+      assign(".Random.seed", old_seed, envir = globalenv())
+    }
+  })
+  if (had_seed) {
+    suppressWarnings(rm(".Random.seed", envir = globalenv()))
+  }
+  skip_if(
+    exists(".Random.seed", envir = globalenv(), inherits = FALSE),
+    "could not clear .Random.seed"
+  )
+  out <- bootstrap_temporal(fit, n_boot = 2L, seed = NULL)
+  expect_false(exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+  expect_identical(out$replicate, 1:2)
+})

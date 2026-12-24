@@ -64,7 +64,21 @@ bootstrap_temporal <- function(object, n_boot = 100L, seed = NULL) {
   refit_args <- .bootstrap_refit_args(object, caller = "bootstrap_temporal")
   refit_args$formula <- .temporal_bootstrap_formula(object)
 
-  if (!is.null(seed)) .gllvmTMB_local_seed(as.integer(seed))
+  # Always restore the caller's RNG state on exit, even when `seed = NULL`
+  # (the draws then continue the caller's stream, but do not advance it).
+  had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (had_seed) {
+    old_seed <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  }
+  on.exit(
+    if (had_seed) {
+      assign(".Random.seed", old_seed, envir = globalenv())
+    } else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+      suppressWarnings(rm(".Random.seed", envir = globalenv()))
+    },
+    add = TRUE
+  )
+  if (!is.null(seed)) set.seed(as.integer(seed))
   draw_seeds <- sample.int(.Machine$integer.max, size = as.integer(n_boot))
   out <- vector("list", n_boot)
   for (i in seq_len(n_boot)) {

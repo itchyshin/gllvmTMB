@@ -523,7 +523,7 @@ reference:
     - spatial_coef
 
   - title: Response-column slope helpers (older, slope only)
-    desc: Gaussian long-format slopes only. They still work; for one coefficient per response column, new code uses the coefficient helpers above.
+    desc: Slopes for Gaussian long-format data when the response-column factor is on the right of |. They still work; new code uses the coefficient helpers above for this. With another grouping column on the right, phylo_slope() and animal_slope() also take non-Gaussian and wide data.
     contents:
     - slope
     - phylo_slope

@@ -89,6 +89,134 @@ test_that("the differences the grid article names are real (#1277)", {
   )
 })
 
+test_that("species slopes: the *_coef() form is taught first and fits the same model (#1277)", {
+  skip_if_not_installed("ape")
+  txt <- .grid_article_lines()
+  chunk <- function(name) {
+    from <- grep(paste0("^```\\{r ", name, "[,}]"), txt)
+    expect_length(from, 1L)
+    to <- from + which(txt[-seq_len(from)] == "```")[1L]
+    list(at = from, terms = Filter(
+      function(e) identical(e[[1L]], as.name("~")),
+      as.list(parse(text = txt[(from + 1L):(to - 1L)]))
+    ))
+  }
+  new <- chunk("species-slope-gaussian")
+  old <- chunk("species-slope-copied-column")
+  expect_lt(new$at, old$at)
+  expect_length(new$terms, 2L)
+  expect_length(old$terms, 2L)
+
+  withr::local_seed(12771L)
+  species_names <- paste0("sp", 1:8)
+  dat <- expand.grid(
+    cell_id = factor(1:60), trait = factor(species_names, levels = species_names)
+  )
+  k <- as.integer(dat$trait)
+  dat$lat <- stats::rnorm(60L)[dat$cell_id]
+  dat$group <- factor(ifelse(k < 5L, "a", "b"))
+  dat$species <- factor(as.character(dat$trait), levels = species_names)
+  eta <- 0.1 * k + (0.2 + 0.3 * (k > 4L) + stats::rnorm(8L, sd = 0.4)[k]) * dat$lat +
+    0.6 * stats::rnorm(60L)[dat$cell_id] +
+    rep(c(0.6, -0.6), 4L)[k] * stats::rnorm(60L)[dat$cell_id]
+  dat$value <- eta + stats::rnorm(nrow(dat), sd = 0.4)
+  env <- new.env(parent = globalenv())
+  env$A <- diag(8L)
+  dimnames(env$A) <- list(species_names, species_names)
+  env$tree <- withr::with_seed(2L, ape::rcoal(8L, tip.label = species_names))
+  fit <- function(f, data = dat, family = gaussian()) {
+    environment(f) <- env
+    suppressWarnings(suppressMessages(gllvmTMB(
+      f, data = data, trait = "trait", unit = "cell_id", family = family,
+      control = gllvmTMBcontrol(se = FALSE), silent = TRUE
+    )))
+  }
+  for (i in seq_along(new$terms)) {
+    a <- fit(stats::as.formula(new$terms[[i]]))
+    b <- fit(stats::as.formula(old$terms[[i]]))
+    expect_equal(a$opt$convergence, 0L)
+    expect_equal(a$opt$objective, b$opt$objective, tolerance = 1e-6)
+    expect_identical(length(a$opt$par), length(b$opt$par))
+  }
+
+  ## Counts: only the copied-column route fits.
+  counts <- dat
+  counts$value <- stats::rpois(nrow(dat), exp(eta))
+  expect_error(
+    fit(value ~ 0 + trait + column_coef(0 + lat | trait), counts, poisson()),
+    "Gaussian"
+  )
+  p <- fit(value ~ 0 + trait + animal_slope(lat | species, A = A), counts, poisson())
+  expect_equal(p$opt$convergence, 0L)
+})
+
+test_that("following the wide-data advice gives the long slope() model (#1277)", {
+  skip_if_not_installed("tidyr")
+  fx <- .coef_primary_fixture()
+  ## Wide data hold one x per row, so x is constant within a unit.
+  fx$data$x <- fx$data$x[match(fx$data$unit, fx$data$unit)]
+  fx$data$value <- fx$data$value +
+    c(-0.8, 0.5, 1, -0.4, 0.9, 0.2)[as.integer(fx$data$trait)] * fx$data$x
+  wide <- stats::reshape(
+    fx$data, idvar = c("unit", "x"), timevar = "trait", direction = "wide"
+  )
+  names(wide) <- sub("^value\\.", "", names(wide))
+  fit_wide <- function(f) suppressMessages(gllvmTMB(
+    f, data = wide, unit = "unit", family = gaussian(),
+    control = gllvmTMBcontrol(se = FALSE), silent = TRUE
+  ))
+  ## The slope helper is refused; the message names both parts of the new call.
+  e <- expect_error(
+    fit_wide(traits(sp1, sp2, sp3, sp4, sp5, sp6) ~ 1 + x + slope(x | trait)),
+    class = "gllvmTMB_column_slope_wide_unsupported"
+  )
+  expect_match(conditionMessage(e), "column_coef(0 + x | trait)", fixed = TRUE)
+  expect_match(conditionMessage(e), "shared(x)", fixed = TRUE)
+  ## A plain x is one fixed slope per response column; that stop says so too.
+  e <- expect_error(
+    fit_wide(traits(sp1, sp2, sp3, sp4, sp5, sp6) ~ 1 + x + column_coef(0 + x | trait)),
+    class = "gllvmTMB_column_coef_fixed_overlap"
+  )
+  expect_match(conditionMessage(e), "shared(x)", fixed = TRUE)
+
+  new <- fit_wide(
+    traits(sp1, sp2, sp3, sp4, sp5, sp6) ~ 1 + shared(x) + column_coef(0 + x | trait)
+  )
+  old <- .fit_coef_primary(fx, "slope(x | trait)", globalenv(), "0 + trait + x")
+  expect_equal(new$opt$convergence, 0L)
+  expect_equal(new$opt$objective, old$opt$objective, tolerance = 1e-8)
+  expect_identical(length(new$opt$par), length(old$opt$par))
+})
+
+test_that("phylo_slope() and animal_slope() by group take counts and wide data (#1277)", {
+  ## ?gllvmTMB and the reference index limit "Gaussian long-format" to the
+  ## response-column form for this reason.
+  skip_if_not_installed("ape")
+  skip_if_not_installed("tidyr")
+  withr::local_seed(12772L)
+  groups <- paste0("g", 1:12)
+  tree <- ape::rcoal(12L, tip.label = groups)
+  A <- diag(12L)
+  dimnames(A) <- list(groups, groups)
+  wide <- data.frame(
+    unit = factor(1:96), g = factor(rep(groups, 8L), levels = groups),
+    x = stats::rnorm(96L)
+  )
+  b <- stats::rnorm(12L, sd = 0.5)[wide$g]
+  wide$a <- stats::rpois(96L, exp(0.8 + b * wide$x))
+  wide$b <- stats::rpois(96L, exp(1.1 + b * wide$x))
+  fit <- function(f) suppressWarnings(suppressMessages(gllvmTMB(
+    f, data = wide, unit = "unit", family = poisson(),
+    control = gllvmTMBcontrol(se = FALSE), silent = TRUE
+  )))
+  expect_equal(
+    fit(traits(a, b) ~ 1 + phylo_slope(x | g, tree = tree))$opt$convergence, 0L
+  )
+  expect_equal(
+    fit(traits(a, b) ~ 1 + animal_slope(x | g, A = A))$opt$convergence, 0L
+  )
+})
+
 test_that("the grid article teaches *_coef() before the slope helpers (#1277)", {
   txt <- .grid_article_lines()
   outside <- txt[seq(grep("^## What sits outside the grid", txt), length(txt))]

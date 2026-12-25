@@ -62,9 +62,11 @@
 #' mixtures, and interval inference remain unavailable.
 #'
 #' The older helpers [slope()], [phylo_slope()], [animal_slope()],
-#' [kernel_slope()], and [spatial_slope()] fit slopes only, to Gaussian
-#' long-format data. They still work; for one coefficient per response column,
-#' new code uses the coefficient helpers.
+#' [kernel_slope()], and [spatial_slope()] still work. With the response-column
+#' factor on the right side, as in `slope(x | trait)`, they fit slopes only, to
+#' Gaussian long-format data; there, new code uses the coefficient helpers.
+#' With another grouping column on the right side, [phylo_slope()] and
+#' [animal_slope()] also take non-Gaussian and `traits(...)` wide data.
 #'
 #' @param formula A glmmTMB-style formula, e.g.
 #'   `value ~ 0 + trait + (0 + trait):env_temp + (0 + trait):env_precip`.
@@ -1330,7 +1332,8 @@ gllvmTMB <- function(
       cli::cli_abort(c(
         "Response-column slope helpers currently require long-format data.",
         "i" = "The slope term is indexed by the explicit response-column factor in the long data.",
-        ">" = "Use a coefficient helper, which accepts wide data: {.code column_coef(0 + x | trait)} is the same model as {.code slope(x | trait)}. Or pivot to one row per (unit, trait) observation."
+        ">" = "Use a coefficient helper, which accepts wide data: {.code column_coef(0 + x | trait)} is the same model as {.code slope(x | trait)}. Or pivot to one row per (unit, trait) observation.",
+        "i" = "With a coefficient helper, write a common fixed slope in wide data as {.code shared(x)}; a plain {.code x} gives each response column its own fixed slope."
       ), class = "gllvmTMB_column_slope_wide_unsupported")
     }
     .call_wide <- match.call()

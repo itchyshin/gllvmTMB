@@ -650,7 +650,8 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
     cli::cli_abort(c(
       "Fixed effects already span the response-column coefficient space requested by {.fn {spec$helper}}.",
       "x" = "Duplicated space: {labels[saturated]}.",
-      "i" = "Keep a coarser fixed mean, or remove the duplicate random coefficient."
+      "i" = "Keep a coarser fixed mean, or remove the duplicate random coefficient.",
+      "i" = "In wide {.fn traits} data, {.code 1} and {.code x} give each response column its own fixed effect; {.code shared(1)} and {.code shared(x)} give one common effect."
     ), class = "gllvmTMB_column_coef_fixed_overlap")
   invisible(TRUE)
 }

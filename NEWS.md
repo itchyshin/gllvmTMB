@@ -1,13 +1,16 @@
 # gllvmTMB (development version)
 
 * `column_coef()`, `phylo_coef()`, `animal_coef()`, `kernel_coef()` and
-  `spatial_coef()` are now the recommended way to give each response column its
-  own intercept or slope. The older `slope()`, `phylo_slope()`,
+  `spatial_coef()` are now the recommended way to give each Gaussian response
+  column its own random intercept or slope. The older `slope()`, `phylo_slope()`,
   `animal_slope()`, `kernel_slope()` and `spatial_slope()` still work, without a
   warning. The formula keyword grid article and the help pages show the matching
   new call for each. Keep `rho = 1` when you replace `phylo_slope()` or
-  `kernel_slope()`, because the new helpers estimate `rho` otherwise
-  (refs #1277).
+  `kernel_slope()`, because the new helpers estimate `rho` otherwise. For other
+  families, and for groups that are not the response columns, keep using
+  `phylo_slope()` or `animal_slope()` with a grouping column on the right. The
+  errors for wide `traits()` data now say to write a common fixed slope as
+  `shared(x)` (refs #1277).
 
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,

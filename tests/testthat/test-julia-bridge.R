@@ -373,7 +373,7 @@ julia_grouped_dispersion_cases <- function() {
       public = function(x) 1 / sqrt(x),
       phi = function(x) 1 / x,
       native_report = "phi_nbinom2",
-      native_loglik_tolerance = 1e-3
+      native_loglik_tolerance = 1e-6
     ),
     nb1 = list(
       Y = dispersed$count_nb1,
@@ -383,7 +383,7 @@ julia_grouped_dispersion_cases <- function() {
       public = identity,
       phi = NULL,
       native_report = "phi_nbinom1",
-      native_loglik_tolerance = 1e-3
+      native_loglik_tolerance = 1e-6
     ),
     beta = list(
       Y = y_beta,
@@ -393,7 +393,7 @@ julia_grouped_dispersion_cases <- function() {
       public = function(x) 1 / sqrt(x),
       phi = NULL,
       native_report = "phi_beta",
-      native_loglik_tolerance = 5e-3
+      native_loglik_tolerance = 1e-6
     ),
     gamma = list(
       Y = y_gamma,
@@ -403,7 +403,7 @@ julia_grouped_dispersion_cases <- function() {
       public = function(x) 1 / sqrt(x),
       phi = NULL,
       native_report = "phi_gamma",
-      native_loglik_tolerance = 1e-3
+      native_loglik_tolerance = 1e-6
     )
   )
 }

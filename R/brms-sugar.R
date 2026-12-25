@@ -926,12 +926,14 @@ phylo_latent <- function(
 #'
 #' ## In new code
 #'
-#' For one coefficient per response column, new code should use
+#' For one coefficient per response column in Gaussian data, new code should use
 #' [phylo_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
-#' `phylo_coef(0 + x | trait, tree = tree, rho = 1)`. There is no
-#' such form for a right side other than the response-column factor.
-#' Extract that fit with `level = "column_coef"`.
+#' `phylo_coef(0 + x | trait, tree = tree, rho = 1)`.
+#' Extract that fit with `level = "column_coef"`. If a grouping column copies
+#' the response-column labels, `phylo_coef(0 + x | trait, tree = tree, rho = 1)` fits the same model too.
+#' There is no such form for other grouping columns, or for non-Gaussian data,
+#' which this helper fits only with a grouping column on the right side.
 #'
 #' @param formula A slope-only `x1 + ... + xP | trait` or `|| trait` formula.
 #' @param tree An `ape::phylo` object whose tip labels match the resolved
@@ -999,7 +1001,7 @@ phylo_slope <- function(
 #'
 #' ## In new code
 #'
-#' For one coefficient per response column, new code should use
+#' For one coefficient per response column in Gaussian data, new code should use
 #' [column_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
 #' `column_coef(0 + x | trait)`.
@@ -1052,7 +1054,7 @@ slope <- function(formula) {
 #'
 #' ## In new code
 #'
-#' For one coefficient per response column, new code should use
+#' For one coefficient per response column in Gaussian data, new code should use
 #' [kernel_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
 #' `kernel_coef(0 + x | trait, K = K, rho = 1)`.
@@ -1120,7 +1122,7 @@ kernel_slope <- function(formula, K, name = "kernel") {
 #'
 #' ## In new code
 #'
-#' For one coefficient per response column, new code should use
+#' For one coefficient per response column in Gaussian data, new code should use
 #' [spatial_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
 #' `spatial_coef(0 + x | trait, mesh = mesh)`.

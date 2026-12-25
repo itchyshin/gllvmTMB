@@ -385,12 +385,14 @@ animal_dep <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL, rho = 1)
 #'
 #' ## In new code
 #'
-#' For one coefficient per response column, new code should use
+#' For one coefficient per response column in Gaussian data, new code should use
 #' [animal_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
-#' `animal_coef(0 + x | trait, A = A, rho = 1)`. There is no
-#' such form for a right side other than the response-column factor.
-#' Extract that fit with `level = "column_coef"`.
+#' `animal_coef(0 + x | trait, A = A, rho = 1)`.
+#' Extract that fit with `level = "column_coef"`. If a grouping column copies
+#' the response-column labels, `animal_coef(0 + x | trait, A = A, rho = 1)` fits the same model too.
+#' There is no such form for other grouping columns, or for non-Gaussian data,
+#' which this helper fits only with a grouping column on the right side.
 #'
 #' @param formula An lme4-bar formula. With one or more bare predictors and
 #'   the resolved response-column factor on the RHS, `x1 + x2 | trait` is the

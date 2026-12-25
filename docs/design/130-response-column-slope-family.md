@@ -189,11 +189,18 @@ behaviour. This map says what replaces what:
 - `*_coef()` stops when the fixed part already has a separate slope for each
   response column (`gllvmTMB_column_coef_fixed_overlap`); the slope helpers do
   not check this;
-- `phylo_slope(x | group)` and `animal_slope(x | group)`, with a right-hand
-  side other than the declared trait column, have no `*_coef()` form.
+- in wide `traits(...)` data a plain `x` is such a separate fixed slope;
+  `shared(x)` keeps one common fixed slope;
+- `phylo_slope(x | group)` and `animal_slope(x | group)` have no `*_coef()` form
+  when `group` is not the response column. When `group` copies the labels of the
+  declared trait column and the data are Gaussian, `phylo_coef(0 + x | trait,
+  tree = tree, rho = 1)` and `column_coef(0 + x | trait)` or `animal_coef(0 + x |
+  trait, A = A, rho = 1)` fit the same model. For other families the group form
+  is the only route.
 
 `tests/testthat/test-issue-1277-coef-primary.R` fits every pair in the article's
-version of this table and checks the first and third differences.
+version of this table, the copied-column pairs, and the wide form with
+`shared(x)`, and checks that the overlap stop and the estimated `rho` are real.
 
 Not done: no helper warns and no lifecycle status has changed. #1277 asks for
 formula, likelihood and applied-user review first, and for a stated

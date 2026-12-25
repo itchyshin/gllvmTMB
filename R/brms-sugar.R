@@ -930,10 +930,11 @@ phylo_latent <- function(
 #' [phylo_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
 #' `phylo_coef(0 + x | trait, tree = tree, rho = 1)`.
-#' Extract that fit with `level = "column_coef"`. If a grouping column copies
-#' the response-column labels, `phylo_coef(0 + x | trait, tree = tree, rho = 1)` fits the same model too.
-#' There is no such form for other grouping columns, or for non-Gaussian data,
-#' which this helper fits only with a grouping column on the right side.
+#' The same call also replaces this helper when the right side is a grouping
+#' column that copies the response-column labels. There is no such form for other
+#' grouping columns, or for non-Gaussian data, which this helper fits only with a
+#' grouping column on the right side.
+#' Extract the new fit with `level = "column_coef"`.
 #'
 #' @param formula A slope-only `x1 + ... + xP | trait` or `|| trait` formula.
 #' @param tree An `ape::phylo` object whose tip labels match the resolved
@@ -1005,7 +1006,7 @@ phylo_slope <- function(
 #' [column_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
 #' `column_coef(0 + x | trait)`.
-#' Extract that fit with `level = "column_coef"`.
+#' Extract the new fit with `level = "column_coef"`.
 #'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right, for
@@ -1058,7 +1059,7 @@ slope <- function(formula) {
 #' [kernel_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
 #' `kernel_coef(0 + x | trait, K = K, rho = 1)`.
-#' Extract that fit with `level = "column_coef"`.
+#' Extract the new fit with `level = "column_coef"`.
 #'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right.
@@ -1126,7 +1127,7 @@ kernel_slope <- function(formula, K, name = "kernel") {
 #' [spatial_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
 #' `spatial_coef(0 + x | trait, mesh = mesh)`.
-#' Extract that fit with `level = "column_coef"`.
+#' Extract the new fit with `level = "column_coef"`.
 #'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right.

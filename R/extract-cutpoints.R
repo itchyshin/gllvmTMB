@@ -130,10 +130,37 @@ extract_cutpoints <- function(fit, quiet = FALSE) {
   if (!any(fids %in% c(14L, 20L))) {
     return(out_empty)
   }
-  n_cuts_pt <- as.integer(fit$tmb_data$n_ordinal_cuts_per_trait)
-  off_pt <- as.integer(fit$tmb_data$ordinal_offset_per_trait)
+  n_cuts_pt <- fit$tmb_data$n_ordinal_cuts_per_trait
+  off_pt <- fit$tmb_data$ordinal_offset_per_trait
   trait_lab <- levels(fit$data[[fit$trait_col]])
-  taus <- as.numeric(fit$report$ordinal_cutpoints %||% numeric(0))
+  taus <- fit$report$ordinal_cutpoints %||% numeric(0)
+  valid_index <- function(x) {
+    is.numeric(x) && all(is.finite(x)) && all(x == trunc(x)) &&
+      all(x >= 0 & x <= .Machine$integer.max)
+  }
+  if (!length(trait_lab) || anyNA(trait_lab) || anyDuplicated(trait_lab) ||
+      length(n_cuts_pt) != length(trait_lab) ||
+      length(off_pt) != length(trait_lab) || !valid_index(n_cuts_pt) ||
+      !is.numeric(off_pt) || !valid_index(off_pt[n_cuts_pt > 0]) ||
+      !is.numeric(taus) || any(!is.finite(taus)) ||
+      sum(n_cuts_pt) != length(taus)) {
+    cli::cli_abort(c(
+      "Inconsistent ordinal cutpoint counts, offsets, trait labels, or estimates.",
+      ">" = "Supply an intact fitted model with finite cutpoints and one count and offset per trait."
+    ))
+  }
+  ## Only active offsets index the flat vector; unused offsets may be sentinels.
+  active <- which(n_cuts_pt > 0)
+  active <- active[order(off_pt[active])]
+  if (length(active) && any(off_pt[active] !=
+      c(0, utils::head(cumsum(as.double(n_cuts_pt[active])), -1L)))) {
+    cli::cli_abort(c(
+      "Ordinal cutpoint offsets overlap or leave gaps in the reported estimates.",
+      ">" = "Supply the original fit with its matching zero-based ordinal offsets and report."
+    ))
+  }
+  n_cuts_pt <- as.integer(n_cuts_pt)
+  taus <- as.numeric(taus)
   ## Try to pull SEs from the sdreport (ADREPORT(ordinal_cutpoints)).
   ## The cutpoint ESTIMATES remain useful without standard errors, so this
   ## reports rather than aborting -- but it must report, or an all-NA `tau_se`
@@ -155,8 +182,13 @@ extract_cutpoints <- function(fit, quiet = FALSE) {
   if (!is.null(fit$sd_report)) {
     adr <- summary(fit$sd_report, "report")
     rows <- grep("^ordinal_cutpoints$", rownames(adr))
-    if (length(rows) == length(taus)) {
-      ses <- unname(adr[rows, "Std. Error"])
+    if (length(rows) == length(taus) && length(rows) > 0L &&
+        "Std. Error" %in% colnames(adr)) {
+      candidate <- adr[rows, "Std. Error"]
+      if (is.numeric(candidate)) {
+        ok <- is.finite(candidate) & candidate >= 0
+        ses[ok] <- candidate[ok]
+      }
     }
   }
   rows <- list()

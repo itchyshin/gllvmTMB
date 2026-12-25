@@ -13,13 +13,14 @@
 ## chance a Poisson thinning is non-zero), false of logit/probit, and false of
 ## every dispersion-carrying family (#945 wrinkle 1).
 .isdm_admitted_law_id <- function(fam) {
-  if (!inherits(fam, "family") || is.null(fam$family) || is.null(fam$link)) {
+  if (!inherits(fam, "family") || !is.list(fam) || anyDuplicated(names(fam)) ||
+      is.null(fam[["family"]]) || is.null(fam[["link"]])) {
     return(NULL)
   }
-  if (identical(fam$family, "poisson") && identical(fam$link, "log")) {
+  if (identical(fam[["family"]], "poisson") && identical(fam[["link"]], "log")) {
     return(c(fid = 2L, lid = 0L))
   }
-  if (identical(fam$family, "binomial") && identical(fam$link, "cloglog")) {
+  if (identical(fam[["family"]], "binomial") && identical(fam[["link"]], "cloglog")) {
     return(c(fid = 1L, lid = 2L))
   }
   NULL
@@ -52,7 +53,7 @@ isdm_source <- function(family, observation) {
       ">" = "Pass a family constructor, e.g. {.code poisson(link = \"log\")} or {.code binomial(\"cloglog\")}."
     ))
   }
-  if (!inherits(observation, "formula") || length(observation) != 2L) {
+  if (missing(observation) || !.isdm_observation_formula(observation)) {
     cli::cli_abort(c(
       "{.arg observation} must be a one-sided formula.",
       ">" = "Use {.code observation = ~ access + popdens} or {.code observation = ~ observer + method}."
@@ -62,6 +63,11 @@ isdm_source <- function(family, observation) {
     list(family = family, observation = observation),
     class = "gllvmTMB_isdm_source"
   )
+}
+
+.isdm_observation_formula <- function(x) {
+  inherits(x, "formula") && is.call(x) && length(x) == 2L &&
+    identical(x[[1L]], as.name("~")) && !is.null(x[[2L]])
 }
 
 #' Declare the sources of a multi-source integrated model
@@ -139,16 +145,27 @@ isdm_source <- function(family, observation) {
 #' @export
 isdm_sources <- function(...) {
   declarations <- list(...)
+  for (x in declarations) {
+    if (inherits(x, "gllvmTMB_isdm_source") &&
+        (!is.list(x) || anyDuplicated(names(x)) || is.null(x[["family"]]) ||
+         !.isdm_observation_formula(x[["observation"]]))) {
+      cli::cli_abort(c(
+        "An iSDM source declaration is malformed.",
+        ">" = "Rebuild it with {.fn isdm_source}, an admitted family and a one-sided observation formula."
+      ))
+    }
+  }
   laws <- lapply(declarations, function(x) {
-    if (inherits(x, "gllvmTMB_isdm_source")) x$family else x
+    if (inherits(x, "gllvmTMB_isdm_source")) x[["family"]] else x
   })
   observations <- lapply(declarations, function(x) {
-    if (inherits(x, "gllvmTMB_isdm_source")) x$observation else NULL
+    if (inherits(x, "gllvmTMB_isdm_source")) x[["observation"]] else NULL
   })
   nms <- names(laws)
-  if (length(laws) < 2L || is.null(nms) || any(!nzchar(nms))) {
+  if (length(laws) < 2L || is.null(nms) || anyNA(nms) || any(!nzchar(trimws(nms)))) {
     cli::cli_abort(c(
       "{.fn isdm_sources} needs at least two named sources.",
+      ">" = "Supply at least two distinct, non-empty source labels.",
       "i" = "Each argument is named for a source and gives its observation law, e.g. {.code isdm_sources(gbif = poisson(), survey = binomial(\"cloglog\"))}."
     ))
   }
@@ -164,7 +181,8 @@ isdm_sources <- function(...) {
     cli::cli_abort(c(
       "Source{?s} {.val {bad}} declare{?s/} an observation law that is not admitted.",
       "i" = "The integrated model admits {.code poisson()} (count stream) and {.code binomial(\"cloglog\")} (detection/non-detection), because both observe a thinning of one shared intensity.",
-      "x" = "Logit or probit detection models, and dispersion-carrying families, do not share that scale and are refused."
+      "x" = "Logit or probit detection models, and dispersion-carrying families, do not share that scale and are refused.",
+      ">" = "Use {.code poisson()} or {.code binomial(\"cloglog\")} for each declared source."
     ))
   }
   ## An all-detection declaration cannot currently be fitted: the cloglog
@@ -192,6 +210,35 @@ isdm_sources <- function(...) {
   out
 }
 
+.isdm_check_design_inputs <- function(X_fix, data, source, observations, source_names) {
+  if (!is.data.frame(data) || anyDuplicated(names(data)) ||
+      !(is.matrix(X_fix) || inherits(X_fix, "Matrix")) ||
+      nrow(X_fix) != nrow(data) ||
+      !(is.numeric(X_fix) || inherits(X_fix, "dMatrix")) ||
+      anyNA(X_fix) || any(is.infinite(X_fix))) {
+    cli::cli_abort(c(
+      "The iSDM fixed-effect design must be finite, numeric and aligned with data.",
+      ">" = "Supply a numeric design matrix with one row per data row and unique data column names."
+    ))
+  }
+  if (!.isdm_labels(source, nrow(data))) {
+    cli::cli_abort(c(
+      "The iSDM source selector must contain one non-missing label per row.",
+      ">" = "Supply a row-aligned vector of declared source labels."
+    ))
+  }
+  if (!is.list(observations) || !length(source_names) || anyDuplicated(source_names) ||
+      !.isdm_labels(source_names, length(source_names)) ||
+      !identical(names(observations), source_names) ||
+      !all(vapply(observations, function(x) is.null(x) || .isdm_observation_formula(x), logical(1L)))) {
+    cli::cli_abort(c(
+      "Internal: iSDM observation formulas are not aligned with declared sources.",
+      ">" = "Rebuild the named source declaration with {.fn isdm_sources} and one-sided observation formulas."
+    ))
+  }
+  invisible(TRUE)
+}
+
 ## Build source-masked fixed-effect columns after the ordinary long-format
 ## design is assembled. Each formula is evaluated only on its source rows:
 ## covariates that are absent/NA outside that source cannot contaminate the
@@ -199,6 +246,13 @@ isdm_sources <- function(...) {
 .gll_isdm_observation_design <- function(X_fix, data, source, family_input) {
   observations <- attr(family_input, "isdm_observation", exact = TRUE)
   if (is.null(observations)) return(X_fix)
+  .isdm_check_design_inputs(X_fix, data, source, observations, names(family_input))
+  if (any(!as.character(source) %in% names(family_input))) {
+    cli::cli_abort(c(
+      "The fitting data contain undeclared iSDM source labels.",
+      ">" = "Match every source label to a name supplied to {.fn isdm_sources}."
+    ))
+  }
   if (any(grepl("(^|:)isdm_source", colnames(X_fix)))) {
     cli::cli_abort(c(
       "Top-level {.var isdm_source} fixed effects duplicate an {.fn isdm_source} observation formula.",
@@ -238,9 +292,16 @@ isdm_sources <- function(...) {
                              na.action = stats::na.pass)
     source_terms <- stats::terms(mf)
     mm <- stats::model.matrix(source_terms, mf)
-    if (anyNA(mm)) {
+    if (nrow(mm) != length(rows) || !ncol(mm)) {
+      cli::cli_abort(c(
+        "Observation formula for source {.val {src}} must generate a non-empty row-aligned design.",
+        ">" = "Use a bare family for a source without observation effects, or specify at least one term."
+      ))
+    }
+    if (any(!is.finite(mm))) {
       cli::cli_abort(c(
         "Observation formula for source {.val {src}} has missing values after source filtering.",
+        "i" = "All source-specific design entries must be finite.",
         ">" = "Remove or impute missing observation covariates for that source before fitting."
       ))
     }
@@ -257,6 +318,7 @@ isdm_sources <- function(...) {
     source_design[rows, ] <- mm
     source_blocks[[src]] <- source_design
   }
+  if (!length(source_blocks)) return(X_fix)
   source_design <- do.call(cbind, source_blocks)
   duplicated_design <- duplicated(colnames(source_design)) |
     duplicated(colnames(source_design), fromLast = TRUE)
@@ -265,7 +327,7 @@ isdm_sources <- function(...) {
     cli::cli_abort(c(
       "Source labels and observation terms produce ambiguous fixed-effect columns.",
       "x" = "Colliding column{?s}: {.val {collision}}.",
-      "i" = "Rename the source label or the interacting observation variable so each source-observation column is unique."
+      ">" = "Rename the source label or the interacting observation variable so each source-observation column is unique."
     ), class = "gllvmTMB_isdm_observation_name_collision")
   }
   ## `0 + trait` already spans the global intercept. A collection of
@@ -306,6 +368,14 @@ isdm_sources <- function(...) {
     X_fix, data, source, family_input, training_data, target_columns,
     basis = NULL) {
   observations <- attr(family_input, "isdm_observation", exact = TRUE)
+  if (!is.character(target_columns) || !is.null(dim(target_columns)) ||
+      anyNA(target_columns) || any(!nzchar(trimws(target_columns))) ||
+      anyDuplicated(target_columns)) {
+    cli::cli_abort(c(
+      "Fitted iSDM target columns must be unique, non-missing column names.",
+      ">" = "Supply the fitted fixed-effect column names in their original order."
+    ))
+  }
   target_source <- target_columns[
     startsWith(target_columns, "isdm_source:")
   ]
@@ -318,7 +388,16 @@ isdm_sources <- function(...) {
     }
     return(X_fix)
   }
-  if (any(startsWith(colnames(X_fix), "isdm_source:"))) {
+  .isdm_check_design_inputs(X_fix, data, source, observations, names(family_input))
+  if (!is.data.frame(training_data) || anyDuplicated(names(training_data)) ||
+      !.isdm_labels(training_data[["isdm_source"]], nrow(training_data)) ||
+      (!is.null(basis) && (!is.list(basis) || anyDuplicated(names(basis))))) {
+    cli::cli_abort(c(
+      "The fitted iSDM training data or observation basis is malformed.",
+      ">" = "Use the original training data with an exact isdm_source column and the fitted observation basis."
+    ))
+  }
+  if (ncol(X_fix) && !is.null(colnames(X_fix)) && any(startsWith(colnames(X_fix), "isdm_source:"))) {
     cli::cli_abort(c(
       "Internal: prediction design already contains iSDM source columns.",
       ">" = "This should not happen from ordinary use; check your formula and data for anything unusual, and file an issue at https://github.com/itchyshin/gllvmTMB/issues with a reproducible example and `sessionInfo()`."
@@ -336,7 +415,7 @@ isdm_sources <- function(...) {
   if (length(unknown)) {
     cli::cli_abort(c(
       "New data names undeclared integrated source{?s}: {.val {unknown}}.",
-      "i" = "Use the source names supplied to {.fn isdm_sources} when fitting."
+      ">" = "Use the source names supplied to {.fn isdm_sources} when fitting."
     ), class = "gllvmTMB_predict_isdm_source_unknown")
   }
   out <- matrix(0, nrow = nrow(data), ncol = length(target_source),
@@ -355,7 +434,7 @@ isdm_sources <- function(...) {
         ">" = "Add those source covariates before predicting."
       ), class = "gllvmTMB_predict_isdm_observation_missing")
     }
-    training_rows <- which(as.character(training_data$isdm_source) == src)
+    training_rows <- which(as.character(training_data[["isdm_source"]]) == src)
     if (!length(training_rows)) {
       cli::cli_abort(c(
       "Internal: fitted iSDM source {.val {src}} has no training rows.",
@@ -376,10 +455,22 @@ isdm_sources <- function(...) {
         "isdm_source:", src, ":", colnames(reference_mm)
       )
     } else {
-      source_terms <- frozen$terms
-      source_xlevels <- frozen$xlevels
-      source_contrasts <- frozen$contrasts
-      reference_columns <- frozen$columns
+      if (!is.list(frozen) || anyDuplicated(names(frozen)) ||
+          !all(c("terms", "xlevels", "contrasts", "columns") %in% names(frozen)) ||
+          !inherits(frozen[["terms"]], "terms") ||
+          !is.character(frozen[["columns"]]) || !length(frozen[["columns"]]) ||
+          !is.null(dim(frozen[["columns"]])) || anyNA(frozen[["columns"]]) ||
+          anyDuplicated(frozen[["columns"]]) ||
+          any(!startsWith(frozen[["columns"]], paste0("isdm_source:", src, ":")))) {
+        cli::cli_abort(c(
+          "The fitted source-observation basis for source {.val {src}} is malformed.",
+          ">" = "Restore the source's original fitted terms, factor levels, contrasts and column names."
+        ))
+      }
+      source_terms <- frozen[["terms"]]
+      source_xlevels <- frozen[["xlevels"]]
+      source_contrasts <- frozen[["contrasts"]]
+      reference_columns <- frozen[["columns"]]
     }
     prediction_data <- data[rows, , drop = FALSE]
     prediction_frame <- tryCatch(
@@ -391,7 +482,7 @@ isdm_sources <- function(...) {
         cli::cli_abort(c(
           "Cannot evaluate the fitted source-observation basis for source {.val {src}}.",
           "x" = conditionMessage(e),
-          "i" = "Use observation-covariate values and factor levels admitted by the fitted source."
+          ">" = "Use observation-covariate values and factor levels admitted by the fitted source."
         ), class = "gllvmTMB_predict_isdm_observation_level", parent = e)
       }
     )
@@ -399,9 +490,10 @@ isdm_sources <- function(...) {
       source_terms, prediction_frame,
       contrasts.arg = source_contrasts
     )
-    if (anyNA(mm)) {
+    if (nrow(mm) != length(rows) || !ncol(mm) || any(!is.finite(mm))) {
       cli::cli_abort(c(
         "Observation formula for source {.val {src}} has missing values in {.arg newdata}.",
+        "i" = "The prediction design must be finite and aligned with the selected source rows.",
         ">" = "Remove or impute missing observation covariates before predicting."
       ), class = "gllvmTMB_predict_isdm_observation_missing")
     }
@@ -415,7 +507,8 @@ isdm_sources <- function(...) {
     if (length(absent)) {
       cli::cli_abort(c(
         "Cannot reconstruct fitted source-observation columns from {.arg newdata}.",
-        "x" = "Missing fitted column(s): {.val {absent}}."
+        "x" = "Missing fitted column(s): {.val {absent}}.",
+        ">" = "Restore the fitted source covariates and their original factor coding."
       ), class = "gllvmTMB_predict_isdm_observation_design")
     }
     out[rows, wanted] <- mm[, wanted, drop = FALSE]
@@ -432,18 +525,26 @@ isdm_sources <- function(...) {
 ## admitted contract must refuse but an all-count fit uses safely).
 .gllvmTMB_isdm_declared_core <- function(map, selector, family_id_vec,
                                          link_id_vec, trait_labels, data_n) {
+  ## This is an admission predicate, not a coercion boundary. In particular,
+  ## fractional IDs must not become admitted integer IDs via truncation.
+  if (!.isdm_positive_integer(data_n) || !is.matrix(map) || !is.numeric(map) ||
+      nrow(map) < 2L || ncol(map) != 2L ||
+      !setequal(colnames(map), c("fid", "lid")) || any(!is.finite(map)) ||
+      !.isdm_labels(rownames(map), nrow(map)) || anyDuplicated(rownames(map)) ||
+      !.isdm_labels(selector, data_n) || !.isdm_labels(trait_labels, data_n) ||
+      !.isdm_numeric_vector(family_id_vec, data_n) ||
+      !.isdm_numeric_vector(link_id_vec, data_n)) return(FALSE)
   nms <- rownames(map)
   sel <- as.character(selector)
-  ok <- length(sel) == data_n &&
-    all(sel %in% nms) &&
-    all(nms %in% sel) &&
-    any(map[, "fid"] == 2L) &&
-    any(map[, "fid"] == 1L)
-  if (!isTRUE(ok)) return(FALSE)
+  fid <- map[, "fid"]
+  lid <- map[, "lid"]
+  count <- fid == 2L & lid == 0L
+  detection <- fid == 1L & lid == 2L
+  if (!all(count | detection) || !any(count) || !any(detection) ||
+      !all(sel %in% nms) || !all(nms %in% sel)) return(FALSE)
 
   idx <- match(sel, nms)
-  if (!identical(unname(as.integer(family_id_vec)), unname(map[idx, "fid"])) ||
-      !identical(unname(as.integer(link_id_vec)), unname(map[idx, "lid"]))) {
+  if (!all(family_id_vec == fid[idx]) || !all(link_id_vec == lid[idx])) {
     return(FALSE)
   }
 
@@ -465,9 +566,6 @@ isdm_sources <- function(...) {
 ## admission but contributes no likelihood information.
 .gllvmTMB_assert_isdm_observed_arms <- function(
     source, trait, is_observed, declared_sources) {
-  source <- as.character(source)
-  trait <- as.character(trait)
-  is_observed <- as.integer(is_observed)
   if (length(source) != length(trait) ||
       length(source) != length(is_observed)) {
     cli::cli_abort(c(
@@ -475,6 +573,29 @@ isdm_sources <- function(...) {
       ">" = "This should not happen from ordinary use; check your formula and data for anything unusual, and file an issue at https://github.com/itchyshin/gllvmTMB/issues with a reproducible example and `sessionInfo()`."
     ))
   }
+  n <- length(source)
+  if (!n || !length(declared_sources) ||
+      !.isdm_labels(source, n) || !.isdm_labels(trait, n) ||
+      !.isdm_labels(declared_sources, length(declared_sources)) ||
+      anyDuplicated(as.character(declared_sources)) ||
+      any(!as.character(source) %in% as.character(declared_sources))) {
+    cli::cli_abort(c(
+      "Integrated-source observations require valid source and trait labels.",
+      ">" = "Supply non-empty labels and a unique declaration covering every observed source."
+    ))
+  }
+  if (!(is.logical(is_observed) || is.numeric(is_observed)) ||
+      !is.null(dim(is_observed)) || anyNA(is_observed) ||
+      any(!is_observed %in% c(0L, 1L))) {
+    cli::cli_abort(c(
+      "The integrated-source observation mask must be binary and non-missing.",
+      ">" = "Use one TRUE/FALSE or 0/1 observation indicator per row."
+    ))
+  }
+  source <- as.character(source)
+  trait <- as.character(trait)
+  declared_sources <- as.character(declared_sources)
+  is_observed <- as.integer(is_observed)
   arms <- expand.grid(
     source = declared_sources,
     trait = unique(trait),

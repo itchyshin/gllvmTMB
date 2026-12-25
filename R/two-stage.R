@@ -40,7 +40,9 @@
 #'   correlations). Default 0.5 - a common ad-hoc choice in ecology
 #'   meta-analyses when the true rho is unknown but plausibly moderate.
 #'
-#' @return A symmetric positive-definite `n x n` matrix.
+#' @return A symmetric `n x n` covariance matrix, positive-definite for
+#'   strictly positive sampling variances and positive-semidefinite when
+#'   any sampling variance is zero.
 #'
 #' @seealso [meta_V()] for the canonical keyword that consumes
 #'   the matrix produced here.
@@ -54,24 +56,52 @@
 #' round(V, 3)
 #' @export
 block_V <- function(study_id, sampling_var, rho_within = 0.5) {
+  if (missing(study_id) || !is.atomic(study_id) || !is.null(dim(study_id)) ||
+      length(study_id) == 0L || is.complex(study_id) || is.raw(study_id)) {
+    cli::cli_abort(c(
+      "study_id must be a non-empty vector or factor.",
+      "x" = "A study identifier is required for every observation.",
+      ">" = "Supply a one-dimensional vector of study labels, not a matrix or list."
+    ))
+  }
   if (anyNA(study_id)) {
     cli::cli_abort(c(
       "{.arg study_id} must not contain NA.",
+      "x" = "Missing study labels cannot be assigned to covariance blocks.",
       ">" = "Drop or impute the missing study labels before calling {.fn block_V}."
     ))
   }
-  if (!is.factor(study_id)) {
-    study_id <- factor(study_id)
+  if ((is.numeric(study_id) && any(!is.finite(study_id))) ||
+      anyNA(as.character(study_id)) ||
+      any(!nzchar(trimws(as.character(study_id))))) {
+    cli::cli_abort(c(
+      "study_id must contain finite, non-empty study labels.",
+      "x" = "An infinite, missing or blank identifier cannot identify a study.",
+      ">" = "Replace invalid identifiers with distinct, meaningful study labels."
+    ))
   }
+  ## Unused factor levels have no rows and impose no covariance constraints.
+  study_id <- if (is.factor(study_id)) droplevels(study_id) else factor(study_id)
   n <- length(study_id)
+  if (missing(sampling_var) || !is.numeric(sampling_var) ||
+      !is.null(dim(sampling_var))) {
+    cli::cli_abort(c(
+      "sampling_var must be a numeric vector.",
+      "x" = "Sampling variances cannot be factors, lists or arrays.",
+      ">" = "Supply one numeric sampling variance per study_id entry."
+    ))
+  }
   if (length(sampling_var) != n) {
-    cli::cli_abort(
-      "length(sampling_var) must equal length(study_id) (got {length(sampling_var)} vs {n})."
-    )
+    cli::cli_abort(c(
+      "length(sampling_var) must equal length(study_id) (got {length(sampling_var)} vs {n}).",
+      "x" = "The study labels and sampling variances are not aligned.",
+      ">" = "Supply exactly one sampling variance for each study_id entry."
+    ))
   }
   if (anyNA(sampling_var)) {
     cli::cli_abort(c(
       "{.arg sampling_var} must not contain NA.",
+      "x" = "Missing or NaN sampling variances cannot form a covariance matrix.",
       ">" = "Drop or impute the missing sampling variances before calling {.fn block_V}."
     ))
   }
@@ -84,35 +114,68 @@ block_V <- function(study_id, sampling_var, rho_within = 0.5) {
     ))
   }
   if (any(sampling_var < 0)) {
-    cli::cli_abort("All sampling_var entries must be non-negative.")
+    cli::cli_abort(c(
+      "All sampling_var entries must be non-negative.",
+      "x" = "A negative sampling variance has no real standard deviation.",
+      ">" = "Correct negative entries or remove the corresponding observations."
+    ))
+  }
+  if (!is.numeric(rho_within) || !is.null(dim(rho_within)) ||
+      length(rho_within) == 0L) {
+    cli::cli_abort(c(
+      "rho_within must be a non-empty numeric vector.",
+      "x" = "A scalar correlation or named study-specific correlations are required.",
+      ">" = "Supply one numeric value or a named numeric vector with one value per study."
+    ))
   }
   if (anyNA(rho_within)) {
     cli::cli_abort(c(
       "{.arg rho_within} must not contain NA.",
+      "x" = "Missing or NaN correlations cannot define a covariance block.",
       ">" = "Supply a complete within-study correlation, or one named value per study, with no missing entries."
     ))
   }
+  if (any(!is.finite(rho_within)) || any(rho_within <= -1) ||
+      any(rho_within >= 1)) {
+    cli::cli_abort(c(
+      "All rho_within entries must lie strictly in (-1, 1).",
+      "x" = "Each within-study correlation must be finite and strictly between -1 and 1.",
+      ">" = "Replace out-of-range correlations with valid values, for example 0.5."
+    ))
+  }
 
-  if (length(rho_within) == 1L && is.null(names(rho_within))) {
-    ## Unnamed scalar - broadcast to every study
+  if (length(rho_within) == 1L) {
+    ## A scalar broadcasts even when extraction retained a name.
     rho_vec <- stats::setNames(
-      rep(rho_within, nlevels(study_id)),
+      rep(as.numeric(rho_within), nlevels(study_id)),
       levels(study_id)
     )
   } else {
-    if (is.null(names(rho_within))) {
-      cli::cli_abort(
-        "If {.arg rho_within} is a vector, it must be named with study levels."
-      )
+    rho_names <- names(rho_within)
+    if (is.null(rho_names)) {
+      cli::cli_abort(c(
+        "If {.arg rho_within} is a vector, it must be named with study levels.",
+        "x" = "Unnamed correlations cannot be matched reliably to studies.",
+        ">" = "Name each correlation with its study label or pass one scalar."
+      ))
     }
-    miss <- setdiff(levels(study_id), names(rho_within))
-    if (length(miss) > 0) {
-      cli::cli_abort("Missing rho_within entries for studies: {.val {miss}}.")
+    if (anyNA(rho_names) || any(!nzchar(trimws(rho_names))) ||
+        anyDuplicated(rho_names)) {
+      cli::cli_abort(c(
+        "rho_within names must be unique and non-empty.",
+        "x" = "Missing, blank or duplicate names make study correlations ambiguous.",
+        ">" = "Give every rho_within entry a different, non-missing study label."
+      ))
+    }
+    miss <- setdiff(levels(study_id), rho_names)
+    if (length(miss) > 0L) {
+      cli::cli_abort(c(
+        "Missing rho_within entries for studies: {.val {miss}}.",
+        "x" = "Not every observed study has a within-study correlation.",
+        ">" = "Add the missing named correlations or use one scalar for all studies."
+      ))
     }
     rho_vec <- rho_within[levels(study_id)]
-  }
-  if (any(rho_vec <= -1) || any(rho_vec >= 1)) {
-    cli::cli_abort("All rho_within entries must lie strictly in (-1, 1).")
   }
 
   V <- matrix(0, nrow = n, ncol = n)
@@ -120,24 +183,38 @@ block_V <- function(study_id, sampling_var, rho_within = 0.5) {
   for (s in levels(study_id)) {
     idx <- which(study_id == s)
     rho <- rho_vec[[s]]
-    if (length(idx) == 1L) {
+    m <- length(idx)
+    if (m == 1L) {
       V[idx, idx] <- sampling_var[idx]
     } else {
-      m <- length(idx)
-      ## A compound-symmetric m x m block has smallest eigenvalue
-      ## 1 + (m - 1) * rho, so it is positive-definite only when
-      ## rho > -1/(m - 1). The plain (-1, 1) check is not enough.
+      ## The two correlation eigenvalues are 1 - rho and 1 + (m - 1)*rho.
+      ## Strict bounds guarantee positive definiteness for positive variances.
+      ## Retain the legacy zero-variance boundary: such rows and columns are
+      ## zero and the resulting covariance is positive semidefinite.
       lower_bound <- -1 / (m - 1)
       if (rho <= lower_bound) {
         cli::cli_abort(c(
           "{.arg rho_within} for study {.val {s}} is too negative for a positive-definite block.",
           "x" = "A compound-symmetric {m}x{m} block needs {.code rho > {round(lower_bound, 4)}} (got {rho}).",
-          "i" = "The smallest eigenvalue is {.code 1 + (m - 1) * rho}, which must be positive."
+          "i" = "The eigenvalue {.code 1 + (m - 1) * rho} must be positive.",
+          ">" = "Increase this study's rho_within above -1 / (m - 1), or use zero."
         ))
       }
-      Rs <- matrix(rho, m, m)
-      diag(Rs) <- 1
-      Vs <- diag(sd_vec[idx]) %*% Rs %*% diag(sd_vec[idx])
+      ## Avoid diag(x)'s scalar-size interpretation and cubic matrix products.
+      ## Multiply standard deviations before scaling by rho: scaling a tiny
+      ## standard deviation first can underflow a representable covariance.
+      ## Mirror one triangle for exact symmetry.
+      sd_s <- sd_vec[idx]
+      Vs <- outer(sd_s, sd_s) * rho
+      Vs[lower.tri(Vs)] <- t(Vs)[lower.tri(Vs)]
+      diag(Vs) <- sampling_var[idx]
+      if (any(!is.finite(Vs))) {
+        cli::cli_abort(c(
+          "sampling_var and rho_within produced a non-finite covariance block.",
+          "x" = "The sampling covariance for study {.val {s}} exceeds numeric range.",
+          ">" = "Rescale the sampling variances to a representable range before calling block_V()."
+        ))
+      }
       V[idx, idx] <- Vs
     }
   }

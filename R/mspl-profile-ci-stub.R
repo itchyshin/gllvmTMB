@@ -57,21 +57,76 @@
 ## calibrated / public profile CI — profile$status stays
 ## "not_constructed". Optional Wald Q_0 pin is the quick check only.
 .gllvmTMB_mspl_profile_ci_scaffold <- function(fit, run_wald_q0 = FALSE) {
-  if (!.gllvmTMB_is_mspl(fit)) {
+  if (!.gllvmTMB_mspl_pin_fit_ok(fit)) {
     .gllvmTMB_mspl_abort(
-      "The MSPL profile-CI scaffold requires an {.code estimator = \"mspl\"} fit.",
+      c(
+        "The MSPL profile-CI scaffold requires an {.code estimator = \"mspl\"} fit.",
+        "x" = "The supplied object is not a valid MSPL fit.",
+        ">" = "Use an existing Gaussian identity or Poisson log MSPL point fit."
+      ),
+      class = "gllvmTMB_mspl_profile_ci_input"
+    )
+  }
+  if (!is.logical(run_wald_q0) || length(run_wald_q0) != 1L ||
+      !is.null(dim(run_wald_q0)) || is.na(run_wald_q0)) {
+    .gllvmTMB_mspl_abort(
+      c(
+        "Invalid {.arg run_wald_q0} for the MSPL profile-CI scaffold.",
+        "x" = "run_wald_q0 must be a single non-missing logical value.",
+        ">" = "Use FALSE to skip the Wald pin or TRUE to run the Q_0 availability check."
+      ),
       class = "gllvmTMB_mspl_profile_ci_input"
     )
   }
   fl <- .gllvmTMB_mspl_profile_ci_family_ok(fit)
   if (!isTRUE(fl$ok)) {
     .gllvmTMB_mspl_abort(
-      "The MSPL profile-CI scaffold is fenced to Gaussian identity or Poisson log point fits.",
-      "x" = "Resolved family {.val {fl$family}}, link {.val {fl$link}}.",
-      "i" = "This is a toy construction stub, not a public interval route.",
+      c(
+        "The MSPL profile-CI scaffold is fenced to Gaussian identity or Poisson log point fits.",
+        "x" = "Resolved family {.val {fl$family}}, link {.val {fl$link}}.",
+        "i" = "This is a toy construction stub, not a public interval route.",
+        ">" = "Use a Gaussian identity or Poisson log MSPL point fit with intact family metadata."
+      ),
       class = "gllvmTMB_mspl_profile_ci_family"
     )
   }
+
+  ## Inference metadata is optional on a lightweight point fit. Missing
+  ## fields remain FALSE; malformed metadata cannot imply availability.
+  mspl <- .gllvmTMB_mspl_pin_field(fit, "mspl")
+  inference <- .gllvmTMB_mspl_pin_field(mspl, "inference")
+  if (!is.null(inference) &&
+      ((!is.list(inference) && !is.environment(inference)) ||
+       is.data.frame(inference))) {
+    .gllvmTMB_mspl_abort(
+      c(
+        "Invalid MSPL inference metadata for the profile-CI scaffold.",
+        "x" = "The inference field must be a list or environment when supplied.",
+        ">" = "Use the original MSPL inference metadata or omit the optional inference field."
+      ),
+      class = "gllvmTMB_mspl_profile_ci_input"
+    )
+  }
+  inference_flag <- function(name) {
+    value <- .gllvmTMB_mspl_pin_field(inference, name)
+    if (is.null(value)) {
+      return(FALSE)
+    }
+    if (!is.logical(value) || length(value) != 1L || !is.null(dim(value)) ||
+        is.na(value)) {
+      .gllvmTMB_mspl_abort(
+        c(
+          "Invalid MSPL inference metadata for the profile-CI scaffold.",
+          "x" = "The inference field {.val {name}} must be a single non-missing logical value.",
+          ">" = "Use TRUE or FALSE for each supplied inference flag, or omit the optional flag."
+        ),
+        class = "gllvmTMB_mspl_profile_ci_input"
+      )
+    }
+    isTRUE(value)
+  }
+  inference_available <- inference_flag("available")
+  inference_calibrated <- inference_flag("calibrated")
 
   wald <- list(
     role = "quickest_baseline",
@@ -104,9 +159,9 @@
     triad = .gllvmTMB_mspl_ci_triad(),
     family = fl$family,
     link = fl$link,
-    se_false_point = is.null(fit$sd_report),
-    inference_available = isTRUE(fit$mspl$inference$available),
-    inference_calibrated = isTRUE(fit$mspl$inference$calibrated),
+    se_false_point = is.null(.gllvmTMB_mspl_pin_field(fit, "sd_report")),
+    inference_available = inference_available,
+    inference_calibrated = inference_calibrated,
     profile = list(
       role = "signature",
       status = "not_constructed",

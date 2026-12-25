@@ -1004,7 +1004,8 @@ power and both ends.
   intercept-only -- no covariates, no random effects).
 - TMB template: `src/gllvmTMB.cpp`, `obs_loglik` fid 17/18/19 blocks (the
   same per-row lambda the plain Laplace loop and the AGHQ per-node loop both
-  call -- though AGHQ itself refuses these three family ids, see below).
+  call. AGHQ admits `zi_poisson` (fid 17); `zi_nbinom2` and `zi_binomial`
+  still decline, see below).
   `PARAMETER_VECTOR(logit_zi)`.
 - R constructor: `R/families.R` (`zi_poisson()`, `zi_nbinom2()`,
   `zi_binomial()`).
@@ -1048,11 +1049,14 @@ power and both ends.
 - Not established: `integration = "va"` and `estimator = "mspl"` both
   refuse the three family ids (`R/va-routing.R`'s `0:15` allow-list; the
   MSPL registry has no matching rows) -- no evidence exists for either
-  route here. `aghq` DECLINES to a plain Laplace fit with a warning
-  instead (`R/fit-multi.R`'s eligibility chain -- consistent with how
-  every OTHER ineligible model is handled there, e.g. `multinomial()`
-  rows; corrected 2026-09-02, review R3, was previously stated as a
-  refusal).
+  route here. `aghq` admits `zi_poisson()` on the Stage 1a loadings-only
+  path (`latent(..., unique = FALSE)`, d <= 3). A default Laplace
+  `zi_poisson()` fit that stops on the #1330 curvature spike is refitted
+  with 9-node AGHQ when `laplace_auto_refit` is left on. `zi_nbinom2()`
+  and `zi_binomial()` still DECLINE to a plain Laplace fit with a warning
+  (`R/fit-multi.R`'s eligibility chain -- consistent with how every OTHER
+  ineligible model is handled there, e.g. `multinomial()` rows; corrected
+  2026-09-02, review R3, was previously stated as a refusal).
 - Test file: `tests/testthat/test-zi-families.R`,
   `tests/testthat/test-zi-recovery.R`.
 

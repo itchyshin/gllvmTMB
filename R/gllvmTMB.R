@@ -2202,10 +2202,23 @@ gllvmTMB <- function(
     ## none of those should warn about a fit the caller does not receive.
     warn_tweedie_boundary = FALSE
   )
+  .control_fit <- control
+  ## A failed zi_poisson Laplace fit may be replaced below; do not warn
+  ## about a fit the caller does not receive.
+  if (.gllvmTMB_zi_poisson_rescue_eligible(control)) {
+    .control_fit$zi_defer_nonconvergence_warning <- TRUE
+  }
+  fit_once_deferred <- function(.control) {
+    if (isTRUE(control$zi_defer_nonconvergence_warning) ||
+        .gllvmTMB_zi_poisson_rescue_eligible(control)) {
+      .control$zi_defer_nonconvergence_warning <- TRUE
+    }
+    fit_once(.control)
+  }
   .fit <- if (.gllvmTMB_aghq_auto_requested(control)) {
-    .gllvmTMB_fit_aghq_auto_ridge(fit_once, control)
+    .gllvmTMB_fit_aghq_auto_ridge(fit_once_deferred, .control_fit)
   } else {
-    fit_once(control)
+    fit_once_deferred(.control_fit)
   }
   ## #1389 (owner decision 31 Oct 2026): a Laplace fit the accuracy audit flags
   ## is refitted with 9-node AGHQ and THAT fit is returned. Default on; opt out
@@ -2214,11 +2227,30 @@ gllvmTMB <- function(
   if (!uses_exponential && .gllvmTMB_laplace_auto_refit_eligible(control, .fit)) {
     .la_audit <- tryCatch(.gllvmTMB_laplace_accuracy(.fit),
                           error = function(e) NULL)
-    .refit <- .gllvmTMB_laplace_auto_refit(.fit, .la_audit, fit_once, control)
+    .refit <- .gllvmTMB_laplace_auto_refit(.fit, .la_audit, fit_once_deferred, control)
     if (!identical(.refit, .fit)) {
       .fit <- .refit
       .la_audit <- NULL
     }
+  }
+  ## #1330: zi_poisson is not log-concave in eta, so Laplace can stop on a
+  ## curvature spike even when the quadrature likelihood is well behaved.
+  ## If the returned fit is still that failed Laplace point, refit with AGHQ.
+  if (!uses_exponential) {
+    .refit_zip <- .gllvmTMB_zi_poisson_aghq_rescue(
+      .fit, fit_once_deferred, control
+    )
+    if (!identical(.refit_zip, .fit)) {
+      .fit <- .refit_zip
+      .la_audit <- NULL
+    }
+  }
+  if (isTRUE(.control_fit$zi_defer_nonconvergence_warning) &&
+      !isTRUE(.fit$aghq$used)) {
+    .gllvmTMB_warn_zi_nonconvergence(
+      .fit$fit_health,
+      .fit$tmb_data$family_id_vec %||% integer(0)
+    )
   }
   ## One free-power warning, on the fit the caller receives. The
   ## variational route already warned when it built the object; a second
@@ -2585,6 +2617,70 @@ gllvmTMB <- function(
     "i" = "{.fn getLoadings} and {.fn extract_ordination} work on it (the scores are conditional modes); score uncertainty ({.fn ordination_uncertainty}, {.code getLV(se = TRUE)}) needs {.code laplace_auto_refit = FALSE}.",
     "i" = "This is the default behaviour (#1389). Keep the plain Laplace fit with {.code gllvmTMBcontrol(laplace_auto_refit = FALSE)}; provenance is in {.code fit$laplace_auto_refit}."
   ), class = "gllvmTMB_laplace_auto_refit")
+  refit
+}
+
+## Default zi_poisson Laplace fits can stop on a curvature spike (#1330).
+## Rescue is eligible under the same switches as the Laplace auto-refit:
+## plain Laplace, no explicit aghq / ridge, and laplace_auto_refit left on.
+.gllvmTMB_zi_poisson_rescue_eligible <- function(control) {
+  isTRUE(control$laplace_auto_refit %||% TRUE) &&
+    identical(control$integration %||% "laplace", "laplace") &&
+    isFALSE(control$aghq) &&
+    !isTRUE(control$aghq_explicit) &&
+    !isTRUE(control$aghq_ridge_explicit) &&
+    identical(as.integer(control$optimizer_passes %||% 1L), 1L)
+}
+
+.gllvmTMB_zi_poisson_laplace_failed <- function(fit) {
+  if (isTRUE(fit$aghq$used)) return(FALSE)
+  fid <- as.integer(fit$tmb_data$family_id_vec %||% integer(0L))
+  if (!length(fid) || !any(fid == 17L) || any(fid %in% c(18L, 19L))) {
+    return(FALSE)
+  }
+  conv <- fit$opt$convergence
+  curv <- fit$fit_health$min_random_curvature %||% NA_real_
+  failed_opt <- !(length(conv) == 1L && !is.na(conv) && identical(as.integer(conv), 0L))
+  degenerate <- isTRUE(is.finite(curv) &&
+                         curv < .gllvmTMB_zi_degenerate_curvature_tol)
+  failed_opt || degenerate
+}
+
+## Returns `fit` unless a zi_poisson Laplace fit failed and the AGHQ refit
+## converges. A failed rescue leaves the Laplace fit, which then warns.
+.gllvmTMB_zi_poisson_aghq_rescue <- function(fit, fit_once, control) {
+  if (!.gllvmTMB_zi_poisson_rescue_eligible(control) ||
+      !.gllvmTMB_zi_poisson_laplace_failed(fit)) {
+    return(fit)
+  }
+  refit_control <- control
+  refit_control$aghq <- 9L
+  refit_control$zi_defer_nonconvergence_warning <- TRUE
+  refit <- tryCatch(fit_once(refit_control), error = function(e) e)
+  problem <- if (inherits(refit, "error")) {
+    conditionMessage(refit)
+  } else if (!isTRUE(refit$aghq$used)) {
+    "the refit did not use AGHQ"
+  } else if (!isTRUE(refit$aghq$converged)) {
+    "the AGHQ refit did not converge"
+  }
+  if (!is.null(problem)) {
+    cli::cli_inform(c(
+      "The zi_poisson Laplace fit was degenerate, but the automatic AGHQ refit failed; returning the Laplace fit.",
+      "x" = "{problem}"
+    ), class = "gllvmTMB_zi_poisson_aghq_rescue_failed")
+    return(fit)
+  }
+  refit$zi_poisson_aghq_rescue <- list(
+    triggered = TRUE, k = 9L,
+    laplace_convergence = fit$opt$convergence,
+    laplace_curvature = fit$fit_health$min_random_curvature %||% NA_real_
+  )
+  cli::cli_inform(c(
+    "The zi_poisson Laplace fit stopped on a degenerate approximation; refitted with 9-node adaptive Gauss-Hermite quadrature ({.code aghq = 9}) and returning that fit.",
+    "i" = "The refit uses the {.code aghq} default loading ridge (tau = {refit$aghq$ridge_tau}), so {.fn logLik} on it is a penalised value; pass {.code aghq_ridge = Inf} for an unpenalised one.",
+    "i" = "Keep the plain Laplace fit with {.code gllvmTMBcontrol(laplace_auto_refit = FALSE)}; provenance is in {.code fit$zi_poisson_aghq_rescue}."
+  ), class = "gllvmTMB_zi_poisson_aghq_rescue")
   refit
 }
 

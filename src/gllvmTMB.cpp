@@ -458,6 +458,19 @@ Type gll_log1mexp_neg_exp(Type log_a)
   return CppAD::CondExpLt(log_a, cut, series, direct);
 }
 
+// Poisson mean mu = exp(eta) overflows above eta ~ 709.7, and the
+// overflow becomes Inf / NaN in the Laplace gradient (#1330). Cap the
+// exponent at 700 so the mean stays finite; callers that also form
+// y * eta keep the uncapped eta on that linear term. CppAD evaluates
+// both CondExp branches, so the unselected branch is the finite cap.
+template <class Type>
+Type gll_exp_eta_finite(Type eta)
+{
+  Type hi = Type(700);
+  Type e = CppAD::CondExpGt(eta, hi, hi, eta);
+  return exp(e);
+}
+
 // Bounded correlation for the 2x2 intercept-slope priors (#1386):
 //   rho = (1 - delta) tanh(x),  delta = 1e-6,
 // the same smooth cap the temporal AR1 blocks use. Without a bound the
@@ -4124,7 +4137,9 @@ Type objective_function<Type>::operator()()
       int t = trait_id(o);
       Type log_zi          = -logspace_add(Type(0.0), -logit_zi(t));
       Type log_one_minus_zi = -logspace_add(Type(0.0), logit_zi(t));
-      Type mu = exp(eta_o);
+      // Cap exp(eta) so a large intercept cannot turn the mixture into
+      // Inf / NaN (#1330). The y * eta term below still uses the true eta.
+      Type mu = gll_exp_eta_finite(eta_o);
       if (asDouble(y(o)) == 0.0) {
         ll += logspace_add(log_zi, log_one_minus_zi - mu);   // dpois(0,mu,log=T) = -mu
       } else {

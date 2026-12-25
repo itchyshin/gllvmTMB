@@ -666,7 +666,7 @@
       "The zero-inflated fit stopped where the Laplace approximation is degenerate (optimiser code {conv}, max |gradient| = {signif(grad, 3)}).",
       "i" = "The smallest curvature of a unit's latent scores is {signif(curv, 3)} (healthy fits are near 1). Zero inflation is not log-concave, so the Laplace log-likelihood grows without bound as that curvature cancels; the returned point is an artefact of the approximation, not a maximum.",
       "i" = "Estimates and {.fn logLik} from this fit are not reliable, and more random starts will not fix it.",
-      ">" = "Try a smaller {.arg d}, the non-inflated count family, or fewer zero-inflated traits."
+      ">" = "Try {.code gllvmTMBcontrol(aghq = 9)} for {.fn zi_poisson}, a smaller {.arg d}, the non-inflated count family, or fewer zero-inflated traits."
     ), class = "gllvmTMB_zi_nonconvergence")
     return(invisible(TRUE))
   }
@@ -8904,6 +8904,33 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         )
       }
     }
+    ## zi_poisson Laplace can return NaN when a trial intercept is large
+    ## enough for the inner mode solve to overflow (#1330). Keep the
+    ## Laplace optimiser on a finite surface; the returned TMB object is
+    ## unchanged. Do not wrap the AGHQ tape: a finite fallback there can
+    ## stall the continuation at the Laplace warm start.
+    use_aghq_now <- tryCatch(
+      as.integer(obj$env$data$use_aghq %||% 0L),
+      error = function(e) 0L
+    )
+    if (any(family_id_vec == 17L) && !identical(use_aghq_now, 1L)) {
+      base_fn <- obj$fn
+      base_gr <- obj$gr
+      obj <- list(
+        par = obj$par, env = obj$env, report = obj$report,
+        fn = function(p) {
+          v <- tryCatch(base_fn(p), error = function(e) NA_real_)
+          if (length(v) != 1L || !is.finite(v)) 1e100 else as.numeric(v)
+        },
+        gr = function(p) {
+          g <- tryCatch(base_gr(p), error = function(e) rep(NA_real_, length(p)))
+          if (length(g) != length(p) || any(!is.finite(g))) {
+            g <- rep(0, length(p))
+          }
+          as.numeric(g)
+        }
+      )
+    }
     if (identical(control$optimizer, "optim")) {
       opt_args <- control$optArgs
       keep_optim <- names(opt_args) %in% c("method", "control", "hessian", "lower", "upper")
@@ -9707,8 +9734,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       "mi() predictors not supported yet"
     } else if (any(family_id_vec == 16L)) {
       "multinomial rows not supported yet"
-    } else if (any(family_id_vec %in% c(17L, 18L, 19L))) {
-      "zero-inflated rows (zi_poisson/zi_nbinom2/zi_binomial) not supported yet"
+    } else if (any(family_id_vec %in% c(18L, 19L))) {
+      "zero-inflated rows (zi_nbinom2/zi_binomial) not supported yet"
     } else if (any(family_id_vec == 21L)) {
       "censored_poisson rows not supported yet"
     } else if (length(tab_rows)) {
@@ -11686,7 +11713,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     fit$fit_health$min_random_curvature <-
       .gllvmTMB_min_random_curvature(fit$tmb_obj, fit$opt$par)
   }
-  .gllvmTMB_warn_zi_nonconvergence(fit$fit_health, family_id_vec)
+  ## AGHQ fits can keep nlminb code 1 from the continuation cap even when
+  ## `aghq$converged` is TRUE, so the Laplace-degeneracy warning is only
+  ## meaningful on a Laplace return. The default zi_poisson rescue may
+  ## also replace a failed Laplace fit; defer that warning until the
+  ## caller knows which fit is returned.
+  if (!isTRUE(control$zi_defer_nonconvergence_warning) &&
+      !isTRUE(aghq_info$used)) {
+    .gllvmTMB_warn_zi_nonconvergence(fit$fit_health, family_id_vec)
+  }
   if (structured_rho_estimated) {
     structured_rho$value <- as.numeric(stats::plogis(fit$opt$par[names(fit$opt$par)=="eta_structured_rho"]))
     structured_rho$boundary <- structured_rho$value < 1e-4 || structured_rho$value > 1-1e-4

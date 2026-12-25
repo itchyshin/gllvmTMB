@@ -54,8 +54,31 @@ optimiser did not converge, the fit stops with class
 The same grid of the three affected models after the repair: the 46 absurd fits
 are now that error, and every other fit is as before.
 
-**Test files on the repaired code** (`bfd198420`; later commits change only
-`NEWS.md` and records), at most four test processes at a time.
+**Impossible objectives.** A second review found a fit that passed this check:
+`spatial_indep()` + observation-level `latent()`, response SD 2.7e-5, code 0,
+objective -2.75e24 and a largest SD 9.8e7 times too large. One jittered restart
+had run away and won because its objective was the lowest. A weighted version
+(another data set) did the same. With the residual SD fixed at `s`, the
+objective of an all-Gaussian maximum-likelihood fit cannot be below
+`sum(weights) * (log(2 * pi) / 2 + log(s))`, counting observed rows only, so
+restarts below that value are now rejected.
+
+| Fits (multipliers 1e-4, 3e-5 and 1e-5 unless stated) | Before | After |
+|---|---|---|
+| spatial, 25 data sets, unweighted | the reviewer's one absurd fit | 75 right (within 3%) |
+| spatial, 25 data sets, weighted | 1 absurd, 74 right (one within 8%) | that fit is right, the others are the same |
+| spatial, 25 data sets, 30 responses missing | 75 right | the same |
+| spatial, 12 data sets, `n_init = 1` | 36 right | the same |
+| spatial, 25 data sets, `REML = TRUE` | 75 errors | not covered by the check |
+| `spatial_latent()` + `indep()`, 12 data sets, `REML = TRUE` | 21 returned with code 0 (one 9% off), 15 errors | the same |
+| the reviewer's ten model types, 5 data sets, 7 multipliers (350 fits) | 1 absurd | that fit is right, the other 349 are the same |
+| the three affected models of the table above (216 fits) | 46 errors for absurd fits, and the other errors | the same |
+
+On main the spatial REML fits do not converge either: 8 data sets gave SDs up to
+27% off at 1e-3 and 2 to 83 times too large from 3e-4 to 1e-5, all returned.
+On main `spatial_latent()` + `indep()` with REML was right to about 1% at 1e-5.
+
+**Test files after the first repair** (`bfd198420`), at most four test processes at a time.
 
 | Run | Files | Result |
 |---|---|---|
@@ -64,6 +87,18 @@ are now that error, and every other fit is as before.
 
 With the code before the repair, three of the 12 tests in
 `test-sigma-eps-autosuppress-floor-2050.R` fail, among them the two-level one.
+
+**Test files after the second repair** (later changes touch only `NEWS.md` and
+records), at most four test processes at a time.
+
+| Run | Files | Result |
+|---|---|---|
+| ordinary run | 339: the 260 above and every file that names the restart history, the fixed residual SD or a spatial term | 339 pass; in 70 every test was skipped because the heavy tests were off |
+| `GLLVMTMB_HEAVY_TESTS=1` | 98: those 70, the 83 above and the heavy spatial and restart files (the lists overlap) | 98 pass |
+
+On the code before the second repair, three of the 15 tests in
+`test-sigma-eps-autosuppress-floor-2050.R` do not pass: the spatial one returns
+SDs up to 7.6e7, and the other two need the new function.
 
 **Bridge.** `bridge_capabilities()` of GLLVModels.jl main `0d6357752` was
 compared with `gllvm_julia_capabilities()`: 13 rows by default and 10 with

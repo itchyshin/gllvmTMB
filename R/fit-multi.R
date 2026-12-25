@@ -8283,6 +8283,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   per_row_diag_W <- use_diag_W && length(unique(cell_W)) == n_obs
   cell_B <- paste(trait_id, site_id, sep = "_")
   per_row_diag_B <- use_diag_B && length(unique(cell_B)) == n_obs
+  sigma_eps_autosuppressed <- FALSE
   if (!is.null(known_sigma_eps)) {
     tmb_params$log_sigma_eps[] <- if (exact_pair_marginal) 0 else log(known_sigma_eps)
     tmb_map$log_sigma_eps <- factor(rep(NA_integer_, length(tmb_params$log_sigma_eps)))
@@ -8316,6 +8317,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
       .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd)
+      sigma_eps_autosuppressed <- TRUE
     }
   }
 
@@ -9657,6 +9659,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       data_sd = if (has_gaussian_rows) stats::sd(y) else NA_real_
     )
   opt <- best_opt
+  if (sigma_eps_autosuppressed && has_gaussian_rows) {
+    .gllvmTMB_check_tiny_response_fit(opt, stats::sd(y))
+  }
   restart_history <- .gllvmTMB_select_restart_history(restart_history)
   restart_history$selected <- restart_history$restart == best_i
   start_provenance$selected_restart <- restart_history$restart[
@@ -13294,9 +13299,32 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ), class = "gllvmTMB_rank_deficient_design")
 }
 
+## Advice for a Gaussian response in tiny units, or NULL. Some starting values
+## assume an SD near 1, so such a response can fail from every start (#2050).
+.gllvmTMB_tiny_response_advice <- function(data_sd) {
+  if (!is.finite(data_sd) || data_sd <= 0 || data_sd >= 1e-3) return(NULL)
+  c(">" = paste0(
+    "The response is very small (SD ", format(signif(data_sd, 2)),
+    "). Divide it by its standard deviation and refit."
+  ))
+}
+
+## With the residual SD fixed at 1/1000 of a tiny SD, an optimiser that does not
+## converge from starting values near 1 returns SDs that are thousands of times
+## too large. Stop instead of returning them (#2050).
+.gllvmTMB_check_tiny_response_fit <- function(opt, data_sd) {
+  advice <- .gllvmTMB_tiny_response_advice(data_sd)
+  code <- as.integer(opt$convergence %||% NA_integer_)
+  if (is.null(advice) || !isTRUE(code != 0L)) return(invisible())
+  cli::cli_abort(c(
+    "The fit did not converge, so its estimates cannot be used.",
+    "x" = "The optimiser stopped with convergence code {code}.",
+    advice
+  ), class = "gllvmTMB_tiny_response_not_converged")
+}
+
 ## #1333: say why each restart failed instead of only that they all did.
-## `data_sd` is the SD of a response with Gaussian rows. Some starting values
-## assume an SD near 1, so a response in tiny units can fail at every start.
+## `data_sd` is the SD of a response with Gaussian rows.
 .gllvmTMB_abort_all_restarts_failed <- function(restart_history,
                                                 data_sd = NA_real_) {
   escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE),
@@ -13317,14 +13345,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
            paste(parts, collapse = "; "))
   }, character(1))
   n <- nrow(restart_history)
-  tiny <- if (is.finite(data_sd) && data_sd > 0 && data_sd < 1e-3) {
-    c(">" = "The response is very small (SD {signif(data_sd, 2)}). Divide it by its standard deviation and refit.")
-  }
   cli::cli_abort(c(
     "All {n} restart{?s} failed.",
     stats::setNames(escape(reasons), rep("x", length(reasons))),
     "i" = "A non-finite objective usually means the start sits where the likelihood cannot be evaluated (for example near-separation in binary data, or too many latent dimensions for the data).",
-    tiny,
+    .gllvmTMB_tiny_response_advice(data_sd),
     ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = 5)}), a different {.arg start_method}, or a smaller {.arg d}."
   ), class = "gllvmTMB_all_restarts_failed")
 }

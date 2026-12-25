@@ -124,6 +124,95 @@ test_that("a failed fit of a tiny Gaussian response says to rescale it (#2050)",
   expect_false(grepl("Divide it", err(), fixed = TRUE))
 })
 
+test_that("a tiny Gaussian response that did not converge is an error (#2050)", {
+  check <- gllvmTMB:::.gllvmTMB_check_tiny_response_fit
+  err <- expect_error(
+    check(list(convergence = 1L), 1e-5),
+    class = "gllvmTMB_tiny_response_not_converged"
+  )
+  expect_match(gsub("[[:space:]]+", " ", conditionMessage(err)),
+               "very small (SD 1e-05). Divide it by its standard deviation",
+               fixed = TRUE)
+  expect_no_error(check(list(convergence = 0L), 1e-5))
+  for (data_sd in c(1, 0, NA)) {
+    expect_no_error(check(list(convergence = 1L), data_sd))
+  }
+})
+
+test_that("the tiny-response error needs a fixed residual SD and tiny units (#2050)", {
+  skip_on_cran()
+  set.seed(1150L)
+  n <- 30L
+  Y <- outer(stats::rnorm(n), c(0.9, -0.4, 0.6)) +
+    matrix(stats::rnorm(n * 3L, sd = 0.35), n, 3L)
+  ## One optimiser step, so the fit never converges.
+  one_step <- function(unit, unique) {
+    dd <- data.frame(
+      unit = factor(rep(seq_len(n), each = 3L)),
+      trait = factor(rep(paste0("t", 1:3), n)),
+      value = unit * as.vector(t(Y))
+    )
+    f <- if (unique) {
+      value ~ 0 + trait + latent(0 + trait | unit, d = 1)
+    } else {
+      value ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE)
+    }
+    suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
+      f, data = dd, trait = "trait", unit = "unit", silent = TRUE,
+      control = gllvmTMB::gllvmTMBcontrol(
+        se = FALSE, optArgs = list(control = list(iter.max = 1L, eval.max = 2L))
+      )
+    )))
+  }
+  expect_error(one_step(1e-4, TRUE),
+               class = "gllvmTMB_tiny_response_not_converged")
+  expect_false(one_step(1, TRUE)$opt$convergence == 0L)
+  expect_false(one_step(1e-4, FALSE)$opt$convergence == 0L)
+})
+
+test_that("a two-level latent() fit in tiny units is right or an error (#2050)", {
+  skip_on_cran()
+  two_level <- function(seed, unit) {
+    set.seed(seed)
+    n1 <- 30L
+    n2 <- 5L
+    dd <- expand.grid(trait = 1:4, rep = seq_len(n2), site = seq_len(n1))
+    obs <- (dd$site - 1L) * n2 + dd$rep
+    B <- stats::rnorm(n1) %*% t(c(.8, .5, -.4, .6)) +
+      matrix(stats::rnorm(n1 * 4L, sd = .4), n1)
+    W <- stats::rnorm(n1 * n2) %*% t(c(.5, .3, -.4, .5)) +
+      matrix(stats::rnorm(n1 * n2 * 4L, sd = .5), ncol = 4L)
+    dd$value <- unit * (B[cbind(dd$site, dd$trait)] + W[cbind(obs, dd$trait)])
+    dd$trait <- factor(paste0("t", dd$trait))
+    dd$site <- factor(dd$site)
+    dd$obs <- factor(obs)
+    fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
+      value ~ 0 + trait + latent(0 + trait | site, d = 1) +
+        latent(0 + trait | obs, d = 1),
+      data = dd, trait = "trait", unit = "site", unit_obs = "obs",
+      silent = TRUE, control = gllvmTMB::gllvmTMBcontrol(se = FALSE)
+    )))
+    unlist(lapply(c("unit", "unit_obs"), function(level) {
+      sqrt(diag(suppressMessages(
+        gllvmTMB::extract_Sigma(fit, level = level, part = "total")
+      )$Sigma))
+    })) / unit
+  }
+  ## At 1e-5 most of these data sets used to return SDs 1e5 times too large.
+  for (seed in 1:4) {
+    sds <- tryCatch(
+      two_level(seed, 1e-5),
+      gllvmTMB_tiny_response_not_converged = function(e) NULL,
+      gllvmTMB_all_restarts_failed = function(e) {
+        expect_match(conditionMessage(e), "Divide it by", fixed = TRUE)
+        NULL
+      }
+    )
+    if (!is.null(sds)) expect_equal(sds, two_level(seed, 1), tolerance = 0.01)
+  }
+  expect_equal(two_level(1L, 1e-4), two_level(1L, 1), tolerance = 0.01)
+})
+
 fit_scale_issue_2050 <- function(Y, seed = 1150L) {
   set.seed(seed)
   n <- nrow(Y)

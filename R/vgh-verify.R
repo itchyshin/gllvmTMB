@@ -1,176 +1,344 @@
-## Rotation-invariant verification harness for Phase 2 VGH warm-starts.
-##
-## .vgh_to_laplace_start() (R/vgh-warmstart.R) seeds the Laplace engine from a
-## VGH solution, but Phase 2 REPORTS the Laplace MLE, not the VGH objective.
-## So the question this file answers is: did the warm-started Laplace refit
-## land at the SAME optimum as an independently cold-started Laplace refit?
-##
-## The one thing that must NEVER be used to answer that question is the raw
-## loading matrix Lambda. Lambda is identified only up to an orthogonal
-## rotation Q: for any orthogonal Q, Lambda Q gives EXACTLY the same
-## likelihood as Lambda. A mismatch in raw Lambda therefore means nothing (it
-## may just be a different rotation of the same optimum) and a match is not
-## required (both fits are free to land on different rotations of the same
-## optimum). Every check below is either:
-##   (a) already rotation-invariant by construction -- the log-likelihood, the
-##       convergence flags, and the linear predictor eta = Z %*% t(Lambda); or
-##   (b) built from G = Lambda %*% t(Lambda), which absorbs any orthogonal Q
-##       exactly: (Lambda Q)(Lambda Q)' = Lambda (Q Q') Lambda' = Lambda Lambda'
-##       = G. No Procrustes alignment step is needed for G, unlike a
-##       Lambda-vs-Lambda comparison (that tool is compare_loadings(),
-##       R/rotate-loadings.R:428, which does SVD-based orthogonal alignment
-##       first) -- G already sidesteps the rotation ambiguity, so this file
-##       does not call it. If a caller ever wants a raw-loadings diagnostic on
-##       top of what is here, compare_loadings() is the tool for that, and its
-##       Frobenius output must be labelled diagnostic-only, never pass/fail
-##       (per its own docs).
-##
-## Units -- stated per metric because trace-scale and Frobenius-scale numbers
-## have been confused before in this project (atten_tr = atten_F^2: a
-## trace-scale ratio is the SQUARE of the corresponding Frobenius-scale
-## ratio, not the same number):
-##   - g_rel_frob is a FROBENIUS-norm ratio of G-matrices:
-##       ||G_warm - G_cold||_F / ||G_cold||_F      (dimensionless, unsquared)
-##   - g_eigen_cold / g_eigen_warm / g_eigen_max_absdiff are eigenvalues of G
-##     itself, i.e. in squared-loading units, not a ratio and not a trace.
-##   - loglik_cold / loglik_warm / loglik_absdiff are on the log-likelihood
-##     scale (nats).
-##   - eta_max_absdiff, when present, is on the linear-predictor scale.
+## Rotation-invariant verification of cold- and warm-started Laplace fits.
+## Compare G = Lambda Lambda', not raw loadings. The relative Frobenius
+## statistic is unsquared; eigenvalues are in squared-loading units.
 
-## Read the log-likelihood as -opt$objective, the same primitive
-## logLik.gllvmTMB_multi() (R/methods-gllvmTMB.R:739-751) itself reads,
-## rather than dispatching that S3 method: this keeps the harness usable
-## without methods-gllvmTMB.R sourced, and the two are numerically identical.
+.vgh_verify_abort <- function(message, guidance) {
+  cli::cli_abort(c("{message}", ">" = "{guidance}"))
+}
+
+.vgh_verify_label <- function(label) {
+  if (!is.character(label) || !is.null(dim(label)) ||
+      length(label) != 1L || is.na(label) || !nzchar(trimws(label))) {
+    .vgh_verify_abort(
+      "The fit label or tier must be a non-empty character scalar.",
+      "Supply a single descriptive name such as fit_cold or Lambda_B."
+    )
+  }
+  invisible(TRUE)
+}
+
+.vgh_verify_component <- function(fit, name, label) {
+  .vgh_verify_label(label)
+  .vgh_verify_label(name)
+  if (!is.list(fit) || is.data.frame(fit) || !is.null(dim(fit))) {
+    .vgh_verify_abort(
+      sprintf("%s must be a fit list.", label),
+      "Supply the complete fitted model rather than a parameter or report vector."
+    )
+  }
+  x <- fit[[name]]
+  if (!is.null(x) &&
+      (!is.list(x) || is.data.frame(x) || !is.null(dim(x)))) {
+    .vgh_verify_abort(
+      sprintf("%s$%s must be a list.", label, name),
+      "Use the unmodified optimizer, report and Hessian components of the fit."
+    )
+  }
+  x
+}
+
+.vgh_verify_scalar <- function(x) {
+  is.numeric(x) && !is.complex(x) && is.null(dim(x)) &&
+    length(x) == 1L && is.finite(x)
+}
+
+.vgh_verify_loading <- function(x, label) {
+  if (!is.matrix(x)) {
+    .vgh_verify_abort(
+      sprintf("%s is not a matrix.", label),
+      "Supply a trait-by-rank loading matrix without dropping dimensions."
+    )
+  }
+  if (!is.numeric(x) || is.complex(x) || any(dim(x) < 1L) ||
+      any(!is.finite(x))) {
+    .vgh_verify_abort(
+      sprintf("%s must be a non-empty finite numeric loading matrix.", label),
+      "Check the fitted loadings for missing values, overflow and empty tiers."
+    )
+  }
+  invisible(TRUE)
+}
+
+## Read the same primitive as logLik.gllvmTMB_multi(), without S3 dispatch.
 .vgh_read_loglik <- function(fit, label) {
-  obj <- fit$opt$objective
-  if (is.null(obj) || length(obj) != 1L || !is.finite(obj)) {
-    stop(sprintf(
-      "%s$opt$objective is missing, non-scalar, or non-finite; cannot compare optima.",
-      label
-    ), call. = FALSE)
+  opt <- .vgh_verify_component(fit, "opt", label)
+  obj <- opt[["objective"]]
+  if (!.vgh_verify_scalar(obj)) {
+    .vgh_verify_abort(
+      sprintf(
+        "%s$opt$objective is missing, non-scalar, or non-finite; cannot compare optima.",
+        label
+      ),
+      "Supply a fit with a single finite numeric optimizer objective."
+    )
   }
   -as.numeric(obj)
 }
 
-## Convergence idiom copied from R/check-identifiability.R:354-355: converged
-## if the optimizer itself reports convergence 0, OR the Hessian at the
-## reported optimum is positive definite (pdHess) -- either is independently
-## sufficient evidence of a genuine local optimum.
-## Returns TRUE, FALSE, or NA. NA means the fit carries no convergence evidence
-## at all -- which must NOT collapse to FALSE, because two fits with no evidence
-## would then compare equal and be certified as agreeing.
+## Either optimizer convergence or a positive-definite Hessian is sufficient.
+## Missing evidence, including scalar NA placeholders, is not convergence.
 .vgh_read_converged <- function(fit) {
-  has_conv <- !is.null(fit$opt$convergence)
-  has_pdhess <- !is.null(fit$sd_report$pdHess)
-  if (!has_conv && !has_pdhess) return(NA)
-  isTRUE(fit$opt$convergence == 0) || isTRUE(fit$sd_report$pdHess)
+  opt <- .vgh_verify_component(fit, "opt", "fit")
+  sd_report <- .vgh_verify_component(fit, "sd_report", "fit")
+  conv <- opt[["convergence"]]
+  pd <- sd_report[["pdHess"]]
+
+  unavailable <- function(x) {
+    is.null(x) ||
+      ((is.logical(x) || is.numeric(x)) && !is.complex(x) &&
+       is.null(dim(x)) && length(x) == 1L &&
+       is.na(x) && !is.nan(x))
+  }
+
+  if (unavailable(conv)) conv <- NULL
+  if (unavailable(pd)) pd <- NULL
+  if (is.null(conv) && is.null(pd)) return(NA)
+
+  if (!is.null(conv) &&
+      (!.vgh_verify_scalar(conv) || conv != floor(conv))) {
+    .vgh_verify_abort(
+      "fit$opt$convergence must be a finite integer-valued scalar or NA.",
+      "Supply the optimizer convergence code or omit it when unavailable."
+    )
+  }
+  if (!is.null(pd) &&
+      (!is.logical(pd) || !is.null(dim(pd)) || length(pd) != 1L)) {
+    .vgh_verify_abort(
+      "fit$sd_report$pdHess must be a logical scalar or NA.",
+      "Supply the Hessian definiteness flag or omit it when unavailable."
+    )
+  }
+  isTRUE(conv == 0) || isTRUE(pd)
 }
 
-## Compare the identified fixed parameters elementwise.
-##
-## theta_rr_* is EXCLUDED on purpose: flipping the sign of a loading column and
-## the matching score row leaves eta unchanged, so those entries are ambiguous
-## and an elementwise check there raises false alarms. Their content is covered
-## by G = Lambda Lambda', which is invariant to exactly that ambiguity. z_* is
-## excluded as the score-side half of the same ambiguity. Everything else --
-## b_fix, theta_diag_* (the Psi/diagonal tier), dispersion -- IS identified and
-## must agree, or the two fits are not at the same point in parameter space.
+## Exclude theta_rr_* and z_* together: their coordinates are ambiguous
+## under rotation. Repeated parameter names are legitimate in TMB vectors.
 .vgh_compare_params <- function(fit_cold, fit_warm) {
-  p_cold <- fit_cold$opt$par
-  p_warm <- fit_warm$opt$par
+  p_cold <- .vgh_verify_component(fit_cold, "opt", "fit_cold")[["par"]]
+  p_warm <- .vgh_verify_component(fit_warm, "opt", "fit_warm")[["par"]]
+
+  validate <- function(p, label) {
+    if (is.null(p)) return(invisible(TRUE))
+    if (!is.numeric(p) || is.complex(p) || !is.null(dim(p))) {
+      .vgh_verify_abort(
+        sprintf("%s$opt$par must be a numeric parameter vector.", label),
+        "Supply the original real-valued optimizer parameter vector."
+      )
+    }
+    if (any(!is.finite(p))) {
+      .vgh_verify_abort(
+        "Non-finite entries in opt$par; refusing to certify an optimum.",
+        "Resolve missing or infinite optimizer parameters and refit both models."
+      )
+    }
+    nms <- names(p)
+    if (!is.null(nms) && (anyNA(nms) || any(!nzchar(trimws(nms))))) {
+      .vgh_verify_abort(
+        sprintf("%s$opt$par has missing or empty parameter names.", label),
+        "Retain the original parameter names, including repeated TMB block names."
+      )
+    }
+    invisible(TRUE)
+  }
+  validate(p_cold, "fit_cold")
+  validate(p_warm, "fit_warm")
   if (is.null(p_cold) || is.null(p_warm)) {
     return(list(param_rel_maxdiff = NA_real_, param_compared = 0L))
   }
   if (length(p_cold) != length(p_warm)) {
-    stop(sprintf(
-      "fit_cold$opt$par has length %d but fit_warm$opt$par has length %d.",
-      length(p_cold), length(p_warm)
-    ), call. = FALSE)
+    .vgh_verify_abort(
+      sprintf(
+        "fit_cold$opt$par has length %.0f but fit_warm$opt$par has length %.0f.",
+        as.double(length(p_cold)), as.double(length(p_warm))
+      ),
+      "Compare fits with the same model specification and parameter mapping."
+    )
+  }
+  if (!length(p_cold)) {
+    return(list(param_rel_maxdiff = 0, param_compared = 0L))
   }
   nms <- names(p_cold)
+  if (!identical(nms, names(p_warm))) {
+    .vgh_verify_abort(
+      "fit_cold$opt$par and fit_warm$opt$par have different parameter names or ordering.",
+      "Align both parameter vectors using the same TMB parameter mapping."
+    )
+  }
   keep <- if (is.null(nms)) rep(TRUE, length(p_cold)) else
-    !grepl("^(theta_rr|z)_", nms)
+    !grepl("^(theta_rr|z)(_|$)", nms)
   if (!any(keep)) return(list(param_rel_maxdiff = 0, param_compared = 0L))
 
   a <- as.numeric(p_cold)[keep]
   b <- as.numeric(p_warm)[keep]
-  if (any(!is.finite(a)) || any(!is.finite(b))) {
-    stop("Non-finite entries in opt$par; refusing to certify an optimum.",
-         call. = FALSE)
+  scale <- pmax(1, abs(a))
+  relative <- abs(b - a) / scale
+  overflow <- !is.finite(relative)
+  if (any(overflow)) {
+    relative[overflow] <- abs(
+      b[overflow] / scale[overflow] - a[overflow] / scale[overflow]
+    )
   }
-  list(param_rel_maxdiff = max(abs(b - a) / pmax(1, abs(a))),
-       param_compared = sum(keep))
+  diff <- max(relative)
+  if (!is.finite(diff)) {
+    .vgh_verify_abort(
+      "The relative difference in opt$par is non-finite.",
+      "Check parameter scaling and resolve numerical overflow before comparing fits."
+    )
+  }
+  list(param_rel_maxdiff = diff, param_compared = sum(keep))
 }
 
-## Locate EVERY reduced-rank loading matrix a fit reports, not just the first.
-##
-## Warm-starting one tier does not mean the Laplace refit only moves that tier:
-## rr_B and rr_W are routinely fitted together (R/output-methods.R:435-443,
-## R/extract-repeatability.R:155-160), and a refit that lands a different W-tier
-## optimum is a different optimum whatever happened at B.
+## A different optimum on any reported tier is a different optimum overall.
+## A numeric matrix with zero columns can represent a disabled TMB tier.
 .vgh_find_lambdas <- function(fit, label) {
+  report <- .vgh_verify_component(fit, "report", label)
   tiers <- c("Lambda_B", "Lambda_W", "Lambda_phy")
   found <- list()
   for (nm in tiers) {
-    lam <- fit$report[[nm]]
+    lam <- report[[nm]]
     if (is.null(lam)) next
-    if (!is.matrix(lam)) {
-      stop(sprintf("%s$report$%s is not a matrix.", label, nm), call. = FALSE)
-    }
+    if (is.matrix(lam) && is.numeric(lam) && !is.complex(lam) &&
+        ncol(lam) == 0L) next
+    .vgh_verify_loading(lam, sprintf("%s$report$%s", label, nm))
     found[[nm]] <- lam
   }
   if (!length(found)) {
-    stop(sprintf(
-      "%s$report has no loading matrix (checked %s); cannot form G = Lambda %%*%% t(Lambda).",
-      label, paste(tiers, collapse = ", ")
-    ), call. = FALSE)
+    .vgh_verify_abort(
+      sprintf(
+        "%s$report has no loading matrix (checked %s); cannot form G = Lambda %%*%% t(Lambda).",
+        label, paste(tiers, collapse = ", ")
+      ),
+      "Compare reduced-rank fits that report at least one loading matrix."
+    )
   }
   found
 }
 
-## G = Lambda Lambda' for one tier, plus its descending eigenvalues.
-## g_rel_frob is FROBENIUS scale, unsquared (see the file header units note).
 .vgh_tier_g_stats <- function(lam_cold, lam_warm, tier) {
+  .vgh_verify_label(tier)
+  .vgh_verify_loading(lam_cold, "lam_cold")
+  .vgh_verify_loading(lam_warm, "lam_warm")
   if (!identical(dim(lam_cold), dim(lam_warm))) {
-    stop(sprintf(
-      "Loading matrices at tier '%s' have different shapes: %s vs %s.",
-      tier,
-      paste(dim(lam_cold), collapse = " x "),
-      paste(dim(lam_warm), collapse = " x ")
-    ), call. = FALSE)
+    .vgh_verify_abort(
+      sprintf(
+        "Loading matrices at tier '%s' have different shapes: %s vs %s.",
+        tier, paste(dim(lam_cold), collapse = " x "),
+        paste(dim(lam_warm), collapse = " x ")
+      ),
+      "Compare the same traits and latent rank on the corresponding tier."
+    )
   }
+
   g_cold <- tcrossprod(lam_cold)
   g_warm <- tcrossprod(lam_warm)
-  g_cold_norm <- sqrt(sum(g_cold^2))
-  if (!is.finite(g_cold_norm) || g_cold_norm <= 0) {
-    stop(sprintf(paste(
-      "G_cold at tier '%s' has zero or non-finite Frobenius norm;",
-      "cannot form a relative ratio."
-    ), tier), call. = FALSE)
+
+  if (!all(is.finite(g_cold)) || !any(g_cold != 0)) {
+    .vgh_verify_abort(
+      sprintf(paste(
+        "G_cold at tier '%s' has zero or non-finite Frobenius norm;",
+        "cannot form a relative ratio."
+      ), tier),
+      "Check the cold fit for a degenerate tier or excessively large loadings."
+    )
   }
-  ev <- function(g) sort(eigen(g, symmetric = TRUE, only.values = TRUE)$values,
-                         decreasing = TRUE)
+  if (!all(is.finite(g_warm))) {
+    .vgh_verify_abort(
+      sprintf("G_warm or the relative Frobenius difference at tier '%s' is non-finite.",
+              tier),
+      "Check loading magnitudes and rescale the model before comparing tiers."
+    )
+  }
+
+  ## Preserve ordinary arithmetic while avoiding a spurious zero or infinite
+  ## norm when squaring very small or very large finite matrix entries.
+  g_cold_norm <- sqrt(sum(g_cold^2))
+  g_diff_norm <- sqrt(sum((g_warm - g_cold)^2))
+  if (is.finite(g_cold_norm) && g_cold_norm > 0 &&
+      is.finite(g_diff_norm) &&
+      (g_diff_norm > 0 || all(g_warm == g_cold))) {
+    g_rel_frob <- g_diff_norm / g_cold_norm
+  } else {
+    scale <- max(abs(g_cold), abs(g_warm))
+    a <- g_cold / scale
+    b <- g_warm / scale
+    norm_f <- function(x) {
+      s <- max(abs(x))
+      if (s == 0) return(0)
+      s * sqrt(sum((x / s)^2))
+    }
+    g_rel_frob <- norm_f(b - a) / norm_f(a)
+  }
+
+  if (!is.finite(g_rel_frob)) {
+    .vgh_verify_abort(
+      sprintf("G_warm or the relative Frobenius difference at tier '%s' is non-finite.",
+              tier),
+      "Check loading magnitudes and rescale the model before comparing tiers."
+    )
+  }
+
+  ev <- function(g) {
+    values <- tryCatch(
+      eigen(g, symmetric = TRUE, only.values = TRUE)$values,
+      error = function(e) {
+        .vgh_verify_abort(
+          sprintf("G eigendecomposition failed at tier '%s': %s",
+                  tier, conditionMessage(e)),
+          "Check the loading scale and refit before comparing eigenvalues."
+        )
+      }
+    )
+    if (length(values) != nrow(g) || any(!is.finite(values))) {
+      .vgh_verify_abort(
+        sprintf("Non-finite G eigenvalue diagnostic at tier '%s'.", tier),
+        "Check the loading scale and refit before comparing eigenvalues."
+      )
+    }
+    sort(values, decreasing = TRUE)
+  }
   e_cold <- ev(g_cold)
   e_warm <- ev(g_warm)
+  eigen_diff <- max(abs(e_warm - e_cold))
+  if (!is.finite(eigen_diff)) {
+    .vgh_verify_abort(
+      sprintf("Non-finite G eigenvalue diagnostic at tier '%s'.", tier),
+      "Check the loading scale and refit before comparing eigenvalues."
+    )
+  }
   list(
-    g_rel_frob = sqrt(sum((g_warm - g_cold)^2)) / g_cold_norm,
+    g_rel_frob = g_rel_frob,
     g_eigen_cold = e_cold,
     g_eigen_warm = e_warm,
-    g_eigen_max_absdiff = max(abs(e_warm - e_cold))
+    g_eigen_max_absdiff = eigen_diff
   )
 }
 
-## eta is read as fit$report$eta, the same field predict.gllvmTMB_multi() reads
-## (R/methods-gllvmTMB.R:1622).
-##
-## eta IS load-bearing. At equal parameters the conditional modes are
-## determined, so an eta gap is direct evidence of a different point in
-## parameter space -- and eta is rotation-invariant, so there is no reason to
-## demote it to a cross-check. Returns eta_checked so a caller can tell "eta
-## agreed" from "eta was never available", which a bare NULL cannot express.
+## A missing eta is explicitly unchecked, not a measured zero difference.
 .vgh_compare_eta <- function(fit_cold, fit_warm) {
-  eta_cold <- fit_cold$report$eta
-  eta_warm <- fit_warm$report$eta
+  eta_cold <- .vgh_verify_component(fit_cold, "report", "fit_c_cold")[["eta"]]
+  eta_warm <- .vgh_verify_component(fit_warm, "report", "fit_warm")[["eta"]]
+
+  validate <- function(x) {
+    if (is.null(x)) return(invisible(TRUE))
+    if (!is.numeric(x) || is.complex(x) || !length(x)) {
+      .vgh_verify_abort(
+        "report$eta must be a non-empty numeric vector or array.",
+        "Supply the fitted linear predictor on its original observation grid."
+      )
+    }
+    if (any(!is.finite(x))) {
+      .vgh_verify_abort(
+        paste(
+          "Non-finite entries in report$eta; refusing to certify an optimum from",
+          "an undefined diagnostic."
+        ),
+        "Check fitted linear predictors for missing values or numerical overflow."
+      )
+    }
+    invisible(TRUE)
+  }
+  validate(eta_cold)
+  validate(eta_warm)
   if (is.null(eta_cold) || is.null(eta_warm)) {
     return(list(eta_max_absdiff = NA_real_, eta_checked = FALSE))
   }
@@ -181,34 +349,53 @@
     length(eta_cold) == length(eta_warm)
   }
   if (!same_shape) {
-    stop("fit_cold$report$eta and fit_warm$report$eta have incompatible shapes.",
-         call. = FALSE)
+    .vgh_verify_abort(
+      "fit_cold$report$eta and fit_warm$report$eta have incompatible shapes.",
+      "Compare predictors with identical observation counts and dimensions."
+    )
   }
   a <- as.numeric(eta_cold)
   b <- as.numeric(eta_warm)
-  if (any(!is.finite(a)) || any(!is.finite(b))) {
-    stop(paste(
-      "Non-finite entries in report$eta; refusing to certify an optimum from",
-      "an undefined diagnostic."
-    ), call. = FALSE)
+  scale <- max(1, max(abs(a)))
+  diff <- max(abs(b - a)) / scale
+  if (!is.finite(diff)) {
+    diff <- max(abs(b / scale - a / scale))
   }
-  list(eta_max_absdiff = max(abs(b - a)) / max(1, max(abs(a))),
-       eta_checked = TRUE)
+  if (!is.finite(diff)) {
+    .vgh_verify_abort(
+      "The relative difference in report$eta is non-finite.",
+      "Resolve numerical overflow in the predictors before comparing fits."
+    )
+  }
+  list(eta_max_absdiff = diff, eta_checked = TRUE)
 }
 
-## Compare a cold-started and a warm-started Laplace fit and decide whether
-## they reached the SAME optimum, using only rotation-invariant functionals.
-## See the file header for why raw Lambda is never used for pass/fail.
-## tol_loglik is a RELATIVE tolerance (see the loglik_scale note below), not an
-## absolute one. tol_eta is relative to the eta scale; tol_param is relative
-## per-element with a floor of 1 so near-zero parameters do not blow up.
+## All tolerances are relative, with a floor of one on the loglik, eta and
+## elementwise parameter scales. Both fits must independently converge.
 .vgh_compare_optima <- function(fit_cold, fit_warm, tol_loglik = 1e-8,
                                  tol_g_rel_frob = 1e-6,
                                  tol_eta = 1e-6, tol_param = 1e-6) {
+  tolerances <- list(tol_loglik = tol_loglik, tol_g_rel_frob = tol_g_rel_frob,
+                     tol_eta = tol_eta, tol_param = tol_param)
+  for (nm in names(tolerances)) {
+    x <- tolerances[[nm]]
+    if (!.vgh_verify_scalar(x) || x < 0) {
+      .vgh_verify_abort(
+        sprintf("`%s` must be a finite non-negative numeric scalar.", nm),
+        "Use a non-negative relative tolerance, or zero for an exact comparison."
+      )
+    }
+  }
 
   loglik_cold <- .vgh_read_loglik(fit_cold, "fit_cold")
   loglik_warm <- .vgh_read_loglik(fit_warm, "fit_warm")
   loglik_absdiff <- abs(loglik_warm - loglik_cold)
+  if (!is.finite(loglik_absdiff)) {
+    .vgh_verify_abort(
+      "The absolute log-likelihood difference is non-finite.",
+      "Check objective magnitudes and numerical scaling before comparing fits."
+    )
+  }
 
   converged_cold <- .vgh_read_converged(fit_cold)
   converged_warm <- .vgh_read_converged(fit_warm)
@@ -216,38 +403,31 @@
   lams_cold <- .vgh_find_lambdas(fit_cold, "fit_cold")
   lams_warm <- .vgh_find_lambdas(fit_warm, "fit_warm")
   if (!identical(names(lams_cold), names(lams_warm))) {
-    stop(sprintf(
-      "fit_cold reports loading tiers {%s} but fit_warm reports {%s}; cannot compare.",
-      paste(names(lams_cold), collapse = ", "),
-      paste(names(lams_warm), collapse = ", ")
-    ), call. = FALSE)
+    .vgh_verify_abort(
+      sprintf(
+        "fit_cold reports loading tiers {%s} but fit_warm reports {%s}; cannot compare.",
+        paste(names(lams_cold), collapse = ", "),
+        paste(names(lams_warm), collapse = ", ")
+      ),
+      "Compare fits with the same reduced-rank tiers enabled and reported."
+    )
   }
 
-  ## EVERY tier, not just the first: a refit that lands a different W-tier
-  ## optimum is a different optimum whatever happened at B.
   tier_stats <- lapply(names(lams_cold), function(nm) {
     .vgh_tier_g_stats(lams_cold[[nm]], lams_warm[[nm]], nm)
   })
   names(tier_stats) <- names(lams_cold)
 
   g_rel_frob_by_tier <- vapply(tier_stats, function(s) s$g_rel_frob, numeric(1))
-  g_rel_frob <- max(g_rel_frob_by_tier)          # worst tier governs
+  g_rel_frob <- max(g_rel_frob_by_tier)
   g_eigen_max_absdiff <- max(vapply(tier_stats,
                                     function(s) s$g_eigen_max_absdiff, numeric(1)))
 
   eta_part <- .vgh_compare_eta(fit_cold, fit_warm)
   param_part <- .vgh_compare_params(fit_cold, fit_warm)
 
-  ## RELATIVE loglik tolerance. An absolute 1e-6 is scale-blind: on a realistic
-  ## loglik of -1.2e5 an optimiser-noise gap of 1e-9 relative is 1.2e-4
-  ## absolute, and an absolute test would call two identical optima different.
   loglik_scale <- max(1, abs(loglik_cold))
   loglik_reldiff <- loglik_absdiff / loglik_scale
-
-  ## BOTH must have converged. Testing that the flags merely AGREE certifies two
-  ## fits that both failed -- which is exactly the failure mode a warm start
-  ## introduces (it can bias the optimiser so both runs stall at the same
-  ## non-stationary point). NA (no evidence either way) is not convergence.
   both_converged <- isTRUE(converged_cold) && isTRUE(converged_warm)
 
   checks <- c(
@@ -269,7 +449,7 @@
     ),
     loglik_reldiff, tol_loglik, g_rel_frob, length(tier_stats), tol_g_rel_frob,
     if (isTRUE(eta_part$eta_checked)) sprintf("%.3e", eta_part$eta_max_absdiff) else "not reported",
-    if (param_part$param_compared > 0L) sprintf("%.3e over %d", param_part$param_rel_maxdiff, param_part$param_compared) else "not reported")
+    if (param_part$param_compared > 0L) sprintf("%.3e over %.0f", param_part$param_rel_maxdiff, as.double(param_part$param_compared)) else "not reported")
   } else {
     reasons <- character(0)
     if (!checks[["loglik"]]) reasons <- c(reasons, sprintf(
@@ -278,7 +458,8 @@
       "not both converged (cold = %s, warm = %s)", converged_cold, converged_warm))
     if (!checks[["g"]]) reasons <- c(reasons, sprintf(
       "G differs, worst tier '%s' g_rel_frob = %.3e > tol %.3e",
-      names(which.max(g_rel_frob_by_tier)), g_rel_frob, tol_g_rel_frob))
+      names(g_rel_frob_by_tier)[which.max(g_rel_frob_by_tier)],
+      g_rel_frob, tol_g_rel_frob))
     if (!checks[["eta"]]) reasons <- c(reasons, sprintf(
       "eta differs by %.3e > tol %.3e", eta_part$eta_max_absdiff, tol_eta))
     if (!checks[["params"]]) reasons <- c(reasons, sprintf(

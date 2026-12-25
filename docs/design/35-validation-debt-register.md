@@ -798,6 +798,17 @@ current intentional drift is `binomial` / `cbind_binomial`, linked to
 row. See
 `docs/dev-log/after-task/2026-06-16-r-bridge-capability-drift-guard.md`.
 
+JUL-01 bridge-gap record (2026-12-25, #488): the `cbind_binomial` row above has
+since been admitted. `.gllvm_julia_expected_capability_drifts()` now lists the
+13 rows that GLLVModels.jl offers and R refuses by default: six families
+(lognormal, betabinomial, zip, zinb, zib, truncated_poisson), `nb1` with
+fixed-effect X and its Wald, profile and bootstrap intervals, `ordinal` and
+`ordinal_probit` with fixed-effect X, and Gaussian response masks. With
+`gllvmTMBcontrol(julia_bridge = TRUE)` the three X point-fit rows are admitted
+and 10 remain. The list records gaps; it admits no route and moves no row to
+`covered`. A test without Julia checks that every listed row is still a gap in
+R; the live test compares the list with the engine.
+
 JUL-01 / JUL-01A landing addendum (2026-06-19): the clean bridge-admission
 split (`codex/bridge-admission-split-20260619` @ c061ce2; 5 commits on
 `main` 0567cd7, 33 bridge-scoped files) is now the live admission lane as

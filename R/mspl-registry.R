@@ -6,9 +6,35 @@
 ## one `admitted` row. B2 evidence is `partial_incomplete` — do not treat
 ## a registry row as a covered claim.
 
+## Decode the first ID, as in the original link helpers. In particular,
+## callers may supply a vector of per-observation IDs. Never truncate a
+## fractional ID or turn malformed input into a valid ID by coercion.
+.gllvmTMB_mspl_first_id <- function(x) {
+  if (is.null(x) || !length(x) || !is.null(dim(x)) ||
+      !(is.numeric(x) || is.character(x)) || is.complex(x)) {
+    return(NA_integer_)
+  }
+  value <- x[[1L]]
+  if (is.character(value)) {
+    if (is.na(value) || !nzchar(trimws(value))) {
+      return(NA_integer_)
+    }
+    value <- suppressWarnings(as.numeric(value))
+  }
+  if (length(value) != 1L || !is.finite(value) || value < 0 ||
+      value > .Machine$integer.max || value != trunc(value)) {
+    return(NA_integer_)
+  }
+  as.integer(value)
+}
+
 .gllvmTMB_mspl_link_name <- function(link_id) {
+  id <- .gllvmTMB_mspl_first_id(link_id)
+  if (is.na(id)) {
+    return(NA_character_)
+  }
   switch(
-    as.character(as.integer(link_id[[1L]])),
+    as.character(id),
     "0" = "logit",
     "1" = "probit",
     "2" = "cloglog",
@@ -19,10 +45,14 @@
 ## Identity is link_id 0 for gaussian; Bernoulli reuses 0 as logit.
 ## Poisson log is also link_id 0 in family_to_id(); do not call it logit.
 .gllvmTMB_mspl_family_link_name <- function(family_id, link_id) {
-  fid <- as.integer(family_id[[1L]])
+  fid <- .gllvmTMB_mspl_first_id(family_id)
+  lid <- .gllvmTMB_mspl_first_id(link_id)
+  if (is.na(fid) || !(fid %in% 0:16) || is.na(lid)) {
+    return(NA_character_)
+  }
   if (fid %in% c(0L, 9L)) {
     ## gaussian / student: identity is link_id 0. Do not call it logit.
-    if (!identical(as.integer(link_id[[1L]]), 0L)) {
+    if (!identical(lid, 0L)) {
       return(NA_character_)
     }
     return("identity")
@@ -31,39 +61,99 @@
     ## Poisson / lognormal / Gamma / nbinom2 / Tweedie /
     ## truncated_poisson / truncated_nbinom2 / nbinom1:
     ## family_to_id() stores log as link_id 0. Do not call it logit.
+    if (!identical(lid, 0L)) {
+      return(NA_character_)
+    }
     return("log")
   }
-  .gllvmTMB_mspl_link_name(link_id)
+  .gllvmTMB_mspl_link_name(lid)
+}
+
+## Keep integer-valued doubles and factor IDs usable without silently
+## truncating, overflowing, or merging distinct observation identifiers.
+.gllvmTMB_mspl_grid_id <- function(x, what) {
+  ## Factor and character coercion can discard dimensions. Only coerce
+  ## vectors so that the shape guard observes the original input.
+  if (is.null(dim(x))) {
+    if (is.factor(x)) {
+      x <- as.integer(x)
+    } else if (is.character(x)) {
+      x <- suppressWarnings(as.numeric(x))
+    }
+  }
+  if (!is.null(dim(x)) || !is.numeric(x) || is.complex(x) ||
+      !length(x) || any(!is.finite(x)) || any(x != trunc(x)) ||
+      any(abs(x) > .Machine$integer.max)) {
+    .gllvmTMB_mspl_abort(c(
+      "Gaussian LA-MSPL requires valid trait_id and unit_id vectors.",
+      "x" = "{.arg {what}} must contain finite, integer-valued identifiers.",
+      ">" = "Use one non-missing integer identifier per response row."
+    ))
+  }
+  as.integer(x)
 }
 
 ## ML Gram diagonal S_jj = N^{-1} sum_i (y_{it} - mean_t)^2 for each trait.
 ## Trait order follows sort(unique(trait_id)) as integers 1..p.
 .gllvmTMB_mspl_S_diag <- function(y, trait_id, unit_id) {
+  if (!is.numeric(y) || is.complex(y) || !is.null(dim(y)) || !length(y)) {
+    .gllvmTMB_mspl_abort(c(
+      "Gaussian LA-MSPL requires a non-empty numeric response vector y.",
+      "x" = "The response must be a real numeric vector, not a matrix or list.",
+      ">" = "Use one numeric response per trait and unit row."
+    ))
+  }
+  if (any(!is.finite(y))) {
+    .gllvmTMB_mspl_abort(c(
+      "Gaussian LA-MSPL requires finite responses in y.",
+      "x" = "Missing or non-finite responses cannot form the Gram diagonal.",
+      ">" = "Use a complete balanced trait x unit grid with finite responses."
+    ))
+  }
+  if (length(trait_id) != length(y) || length(unit_id) != length(y)) {
+    .gllvmTMB_mspl_abort(c(
+      "Gaussian LA-MSPL requires y, trait_id and unit_id to have equal lengths.",
+      "x" = "The response and identifier vectors must describe the same rows.",
+      ">" = "Use one trait_id and one unit_id for each response in y."
+    ))
+  }
   y <- as.numeric(y)
-  trait_id <- as.integer(trait_id)
-  unit_id <- as.integer(unit_id)
+  trait_id <- .gllvmTMB_mspl_grid_id(trait_id, "trait_id")
+  unit_id <- .gllvmTMB_mspl_grid_id(unit_id, "unit_id")
   traits <- sort(unique(trait_id))
   N <- length(unique(unit_id))
   if (!is.finite(N) || N < 2L) {
-    .gllvmTMB_mspl_abort(
-      "Gaussian LA-MSPL requires at least two units to form S."
-    )
+    .gllvmTMB_mspl_abort(c(
+      "Gaussian LA-MSPL requires at least two units to form S.",
+      "x" = "There are fewer than two distinct unit identifiers.",
+      ">" = "Use at least two distinct units for each trait."
+    ))
   }
   vapply(
     traits,
     function(t) {
-      yt <- y[trait_id == t]
+      rows <- trait_id == t
+      yt <- y[rows]
       if (length(yt) != N) {
         .gllvmTMB_mspl_abort(c(
           "Gaussian LA-MSPL requires a complete balanced trait x unit grid.",
-          "x" = "Trait {.val {t}} has {length(yt)} rows; expected {N} units."
+          "x" = "Trait {.val {t}} has {length(yt)} rows; expected {N} units.",
+          ">" = "Use exactly one response for every trait x unit combination."
+        ))
+      }
+      if (anyDuplicated(unit_id[rows]) != 0L) {
+        .gllvmTMB_mspl_abort(c(
+          "Gaussian LA-MSPL requires a complete balanced trait x unit grid.",
+          "x" = "Trait {.val {t}} has duplicate unit identifiers and missing cells.",
+          ">" = "Use exactly one response for every trait x unit combination."
         ))
       }
       sjj <- mean((yt - mean(yt))^2)
       if (!is.finite(sjj) || !(sjj > 0)) {
         .gllvmTMB_mspl_abort(c(
           "Gaussian LA-MSPL requires strictly positive trait sample variances.",
-          "x" = "Trait {.val {t}} has S_jj = {.val {sjj}}."
+          "x" = "Trait {.val {t}} has S_jj = {.val {sjj}}.",
+          ">" = "Use non-constant finite responses and rescale extreme values."
         ))
       }
       sjj
@@ -333,7 +423,7 @@
         "not admitted; not covered; se=FALSE only"
       ), 2L),
       rep(paste(
-        "Phase 4-style prep: GLM-outer PMF-summed exact I_eta,",
+        "Phase 4-style prep: GLM-outer Jeffreys I_eta,",
         "NOT binomial N*mu*(1-mu); prepare still rejects family_id 8;",
         "no public door; not admitted; not covered; se=FALSE only"
       ), 2L),
@@ -349,12 +439,17 @@
         "not admitted; not covered; se=FALSE only"
       ), 2L),
       rep(paste(
-        "Phase 4-style prep: GLM-outer I=diag(p)-pp' on K-1 contrasts,",
+        "Phase 4-style prep: GLM-outer W=diag(p)-pp' on K-1 contrasts,",
         "NOT independent Bernoulli; prepare still rejects family_id 16;",
         "no public door; not admitted; not covered; se=FALSE only"
       ), 2L)
     ),
     stringsAsFactors = FALSE
+  )
+  planned_rest$notes[5:6] <- paste(
+    "Phase 4-style prep: GLM-outer PMF-summed exact I_eta,",
+    "NOT binomial N*mu*(1-mu); prepare still rejects family_id 8;",
+    "no public door; not admitted; not covered; se=FALSE only"
   )
   planned_rest$cell_id <- .gllvmTMB_mspl_registry_cell_id(
     planned_rest$family, planned_rest$link, planned_rest$structure,
@@ -425,8 +520,76 @@
   rows[order(rows$status, rows$family, rows$structure, rows$link, rows$q), ]
 }
 
+## Cell construction is vectorised, while lookup is deliberately scalar.
+## Allow scalar expansion but never permit accidental partial recycling.
+.gllvmTMB_mspl_registry_labels <- function(x, what, scalar = FALSE) {
+  ## Check shape before factor conversion or attribute removal. In
+  ## particular, a factor matrix must not become a valid label vector.
+  if (is.null(dim(x))) {
+    if (is.factor(x)) {
+      x <- as.character(x)
+    }
+    if (is.character(x) && is.null(dim(x))) {
+      ## unname() retains classes such as AsIs and unrelated attributes.
+      ## Textual registry identity must not depend on either.
+      attributes(x) <- NULL
+    }
+  }
+  if (!is.null(dim(x)) || !is.character(x) || !length(x) ||
+      (scalar && length(x) != 1L) || anyNA(x) ||
+      any(!nzchar(trimws(x))) || any(grepl(":", x, fixed = TRUE))) {
+    cli::cli_abort(c(
+      "Invalid MSPL registry {.arg {what}}.",
+      "x" = "Registry labels must be non-empty character values without missing values or colons.",
+      ">" = "Use a single label for lookup, or valid character labels for cell construction."
+    ))
+  }
+  x
+}
+
+.gllvmTMB_mspl_registry_q <- function(q, scalar = FALSE) {
+  ## as.integer() drops dimensions, even for an all-NA logical array.
+  if (is.null(dim(q)) && is.logical(q) && all(is.na(q))) {
+    q <- as.integer(q)
+  }
+  if (is.null(dim(q)) && is.character(q)) {
+    missing_q <- is.na(q)
+    q <- suppressWarnings(as.numeric(q))
+    if (any(is.na(q) & !missing_q)) {
+      cli::cli_abort(c(
+        "Invalid MSPL registry q.",
+        "x" = "Character q values must encode whole numbers, not missing-value strings.",
+        ">" = "Use a non-negative integer q or NA_integer_ for an unspecified dimension."
+      ))
+    }
+  }
+  if (!is.null(dim(q)) || !is.numeric(q) || is.complex(q) ||
+      !length(q) || (scalar && length(q) != 1L) || any(is.nan(q)) ||
+      any(!is.na(q) & (!is.finite(q) | q < 0 | q > .Machine$integer.max |
+                        q != trunc(q)))) {
+    cli::cli_abort(c(
+      "Invalid MSPL registry q.",
+      "x" = "q must be a finite non-negative whole number or NA; lookup requires one value.",
+      ">" = "Use a non-negative integer q or NA_integer_ for an unspecified dimension."
+    ))
+  }
+  as.integer(q)
+}
+
 .gllvmTMB_mspl_registry_cell_id <- function(family, link, structure, q) {
-  q_lab <- ifelse(is.na(q), "qNA", paste0("q", as.integer(q)))
+  family <- .gllvmTMB_mspl_registry_labels(family, "family")
+  link <- .gllvmTMB_mspl_registry_labels(link, "link")
+  structure <- .gllvmTMB_mspl_registry_labels(structure, "structure")
+  q <- .gllvmTMB_mspl_registry_q(q)
+  sizes <- c(length(family), length(link), length(structure), length(q))
+  if (any(sizes != 1L & sizes != max(sizes))) {
+    cli::cli_abort(c(
+      "MSPL registry cell inputs have incompatible lengths.",
+      "x" = "family, link, structure and q cannot be partially recycled.",
+      ">" = "Use equal-length vectors or a single value for any shared field."
+    ))
+  }
+  q_lab <- ifelse(is.na(q), "qNA", paste0("q", q))
   paste(family, link, structure, q_lab, sep = ":")
 }
 
@@ -436,13 +599,18 @@
   structure,
   q = NA_integer_
 ) {
-  tbl <- .gllvmTMB_mspl_registry()
+  family <- .gllvmTMB_mspl_registry_labels(family, "family", scalar = TRUE)
+  link <- .gllvmTMB_mspl_registry_labels(link, "link", scalar = TRUE)
+  structure <- .gllvmTMB_mspl_registry_labels(structure, "structure", scalar = TRUE)
+  ## Independent spatial cells have no latent dimension. Preserve the
+  ## existing convention of ignoring q entirely, including NULL, here.
   q <- if (identical(structure, "spatial_indep")) {
     NA_integer_
   } else {
-    as.integer(q)
+    .gllvmTMB_mspl_registry_q(q, scalar = TRUE)
   }
   want <- .gllvmTMB_mspl_registry_cell_id(family, link, structure, q)
+  tbl <- .gllvmTMB_mspl_registry()
   hit <- tbl[tbl$cell_id == want, , drop = FALSE]
   if (nrow(hit) != 1L) {
     return(NULL)

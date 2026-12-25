@@ -14,7 +14,89 @@
 ## terms (`latent()` / `indep()` reject it and it is re-derived on parse); a
 ## term with any other `lhs_form` is left as stored. Anything else (e.g. an explicit user `rr` + `diag` pair, which `latent()`
 ## cannot express) is left as stored.
+.slc_name <- function(x) {
+  is.character(x) && is.null(dim(x)) && length(x) == 1L &&
+    !is.na(x) && nzchar(trimws(x))
+}
+
+.slc_dimension <- function(x, name) {
+  if (!is.numeric(x) || !is.null(dim(x)) || length(x) != 1L ||
+      !is.finite(x) || x < 1 || x > .Machine$integer.max || x != floor(x)) {
+    rlang::abort(c(
+      sprintf("`%s` must be a single positive integer.", name),
+      ">" = "Check the fitted trait count and latent rank, or specify a positive integer d in latent()."
+    ))
+  }
+  as.integer(x)
+}
+
+.slc_methods <- function(methods, scalar = FALSE) {
+  allowed <- c("lower_triangular", "pin_top_one", "none", "varimax_threshold",
+               "wald_retention", "profile_retention")
+  if (!is.character(methods) || !is.null(dim(methods)) || !length(methods) ||
+      (scalar && length(methods) != 1L)) {
+    rlang::abort(c(
+      if (scalar) "`method` must be a single convention name." else
+        "`methods` must be a non-empty character vector.",
+      ">" = paste("Choose from", paste(allowed, collapse = ", "), ".")
+    ))
+  }
+  bad <- setdiff(methods, allowed)
+  if (length(bad)) {
+    rlang::abort(c(
+      "`methods` contains unsupported convention values.",
+      ">" = sprintf("Replace %s with a choice from: %s.",
+                    paste(bad, collapse = ", "), paste(allowed, collapse = ", "))
+    ))
+  }
+  invisible(methods)
+}
+
+.slc_choice <- function(x, choices, name) {
+  ## Preserve match.arg()'s NULL and full-default-vector fallbacks.
+  if (is.null(x) || identical(x, choices)) return(choices[[1L]])
+  if (!.slc_name(x) || is.na(pmatch(x, choices))) {
+    rlang::abort(c(
+      sprintf("'%s' should be one of %s.", name, paste(dQuote(choices), collapse = ", ")),
+      ">" = sprintf("Supply one unambiguous %s name, for example '%s'.", name, choices[1L])
+    ))
+  }
+  match.arg(x, choices)
+}
+
+.slc_retention_controls <- function(methods, threshold, retention_prob) {
+  if (any(methods %in% c("varimax_threshold", "wald_retention")) &&
+      (!is.numeric(threshold) || !is.null(dim(threshold)) || length(threshold) != 1L ||
+       !is.finite(threshold) || threshold < 0 || threshold >= 1)) {
+    rlang::abort(c(
+      "`threshold` must be one finite number in [0, 1) for standardised-loading retention.",
+      ">" = "Supply a numeric salience threshold such as 0.30; zero is allowed."
+    ))
+  }
+  if (any(methods %in% c("wald_retention", "profile_retention")) &&
+      (!is.numeric(retention_prob) || !is.null(dim(retention_prob)) ||
+       length(retention_prob) != 1L || !is.finite(retention_prob) ||
+       retention_prob <= 0 || retention_prob >= 1)) {
+    rlang::abort(c(
+      "`retention_prob` must be one finite number in (0, 1).",
+      ">" = "Supply a probability strictly between zero and one, such as 0.90."
+    ))
+  }
+  invisible(NULL)
+}
+
 .slc_refit_formula <- function(fit) {
+  if (!is.list(fit) || !inherits(fit[["formula"]], "formula") ||
+      !is.list(fit[["covstructs"]]) || !length(fit[["covstructs"]]) ||
+      !all(vapply(fit[["covstructs"]], function(cs) {
+        is.list(cs) && .slc_name(cs[["kind"]]) && !is.null(cs[["group"]]) &&
+          (is.null(cs[["extra"]]) || is.list(cs[["extra"]]))
+      }, logical(1L)))) {
+    rlang::abort(c(
+      "The fit lacks a valid formula or covariance-structure metadata for refitting.",
+      ">" = "Use the original multivariate fit with its formula, grouping terms, and covariance structures intact."
+    ))
+  }
   cs_all <- fit$covstructs
   grp <- vapply(cs_all, function(cs) paste(deparse(cs$group), collapse = ""), "")
   kind <- vapply(cs_all, function(cs) cs$kind, "")
@@ -186,7 +268,9 @@ suggest_lambda_constraint <- function(
   sigma_d2 = 1, # Deprecated compatibility argument; standardisation is automatic
   site = NULL
 ) {
-  level <- match.arg(level, c("unit", "unit_obs", "B", "W"))
+  level <- if (missing(level)) "unit" else .slc_choice(
+    level, c("unit", "unit_obs", "B", "W"), "level"
+  )
   level <- .normalise_level(level, arg_name = "level")
   ## Backward-compat: `site` is a deprecated alias for `unit`.
   if (!is.null(site)) {
@@ -198,8 +282,11 @@ suggest_lambda_constraint <- function(
     )
     unit <- site
   }
-  ## level was already normalised at function entry (line above)
-  convention <- match.arg(convention)
+  ## Preserve match.arg's default and unambiguous partial matching.
+  convention <- if (missing(convention)) "lower_triangular" else .slc_choice(
+    convention, c("lower_triangular", "pin_top_one", "none", "varimax_threshold",
+                  "wald_retention", "profile_retention"), "convention"
+  )
   if (!missing(sigma_d2)) {
     lifecycle::deprecate_warn(
       when = "0.6.0",
@@ -217,28 +304,49 @@ suggest_lambda_constraint <- function(
   ## ---- Resolve T (n_traits), K (rank), trait_names ---------------------
   if (inherits(fit_or_formula, "gllvmTMB_multi")) {
     fit <- fit_or_formula
+    if (!is.list(fit) || !is.list(fit[["use"]])) {
+      rlang::abort(c(
+        "The multivariate fit has invalid loading-level metadata.",
+        ">" = "Pass an intact gllvmTMB_multi fit with its use flags and loading dimensions."
+      ))
+    }
     if (level == "B") {
       if (!isTRUE(fit$use$rr_B)) {
         cli::cli_abort(
           "Fit has no {.code latent(... | unit, ...)} term -- nothing to constrain at level {.val unit}."
         )
       }
-      K <- as.integer(fit$d_B)
+      K <- .slc_dimension(fit[["d_B"]], "d_B")
     } else {
       if (!isTRUE(fit$use$rr_W)) {
         cli::cli_abort(
           "Fit has no {.code latent()} term at the within-unit tier -- nothing to constrain at level {.val unit_obs}."
         )
       }
-      K <- as.integer(fit$d_W)
+      K <- .slc_dimension(fit[["d_W"]], "d_W")
     }
-    n_traits <- as.integer(fit$n_traits)
-    trait_names <- levels(fit$data[[fit$trait_col]])
+    n_traits <- .slc_dimension(fit[["n_traits"]], "n_traits")
+    key <- fit[["trait_col"]]
+    if (!is.data.frame(fit[["data"]]) || !nrow(fit$data) || !.slc_name(key) ||
+        sum(names(fit$data) %in% key) != 1L || !is.factor(fit$data[[key]]) ||
+        anyNA(fit$data[[key]])) {
+      rlang::abort(c(
+        "The fit must identify a complete factor trait column in its data.",
+        ">" = "Restore the original fitted data and its unique trait_col name before suggesting constraints."
+      ))
+    }
+    trait_names <- levels(fit$data[[key]])
   } else if (inherits(fit_or_formula, "formula")) {
     if (is.null(data)) {
       cli::cli_abort(
         "{.arg data} is required when {.arg fit_or_formula} is a formula."
       )
+    }
+    if (!is.data.frame(data) || !nrow(data) || !ncol(data)) {
+      rlang::abort(c(
+        "`data` must be a non-empty data frame when `fit_or_formula` is a formula.",
+        ">" = "Supply the original long or wide model data with at least one observation."
+      ))
     }
     ## Wide `traits(a, b, ...) ~ ...` formulas: expand to the long format
     ## the same way gllvmTMB() does (#1410); the trait column is then the
@@ -252,6 +360,13 @@ suggest_lambda_constraint <- function(
       fit_or_formula <- rewrite$formula_long
       data <- rewrite$data_long
       trait <- "trait"
+    }
+    selected_group <- if (level == "B") unit else unit_obs
+    if (!.slc_name(trait) || (!is.null(selected_group) && !.slc_name(selected_group))) {
+      rlang::abort(c(
+        "The trait and selected grouping column names must be non-empty character scalars.",
+        ">" = "Supply a single trait name and the unit or unit_obs name for the selected loading level."
+      ))
     }
     ## Run the canonical-keyword + brms-sugar rewriter so that formulas
     ## using `latent()` / `unique()` / `phylo_latent()` etc. are
@@ -286,14 +401,26 @@ suggest_lambda_constraint <- function(
       )
     }
     cs <- parsed$covstructs[[idx[1]]]
-    K <- as.integer(cs$extra$d %||% 1L)
+    K <- .slc_dimension(cs$extra$d %||% 1L, "d")
     if (!trait %in% names(data)) {
       cli::cli_abort(c(
         "Column {.val {trait}} not found in {.arg data}.",
         ">" = "Pass the correct trait column name via {.arg trait = ...}."
       ))
     }
+    if (sum(names(data) %in% trait) != 1L || sum(names(data) %in% target_group) != 1L) {
+      rlang::abort(c(
+        "The selected trait and grouping columns must each occur exactly once in `data`.",
+        ">" = "Check the trait and grouping names and remove duplicate column names."
+      ))
+    }
     tcol <- data[[trait]]
+    if (!is.atomic(tcol) || !is.null(dim(tcol)) || !length(tcol) || anyNA(tcol)) {
+      rlang::abort(c(
+        "The trait column must be a complete, non-empty vector.",
+        ">" = "Use a factor or atomic vector with one non-missing trait label per observation."
+      ))
+    }
     trait_names <- if (is.factor(tcol)) {
       levels(tcol)
     } else {
@@ -307,28 +434,20 @@ suggest_lambda_constraint <- function(
   }
 
   ## ---- Validate K vs T --------------------------------------------------
-  if (K > n_traits) {
-    cli::cli_abort(c(
-      "Number of factors K = {K} exceeds number of traits T = {n_traits}.",
-      "i" = "A T x K loadings matrix requires K <= T."
+  if (!length(trait_names) || length(trait_names) != n_traits ||
+      anyNA(trait_names) || any(!nzchar(trimws(trait_names))) || anyDuplicated(trait_names)) {
+    rlang::abort(c(
+      "Trait names must be unique, non-empty, and consistent with the number of traits.",
+      ">" = "Check the trait factor levels and the fitted n_traits before constructing a loading matrix."
     ))
   }
-
-  if (convention %in% c("varimax_threshold", "wald_retention") &&
-      (!is.numeric(threshold) || length(threshold) != 1L ||
-       !is.finite(threshold) || threshold < 0 || threshold >= 1)) {
-    cli::cli_abort(
-      "{.arg threshold} must be one finite number in [0, 1) for standardised-loading retention."
-    )
+  if (K > n_traits) {
+    rlang::abort(c(
+      sprintf("Number of factors K = %d exceeds number of traits T = %d.", K, n_traits),
+      ">" = "A T x K loadings matrix requires K <= T. Reduce the latent rank."
+    ))
   }
-  if (convention %in% c("wald_retention", "profile_retention") &&
-      (!is.numeric(retention_prob) || length(retention_prob) != 1L ||
-       !is.finite(retention_prob) || retention_prob <= 0 ||
-       retention_prob >= 1)) {
-    cli::cli_abort(
-      "{.arg retention_prob} must be one finite number in (0, 1)."
-    )
-  }
+  .slc_retention_controls(convention, threshold, retention_prob)
 
   ## ---- Build constraint matrix ----------------------------------------
   M <- matrix(NA_real_, nrow = n_traits, ncol = K)
@@ -394,6 +513,7 @@ suggest_lambda_constraint <- function(
       ## Comrey-Lee thresholds live on the standardised-loading scale.
       ## Compare rho directly: one raw-Lambda cutoff cannot represent a
       ## trait-specific total-variance denominator when K > 1.
+      .slc_loading_matrix(rho_rot, M, "standardised loadings")
       mask <- abs(rho_rot) < threshold
       M[mask] <- 0
       n_pins <- sum(mask)
@@ -437,11 +557,26 @@ suggest_lambda_constraint <- function(
       T_mat = T_rot
     )
     ## Asymmetric retention probability per entry.
+    if (!is.list(delta_info)) {
+      rlang::abort(c(
+        "The loading delta calculation did not return a result list.",
+        ">" = "Check the fitted covariance information before requesting Wald retention."
+      ))
+    }
+    .slc_loading_matrix(delta_info[["Lambda"]], M, "standardised loadings")
+    .slc_loading_matrix(delta_info[["se"]], M, "loading standard errors", nonnegative = TRUE)
     P_salient <- .salience_prob_asym(
       rho = as.numeric(delta_info$Lambda),
       se_rho = as.numeric(delta_info$se),
       threshold_rho = threshold
     )
+    if (!is.numeric(P_salient) || length(P_salient) != length(M) ||
+        any(!is.finite(P_salient)) || any(P_salient < 0 | P_salient > 1)) {
+      rlang::abort(c(
+        "Wald retention requires one finite probability in [0, 1] per loading.",
+        ">" = "Inspect the loading estimates and their standard errors or choose a non-Wald convention."
+      ))
+    }
     ## Pin where retention probability < retention_prob.
     mask <- matrix(P_salient < retention_prob, nrow = n_traits, ncol = K)
     M[mask] <- 0
@@ -484,7 +619,13 @@ suggest_lambda_constraint <- function(
       )
     }
 
-    ll_full <- as.numeric(stats::logLik(fit))
+    ll_full <- tryCatch(as.numeric(stats::logLik(fit)), error = function(e) NA_real_)
+    if (length(ll_full) != 1L || !is.finite(ll_full)) {
+      rlang::abort(c(
+        "Profile retention requires a finite baseline log-likelihood.",
+        ">" = "Check convergence and refit the exploratory model before comparing likelihoods."
+      ))
+    }
     ## Critical value: retention_prob = 0.95 means "retain only if the
     ## LRT rejects H0:Lambda = 0 at significance level alpha = 1 - 0.95
     ## = 0.05" -- equivalent to qchisq(0.95, 1) = 3.841. Same semantic
@@ -555,7 +696,11 @@ suggest_lambda_constraint <- function(
           n_skipped <- n_skipped + 1L
           next # conservative: keep free (NA in M)
         }
-        ll_test <- as.numeric(stats::logLik(fit_test))
+        ll_test <- tryCatch(as.numeric(stats::logLik(fit_test)), error = function(e) NA_real_)
+        if (length(ll_test) != 1L || !is.finite(ll_test)) {
+          n_skipped <- n_skipped + 1L
+          next
+        }
         LR <- 2 * (ll_full - ll_test)
         n_tested <- n_tested + 1L
         if (LR <= chisq_crit) {
@@ -724,26 +869,10 @@ suggest_lambda_constraints <- function(
       id = "gllvmTMB-suggest-lambda-constraints-sigma-d2"
     )
   }
-  allowed <- c(
-    "lower_triangular",
-    "pin_top_one",
-    "none",
-    "varimax_threshold",
-    "wald_retention",
-    "profile_retention"
-  )
-  if (!is.character(methods) || length(methods) == 0L) {
-    cli::cli_abort("{.arg methods} must be a non-empty character vector.")
-  }
-  bad <- setdiff(methods, allowed)
-  if (length(bad) > 0L) {
-    cli::cli_abort(c(
-      "{.arg methods} contains unsupported convention values.",
-      "x" = "Unsupported: {.val {bad}}.",
-      "i" = "Choose from {.val {allowed}}."
-    ))
-  }
+  .slc_methods(methods)
   methods <- unique(methods)
+  ## Validate all controls before starting a potentially expensive profile refit.
+  .slc_retention_controls(methods, threshold, retention_prob)
 
   suggestions <- stats::setNames(vector("list", length(methods)), methods)
   for (method in methods) {
@@ -795,7 +924,19 @@ suggest_lambda_constraints <- function(
 }
 
 
+.slc_loading_matrix <- function(x, template, what, nonnegative = FALSE) {
+  if (!is.matrix(x) || !is.numeric(x) || !identical(dim(x), dim(template)) ||
+      any(!is.finite(x)) || (nonnegative && any(x < 0))) {
+    rlang::abort(c(
+      sprintf("Invalid %s for the requested loading dimensions.", what),
+      ">" = "Check for a finite T x K loading matrix and matching non-negative standard errors."
+    ))
+  }
+  invisible(NULL)
+}
+
 .lambda_constraint_decision_basis <- function(method) {
+  .slc_methods(method, scalar = TRUE)
   switch(
     method,
     lower_triangular = "rotation convention",
@@ -809,6 +950,7 @@ suggest_lambda_constraints <- function(
 
 
 .lambda_constraint_decision_cost <- function(method) {
+  .slc_methods(method, scalar = TRUE)
   switch(
     method,
     lower_triangular = "no refit",
@@ -822,6 +964,7 @@ suggest_lambda_constraints <- function(
 
 
 .recommend_lambda_constraint_method <- function(methods) {
+  .slc_methods(methods)
   evidence_rank <- c(
     none = 0,
     pin_top_one = 1,

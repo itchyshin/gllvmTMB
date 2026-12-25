@@ -22,6 +22,63 @@
   )
 }
 
+.screen_separation_scalar <- function(x, name, positive = FALSE) {
+  if (!is.numeric(x) || !is.null(dim(x)) || length(x) != 1L ||
+      !is.finite(x) || x < 0 || (positive && x == 0)) {
+    requirement <- if (positive) "positive" else "non-negative"
+    rlang::abort(c(
+      sprintf("`%s` must be one finite %s number.", name, requirement),
+      ">" = sprintf("Supply a scalar %s tolerance without missing values.", requirement)
+    ))
+  }
+  invisible(x)
+}
+
+.screen_separation_flags <- function(x, n) {
+  (is.logical(x) || is.numeric(x)) && is.null(dim(x)) &&
+    length(x) == n && !anyNA(x) && all(x %in% c(0, 1))
+}
+
+.screen_separation_design <- function(X, trait) {
+  if (!is.matrix(X) || !(is.numeric(X) || is.logical(X)) || nrow(X) == 0L) {
+    rlang::abort(c(
+      "`X` must be a numeric or logical matrix with at least one row.",
+      ">" = "Rebuild the fixed-effect design with one row per observation."
+    ))
+  }
+  if (!is.atomic(trait) || !is.null(dim(trait)) || length(trait) != nrow(X) ||
+      anyNA(trait) || any(!nzchar(trimws(as.character(trait))))) {
+    rlang::abort(c(
+      "`trait` must contain one non-missing trait label per row of `X`.",
+      ">" = "Align the trait column with the design and remove missing or blank labels."
+    ))
+  }
+  invisible(NULL)
+}
+
+.screen_separation_prep <- function(prep) {
+  if (!is.list(prep) || !is.data.frame(prep[["data"]]) ||
+      !nrow(prep[["data"]]) ||
+      (!is.null(prep[["parsed"]]) && !is.list(prep[["parsed"]]))) {
+    rlang::abort(c(
+      "`prep` must contain a non-empty data frame and valid parsed model metadata.",
+      ">" = "Recreate the screening preparation object from the original formula and data."
+    ))
+  }
+  invisible(NULL)
+}
+
+.screen_separation_link <- function(link) {
+  if (!is.character(link) || !is.null(dim(link)) || length(link) != 1L ||
+      is.na(link) || !link %in% c("logit", "probit", "cloglog", "cauchit", "log")) {
+    rlang::abort(c(
+      "`link` must name a supported binomial link.",
+      ">" = "Choose a single binomial link such as 'logit', 'probit', or 'cloglog'."
+    ))
+  }
+  invisible(NULL)
+}
+
 .screen_separation_table <- function(
   prep,
   fam,
@@ -29,14 +86,50 @@
   control,
   Xcoef_fixed = NULL
 ) {
-  if (is.null(prep$X)) {
+  .screen_separation_prep(prep)
+  key <- prep[["trait_col"]]
+  if (!is.character(key) || length(key) != 1L || !is.null(dim(key)) ||
+      is.na(key) || !nzchar(trimws(key)) || sum(names(prep$data) %in% key) != 1L) {
+    rlang::abort(c(
+      "`prep$trait_col` must identify exactly one trait column in `prep$data`.",
+      ">" = "Supply the name of an existing, uniquely named trait column."
+    ))
+  }
+  if (!is.list(fam) || !is.logical(fam[["supported"]]) ||
+      length(fam[["supported"]]) != 1L || is.na(fam[["supported"]]) ||
+      !is.list(control) || (!is.null(response) && !is.list(response))) {
+    rlang::abort(c(
+      "Invalid family, response, or control metadata for separation screening.",
+      ">" = "Use the normalized family and response records and a screening control list."
+    ))
+  }
+  if (isTRUE(fam$supported)) .screen_separation_link(fam[["link"]])
+  n <- nrow(prep$data)
+  observed <- prep[["is_y_observed"]] %||% rep.int(1L, n)
+  if (!(is.logical(observed) || is.numeric(observed)) || !is.null(dim(observed)) ||
+      length(observed) != n || any(!is.na(observed) & !observed %in% c(0, 1))) {
+    rlang::abort(c(
+      "`prep$is_y_observed` must contain one observation flag per data row.",
+      ">" = "Supply logical or zero/one flags aligned with the screening data."
+    ))
+  }
+  observed <- as.logical(observed)
+  observed[is.na(observed)] <- FALSE
+  weights <- prep[["weights"]]
+  if (!is.null(weights) && (!is.numeric(weights) || !is.null(dim(weights)) ||
+      !length(weights) || !length(weights) %in% c(1L, n) ||
+      any(!is.finite(weights)) || any(weights < 0))) {
+    rlang::abort(c(
+      "Screening weights must be finite, non-negative, and aligned with the data.",
+      ">" = "Supply a single non-negative weight or one numeric weight per screened row."
+    ))
+  }
+  if (is.null(prep[["X"]])) {
     return(.screen_separation_row(
       block_id = "fixed_01",
       traits = levels(prep$data[[prep$trait_col]]),
       link = fam$link,
-      n_observed = sum(
-        prep$is_y_observed %||% rep.int(1L, nrow(prep$data))
-      ),
+      n_observed = sum(observed),
       n_columns_total = 0L,
       n_columns_active = 0L,
       rank = NA_integer_,
@@ -47,18 +140,23 @@
     ))
   }
 
-  X <- prep$X
-  if (is.null(colnames(X))) {
+  X <- prep[["X"]]
+  .screen_separation_design(X, prep$data[[key]])
+  .screen_separation_scalar(control[["separation_tolerance"]], "separation_tolerance", positive = TRUE)
+  if (is.null(colnames(X)) && ncol(X) > 0L) {
     colnames(X) <- paste0("x", seq_len(ncol(X)))
+  }
+  if (anyNA(colnames(X)) || any(!nzchar(trimws(colnames(X)))) || anyDuplicated(colnames(X))) {
+    rlang::abort(c(
+      "The fixed-effect design has missing, blank, or duplicate column names.",
+      ">" = "Give every design column a unique name before selecting fixed coefficients."
+    ))
   }
   resolved <- .normalise_Xcoef_fixed(
     Xcoef_fixed,
     colnames(X),
     REML = FALSE
   )
-  observed <- prep$is_y_observed %||% rep.int(1L, nrow(X))
-  observed <- as.logical(observed)
-  observed[is.na(observed)] <- FALSE
   blocks <- .screen_fixed_blocks(
     X = X,
     trait = prep$data[[prep$trait_col]],
@@ -96,12 +194,17 @@
   active_columns,
   zero_tolerance = 0
 ) {
-  stopifnot(
-    is.matrix(X),
-    length(trait) == nrow(X),
-    length(observed) == nrow(X),
-    length(active_columns) == ncol(X)
-  )
+  .screen_separation_design(X, trait)
+  .screen_separation_scalar(zero_tolerance, "zero_tolerance")
+  if (!.screen_separation_flags(observed, nrow(X)) ||
+      !.screen_separation_flags(active_columns, ncol(X))) {
+    rlang::abort(c(
+      "`observed` and `active_columns` must be complete row and column flags for `X`.",
+      ">" = "Provide one logical or zero/one value per row and per column, respectively."
+    ))
+  }
+  observed <- as.logical(observed)
+  active_columns <- as.logical(active_columns)
   trait <- factor(trait, levels = unique(as.character(trait)))
   trait_levels <- levels(trait)
   free_idx <- which(active_columns)
@@ -194,8 +297,42 @@
   dependency,
   tolerance
 ) {
-  rows <- block$row_index
-  cols <- block$column_index
+  .screen_separation_design(X, trait)
+  .screen_separation_scalar(tolerance, "tolerance", positive = TRUE)
+  if (!is.list(block) || !is.list(fam) || !is.list(prep) ||
+      (!is.null(prep[["parsed"]]) && !is.list(prep[["parsed"]])) ||
+      !is.list(offset) || !is.list(dependency) ||
+      (!is.null(response) && !is.list(response))) {
+    rlang::abort(c(
+      "Malformed separation block or screening metadata.",
+      ">" = "Pass the block, family, preparation, offset, and dependency records from screening."
+    ))
+  }
+  valid_index <- function(i, bound) {
+    is.numeric(i) && is.null(dim(i)) && all(is.finite(i)) &&
+      all(i == floor(i) & i >= 1 & i <= bound) && !anyDuplicated(i)
+  }
+  rows <- block[["row_index"]]
+  cols <- block[["column_index"]]
+  if (!valid_index(rows, nrow(X)) || !valid_index(cols, ncol(X)) ||
+      !valid_index(block[["structural_zero_index"]] %||% integer(0), ncol(X)) ||
+      !valid_index(block[["pinned_zero_index"]] %||% integer(0), ncol(X))) {
+    rlang::abort(c(
+      "Separation block indices must be unique, in-range integer positions.",
+      ">" = "Rebuild the block with 1-based row and column indices from the same design matrix."
+    ))
+  }
+  if (!is.character(block[["block_id"]]) || length(block[["block_id"]]) != 1L ||
+      is.na(block$block_id) || !nzchar(trimws(block$block_id)) ||
+      !is.character(block[["traits"]]) || !length(block$traits) ||
+      anyNA(block$traits) || any(!nzchar(trimws(block$traits))) ||
+      anyDuplicated(block$traits) || !all(as.character(trait[rows]) %in% block$traits)) {
+    rlang::abort(c(
+      "Separation block labels do not identify the selected traits.",
+      ">" = "Provide a block identifier and distinct trait names covering all selected rows."
+    ))
+  }
+  if (isTRUE(fam$supported)) .screen_separation_link(fam[["link"]])
   base <- list(
     block_id = block$block_id,
     traits = block$traits,
@@ -265,7 +402,29 @@
       "the block has no observed response rows"
     ))
   }
-  if (any(!response$valid[rows] | !response$binary_row[rows])) {
+  n <- nrow(X)
+  if (!is.numeric(offset[["value"]]) || !is.null(dim(offset$value)) ||
+      length(offset$value) != n || any(!is.finite(offset$value))) {
+    rlang::abort(c(
+      "The normalized offset must contain one finite numeric value per row of `X`.",
+      ">" = "Evaluate and expand the offset against the complete screening data before selecting rows."
+    ))
+  }
+  success <- response[["success"]]
+  valid <- response[["valid"]]
+  binary <- response[["binary_row"]]
+  if (!(is.numeric(success) || is.logical(success)) || !is.null(dim(success)) ||
+      length(success) != n || length(valid) != n || length(binary) != n ||
+      !is.null(dim(valid)) || !is.null(dim(binary)) ||
+      !.screen_separation_flags(valid[rows], length(rows)) ||
+      !.screen_separation_flags(binary[rows], length(rows))) {
+    rlang::abort(c(
+      "Bernoulli response values and validity flags must align with `X`.",
+      ">" = "Normalize one success, valid, and binary_row value per design row before screening."
+    ))
+  }
+  if (any(!response$valid[rows] | !response$binary_row[rows]) ||
+      any(!success[rows] %in% c(0, 1))) {
     return(not_checked(
       "invalid_response",
       "inspect_response",
@@ -456,7 +615,8 @@
 }
 
 .screen_separation_offset <- function(prep) {
-  expr <- prep$parsed$offset_expr
+  .screen_separation_prep(prep)
+  expr <- prep[["parsed"]][["offset_expr"]]
   if (is.null(expr)) {
     return(list(
       ok = TRUE,
@@ -476,6 +636,9 @@
   }
   if (!is.numeric(value)) {
     return(list(ok = FALSE, message = "the binary offset is not numeric"))
+  }
+  if (!is.null(dim(value))) {
+    return(list(ok = FALSE, message = "the binary offset must be a numeric vector, not an array"))
   }
   if (length(value) == 1L) value <- rep(value, nrow(prep$data))
   if (length(value) != nrow(prep$data) || anyNA(value) || any(!is.finite(value))) {
@@ -515,6 +678,28 @@
 }
 
 .screen_run_detectseparation <- function(X, y, offset, link, tolerance) {
+  if (!is.matrix(X) || !(is.numeric(X) || is.logical(X)) || !nrow(X) ||
+      !ncol(X) || any(!is.finite(X))) {
+    rlang::abort(c(
+      "`X` must be a non-empty finite numeric design matrix.",
+      ">" = "Select at least one observed row and one finite, active design column."
+    ))
+  }
+  if (!.screen_separation_flags(y, nrow(X))) {
+    rlang::abort(c(
+      "`y` must contain one binary response per row of `X`.",
+      ">" = "Supply a complete vector of zeros and ones aligned with the selected design rows."
+    ))
+  }
+  if (!is.numeric(offset) || !is.null(dim(offset)) || length(offset) != nrow(X) ||
+      any(!is.finite(offset))) {
+    rlang::abort(c(
+      "`offset` must contain one finite numeric value per row of `X`.",
+      ">" = "Expand constant offsets or use numeric(nrow(X)) when there is no offset."
+    ))
+  }
+  .screen_separation_link(link)
+  .screen_separation_scalar(tolerance, "tolerance", positive = TRUE)
   detector_control <- detectseparation::detect_separation_control(
     tolerance = tolerance,
     separation_type = TRUE
@@ -531,8 +716,26 @@
 }
 
 .screen_recommend_from_separation <- function(separation) {
-  if (is.null(separation) || !nrow(separation)) {
-    return(.screen_empty_recommendations())
+  if (is.null(separation)) return(.screen_empty_recommendations())
+  if (!is.data.frame(separation)) {
+    rlang::abort(c(
+      "`separation` must be a screening data frame or NULL.",
+      ">" = "Pass the separation table returned by the screening helpers."
+    ))
+  }
+  if (!nrow(separation)) return(.screen_empty_recommendations())
+  required <- c("status", "action", "traits", "message")
+  if (!all(required %in% names(separation)) || anyDuplicated(names(separation)) ||
+      !all(vapply(separation[required], function(x) {
+        (is.character(x) || is.factor(x)) && is.null(dim(x)) &&
+          length(x) == nrow(separation) && !anyNA(x)
+      }, logical(1L))) ||
+      any(!separation$status %in% c("PASS", "WARN", "NOT_CHECKED")) ||
+      any(!nzchar(trimws(as.character(separation$action))))) {
+    rlang::abort(c(
+      "The separation table has invalid status, action, traits, or message columns.",
+      ">" = "Use complete screening rows with PASS, WARN, or NOT_CHECKED status and a non-empty action."
+    ))
   }
   data.frame(
     scope = "separation",

@@ -284,6 +284,14 @@ The row is not computed for other families or links, REML or adaptive
 Gauss-Hermite fits, weighted or penalised fits, or models with more than
 one spatial term or any other random effect.
 
+For any fit with an SPDE spatial term, the \code{spatial_range_collapse} row
+is \code{"WARN"} when the practical range (\code{sqrt(8) / kappa}) is below 2\% of
+the coordinate-domain diameter, or below 0.02 in absolute coordinate
+units when the mesh coordinates are missing. That fit then has
+\code{convergence_status = "boundary"}. A collapsed range means the spatial
+field is effectively independent noise at the observed locations; check
+mesh resolution and whether the data support a spatial term.
+
 A \code{WARN} row, including \code{pdHess = FALSE}, means that Wald standard
 errors or curvature-based inference need more care; it is not by
 itself proof that the fitted mean, likelihood, or rotation-invariant

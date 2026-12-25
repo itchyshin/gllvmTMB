@@ -419,7 +419,8 @@
     .gllvmTMB_active_bound_params(active_bounds),
     .gllvmTMB_dispersion_ceiling_params(object),
     .gllvmTMB_single_level_params(object),
-    .gllvmTMB_slope_correlation_params(object)
+    .gllvmTMB_slope_correlation_params(object),
+    .gllvmTMB_spatial_range_collapse_params(object)
   )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
@@ -767,6 +768,65 @@
 .gllvmTMB_gamma_shape_at_ceiling <- function(object, ceiling) {
   shapes <- tryCatch(.gllvmTMB_gamma_shapes(object), error = function(e) numeric(0L))
   length(shapes) > 0L && any(!is.finite(shapes) | shapes >= ceiling)
+}
+
+## Default matches the calibrated multinomial M3 screen: a practical range
+## below 2% of the coordinate-domain diameter is a collapsed spatial field.
+.gllvmTMB_spatial_range_collapse_thresh <- 0.02
+
+## Practical range `sqrt(8) / kappa` against the mesh diameter, or the
+## absolute range when the mesh coordinates are missing. `NULL` when the
+## fit has no SPDE term. A non-finite or non-positive kappa is treated as
+## collapsed: the range is then undefined.
+.gllvmTMB_spatial_range_metric <- function(object) {
+  if (!isTRUE(object$use$spde)) {
+    return(NULL)
+  }
+  kappa <- tryCatch(.gllvm_spatial_kappa(object), error = function(e) NULL)
+  kappa_ok <- is.numeric(kappa) && length(kappa) == 1L &&
+    is.finite(kappa) && kappa > 0
+  if (!kappa_ok) {
+    return(list(
+      kappa = if (length(kappa)) as.numeric(kappa[[1L]]) else NA_real_,
+      practical_range = NA_real_,
+      diameter = .gllvmTMB_spatial_domain_diameter(object),
+      value = NA_real_,
+      metric = "kappa_invalid",
+      collapsed = TRUE
+    ))
+  }
+  practical_range <- sqrt(8) / as.numeric(kappa)
+  diameter <- .gllvmTMB_spatial_domain_diameter(object)
+  if (is.finite(diameter) && diameter > 0) {
+    value <- practical_range / diameter
+    metric <- "range_over_diameter"
+  } else {
+    value <- practical_range
+    metric <- "range_absolute"
+  }
+  list(
+    kappa = as.numeric(kappa),
+    practical_range = practical_range,
+    diameter = diameter,
+    value = value,
+    metric = metric,
+    collapsed = is.finite(value) &&
+      value < .gllvmTMB_spatial_range_collapse_thresh
+  )
+}
+
+## Collapsed SPDE range (#1933): kappa can run to thousands while the
+## optimiser reports success and the gradient is tiny. Listed on
+## `boundary_params` only, so the automatic warm restart is unchanged.
+.gllvmTMB_spatial_range_collapse_params <- function(object) {
+  metric <- tryCatch(
+    .gllvmTMB_spatial_range_metric(object),
+    error = function(e) NULL
+  )
+  if (is.null(metric) || !isTRUE(metric$collapsed)) {
+    return(NULL)
+  }
+  data.frame(name = "kappa_spde", kind = "other", stringsAsFactors = FALSE)
 }
 
 .gllvmTMB_check_row <- function(
@@ -1948,6 +2008,14 @@
 #' Gauss-Hermite fits, weighted or penalised fits, or models with more than
 #' one spatial term or any other random effect.
 #'
+#' For any fit with an SPDE spatial term, the `spatial_range_collapse` row
+#' is `"WARN"` when the practical range (`sqrt(8) / kappa`) is below 2% of
+#' the coordinate-domain diameter, or below 0.02 in absolute coordinate
+#' units when the mesh coordinates are missing. That fit then has
+#' `convergence_status = "boundary"`. A collapsed range means the spatial
+#' field is effectively independent noise at the observed locations; check
+#' mesh resolution and whether the data support a spatial term.
+#'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
 #' errors or curvature-based inference need more care; it is not by
 #' itself proof that the fitted mean, likelihood, or rotation-invariant
@@ -2388,6 +2456,35 @@ check_gllvmTMB <- function(
     )))
   }
 
+  range_metric <- tryCatch(
+    .gllvmTMB_spatial_range_metric(object),
+    error = function(e) NULL
+  )
+  if (!is.null(range_metric)) {
+    collapsed <- isTRUE(range_metric$collapsed)
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      "spatial_range_collapse",
+      if (collapsed) "WARN" else "PASS",
+      .gllvmTMB_fmt_num(range_metric$value, digits = 4L),
+      .gllvmTMB_spatial_range_collapse_thresh,
+      if (identical(range_metric$metric, "kappa_invalid")) {
+        "spatial kappa is missing, non-finite, or not positive, so the practical range is undefined"
+      } else if (collapsed) {
+        paste0(
+          "spatial practical range has collapsed (",
+          range_metric$metric, " = ",
+          .gllvmTMB_fmt_num(range_metric$value, digits = 4L),
+          "; kappa = ",
+          .gllvmTMB_fmt_num(range_metric$kappa, digits = 4L),
+          ")"
+        )
+      } else {
+        "spatial practical range is large enough relative to the coordinate domain"
+      },
+      "check mesh resolution and whether the data support estimating a spatial range; do not treat a collapsed-range fit as converged"
+    )))
+  }
+
   ## #1330: recorded for zero-inflated fits only (see
   ## `.gllvmTMB_min_random_curvature()`); absent elsewhere, so no row.
   curv <- health$min_random_curvature %||% NA_real_
@@ -2451,6 +2548,10 @@ check_gllvmTMB <- function(
   slope_cor <- .gllvmTMB_slope_correlation_params(object)$name
   if (length(slope_cor) > 0L) {
     flags <- c(flags, paste0("boundary_", slope_cor))
+  }
+  ## Same restart rule: a collapsed spatial range is a check-time flag only.
+  if (!is.null(.gllvmTMB_spatial_range_collapse_params(object))) {
+    flags <- c(flags, "boundary_kappa_spde")
   }
   if (length(flags) == 0L) {
     rows <- c(

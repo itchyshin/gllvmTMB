@@ -40,10 +40,66 @@ extract_Sigma_B <- function(fit) {
 ## `link_residual = "none"` keeps extract_Sigma_B() / extract_Sigma_W(),
 ## summary() and tidy()'s sd_global / sd_local on the latent scale.
 ## getResidualCov() / getResidualCor() ask for "auto" (#1980).
+.extractor_check_fit <- function(fit) {
+  if (!is.list(fit) || !inherits(fit, c("gllvmTMB_multi", "gllvmTMB_julia", "gllvmTMB_va"))) {
+    cli::cli_abort(c(
+      "{.arg fit} must be a fitted gllvmTMB model.",
+      ">" = "Pass the object returned by {.fun gllvmTMB}."
+    ))
+  }
+  invisible(NULL)
+}
+
+.extractor_choice <- function(x, choices, arg) {
+  if (is.null(x) || identical(x, choices)) {
+    return(choices[[1L]])
+  }
+  if (is.character(x) && is.null(dim(x)) && length(x) == 1L && !is.na(x)) {
+    index <- pmatch(x, choices)
+    if (!is.na(index)) {
+      return(choices[[index]])
+    }
+  }
+  cli::cli_abort(c(
+    "{.arg {arg}} must be one of {.val {choices}}.",
+    ">" = "Supply a single supported value for {.arg {arg}}."
+  ))
+}
+
+.extractor_matrix <- function(x) {
+  if (inherits(x, "Matrix")) as.matrix(x) else x
+}
+
+.extractor_check_sigma <- function(out, allow_na = FALSE) {
+  sigma <- if (is.list(out)) .extractor_matrix(out[["Sigma"]]) else NULL
+  if (!is.matrix(sigma) || !is.numeric(sigma) || nrow(sigma) < 1L ||
+      nrow(sigma) != ncol(sigma) || any(is.infinite(sigma)) ||
+      any(is.nan(sigma)) || (!allow_na && anyNA(sigma)) ||
+      any(diag(sigma) < 0, na.rm = TRUE)) {
+    cli::cli_abort(c(
+      "The extracted {.field Sigma} must be a non-empty square numeric covariance matrix with finite, non-negative variances.",
+      ">" = "Check the fitted variance components and refit the model if the covariance report is incomplete."
+    ))
+  }
+  invisible(NULL)
+}
+
 .extract_Sigma_legacy_payload <- function(fit, level, link_residual = "none") {
+  .extractor_check_fit(fit)
+  level <- .extractor_choice(level, c("unit", "unit_obs"), "level")
+  link_residual <- .extractor_choice(link_residual, c("auto", "none"), "link_residual")
   out <- extract_Sigma(fit, level = level, part = "total", link_residual = link_residual)
   if (is.null(out)) {
     return(NULL)
+  }
+  .extractor_check_sigma(out, allow_na = identical(link_residual, "auto"))
+  correlation <- .extractor_matrix(out[["R"]])
+  if (!is.matrix(correlation) || !is.numeric(correlation) ||
+      !identical(dim(correlation), dim(out[["Sigma"]])) || any(is.infinite(correlation))) {
+    cli::cli_abort(c(
+      "The extracted {.field R} must be a numeric correlation matrix matching {.field Sigma}.",
+      ">" = "Use a fit with a complete covariance and correlation report."
+    ))
   }
   suffix <- if (identical(level, "unit")) "B" else "W"
   stats::setNames(list(out$Sigma, out$R), c(paste0("Sigma_", suffix), paste0("R_", suffix)))
@@ -112,7 +168,9 @@ extract_Sigma_W <- function(fit) {
 #' @keywords internal
 #' @export
 extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
-  link_residual <- match.arg(link_residual)
+  .extractor_check_fit(fit)
+  link_residual <- if (missing(link_residual)) "auto" else
+    .extractor_choice(link_residual, c("auto", "none"), "link_residual")
   ## Implicit residual contributes to within-unit variance only (W tier),
   ## not to between-unit variance (B tier).
   B <- extract_Sigma(
@@ -130,10 +188,27 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
   if (is.null(B) || is.null(W)) {
     return(NULL)
   }
-  vB <- diag(B$Sigma)
-  vW <- diag(W$Sigma) + .icc_observation_residual(fit)
+  .extractor_check_sigma(B)
+  .extractor_check_sigma(W, allow_na = identical(link_residual, "auto"))
+  trait_names <- .icc_trait_names(fit)
+  if (!identical(dim(B$Sigma), dim(W$Sigma)) || nrow(B$Sigma) != length(trait_names)) {
+    cli::cli_abort(c(
+      "Between-unit and within-unit covariance dimensions must match the fitted traits.",
+      ">" = "Use both covariance tiers from the same fitted model with its original trait data."
+    ))
+  }
+  vB <- diag(.extractor_matrix(B$Sigma))
+  residual <- .icc_observation_residual(fit)
+  if (!is.numeric(residual) || !is.null(dim(residual)) ||
+      length(residual) != length(vB) || any(!is.finite(residual)) || any(residual < 0)) {
+    cli::cli_abort(c(
+      "The observation residual must contain one finite, non-negative variance per trait.",
+      ">" = "Check the fitted observation residuals and refit with the original trait data."
+    ))
+  }
+  vW <- diag(.extractor_matrix(W$Sigma)) + residual
   icc <- .safe_icc_ratio(vB, vW)
-  names(icc) <- levels(fit$data[[fit$trait_col]])
+  names(icc) <- trait_names
   icc
 }
 
@@ -143,15 +218,44 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
 ## When the engine fixes sigma_eps near zero (one row per record) nothing is
 ## added. `sigma_eps` overrides the fitted value (the Wald path passes
 ## `report(par)$sigma_eps`). Zero for non-Gaussian traits.
+.icc_trait_names <- function(fit) {
+  trait <- if (is.list(fit)) fit[["trait_col"]] else NULL
+  if (!is.character(trait) || length(trait) != 1L || !is.null(dim(trait)) ||
+      is.na(trait) || !nzchar(trimws(trait)) || !is.list(fit[["data"]]) ||
+      !trait %in% names(fit[["data"]]) || !is.factor(fit[["data"]][[trait]]) ||
+      !length(levels(fit[["data"]][[trait]]))) {
+    cli::cli_abort(c(
+      "The fit must identify a factor trait column with at least one level.",
+      ">" = "Use the original fitted object with its {.field trait_col} and {.field data} intact."
+    ))
+  }
+  levels(fit[["data"]][[trait]])
+}
+
 .icc_observation_residual <- function(fit, sigma_eps = NULL) {
-  trait_names <- levels(fit$data[[fit$trait_col]])
+  trait_names <- .icc_trait_names(fit)
   if (.gllvmTMB_sigma_eps_mapped_off(fit)) {
     return(stats::setNames(numeric(length(trait_names)), trait_names))
+  }
+  if (!is.null(sigma_eps) && (!is.numeric(sigma_eps) || !length(sigma_eps) ||
+      any(!is.finite(sigma_eps)) || any(sigma_eps < 0))) {
+    cli::cli_abort(c(
+      "{.arg sigma_eps} must contain finite, non-negative observation standard deviations.",
+      ">" = "Pass the fitted observation standard deviations or leave {.arg sigma_eps} as NULL."
+    ))
   }
   .variance_share_residual_per_trait(fit, sigma_eps = sigma_eps)
 }
 
 .safe_icc_ratio <- function(vB, vW) {
+  if (!is.numeric(vB) || !is.numeric(vW) || !is.null(dim(vB)) ||
+      !is.null(dim(vW)) || length(vB) != length(vW) ||
+      any(vB < 0, na.rm = TRUE) || any(vW < 0, na.rm = TRUE)) {
+    cli::cli_abort(c(
+      "{.arg vB} and {.arg vW} must be equal-length numeric vectors of non-negative variances.",
+      ">" = "Supply aligned between-unit and within-unit variance vectors, one entry per trait."
+    ))
+  }
   denom <- vB + vW
   out <- rep(NA_real_, length(denom))
   ok <- is.finite(denom) & denom > 0
@@ -274,17 +378,21 @@ extract_communality <- function(
   nsim = 500L,
   seed = NULL
 ) {
-  level <- match.arg(level)
+  level <- if (missing(level)) "unit" else
+    .extractor_choice(level, c("unit", "unit_obs", "phy", "B", "W"), "level")
   level <- .normalise_level(level, arg_name = "level")
-  link_residual <- match.arg(link_residual)
-  method <- match.arg(method)
+  link_residual <- if (missing(link_residual)) "auto" else
+    .extractor_choice(link_residual, c("auto", "none"), "link_residual")
+  method <- if (missing(method)) "wald" else
+    .extractor_choice(method, c("wald", "bootstrap", "profile"), "method")
   if (inherits(fit, "bootstrap_Sigma")) {
     return(.communality_from_bootstrap(fit, level = level, ci = isTRUE(ci)))
   }
   if (!inherits(fit, "gllvmTMB_multi")) {
-    cli::cli_abort(
-      "Provide a fit returned by {.fun gllvmTMB} or a {.cls bootstrap_Sigma} object."
-    )
+    cli::cli_abort(c(
+      "Provide a fit returned by {.fun gllvmTMB} or a {.cls bootstrap_Sigma} object.",
+      ">" = "Pass a multivariate fit or the result of {.fn bootstrap_Sigma} with communality summaries."
+    ))
   }
   if (isTRUE(ci)) {
     .gllvmTMB_mspl_assert_inference(fit, "extract_communality(ci = TRUE)")
@@ -416,9 +524,10 @@ extract_communality <- function(
     out <- out[match(trait_names, nm)]
   }
   if (length(out) != length(trait_names)) {
-    cli::cli_abort(
-      "Bootstrap communality {.field {field}} does not match the point-estimate length."
-    )
+    cli::cli_abort(c(
+      "Bootstrap communality {.field {field}} does not match the point-estimate length.",
+      ">" = "Regenerate the bootstrap summaries using the same traits as the point estimates."
+    ))
   }
   out
 }
@@ -428,7 +537,7 @@ extract_communality <- function(
   if (length(available) == 0L) {
     cli::cli_abort(c(
       "No communality bootstrap summaries are available.",
-      "i" = "Call {.fun bootstrap_Sigma} with {.code what = \"communality\"}."
+      ">" = "Call {.fun bootstrap_Sigma} with {.code what = \"communality\"}."
     ))
   }
   if (!level %in% available) {
@@ -440,14 +549,18 @@ extract_communality <- function(
     )
     cli::cli_abort(c(
       "The requested communality level is not present in the bootstrap object.",
-      "i" = "Available: {.val {available_levels}}."
+      "i" = "Available: {.val {available_levels}}.",
+      ">" = "Choose an available level or rerun {.fn bootstrap_Sigma} for the requested level."
     ))
   }
 
   key <- paste0("communality_", level)
   pe <- boot$point_est[[key]]
   if (is.null(pe)) {
-    cli::cli_abort("Bootstrap communality point estimates are missing.")
+    cli::cli_abort(c(
+      "Bootstrap communality point estimates are missing.",
+      ">" = "Rerun {.fn bootstrap_Sigma} with {.code what = \"communality\"}."
+    ))
   }
   trait_names <- names(pe)
   if (is.null(trait_names)) {
@@ -569,8 +682,10 @@ extract_ordination <- function(
   level = "unit",
   component = c("total", "innovation", "mean")
 ) {
-  level <- match.arg(level, c("unit", "unit_obs", "B", "W"))
-  component <- match.arg(component)
+  level <- .extractor_choice(level, c("unit", "unit_obs", "B", "W"), "level")
+  component <- if (missing(component)) "total" else
+    .extractor_choice(component, c("total", "innovation", "mean"), "component")
+  .extractor_check_fit(fit)
   level <- .normalise_level(level, arg_name = "level")
   if (inherits(fit, "gllvmTMB_julia")) {
     return(.gllvm_julia_extract_ordination(
@@ -835,10 +950,12 @@ extract_lv_effects <- function(
   method = c("wald", "profile", "bootstrap"),
   ...
 ) {
-  type <- match.arg(type)
-  method <- match.arg(method)
+  type <- if (missing(type)) "axis_effect" else
+    .extractor_choice(type, c("axis_effect", "trait_effect"), "type")
+  method <- if (missing(method)) "wald" else
+    .extractor_choice(method, c("wald", "profile", "bootstrap"), "method")
   conf.level <- .lv_effects_conf_level(conf.level)
-  level <- match.arg(level, c("unit", "unit_obs", "B", "W"))
+  level <- .extractor_choice(level, c("unit", "unit_obs", "B", "W"), "level")
   level <- .normalise_level(level, arg_name = "level")
 
   if (inherits(fit, "gllvmTMB_julia")) {
@@ -857,13 +974,14 @@ extract_lv_effects <- function(
   if (!identical(level, "B")) {
     cli::cli_abort(c(
       "{.fn extract_lv_effects} currently supports only {.code level = \"unit\"}.",
-      "i" = "Within-unit, cluster, phylogenetic, spatial, and kernel score predictors remain planned rows."
+      "i" = "Within-unit, cluster, phylogenetic, spatial, and kernel score predictors remain planned rows.",
+      ">" = "Request {.code level = \"unit\"} for a supported predictor-informed fit."
     ))
   }
   if (!isTRUE(fit$use$lv_B)) {
     cli::cli_abort(c(
       "{.fn extract_lv_effects} requires a predictor-informed latent fit.",
-      "i" = "Fit an admitted ordinary unit-tier model with {.code latent(..., lv = ~ x)}."
+      ">" = "Fit an admitted ordinary unit-tier model with {.code latent(..., lv = ~ x)}."
     ))
   }
   if (!identical(method, "wald")) {
@@ -880,18 +998,21 @@ extract_lv_effects <- function(
     predictor_names <- paste0("x", seq_len(ncol(fit$lv$X_lv_B)))
   }
   if (identical(type, "trait_effect")) {
-    B_lv <- fit$report$B_lv_unit
+    B_lv <- .extractor_matrix(fit$report$B_lv_unit)
     if (is.null(B_lv)) {
-      cli::cli_abort(
-        "The fit does not contain the reported {.field B_lv_unit} matrix."
-      )
+      cli::cli_abort(c(
+        "The fit does not contain the reported {.field B_lv_unit} matrix.",
+        ">" = "Refit the predictor-informed model to regenerate the trait-effect report."
+      ))
     }
     if (
-      !identical(dim(B_lv), c(length(trait_names), length(predictor_names)))
+      !is.numeric(B_lv) ||
+        !identical(dim(B_lv), c(length(trait_names), length(predictor_names)))
     ) {
-      cli::cli_abort(
-        "The reported {.field B_lv_unit} dimensions do not match traits and {.arg lv} predictors."
-      )
+      cli::cli_abort(c(
+        "The reported {.field B_lv_unit} dimensions do not match traits and {.arg lv} predictors.",
+        ">" = "Use the original fit with its numeric trait-effect matrix and predictor metadata intact."
+      ))
     }
     out <- expand.grid(
       trait = trait_names,
@@ -917,18 +1038,21 @@ extract_lv_effects <- function(
       stringsAsFactors = FALSE
     )
   } else {
-    alpha_lv <- fit$report$alpha_lv_B
+    alpha_lv <- .extractor_matrix(fit$report$alpha_lv_B)
     if (is.null(alpha_lv)) {
-      cli::cli_abort(
-        "The fit does not contain the reported {.field alpha_lv_B} matrix."
-      )
+      cli::cli_abort(c(
+        "The fit does not contain the reported {.field alpha_lv_B} matrix.",
+        ">" = "Refit the predictor-informed model to regenerate the axis-effect report."
+      ))
+    }
+    if (!is.matrix(alpha_lv) || !is.numeric(alpha_lv) ||
+        nrow(alpha_lv) != length(predictor_names) || ncol(alpha_lv) < 1L) {
+      cli::cli_abort(c(
+        "The reported {.field alpha_lv_B} dimensions do not match {.arg lv} predictors and latent axes.",
+        ">" = "Use the original fit with its numeric axis-effect matrix and predictor metadata intact."
+      ))
     }
     axes <- paste0("LV", seq_len(ncol(alpha_lv)))
-    if (!identical(dim(alpha_lv), c(length(predictor_names), length(axes)))) {
-      cli::cli_abort(
-        "The reported {.field alpha_lv_B} dimensions do not match {.arg lv} predictors and latent axes."
-      )
-    }
     out <- expand.grid(
       predictor = predictor_names,
       axis = axes,
@@ -1043,7 +1167,10 @@ extract_lv_effects <- function(
       conf.level <= 0 ||
       conf.level >= 1
   ) {
-    cli::cli_abort("{.arg conf.level} must be a single number between 0 and 1.")
+    cli::cli_abort(c(
+      "{.arg conf.level} must be a single number between 0 and 1.",
+      ">" = "Pass a confidence level such as {.code conf.level = 0.95}."
+    ))
   }
   as.numeric(conf.level)
 }

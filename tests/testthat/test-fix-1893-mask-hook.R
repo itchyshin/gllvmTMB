@@ -11,6 +11,13 @@ test_that(".gllvm_mask_hook_installed is reconciled when stale (#1893)", {
   unlockBinding(".gllvm_mask_hook_installed", ns)
   assign(".gllvm_mask_hook_installed", TRUE, envir = ns)
   lockBinding(".gllvm_mask_hook_installed", ns)
+  ## Put the hooks back afterwards: R registers our ordiplot() method on gllvm
+  ## through one of them, and later test files share this R session.
+  old_hooks <- getHook(packageEvent("gllvm", "onLoad"))
+  on.exit(
+    setHook(packageEvent("gllvm", "onLoad"), old_hooks, action = "replace"),
+    add = TRUE
+  )
   setHook(packageEvent("gllvm", "onLoad"), list(), action = "replace")
   expect_false(has_hook())
 

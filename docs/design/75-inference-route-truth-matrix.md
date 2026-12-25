@@ -12,8 +12,9 @@ follow-on to Design 73 and Design 74.
 Release-boundary correction: nonlinear penalty profiles for repeatability,
 communality, correlation, and variance proportion are withdrawn. Their
 Profile-LR cells below are `blocked`, including the former selected-entry
-`unit_slope` canary. Direct/simple profiles and the retained two-component
-phylogenetic-signal route remain separate.
+`unit_slope` canary. Direct/simple profiles and the phylogenetic-signal
+profile for `phylo_indep()` + `indep()` (exact constraint, no penalty) remain
+separate.
 
 ## Why this note exists
 
@@ -54,9 +55,13 @@ match the profile column.
    returns nothing; the term appears only in planning prose
    (`docs/dev-log/while-away/2026-07-04-gllvmtmb-completion-ultra-plan.md`,
    the 2026-07-05 handover). It is `planned` across the entire matrix.
-4. Multi-component (3+) phylogenetic signal profile is not implemented and
-   degrades to a labelled `wald(numeric)` delta-method interval
-   (`R/profile-derived.R:244`). This is the only live `fallback` behaviour.
+4. The phylogenetic-signal profile exists only when `phylo_indep()` and
+   `indep()` are the only species-level terms. Every other fit, including
+   `phylo_indep()` alone and `phylo_latent(unique = TRUE)` with `indep()`,
+   gets a delta-method interval labelled `wald(numeric)` from
+   `profile_ci_phylo_signal()`. This is the only live `fallback` behaviour.
+   Within the profile, a limit whose refits fail is `NA` with a warning; it is
+   never interpolated and never replaced by the Wald limit.
 
 Recommended (Fisher lane, handed to Codex, not done here): extend
 `.profile_route_matrix()` to carry `wald`, `bootstrap`, and
@@ -167,7 +172,7 @@ them.
 | `Sigma` | partial (elementwise delta) | partial (direct diagonal plus separately documented phylogenetic-signal route) | planned | opt-in | CI-02;CI-05;PHY-05 |
 | communality | partial | blocked | planned | opt-in | CI-06;EXT-05;PHY-08 |
 | `rho` | partial | blocked | planned | opt-in | CI-07;PHY-05 |
-| phylo signal | fallback (`wald(numeric)` for 3+) | partial (2-component direct) | planned | opt-in | CI-05 |
+| phylo signal | fallback (`wald(numeric)` for every fit but `phylo_indep()` + `indep()`) | partial (`phylo_indep()` + `indep()` only, exact constraint) | planned | opt-in | CI-05 |
 | proportion | partial | blocked | planned | opt-in | CI-07;EXT-21 |
 
 `spatial` (SPDE source `T x T`):

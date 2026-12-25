@@ -666,6 +666,9 @@ bootstrap_Sigma <- function(
       attr(failed, "reason") <- reason
       return(failed)
     }
+    ## The refit sees expanded data, so it has no category labels of its own;
+    ## with them it names a multinomial trait as the point estimate does.
+    out$multinomial_meta <- fit$multinomial_meta
     extract_fn(out, level = level, what = what, link_residual = link_residual)
   }
 

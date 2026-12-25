@@ -156,14 +156,18 @@ $$
 $$
 
 For a binary logit JSDM, correlations are easier to interpret on the
-latent-liability scale. `extract_correlations(link_residual = "auto")`
+liability scale. `extract_correlations(link_residual = "auto")`
 adds the fixed logistic residual variance $\pi^2 / 3$ to the diagonal:
 
 $$
-\boldsymbol\Sigma_{\mathrm{latent}} =
+\boldsymbol\Sigma_{\mathrm{liability}} =
 \boldsymbol\Lambda\boldsymbol\Lambda^\top +
 (\pi^2 / 3)\mathbf I.
 $$
+
+This is the liability scale of de Villemereuil et al. (2016, Eq. 24). Their
+latent scale (Eq. 4) leaves the link variance out, and
+`link_residual = "none"` returns it.
 
 The logistic residual term is fixed by the binomial logit link, not estimated
 from the data. By default, `latent()` also estimates a separate residual
@@ -203,9 +207,9 @@ it remains exploratory and does not turn selected zeros into biological
 facts. This guide therefore keeps correlations and
 $\boldsymbol\Sigma$ as its interpretation targets.
 
-## Latent-scale residual species correlations
+## Liability-scale residual species correlations
 
-Pairwise species correlations on the latent-liability scale. The
+Pairwise species correlations on the liability scale. The
 opt-in `method = "fisher-z"` gives Fisher-transform heuristic bounds that
 are fast (seconds) and bounded inside $[-1, 1]$ by construction.
 `method = "wald"` is an accepted alias for the same Fisher-z path.
@@ -215,7 +219,7 @@ sampling-distribution CI.
 
 One scale caveat is worth stating up front, because it trips people
 up on binary fits. The default `link_residual = "auto"` puts the
-correlation on the **latent-liability** scale — it adds the fixed
+correlation on the **liability** scale — it adds the fixed
 logistic residual $\pi^2/3$ to the diagonal of
 $\boldsymbol\Sigma_B$ before forming the correlation, which is the
 interpretable co-occurrence quantity for a JSDM. `fisher-z`,
@@ -240,13 +244,13 @@ corr_rows
 
 The matrix view below shows the same point estimates as a
 species-by-species map. For a binary JSDM, the useful first picture is
-the **latent-liability correlation** pattern after adding the fixed
+the **liability-scale correlation** pattern after adding the fixed
 logistic link residual to the denominator; raw
 $\boldsymbol\Sigma_B$ entries can be dominated by loading scale and are
 harder to interpret. The Fisher-z interval bounds stay in `corr_rows`
 rather than being printed inside every matrix cell.
 
-```{r jsdm-correlation-heatmap, fig.width = 6.8, fig.height = 5.8, out.extra='class="wide-scientific-figure"', fig.cap = "Residual species correlations from the fitted binary JSDM. Cells show Fisher-z point estimates on the latent-liability scale after accounting for env_1 and the fixed logistic link residual; interval bounds are available in the preceding table.", fig.alt = "Heatmap of pairwise residual species correlations for eight species. Blue cells indicate positive residual co-occurrence, red cells indicate negative residual co-occurrence, and diagonal self-correlations are one."}
+```{r jsdm-correlation-heatmap, fig.width = 6.8, fig.height = 5.8, out.extra='class="wide-scientific-figure"', fig.cap = "Residual species correlations from the fitted binary JSDM. Cells show Fisher-z point estimates on the liability scale after accounting for env_1 and the fixed logistic link residual; interval bounds are available in the preceding table.", fig.alt = "Heatmap of pairwise residual species correlations for eight species. Blue cells indicate positive residual co-occurrence, red cells indicate negative residual co-occurrence, and diagonal self-correlations are one."}
 plot_correlations(
   corr_rows,
   style = "heatmap",
@@ -255,7 +259,7 @@ plot_correlations(
   label_digits = 2,
   include_diagonal = TRUE,
   title = "Residual species correlations",
-  subtitle = "Latent-liability correlations after accounting for env_1."
+  subtitle = "Liability-scale correlations after accounting for env_1."
 )
 ```
 
@@ -265,7 +269,7 @@ coverage caveat as the intervals themselves. Use these correlations, rather
 than the signs of individual loadings, for the rotation-invariant
 co-occurrence story.
 
-## Confidence intervals on the binary latent scale
+## Confidence intervals on the binary liability scale
 
 This section works through the available CI methods on two estimands —
 a pairwise species **correlation** and a per-species **ICC** — to
@@ -278,7 +282,7 @@ for a first pass through the article.
 
 Take a single species pair (`sp_1`, `sp_2`) and ask for the same
 correlation three ways. Keeping `link_residual = "auto"` for the
-Fisher-z and bootstrap calls holds them on the latent-liability
+Fisher-z and bootstrap calls holds them on the liability
 scale, so their point estimates agree and only the interval differs:
 
 ```{r jsdm-cor-methods, eval = FALSE}
@@ -306,13 +310,13 @@ withdrawn pending an exact constraint solver and calibration
 evidence. Requesting `method = "profile"` raises an error.
 
 For the interpretable JSDM co-occurrence story, prefer the
-latent-liability scale (`auto`), and use Fisher-z for speed or the
+liability scale (`auto`), and use Fisher-z for speed or the
 bootstrap when you want an empirical sampling-distribution interval.
 
-### ICC (communality) on the latent scale
+### ICC (communality) on the liability scale
 
 For a single-trial binary JSDM, the natural communality quantity is the
-share of each species' latent-liability variance represented by the shared
+share of each species' liability-scale variance represented by the shared
 factors rather than the fixed logistic residual:
 
 $$
@@ -325,7 +329,7 @@ The unit-level `latent()` term estimates the shared loading covariance, and
 `link_residual = "auto"` adds the fixed logistic residual variance $\pi^2/3$,
 so `extract_communality(level = "unit",
 link_residual = "auto")` returns exactly this ratio — the
-proportion of the latent-liability variance that the shared factors
+proportion of the liability-scale variance that the shared factors
 explain.
 
 This is a different quantity from the package's `extract_repeatability()` and
@@ -435,6 +439,10 @@ mutually exclude.
   generalized linear latent variable models in r. *Methods in
   Ecology and Evolution* **10**, 2173–2182.
   <https://doi.org/10.1111/2041-210X.13303>
+* de Villemereuil, P., Schielzeth, H., Nakagawa, S., & Morrissey, M.
+  (2016). General methods for evolutionary quantitative genetic
+  inference from generalized mixed models. *Genetics* **204**,
+  1281–1294. <https://pubmed.ncbi.nlm.nih.gov/27591750/>
 * Nakagawa, S., & Schielzeth, H. (2010). Repeatability for Gaussian
   and non-Gaussian data: a practical guide for biologists.
   *Biological Reviews* **85**, 935–956.

@@ -5039,6 +5039,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   n_ordinal_cuts_per_trait  <- integer(n_traits)
   ordinal_offset_per_trait  <- integer(n_traits)
   ordinal_K_per_trait       <- integer(n_traits)
+  ## Ordinal traits whose factor response has unused top levels (refs #1397).
+  ordinal_unused_top        <- NULL
+  ## Declared levels by trait, for a factor response that was turned into
+  ## integer codes before the fit; not for another response in the same data.
+  coded_trait_levels <- attr(data, ".gllvmTMB_trait_levels", exact = TRUE)
+  if (!identical(attr(coded_trait_levels, "response"),
+                 paste(deparse(parsed$fixed[[2L]], backtick = FALSE), collapse = " "))) {
+    coded_trait_levels <- NULL
+  }
   ordinal_init_log_incs     <- numeric(0)
 
   ## multinomial (fid 16) metadata. C1a wires the TMB data with safe defaults so
@@ -5047,12 +5056,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## is K_t - 1 for a multinomial (pseudo-)trait, 0 otherwise; multinom_group_id
   ## is the per-row observation-group index (-1 off-family). The `.multinom_group_`
   ## data column, when present, is produced by the expansion pre-pass.
+  .multinomial_check_contrast_rows(
+    data, y, is_y_observed, trait_id, family_id_vec, site_id, weights_i
+  )
   multinom_K_per_trait <- integer(n_traits)
   multinom_group_id    <- if (".multinom_group_" %in% names(data)) {
     as.integer(data[[".multinom_group_"]])
   } else {
     rep(-1L, n_obs)
   }
+  ## The template finds the first row of an observation by a change of id.
+  multinom_group_id[family_id_vec != 16L] <- -1L
   ## multinom_K_per_trait(t) = K-1 for each multinomial (pseudo-)trait, read
   ## from the `.multinom_L_` carrier the expansion writes on every fid-16 row.
   if (".multinom_L_" %in% names(data) && any(family_id_vec == 16L)) {
@@ -5139,6 +5153,32 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
+      ## An unused TOP level is the same data problem, but it leaves no trace
+      ## in the fit: K is the largest observed code, so the model silently has
+      ## fewer categories than the response declares and every check passes.
+      ## A factor response carries its declared levels, so the case is
+      ## detectable there. Integer codes do not say how many categories were
+      ## intended, so it stays undetectable for them (refs #1397).
+      ## The declared levels are those of the response factor, or of the
+      ## trait's own column when the columns were coded separately.
+      trait_label_t <- levels(data[[trait]])[t]
+      declared <- if (is.factor(y_raw)) levels(y_raw) else
+        coded_trait_levels[[trait_label_t]]
+      if (length(declared) > Kt) {
+        top_levels <- declared[-seq_len(Kt)]
+        cli::cli_warn(c(
+          "{fam_label_t}: trait {t} ({trait_label_t}) has no observations in the top {cli::qty(length(top_levels))}level{?s} {.val {top_levels}} of the response factor.",
+          "x" = "The fit uses K = {Kt} categories for this trait. Nothing is estimated for the unused {cli::qty(length(top_levels))}level{?s}: no cutpoint, no probability and no prediction.",
+          "i" = "If several traits share one factor column and this trait has fewer categories by design, the fit is as intended.",
+          ">" = "In long data, {.fn droplevels} removes {cli::qty(length(top_levels))}{?it/them} only if no other trait uses the {cli::qty(length(top_levels))}level{?s}; otherwise supply integer codes 1 to K, or read this as information. In wide {.fn traits} data, use {.fn droplevels} on the trait's own column. Either way, report that the top {cli::qty(length(top_levels))}categor{?y was/ies were} not observed."
+        ), class = "gllvmTMB_ordinal_unused_top_level")
+        ordinal_unused_top <- rbind(ordinal_unused_top, data.frame(
+          trait = trait_label_t,
+          K = Kt,
+          unused = paste(top_levels, collapse = ", "),
+          stringsAsFactors = FALSE
+        ))
+      }
       ordinal_K_per_trait[t]      <- Kt
       n_ordinal_cuts_per_trait[t] <- Kt - 2L
       ordinal_offset_per_trait[t] <- cum_offset
@@ -11714,6 +11754,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   }
   if (isTRUE(warn_tweedie_boundary)) .gllvmTMB_warn_tweedie_p_boundary(fit)
   fit <- .aghq_sync_report_training_eta(fit)
+  ## Read by check_gllvmTMB(): the fitted parameters cannot show this.
+  fit$ordinal_unused_top <- ordinal_unused_top
   fit
 }
 

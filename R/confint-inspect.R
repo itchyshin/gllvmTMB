@@ -101,6 +101,8 @@
 #'       Wald-vs-profile disagrees), `"flat_at_mle"`,
 #'       `"hits_lower_bound"`, `"hits_upper_bound"`,
 #'       `"no_lower_crossing"`, `"no_upper_crossing"`,
+#'       `"below_fit"` (the profile fell below the fitted objective, so that
+#'       bound is `NA`, even if the curve crosses the threshold further out),
 #'       `"profile_failed"`.}
 #'     \item{`$call`}{The `match.call()` of the invocation.}
 #'   }
@@ -348,12 +350,22 @@ confint_inspect <- function(
   ## (pinned at a boundary) intact. Transforming first would map, e.g.,
   ## exp(-Inf) = 0 and plogis(Inf) = 1 to finite values and silently drop
   ## the boundary flags (#584).
-  if (is.na(bounds_link$lower)) {
+  ## A bound dropped because the profile fell below the fit is not a missing
+  ## crossing: the curve may cross further out (refs #1924).
+  below <- c(bounds_link$lower_status, bounds_link$upper_status) %in% "below_fit"
+  if (any(below)) {
+    flags <- c(flags, "below_fit")
+  }
+  if (below[[1L]]) {
+    ## Reported above.
+  } else if (is.na(bounds_link$lower)) {
     flags <- c(flags, "no_lower_crossing")
   } else if (is.infinite(bounds_link$lower)) {
     flags <- c(flags, "hits_lower_bound")
   }
-  if (is.na(bounds_link$upper)) {
+  if (below[[2L]]) {
+    ## Reported above.
+  } else if (is.na(bounds_link$upper)) {
     flags <- c(flags, "no_upper_crossing")
   } else if (is.infinite(bounds_link$upper)) {
     flags <- c(flags, "hits_upper_bound")

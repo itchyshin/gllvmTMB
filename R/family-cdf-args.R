@@ -27,9 +27,65 @@
 ## two on fitted objects. Any change to a conversion here or in the residual
 ## branches must keep that test green.
 
+.gllvmTMB_cdf_indices <- function(x, lower = 0, upper = .Machine$integer.max) {
+  is.numeric(x) && is.null(dim(x)) && length(x) > 0L &&
+    all(is.finite(x)) && all(x == floor(x) & x >= lower & x <= upper)
+}
+
+## Engine reports may retain a singleton row or column dimension.
+.gllvmTMB_cdf_report_vector <- function(x) {
+  is.numeric(x) && (is.null(dim(x)) || length(dim(x)) == 1L ||
+    (is.matrix(x) && 1L %in% dim(x)))
+}
+
 ## Read element t of a per-trait report vector, NA when absent/short.
 .gllvmTMB_report_at <- function(v, t) {
-  if (is.null(v) || length(v) < t) NA_real_ else as.numeric(v[t])
+  if (length(t) != 1L || !.gllvmTMB_cdf_indices(t, lower = 1)) {
+    rlang::abort(c(
+      "The report index `t` must be a single positive integer.",
+      ">" = "Use the 1-based position of the requested trait in the report vector."
+    ))
+  }
+  if (is.null(v) || length(v) < t) return(NA_real_)
+  if (!.gllvmTMB_cdf_report_vector(v)) {
+    rlang::abort(c(
+      "A per-trait report field must be a numeric vector.",
+      ">" = "Use the original numeric engine report rather than a table or character conversion."
+    ))
+  }
+  as.numeric(v[t])
+}
+
+.gllvmTMB_cdf_cuts <- function(td, report, t) {
+  counts <- td[["n_ordinal_cuts_per_trait"]]
+  offsets <- td[["ordinal_offset_per_trait"]]
+  flat <- report[["ordinal_cutpoints"]] %||% numeric(0)
+  if (!is.numeric(counts) || !is.null(dim(counts)) || length(counts) < t ||
+      !.gllvmTMB_cdf_indices(counts[t])) {
+    rlang::abort(c(
+      "The ordinal cutpoint count is missing or invalid for this trait.",
+      ">" = "Restore the non-negative integer count for each ordinal trait in tmb_data."
+    ))
+  }
+  n <- counts[t]
+  if (n == 0) return(0)
+  if (!is.numeric(offsets) || !is.null(dim(offsets)) || length(offsets) < t ||
+      !.gllvmTMB_cdf_indices(offsets[t]) || !.gllvmTMB_cdf_report_vector(flat) ||
+      as.double(offsets[t]) + as.double(n) > length(flat)) {
+    rlang::abort(c(
+      "The ordinal cutpoint offset or count is outside the reported cutpoint vector.",
+      ">" = "Check the zero-based ordinal offsets, per-trait counts, and flattened cutpoint report."
+    ))
+  }
+  extra <- as.numeric(flat[as.double(offsets[t]) + seq_len(n)])
+  cuts <- c(0, extra)
+  if (any(!is.finite(cuts)) || any(diff(cuts) <= 0)) {
+    rlang::abort(c(
+      "Ordinal cutpoints must be finite and strictly increasing from zero.",
+      ">" = "Inspect the fitted ordinal thresholds and their ordering before evaluating the CDF."
+    ))
+  }
+  cuts
 }
 
 #' Standard-R distribution arguments for one trait's family
@@ -55,15 +111,32 @@
 #' @keywords internal
 #' @noRd
 .gllvmTMB_family_cdf_args <- function(fit, trait_id, eta = NULL) {
-  trait_id <- as.integer(trait_id)
-  n_traits <- length(unique(as.integer(fit$tmb_data$trait_id)))
-  if (length(trait_id) != 1L || is.na(trait_id) || trait_id < 1L) {
-    cli::cli_abort(c(
-      "{.arg trait_id} must be a single positive integer.",
-      ">" = "Pass a value from 1 to {n_traits} (this fit's number of traits), matching {.code fit$tmb_data$trait_id + 1L}."
+  if (!is.list(fit) || !is.list(fit[["tmb_data"]]) ||
+      !is.list(fit[["report"]]) || is.data.frame(fit[["report"]])) {
+    rlang::abort(c(
+      "`fit` must contain tmb_data and report lists.",
+      ">" = "Pass a fitted multivariate model or a list carrying its original engine data and report."
     ))
   }
-  tid_rows <- as.integer(fit$tmb_data$trait_id) + 1L
+  td <- fit[["tmb_data"]]
+  tids <- td[["trait_id"]]
+  fids <- td[["family_id_vec"]]
+  lids <- td[["link_id_vec"]]
+  if (!.gllvmTMB_cdf_indices(tids, upper = .Machine$integer.max - 1)) {
+    rlang::abort(c(
+      "`fit$tmb_data$trait_id` must be a non-empty vector of zero-based integer indices.",
+      ">" = "Restore one finite, non-negative trait index per engine row."
+    ))
+  }
+  n_traits <- length(unique(tids))
+  if (length(trait_id) != 1L || !.gllvmTMB_cdf_indices(trait_id, lower = 1)) {
+    rlang::abort(c(
+      "`trait_id` must be a single positive integer.",
+      ">" = sprintf("Pass a value from 1 to %d matching fit$tmb_data$trait_id + 1L.", n_traits)
+    ))
+  }
+  trait_id <- as.integer(trait_id)
+  tid_rows <- as.integer(tids) + 1L
   rows <- which(tid_rows == trait_id)
   if (length(rows) == 0L) {
     cli::cli_abort(c(
@@ -71,19 +144,47 @@
       ">" = "This fit has {n_traits} trait(s); pass a {.arg trait_id} from 1 to {n_traits}."
     ))
   }
-  fid <- unique(as.integer(fit$tmb_data$family_id_vec[rows]))
-  if (length(fid) != 1L || is.na(fid)) {
-    cli::cli_abort(c(
-      "Trait {trait_id} does not map to a single known family_id.",
-      ">" = "This usually means mixed families were assigned inconsistently within the trait; check {.code fit$family_input} for this trait."
+  if (length(fids) != length(tids) || !.gllvmTMB_cdf_indices(fids) ||
+      length(unique(fids[rows])) != 1L) {
+    rlang::abort(c(
+      sprintf("Trait %d does not map to a single known family_id.", trait_id),
+      ">" = "Check fit$family_input and supply one non-negative integer family_id_vec entry per engine row."
     ))
   }
-  lid <- unique(as.integer(fit$tmb_data$link_id_vec[rows]))
-  lid <- if (length(lid) == 1L) lid else NA_integer_
-  rep_ <- fit$report
+  fid <- as.integer(fids[rows[1L]])
+  has_links <- length(lids) > 0L
+  if (has_links && (!is.numeric(lids) || !is.null(dim(lids)) ||
+      length(lids) != length(tids))) {
+    rlang::abort(c(
+      "`link_id_vec` must have the same length as the engine trait indices.",
+      ">" = "Restore one numeric link identifier per engine row without recycling."
+    ))
+  }
+  lid <- NA_integer_
+  selected <- if (has_links) lids[rows] else integer(0)
+  if (fid == 1L) {
+    if (!.gllvmTMB_cdf_indices(selected, upper = 2) || length(unique(selected)) != 1L) {
+      rlang::abort(c(
+        "A binomial trait must map to a single supported link_id.",
+        ">" = "Use 0 for logit, 1 for probit, or 2 for cloglog consistently within the trait."
+      ))
+    }
+    lid <- as.integer(selected[1L])
+  } else if (.gllvmTMB_cdf_indices(selected, lower = -.Machine$integer.max) &&
+             length(unique(selected)) == 1L) {
+    ## Preserve available link metadata without requiring it for other families.
+    lid <- as.integer(selected[1L])
+  }
+  rep_ <- fit[["report"]]
   t <- trait_id
   has_eta <- !is.null(eta)
   if (has_eta) {
+    if (!is.numeric(eta) || !is.null(dim(eta)) || !length(eta) || any(!is.finite(eta))) {
+      rlang::abort(c(
+        "`eta` must be a non-empty finite numeric vector.",
+        ">" = "Supply finite linear predictors for the requested trait or omit eta for constants only."
+      ))
+    }
     eta <- as.numeric(eta)
   }
 
@@ -137,7 +238,7 @@
     )
   } else if (fid == 4L) {
     ## Gamma: phi_gamma is the SHAPE (mean-shape parameterisation).
-    shape <- .gllvmTMB_report_at(rep_$phi_gamma, t)
+    shape <- .gllvmTMB_report_at(rep_[["phi_gamma"]], t)
     out$dist <- "gamma"
     out$report <- list(phi_gamma = shape)
     out$args <- list(shape = shape)
@@ -261,19 +362,7 @@
     ## ordinal_probit: cutpoints tau_1 = 0 fixed, tau_2..tau_{K-1} read
     ## from the flattened report (same reconstruction as the residual and
     ## simulate paths).
-    n_cuts <- as.integer(fit$tmb_data$n_ordinal_cuts_per_trait %||% integer(0))
-    offsets <- as.integer(fit$tmb_data$ordinal_offset_per_trait %||% integer(0))
-    flat <- as.numeric(rep_$ordinal_cutpoints %||% numeric(0))
-    cuts <- if (t <= length(n_cuts) && !is.na(n_cuts[t]) && n_cuts[t] >= 0L) {
-      extra <- if (n_cuts[t] > 0L) {
-        flat[(offsets[t] + 1L):(offsets[t] + n_cuts[t])]
-      } else {
-        numeric(0)
-      }
-      c(0, extra)
-    } else {
-      NULL
-    }
+    cuts <- .gllvmTMB_cdf_cuts(td, rep_, t)
     out$report <- list(ordinal_cutpoints = cuts)
     out$args <- list(cutpoints = cuts)
     if (has_eta) out$args$mean <- eta
@@ -284,19 +373,7 @@
   } else if (fid == 20L) {
     ## ordinal_logit: identical cutpoint reconstruction to fid 14, with the
     ## logistic CDF instead of pnorm (link-scale variance pi^2/3, not 1).
-    n_cuts <- as.integer(fit$tmb_data$n_ordinal_cuts_per_trait %||% integer(0))
-    offsets <- as.integer(fit$tmb_data$ordinal_offset_per_trait %||% integer(0))
-    flat <- as.numeric(rep_$ordinal_cutpoints %||% numeric(0))
-    cuts <- if (t <= length(n_cuts) && !is.na(n_cuts[t]) && n_cuts[t] >= 0L) {
-      extra <- if (n_cuts[t] > 0L) {
-        flat[(offsets[t] + 1L):(offsets[t] + n_cuts[t])]
-      } else {
-        numeric(0)
-      }
-      c(0, extra)
-    } else {
-      NULL
-    }
+    cuts <- .gllvmTMB_cdf_cuts(td, rep_, t)
     out$report <- list(ordinal_cutpoints = cuts)
     out$args <- list(cutpoints = cuts)
     if (has_eta) out$args$mean <- eta

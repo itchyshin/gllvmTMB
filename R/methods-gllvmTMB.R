@@ -3872,9 +3872,10 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #' Returns `NULL` when the tier is not active or cannot be rebuilt: `newdata`
 #' without the covariate or the coordinates, a field matrix that is not
 #' `2 * n_traits` wide, or the response-column slope
-#' (`use_spatial_column_slope`), which rescales each projected field. The
-#' caller then names the tier as omitted. A row whose covariate is `NA` gets
-#' an `NA` prediction.
+#' (`use_spatial_column_slope`), which is rebuilt separately by
+#' `.gllvmTMB_spatial_column_slope_newdata_contrib()`. Otherwise the caller
+#' names the tier as omitted. A row whose covariate is `NA` gets an `NA`
+#' prediction.
 #'
 #' @keywords internal
 #' @noRd
@@ -3921,6 +3922,210 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   t0 <- tr_id[rows]
   contrib[rows] <- A_omega_aug[cbind(rows, 2L * t0 + 1L)] +
     A_omega_aug[cbind(rows, 2L * t0 + 2L)] * x[rows]
+  contrib
+}
+
+#' Spatial response-column slope / coefficient contribution at `newdata` rows
+#'
+#' The `spatial_column_slope` tier of `spatial_slope(... | trait, mesh = ...)`
+#' and `spatial_coef(... | trait, mesh = ...)`. The engine routes this tier
+#' through the augmented SPDE block (`use_spde_slope == 1`,
+#' `use_spde_dep_slope == 1`, `use_spatial_column_slope == 1`) with exact
+#' projected unit-variance normalization at the response-column coordinates:
+#'
+#' * `omega_spde_aug` is `n_mesh x n_lhs_cols_spde` (one SPDE field per column
+#'   in the predictor basis, `src/gllvmTMB.cpp:1656`);
+#' * `Z_spde_aug` is `n_obs x n_lhs_cols_spde`, holding each named predictor
+#'   (plus a leading column of ones when `use$response_column_coef` includes
+#'   `"(Intercept)"`, `R/fit-multi.R:6297-6339`);
+#' * `A_column` has one projection row per response-column label and
+#'   `spatial_column_inv_sd(t) = 1 / sqrt((A_column Q_slope^{-1} A_column')(t, t))`
+#'   (`src/gllvmTMB.cpp:3243-3269`);
+#' * `A_omega_aug(o, j) = (A_proj %*% omega_spde_aug[, j])(o) * inv_sd(o)`
+#'   (`src/gllvmTMB.cpp:3533-3541`), and `eta` gets
+#'   `sum_j A_omega_aug(o, j) * Z_spde_aug(o, j)`
+#'   (`src/gllvmTMB.cpp:3638-3645`).
+#'
+#' When `newdata` supplies the mesh coordinate columns (`mesh$xy_cols`, and
+#' those names do not collide with the slope predictors), each row is projected
+#' onto the fitted mesh via `.gllvmTMB_spde_newdata_projector()` and rescaled
+#' by the exact projected variance `a(o)' Q_slope^{-1} a(o)` at those
+#' coordinates (with outside-hull rows remaining 0 after the projector's
+#' warning). Otherwise, when `newdata` carries the response-column factor
+#' (`object$trait_col`), each row uses the fitted column projection `A_column`
+#' and reported `spatial_column_variance_raw`, matching `report$eta` on
+#' training rows without needing coordinate columns in `newdata`.
+#'
+#' Returns `NULL` when the tier is not active or cannot be rebuilt (missing
+#' required predictor columns, partial or invalid coordinates, or neither
+#' coordinates nor response-column labels available), leaving the caller to
+#' name the tier as omitted. A row with an `NA` predictor value gets an `NA`
+#' prediction.
+#'
+#' @keywords internal
+#' @noRd
+.gllvmTMB_spatial_column_slope_newdata_contrib <- function(object, nd, tr_id) {
+  td <- object$tmb_data
+  flag_on <- function(name) {
+    v <- td[[name]]
+    length(v) == 1L && !is.na(v) && as.integer(v) == 1L
+  }
+  if (!is.list(td) || !flag_on("use_spatial_column_slope") ||
+        !flag_on("use_spde_slope") || !flag_on("use_spde_dep_slope")) {
+    return(NULL)
+  }
+  n_lhs <- as.integer(td$n_lhs_cols_spde %||% 0L)
+  n_traits <- as.integer(object$n_traits %||% 0L)
+  if (length(n_lhs) != 1L || is.na(n_lhs) || n_lhs < 1L ||
+        length(n_traits) != 1L || is.na(n_traits) || n_traits < 1L) {
+    return(NULL)
+  }
+
+  cols <- object$use$response_column_coef_basis %||%
+    object$use$phylo_dep_slope_cols %||%
+    colnames(td$Z_spde_aug)
+  if (!is.character(cols) || !identical(length(cols), n_lhs) ||
+        anyNA(cols) || !all(nzchar(cols))) {
+    return(NULL)
+  }
+  synthetic_intercept <- isTRUE(object$use$response_column_coef) &&
+    "(Intercept)" %in% cols
+  data_cols <- if (synthetic_intercept) {
+    setdiff(cols, "(Intercept)")
+  } else {
+    cols
+  }
+  if (!all(data_cols %in% names(nd))) return(NULL)
+
+  mesh <- object$mesh
+  par <- object$tmb_obj$env$last.par.best
+  om <- par[names(par) == "omega_spde_aug"]
+  n_mesh <- as.integer(td$n_mesh %||% ncol(td$A_column) %||% 0L)
+  if (length(n_mesh) != 1L || is.na(n_mesh) || n_mesh < 1L ||
+        length(om) != n_mesh * n_lhs) {
+    return(NULL)
+  }
+  om_mat <- matrix(om, nrow = n_mesh, ncol = n_lhs)
+
+  n_nd <- nrow(nd)
+  Z <- matrix(0, nrow = n_nd, ncol = n_lhs)
+  for (j in seq_len(n_lhs)) {
+    col <- cols[j]
+    Z[, j] <- if (synthetic_intercept && identical(col, "(Intercept)")) {
+      rep(1, n_nd)
+    } else {
+      as.numeric(nd[[col]])
+    }
+  }
+
+  xy_cols <- if (is.list(mesh)) mesh$xy_cols else NULL
+  xy_is_predictor <- is.character(xy_cols) && any(xy_cols %in% data_cols)
+  xy_present <- if (is.character(xy_cols) && length(xy_cols) == 2L &&
+                      !xy_is_predictor) {
+    xy_cols %in% names(nd)
+  } else {
+    logical(0)
+  }
+  has_xy <- length(xy_present) == 2L && all(xy_present)
+  if (length(xy_present) == 2L && any(xy_present) && !has_xy &&
+        !all(xy_cols[xy_present] %in% names(object$data))) {
+    return(NULL)
+  }
+
+  if (has_xy) {
+    if (n_nd == 0L) return(numeric(0))
+    A_nd <- .gllvmTMB_spde_newdata_projector(object, nd)
+    if (is.null(A_nd) || !identical(ncol(A_nd), n_mesh)) return(NULL)
+
+    kappa_s <- as.numeric(
+      object$report$kappa_s %||% exp(par[names(par) == "log_kappa_spde"])
+    )
+    if (length(kappa_s) != 1L || !is.finite(kappa_s) || kappa_s <= 0) {
+      return(NULL)
+    }
+    M0 <- td$spde_M0 %||% mesh$spde$c0
+    M1 <- td$spde_M1 %||% mesh$spde$g1
+    M2 <- td$spde_M2 %||% mesh$spde$g2
+    if (is.null(M0) || is.null(M1) || is.null(M2)) return(NULL)
+    kappa_s2 <- kappa_s * kappa_s
+    kappa_s4 <- kappa_s2 * kappa_s2
+    Q_slope <- kappa_s4 * M0 + 2 * kappa_s2 * M1 + M2
+
+    loc_key <- sprintf(
+      "%.17g\r%.17g",
+      as.numeric(nd[[xy_cols[1L]]]),
+      as.numeric(nd[[xy_cols[2L]]])
+    )
+    uniq_idx <- !duplicated(loc_key)
+    map_idx <- match(loc_key, loc_key[uniq_idx])
+    A_u <- A_nd[uniq_idx, , drop = FALSE]
+    At_u <- as.matrix(Matrix::t(A_u))
+    Qinv_At <- tryCatch(
+      as.matrix(Matrix::solve(Q_slope, At_u)),
+      error = function(e) NULL
+    )
+    if (is.null(Qinv_At) || !identical(dim(Qinv_At), dim(At_u))) return(NULL)
+
+    var_u <- colSums(At_u * Qinv_At)
+    row_mass_u <- as.numeric(Matrix::rowSums(A_u))
+    inside_u <- is.finite(row_mass_u) & abs(row_mass_u) >= 1e-8 &
+      is.finite(var_u) & var_u > 0
+    inv_sd_u <- numeric(length(var_u))
+    inv_sd_u[inside_u] <- 1 / sqrt(var_u[inside_u])
+    inv_sd <- inv_sd_u[map_idx]
+
+    Ao <- as.matrix(A_nd %*% om_mat)
+    A_omega_aug <- Ao * inv_sd
+    contrib <- numeric(n_nd)
+    for (j in seq_len(n_lhs)) {
+      contrib <- contrib + A_omega_aug[, j] * Z[, j]
+    }
+    return(contrib)
+  }
+
+  ## No coordinate columns in newdata: look up each row's response-column
+  ## projection from the labelled column mesh / A_column and rescale with the
+  ## template's reported projected variances.
+  if (is.null(object$trait_col) || !object$trait_col %in% names(nd) ||
+        length(tr_id) != n_nd) {
+    return(NULL)
+  }
+  if (n_nd == 0L) return(numeric(0))
+  ok <- !is.na(tr_id) & tr_id >= 0L & tr_id < n_traits
+  if (!any(ok)) return(NULL)
+
+  trait_labels <- object$use$phylo_column_slope_labels %||%
+    levels(object$data[[object$trait_col]])
+  A_col <- NULL
+  if (is.list(mesh) && !is.null(mesh$A_st) && !is.null(mesh$row_labels) &&
+        is.character(trait_labels) && length(trait_labels) == n_traits) {
+    ord <- match(trait_labels, mesh$row_labels)
+    if (!anyNA(ord) && identical(ncol(mesh$A_st), n_mesh)) {
+      A_col <- mesh$A_st[ord, , drop = FALSE]
+    }
+  }
+  if (is.null(A_col) && !is.null(td$A_column) &&
+        identical(dim(td$A_column), c(n_traits, n_mesh))) {
+    A_col <- td$A_column
+  }
+  if (is.null(A_col)) return(NULL)
+
+  var_raw <- as.numeric(object$report$spatial_column_variance_raw)
+  if (length(var_raw) != n_traits || any(!is.finite(var_raw)) ||
+        any(var_raw <= 0)) {
+    return(NULL)
+  }
+  inv_sd_col <- 1 / sqrt(var_raw)
+  B_col <- as.matrix(A_col %*% om_mat) * inv_sd_col
+
+  contrib <- rep(NA_real_, n_nd)
+  rows <- which(ok)
+  t1 <- tr_id[rows] + 1L
+  acc <- numeric(length(rows))
+  for (j in seq_len(n_lhs)) {
+    acc <- acc + B_col[t1, j] * Z[rows, j]
+  }
+  contrib[rows] <- acc
   contrib
 }
 
@@ -4661,6 +4866,22 @@ predict.gllvmTMB_multi <- function(
           hit <- TRUE
         }
         if (hit) added <- c(added, "re_int")
+      }
+
+      ## spatial_column_slope: the response-column SPDE slope / coefficient
+      ## tier of `spatial_slope(... | trait, mesh = ...)` and
+      ## `spatial_coef(... | trait, mesh = ...)` (#1138). The template runs it
+      ## through the `use_spde_slope` / `use_spde_dep_slope` block with exact
+      ## projected unit-variance rescaling (`spatial_column_inv_sd`), so all
+      ## three switches are accounted for here.
+      spatial_column_slope_contrib <-
+        .gllvmTMB_spatial_column_slope_newdata_contrib(object, nd, tr_id)
+      if (!is.null(spatial_column_slope_contrib)) {
+        eta <- eta + spatial_column_slope_contrib
+        added <- c(
+          added,
+          "spatial_column_slope", "spde_slope", "spde_dep_slope"
+        )
       }
 
       ## spde_dep_slope: the per-trait intercept and slope fields of

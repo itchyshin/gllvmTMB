@@ -113,34 +113,36 @@ loading_profile <- function(fit,
                             grid_extent = 6,
                             conf_level  = 0.95) {
 
-  if (!inherits(fit, "gllvmTMB_multi"))
-    cli::cli_abort("{.code fit} must be a multi-trait {.fun gllvmTMB} fit.")
+  if (!inherits(fit, "gllvmTMB_multi") || !is.list(fit))
+    cli::cli_abort(c(
+      "{.code fit} must be a multi-trait {.fun gllvmTMB} fit.",
+      ">" = "Use a fitted multivariate gllvmTMB model."
+    ))
   .temporal_assert_no_iid_inference(fit, "loading_profile")
   .gllvmTMB_mspl_assert_inference(fit, "loading_profile")
   .gllvmTMB_require_unweighted_inference(fit, "loading_profile")
-  level <- match.arg(level, c("unit", "unit_obs", "B", "W"))
+  level <- .loading_choice(level, c("unit", "unit_obs", "B", "W"), "level")
+  .loading_check_conf_level(conf_level)
+  .loading_check_count(n_grid, "n_grid", minimum = 3L)
+  if (!.loading_finite_scalar(grid_extent) || grid_extent <= 0)
+    cli::cli_abort(c(
+      "{.arg grid_extent} must be a single finite positive number.",
+      ">" = "Use a positive grid width such as {.code grid_extent = 6}."
+    ))
   internal_level <- .normalise_level(level, arg_name = "level")
   lam_name <- paste0("Lambda_", internal_level)
-  if (is.null(fit$report[[lam_name]]))
-    cli::cli_abort("Fit has no {.code {lam_name}} to profile.")
-  Lambda <- as.matrix(fit$report[[lam_name]])
+  inputs <- .loading_fit_matrix(fit, internal_level, "profile")
+  Lambda <- inputs[["Lambda"]]
   n_traits <- nrow(Lambda)
   K        <- ncol(Lambda)
+  M_user <- inputs[["M"]]
 
   ## Trait/axis names (same fallback chain as loading_ci)
-  axis_names  <- colnames(Lambda); if (is.null(axis_names))
-    axis_names  <- paste0("LV", seq_len(K))
-  trait_names <- rownames(Lambda)
-  if (is.null(trait_names))
-    trait_names <- rownames(fit$lambda_constraint[[internal_level]])
-  if (is.null(trait_names) && !is.null(fit$trait_col) &&
-      !is.null(fit$data) && !is.null(fit$data[[fit$trait_col]]))
-    trait_names <- levels(fit$data[[fit$trait_col]])
-  if (is.null(trait_names))
-    trait_names <- paste0("trait_", seq_len(n_traits))
+  labels <- .loading_labels(fit, Lambda, M_user)
+  axis_names <- labels[["axis"]]
+  trait_names <- labels[["trait"]]
 
   ## Identify pinned entries (those have nothing to profile)
-  M_user <- fit$lambda_constraint[[internal_level]]
   is_pinned <- if (is.null(M_user))
     matrix(FALSE, n_traits, K) else !is.na(M_user)
 
@@ -153,18 +155,30 @@ loading_profile <- function(fit,
   if (is.null(entries)) {
     free_idx <- which(!is_pinned, arr.ind = TRUE)
   } else {
-    if (!is.matrix(entries) && !is.data.frame(entries))
-      cli::cli_abort("{.arg entries} must be a 2-column matrix or data.frame of (i, k).")
-    free_idx <- as.matrix(entries[, 1:2, drop = FALSE])
+    if ((!is.matrix(entries) && !is.data.frame(entries)) || ncol(entries) != 2L)
+      cli::cli_abort(c(
+        "{.arg entries} must be a 2-column matrix or data.frame of (i, k).",
+        ">" = "Use one row per loading, with trait index first and axis index second."
+      ))
+    if (is.data.frame(entries) && !all(vapply(entries, function(v)
+        is.numeric(v) && is.null(dim(v)), logical(1))))
+      cli::cli_abort(c(
+        "{.arg entries} must contain finite integer indices.",
+        ">" = "Use two numeric columns of one-based trait and axis indices."
+      ))
+    free_idx <- as.matrix(entries)
+    if (!is.numeric(free_idx) || any(!is.finite(free_idx)) ||
+        any(free_idx != floor(free_idx)) || any(free_idx < 1) ||
+        any(free_idx[, 1L] > n_traits) || any(free_idx[, 2L] > K))
+      cli::cli_abort(c(
+        "{.arg entries} must contain finite integer indices within the loading dimensions.",
+        ">" = "Use trait indices from 1 to {n_traits} and axis indices from 1 to {K}."
+      ))
     storage.mode(free_idx) <- "integer"
     ## An explicit selector must name a free loading. Refitting a pinned or
     ## engine-fixed entry would replace its constraint with each grid value
     ## and profile a different model.
-    in_range <- !is.na(free_idx[, 1L]) & !is.na(free_idx[, 2L]) &
-      free_idx[, 1L] >= 1L & free_idx[, 1L] <= n_traits &
-      free_idx[, 2L] >= 1L & free_idx[, 2L] <= K
-    hit <- rep(FALSE, nrow(free_idx))
-    hit[in_range] <- is_pinned[free_idx[in_range, , drop = FALSE]]
+    hit <- is_pinned[free_idx]
     if (any(hit)) {
       bad <- paste0("(", free_idx[hit, 1L], ", ", free_idx[hit, 2L], ")")
       cli::cli_abort(c(
@@ -175,18 +189,40 @@ loading_profile <- function(fit,
     }
   }
   if (nrow(free_idx) == 0L)
-    cli::cli_abort("No free entries to profile.")
+    cli::cli_abort(c(
+      "No free entries to profile.",
+      ">" = "Select at least one free loading or check the fitted constraints."
+    ))
 
   ## Per-entry scale for grid: Wald SE if available, else heuristic
   ## proportional to |estimate|. The heuristic is generous (so the
   ## grid usually brackets the LR crit on both sides).
-  pd_ok <- isTRUE(fit$sd_report$pdHess)
+  pd_ok <- .loading_pd_ok(fit)
   if (pd_ok) {
+    .loading_check_vcov(fit)
     se_info  <- .lambda_se_at_mle(fit, internal_level)
-    se_mat   <- se_info$se_lambda
+    se_mat   <- se_info[["se_lambda"]]
+    if (!is.matrix(se_mat) || !is.numeric(se_mat) ||
+        !identical(dim(se_mat), dim(Lambda)))
+      cli::cli_abort(c(
+        "Profile loading standard errors must match the loading dimensions.",
+        ">" = "Check the loading Jacobian and fixed-parameter covariance."
+      ))
+    ## An unavailable or zero SE cannot define a nondegenerate grid.
+    bad_scale <- !is.finite(se_mat) | se_mat <= 0
+    se_mat[bad_scale] <- abs(Lambda[bad_scale]) / 2 + 0.5
   } else {
     se_mat <- abs(Lambda) / 2 + 0.5
   }
+  half_width <- grid_extent / 2 * se_mat[free_idx]
+  centres <- Lambda[free_idx]
+  if (any(!is.finite(half_width)) || any(half_width <= 0) ||
+      any(!is.finite(centres - half_width)) || any(!is.finite(centres + half_width)) ||
+      any(centres - half_width >= centres) || any(centres + half_width <= centres))
+    cli::cli_abort(c(
+      "Profile grid endpoints must be finite and distinct and strictly bracket the estimate.",
+      ">" = "Choose a representable grid_extent and check the loading scale."
+    ))
 
   full_formula <- .reconstruct_multi_formula(fit)
   arg_canon <- if (internal_level == "B") "unit" else "unit_obs"
@@ -233,11 +269,11 @@ loading_profile <- function(fit,
     ## to an unidentified rotation (#613). fit$lambda_constraint is keyed by the
     ## internal B/W name; translate to the public unit/unit_obs key.
     other_internal <- if (internal_level == "B") "W" else "B"
-    if (!is.null(fit$lambda_constraint[[other_internal]])) {
+    if (!is.null(fit[["lambda_constraint"]][[other_internal]])) {
       other_canon <- if (other_internal == "B") "unit" else "unit_obs"
-      lc_test[[other_canon]] <- fit$lambda_constraint[[other_internal]]
+      lc_test[[other_canon]] <- fit[["lambda_constraint"]][[other_internal]]
     }
-    call_args <- c(list(formula = full_formula, data = fit$data), refit_args)
+    call_args <- c(list(formula = full_formula, data = fit[["data"]]), refit_args)
     call_args$lambda_constraint <- lc_test
     ## The rebuilt formula uses the rr()/diag() keywords; the notices about
     ## them are about syntax the caller did not write. The fit being profiled
@@ -248,25 +284,30 @@ loading_profile <- function(fit,
     )
     if (inherits(fit_test, "error"))
       return(note_failure(.bootstrap_failure_reason(fit_test)))
-    if (isTRUE(fit_test$opt$convergence != 0L))
+    convergence <- fit_test[["opt"]][["convergence"]]
+    if (!.loading_finite_scalar(convergence) || convergence != 0L)
       return(note_failure(paste0("the optimiser did not converge (code ",
-                                 fit_test$opt$convergence, ")")))
+                                 paste(convergence, collapse = ", "), ")")))
     if (ridged) {
-      nll <- fit_test$objective_components$optimization_nll
-      if (length(nll) != 1L || !is.finite(nll))
+      nll <- fit_test[["objective_components"]][["optimization_nll"]]
+      if (!.loading_finite_scalar(nll))
         return(note_failure("the penalised objective was not available"))
       if (ridge_on_held) nll <- nll + 0.5 * c^2 / ridge_tau^2
-      return(nll)
+    } else {
+      nll <- tryCatch(-as.numeric(stats::logLik(fit_test)),
+                      error = function(e) NA_real_)
     }
-    -as.numeric(stats::logLik(fit_test))    # NEGATIVE logLik (objective)
+    if (!.loading_finite_scalar(nll))
+      return(note_failure("the refit objective was not finite"))
+    nll
   }
 
   ## The fitted model's own objective, on the same scale the worker returns:
   ## the penalised optimisation NLL for a ridged fit, else -logLik.
   fit_obj <- tryCatch({
-    v <- if (ridged) fit$objective_components$optimization_nll
+    v <- if (ridged) fit[["objective_components"]][["optimization_nll"]]
          else -as.numeric(stats::logLik(fit))
-    if (length(v) == 1L && is.finite(v)) as.numeric(v) else NA_real_
+    if (.loading_finite_scalar(v)) as.numeric(v) else NA_real_
   }, error = function(e) NA_real_)
 
   ## Build curve for each entry
@@ -338,9 +379,7 @@ loading_profile <- function(fit,
 #' @keywords internal
 #' @noRd
 .invert_profile_loadings <- function(x) {
-  if (!inherits(x, "profile_loadings"))
-    cli::cli_abort("{.code x} must be a {.cls profile_loadings} object.")
-  conf_level <- attr(x, "conf_level") %||% unique(x$conf_level)
+  conf_level <- .loading_profile_level(x)
   cutoff <- stats::qchisq(conf_level, df = 1L)
 
   ## Per-entry interpolation
@@ -358,8 +397,12 @@ loading_profile <- function(fit,
     ## the minimum can lie elsewhere. Splitting at the original estimate
     ## then produces wrong bounds (e.g. lower > estimate). Splitting at
     ## the profile minimum gives the correct CI.
-    min_idx <- which.min(d$objective)
-    if (length(min_idx) == 0L || !is.finite(d$objective[min_idx]))
+    objective <- d[["objective"]]
+    available <- is.finite(objective) & is.finite(dv)
+    objective[!available] <- NA_real_
+    dv[!available] <- NA_real_
+    min_idx <- which.min(objective)
+    if (length(min_idx) == 0L || !is.finite(objective[min_idx]))
       return(data.frame(
         trait = d$trait[1L], axis = d$axis[1L],
         i = d$i[1L], k = d$k[1L],
@@ -368,8 +411,8 @@ loading_profile <- function(fit,
         stringsAsFactors = FALSE
       ))
     profile_mle <- pv[min_idx]
-    left  <- which(pv < profile_mle & dv > cutoff)
-    right <- which(pv > profile_mle & dv > cutoff)
+    left  <- which(pv < profile_mle & is.finite(dv) & dv > cutoff)
+    right <- which(pv > profile_mle & is.finite(dv) & dv > cutoff)
     lower <- if (length(left) > 0L) {
       ## Interpolate between the rightmost left-out point and its successor
       lo <- max(left)
@@ -409,6 +452,46 @@ loading_profile <- function(fit,
   do.call(rbind, out)
 }
 
+## Both inversion and plotting require a single confidence level and a
+## well-formed grid. Failed refits are represented by missing objectives.
+.loading_profile_level <- function(x) {
+  if (!inherits(x, "profile_loadings") || !is.data.frame(x))
+    cli::cli_abort(c(
+      "{.code x} must be a {.cls profile_loadings} object.",
+      ">" = "Use the result of loading_profile()."
+    ))
+  required <- c("trait", "axis", "i", "k", "profile_value", "objective",
+                "delta_deviance", "estimate")
+  if (!nrow(x) || !all(required %in% names(x)) || anyDuplicated(names(x)))
+    cli::cli_abort(c(
+      "A nonempty loading profile with all required columns is required.",
+      ">" = "Use the complete profile_loadings table returned by loading_profile()."
+    ))
+  level_col <- x[["conf_level"]]
+  conf_level <- attr(x, "conf_level", exact = TRUE)
+  if (is.null(conf_level) && !is.null(level_col) && is.null(dim(level_col)))
+    conf_level <- unique(level_col)
+  .loading_check_conf_level(conf_level)
+  if (!is.null(level_col) && (!is.numeric(level_col) || !is.null(dim(level_col)) ||
+      any(!is.finite(level_col)) || any(level_col != conf_level)))
+    cli::cli_abort(c(
+      "Profile conf_level values must agree with the stored confidence level.",
+      ">" = "Use a profile computed at one confidence level."
+    ))
+  numeric_cols <- c("i", "k", "profile_value", "objective", "delta_deviance", "estimate")
+  if (!all(vapply(x[numeric_cols], function(v) is.numeric(v) && is.null(dim(v)), logical(1))) ||
+      any(!is.finite(x[["profile_value"]])) || any(!is.finite(x[["estimate"]])) ||
+      any(!is.finite(x[["i"]])) || any(!is.finite(x[["k"]])) ||
+      any(x[["i"]] < 1 | x[["i"]] != floor(x[["i"]])) ||
+      any(x[["k"]] < 1 | x[["k"]] != floor(x[["k"]])) ||
+      anyNA(x[["trait"]]) || anyNA(x[["axis"]]))
+    cli::cli_abort(c(
+      "Profile columns must contain numeric curves, finite estimates and grid values, and positive integer indices.",
+      ">" = "Check the profile table and retain the original one-based loading indices."
+    ))
+  conf_level
+}
+
 
 #' Plot a profile_loadings object (LR U-shape per entry)
 #'
@@ -427,9 +510,18 @@ loading_profile <- function(fit,
 #'
 #' @export
 plot.profile_loadings <- function(x, interval = TRUE, ...) {
+  if (!is.logical(interval) || length(interval) != 1L ||
+      !is.null(dim(interval)) || is.na(interval))
+    cli::cli_abort(c(
+      "{.arg interval} must be a single nonmissing logical value.",
+      ">" = "Use TRUE to draw bounds or FALSE to omit them."
+    ))
+  conf_level <- .loading_profile_level(x)
   if (!requireNamespace("ggplot2", quietly = TRUE))
-    cli::cli_abort("{.pkg ggplot2} is required for {.fn plot.profile_loadings}.")
-  conf_level <- attr(x, "conf_level") %||% unique(x$conf_level)
+    cli::cli_abort(c(
+      "{.pkg ggplot2} is required for {.fn plot.profile_loadings}.",
+      ">" = "Install ggplot2 before plotting a loading profile."
+    ))
   cutoff <- stats::qchisq(conf_level, df = 1L)
   estimates <- unique(x[, c("trait", "axis", "i", "k", "estimate"), drop = FALSE])
   estimates$.facet <- paste(estimates$trait, estimates$axis, sep = " | ")

@@ -40,24 +40,51 @@
 #' @keywords internal
 #' @noRd
 .procrustes_align_lambda <- function(L_boot, L_ref) {
-  if (is.null(L_boot) || is.null(L_ref)) return(L_boot)
-  if (!identical(dim(L_boot), dim(L_ref))) return(L_boot)
-  if (ncol(L_ref) < 1L) return(L_boot)
+  if (!.loading_valid_matrix(L_boot) || !.loading_valid_matrix(L_ref) ||
+      !identical(dim(L_boot), dim(L_ref)))
+    cli::cli_abort(c(
+      "{.arg L_boot} and {.arg L_ref} must be nonempty finite numeric matrices with identical dimensions.",
+      ">" = "Use loading matrices with the same trait and axis ordering."
+    ))
   cross <- crossprod(L_boot, L_ref)
-  s <- tryCatch(svd(cross), error = function(e) NULL)
-  if (is.null(s)) return(L_boot)
-  Q <- s$u %*% t(s$v)
-  L_boot %*% Q
+  s <- if (all(is.finite(cross)))
+    tryCatch(svd(cross), error = function(e) NULL) else NULL
+  if (is.null(s) || any(!is.finite(s[["d"]])))
+    cli::cli_abort(c(
+      "Procrustes alignment could not compute a finite singular value decomposition.",
+      ">" = "Check the loading magnitudes or discard the failed bootstrap replicate."
+    ))
+  Q <- s[["u"]] %*% t(s[["v"]])
+  aligned <- L_boot %*% Q
+  if (any(!is.finite(aligned)))
+    cli::cli_abort(c(
+      "Procrustes alignment produced non-finite loadings.",
+      ">" = "Check the loading magnitudes or discard the failed bootstrap replicate."
+    ))
+  aligned
 }
 
 .loading_bootstrap_scale_guard <- function(Lambda,
                                            multiplier = 5,
                                            absolute_floor = 2) {
-  max_loading <- suppressWarnings(max(abs(Lambda), na.rm = TRUE))
-  if (!is.finite(max_loading)) {
-    max_loading <- 0
-  }
-  max(multiplier * max_loading, absolute_floor)
+  if (!.loading_valid_matrix(Lambda))
+    cli::cli_abort(c(
+      "{.arg Lambda} must be a nonempty finite numeric matrix.",
+      ">" = "Use the fitted reference loading matrix before screening replicates."
+    ))
+  if (!.loading_finite_scalar(multiplier) || multiplier <= 0 ||
+      !.loading_finite_scalar(absolute_floor) || absolute_floor < 0)
+    cli::cli_abort(c(
+      "{.arg multiplier} must be positive and {.arg absolute_floor} nonnegative; both must be finite scalars.",
+      ">" = "Use a positive multiplier and a finite nonnegative absolute floor."
+    ))
+  guard <- max(multiplier * max(abs(Lambda)), absolute_floor)
+  if (!is.finite(guard))
+    cli::cli_abort(c(
+      "The bootstrap loading scale guard must be finite.",
+      ">" = "Reduce the multiplier or check the magnitude of the fitted loadings."
+    ))
+  guard
 }
 
 
@@ -91,55 +118,44 @@
                                   conf_level = 0.95,
                                   nsim       = 999L,
                                   seed       = NULL) {
+  if (!inherits(fit, "gllvmTMB_multi") || !is.list(fit))
+    cli::cli_abort(c(
+      "{.code fit} must be a multi-trait {.fun gllvmTMB} fit.",
+      ">" = "Use a fitted multivariate gllvmTMB model."
+    ))
   .temporal_assert_no_iid_inference(fit, ".loading_ci_bootstrap")
   .structured_rho_refit_assert(fit, ".loading_ci_bootstrap")
 
-  if (!inherits(fit, "gllvmTMB_multi"))
-    cli::cli_abort("{.code fit} must be a multi-trait {.fun gllvmTMB} fit.")
-
-  level <- match.arg(level)
+  level <- .loading_choice(level, c("unit", "unit_obs"), "level")
+  .loading_check_conf_level(conf_level)
+  nsim <- .loading_check_count(nsim, "nsim")
+  if (!is.null(seed) && (!.loading_finite_scalar(seed) ||
+      abs(seed) > .Machine$integer.max || seed != trunc(seed)))
+    cli::cli_abort(c(
+      "{.arg seed} must be NULL or a single finite integer in the R integer range.",
+      ">" = "Use a representable whole-number seed, or NULL to use the current RNG state."
+    ))
   internal_level <- .normalise_level(level, arg_name = "level")
   canonical_level <- .canonical_level_name(internal_level)
-  lam_name <- paste0("Lambda_", internal_level)
-
-  if (is.null(fit$report[[lam_name]]))
-    cli::cli_abort(c(
-      "Fit has no {.code {lam_name}} to bootstrap.",
-      i = "Refit with a {.fn latent} term at {.code level = {.val {level}}}."
-    ))
+  inputs <- .loading_fit_matrix(fit, internal_level, "bootstrap")
+  Lambda <- inputs[["Lambda"]]
 
   ## Identifiability gate -- the same gate the Wald paths use.
-  M_user <- fit$lambda_constraint[[internal_level]]
+  M_user <- inputs[["M"]]
   if (is.null(M_user) || sum(!is.na(M_user)) == 0L)
     cli::cli_abort(c(
       "Per-entry bootstrap CIs on {.code Lambda} are well-defined only for confirmatory fits.",
       i = "This fit has no {.code lambda_constraint} pins at level {.val {level}}; {.code Lambda} is identified only up to rotation.",
-      i = "Build a constraint with {.fn confirmatory_lambda} or {.fn suggest_lambda_constraint} and refit."
+      ">" = "Build a constraint with {.fn confirmatory_lambda} or {.fn suggest_lambda_constraint} and refit."
     ))
 
-  if (!is.numeric(conf_level) || length(conf_level) != 1L || !is.finite(conf_level) ||
-      conf_level <= 0 || conf_level >= 1)
-    cli::cli_abort("{.code conf_level} must be a single number in (0, 1).")
-
-  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1)
-    cli::cli_abort("{.code nsim} must be a single positive integer.")
-  nsim <- as.integer(nsim)
-
   ## ---- Reference Lambda and labels (shared with Wald path) ----
-  Lambda <- as.matrix(fit$report[[lam_name]])
   n_traits <- nrow(Lambda)
   d        <- ncol(Lambda)
-
-  axis_names  <- colnames(Lambda)
-  if (is.null(axis_names))  axis_names  <- paste0("LV", seq_len(d))
-  trait_names <- rownames(Lambda)
-  if (is.null(trait_names))
-    trait_names <- rownames(fit$lambda_constraint[[internal_level]])
-  if (is.null(trait_names) && !is.null(fit$trait_col) &&
-      !is.null(fit$data) && !is.null(fit$data[[fit$trait_col]]))
-    trait_names <- levels(fit$data[[fit$trait_col]])
-  if (is.null(trait_names))
-    trait_names <- paste0("trait_", seq_len(n_traits))
+  labels <- .loading_labels(fit, Lambda, M_user)
+  axis_names <- labels[["axis"]]
+  trait_names <- labels[["trait"]]
+  scale_guard <- .loading_bootstrap_scale_guard(Lambda)
 
   est    <- as.numeric(Lambda)
   pinned <- as.logical(!is.na(M_user))
@@ -147,30 +163,31 @@
   ## ---- Simulate response vectors (reuse the parametric simulator) ----
   .gllvmTMB_local_seed(seed)
   Y_sim <- simulate(fit, nsim = nsim)
-  if (!is.matrix(Y_sim) || ncol(Y_sim) != nsim)
-    cli::cli_abort(
-      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix."
-    )
+  if (!is.matrix(Y_sim) || !nrow(Y_sim) || ncol(Y_sim) != nsim)
+    cli::cli_abort(c(
+      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix.",
+      ">" = "Check the response simulator and the requested replicate count."
+    ))
 
   ## ---- Refit machinery: same approach as bootstrap_Sigma() ----
   response <- .bootstrap_response_setup(fit)
   formula <- response$formula
-  trait   <- fit$trait_col
-  site    <- fit$unit_col
-  species <- fit$species_col
-  family  <- if (!is.null(fit$family_input)) fit$family_input else fit$family
+  trait   <- fit[["trait_col"]]
+  site    <- fit[["unit_col"]]
+  species <- fit[["species_col"]]
+  family  <- if (!is.null(fit[["family_input"]])) fit[["family_input"]] else fit[["family"]]
 
   ## Auxiliary args to forward: phylo_vcv, mesh, lambda_constraint (the
   ## last is essential -- otherwise the confirmatory pins are dropped
   ## and Lambda would be identified only up to rotation).
   aux <- list(
     weights = response$weights,
-    known_sigma_eps = fit$known_sigma_eps,
-    missing = response$missing,
-    phylo_vcv         = fit$phylo_vcv,
-    phylo_tree        = fit$phylo_tree,
-    mesh              = fit$mesh,
-    lambda_constraint = fit$lambda_constraint
+    known_sigma_eps = fit[["known_sigma_eps"]],
+    missing = response[["missing"]],
+    phylo_vcv         = fit[["phylo_vcv"]],
+    phylo_tree        = fit[["phylo_tree"]],
+    mesh              = fit[["mesh"]],
+    lambda_constraint = fit[["lambda_constraint"]]
   )
   aux <- aux[!vapply(aux, is.null, logical(1))]
 
@@ -187,7 +204,7 @@
   ## is meaningless). The multiplier catches orders-of-magnitude
   ## inflation, while the floor avoids truncating legitimate percentile
   ## tails when the fitted loading scale is genuinely small.
-  scale_guard <- .loading_bootstrap_scale_guard(Lambda)
+  ## The reference guard was validated before consuming any RNG state.
 
   for (b in seq_len(nsim)) {
     dat <- .bootstrap_response_data(response, Y_sim[, b])
@@ -203,9 +220,10 @@
       suppressMessages(suppressWarnings(do.call(gllvmTMB, call_args))),
       error = function(e) NULL
     )
-    if (is.null(fit_b) ||
-        !inherits(fit_b, "gllvmTMB_multi") ||
-        !isTRUE(fit_b$opt$convergence == 0L)) {
+    if (!inherits(fit_b, "gllvmTMB_multi") || !is.list(fit_b) ||
+        !is.list(fit_b[["opt"]]) ||
+        !.loading_finite_scalar(fit_b[["opt"]][["convergence"]]) ||
+        fit_b[["opt"]][["convergence"]] != 0L) {
       n_failed <- n_failed + 1L
       next
     }
@@ -215,7 +233,7 @@
                                    rotate = "none")),
       error = function(e) NULL
     )
-    if (is.null(L_boot) || !is.matrix(L_boot) ||
+    if (!.loading_valid_matrix(L_boot) ||
         !identical(dim(L_boot), dim(Lambda))) {
       n_failed <- n_failed + 1L
       next
@@ -225,14 +243,19 @@
     ## bootstrap collapses to rotation noise (each replicate may sit in
     ## a different orthogonal-rotation neighbourhood of the same
     ## column space).
-    L_aligned <- .procrustes_align_lambda(L_boot, Lambda)
+    L_aligned <- tryCatch(.procrustes_align_lambda(L_boot, Lambda),
+                          error = function(e) NULL)
+    if (is.null(L_aligned)) {
+      n_failed <- n_failed + 1L
+      next
+    }
 
     ## Separation-corrupted-refit screen (see scale_guard comment above).
     ## A replicate that passes nlminb / pdHess but whose loadings are
     ## inflated by orders of magnitude is symptomatic of binary-probit
     ## quasi-separation. These percentile contributions distort the
     ## tails arbitrarily; drop them like a non-convergent refit.
-    if (max(abs(L_aligned), na.rm = TRUE) > scale_guard) {
+    if (max(abs(L_aligned)) > scale_guard) {
       n_failed <- n_failed + 1L
       next
     }

@@ -1,0 +1,47 @@
+# Check-log: residual SD lower limit, unused top levels, profile warning, bridge gaps (#2050, #1397, #1924, #488)
+
+**Goal.** Bring PRs #2190 and #2197 together on main `77fe55fa5`, correct the
+help that #2197 makes false, and record the Julia bridge gaps of #488.
+
+**Machine.** Totoro, R 4.6.1, `NOT_CRAN=true`, one thread per process, at most
+six processes. The package was installed with `R CMD INSTALL --no-docs` and each
+test file run with `testthat::test_file()`.
+
+**Test files.**
+
+| Source | Files | Result |
+|---|---|---|
+| merge of both PRs plus the help corrections | 260 (every ordinal and multinomial file, every file that names a changed function) | 259 pass; `test-phylo-signal-profile-full-h2.R` stopped in the new 1e-6 case |
+| final code | 22 (every file that names the fixed residual SD, the restart error or the bridge list) | all pass, one after a repair to the test itself; `test-sigma-eps-autosuppress-floor-2050.R` 51, `test-phylo-signal-profile-full-h2.R` 176, `test-julia-bridge.R` 691 with 21 skipped |
+| final code, `GLLVMTMB_HEAVY_TESTS=1` | 26 profile, phylogenetic-signal, ordinal, lognormal and missing-data files | 25 pass; `test-phylo-q-decomposition.R` was stopped after 17 minutes with 5 passes and no failure, so it is not finished |
+
+The stop at 1e-6 is described below; that case now uses a multiplier of 1e-4.
+
+**Units.** Five models were fitted with the response multiplied by 1, 1e-2,
+1e-3, 3e-4, 1e-4, 3e-5, 1e-5, 3e-6 and 1e-6, on main and on this branch.
+
+| Model | main | this branch |
+|---|---|---|
+| Gaussian `latent(site, d = 2)`; `indep(site)`; `latent(site)` with a site-species `indep()` | trait SDs drift from 1e-5 (0.3%) and are wrong at 1e-6 (for example 0.11 for 1.01) | the same trait SDs at every multiplier |
+| Gaussian `phylo_indep()` + `indep()` + observation-level `latent()` | H2 of trait 3 is 0.721 down to 1e-5, then 0.711 and 0.980 | 0.721 down to 3e-5; at 1e-5 and below every restart fails with an error |
+| lognormal `latent(site, d = 1)` | the same at every multiplier | the same as main, because lognormal traits keep the lower limit; without it the fit did not converge from 3e-5 down and SDs were about ten times too large at 1e-6 |
+
+**Bridge.** `bridge_capabilities()` of GLLVModels.jl main `0d6357752` was
+compared with `gllvm_julia_capabilities()`: 13 rows by default and 10 with
+`julia_bridge = TRUE`, all recorded, none unrecorded. The live test "live
+GLLVModels.jl bridge capabilities drift only through registered gates" passed
+through JuliaCall with Julia 1.10. The other live bridge tests were not run.
+
+**Help.** `roxygen2::roxygenise()` gives no difference for the topics changed
+here. It ran with roxygen2 7.3.3, while the package names 8.0.0, so 11 other
+topics differ in formatting. `confint.gllvmTMB_multi.Rd` differs in content: main
+already lacks the #2092 sentence on bootstrap support. It was left as it is.
+
+**Stale-wording scan.** `git grep -n -E 'residual_floor|absolute floor|max\(1e-3|1e-6 when'`
+over `R man vignettes docs/design NEWS.md tests` finds only the test that the
+note no longer says "absolute floor". Older dev-log pages and
+`dev/tree-axis-latent/run-fit.R` still state the old rule as history.
+
+**Not run.** The whole suite, `R CMD check`, pkgdown, other systems.
+
+**Claim boundary.** No row of the validation register moves to `covered`.

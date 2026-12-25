@@ -13827,7 +13827,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## the response; sqrt(machine epsilon) is used only when sd(y) is zero or not
 ## finite (#2050). For lognormal rows sigma_eps is on the log scale, which does
 ## not shrink with the units of the response, so the value stays at 1e-6 or
-## more: without that, a response in tiny units no longer converges.
+## more: without that, fits of a response in tiny units stopped converging.
 ## `lognormal` has one element per `log_sigma_eps` slot.
 .sigma_eps_autosuppress_pin <- function(data_sd, lognormal = FALSE) {
   pin <- if (is.finite(data_sd) && data_sd > 0) {

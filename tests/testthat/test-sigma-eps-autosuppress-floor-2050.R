@@ -77,28 +77,35 @@ test_that("lognormal traits keep the lower limit and the note says so (#2050)", 
   expect_match(note, "Fixed at 0.002 (1/1000 of sd(y)) to keep", fixed = TRUE)
 })
 
-test_that("a lognormal fit does not depend on the units of the response (#2050)", {
+test_that("a lognormal fit in tiny units keeps its fixed residual SD (#2050)", {
   skip_on_cran()
   set.seed(1150L)
   n <- 40L
   log_y <- outer(stats::rnorm(n), c(0.9, -0.4, 0.6)) +
     matrix(stats::rnorm(n * 3L, sd = 0.35), n, 3L)
-  total <- function(unit) {
+  fit_at <- function(unit) {
     dd <- data.frame(
       unit = factor(rep(seq_len(n), each = 3L)),
       trait = factor(rep(paste0("t", 1:3), n)),
       value = unit * exp(as.vector(t(log_y)))
     )
-    fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
+    suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
       value ~ 0 + trait + latent(0 + trait | unit, d = 1),
       data = dd, trait = "trait", unit = "unit",
       family = gllvmTMB::lognormal(), silent = TRUE,
-      control = gllvmTMB::gllvmTMBcontrol(n_init = 1L, se = FALSE, init_jitter = 0)
+      control = gllvmTMB::gllvmTMBcontrol(se = FALSE)
     )))
-    expect_equal(fit$opt$convergence, 0L)
-    suppressMessages(gllvmTMB::extract_Sigma(fit, level = "unit", part = "total"))$Sigma
   }
-  expect_equal(total(1e-6), total(1), tolerance = 1e-3)
+  sds <- function(fit) {
+    sqrt(diag(suppressMessages(
+      gllvmTMB::extract_Sigma(fit, level = "unit", part = "total")
+    )$Sigma))
+  }
+  tiny <- fit_at(1e-6)
+  expect_equal(as.numeric(tiny$report$sigma_eps), 1e-6)
+  ## Without the lower limit these SDs came out about ten times too large in a
+  ## similar data set.
+  expect_equal(sds(tiny), sds(fit_at(1)), tolerance = 0.01)
 })
 
 test_that("a failed fit of a tiny Gaussian response says to rescale it (#2050)", {

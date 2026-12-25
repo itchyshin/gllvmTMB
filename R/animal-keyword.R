@@ -423,6 +423,17 @@ animal_slope <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL) {
 
 # ---- Internal helper: pedigree -> A via Henderson (1976) ----------
 
+.gllvm_pedigree_ids <- function(x) {
+  ids <- as.character(x)
+  if (anyNA(ids) || any(ids == "")) {
+    cli::cli_abort(c(
+      "Found missing or empty individual IDs in {.arg pedigree}.",
+      ">" = "Replace {.code NA} and empty strings in the ID column with unique individual IDs."
+    ))
+  }
+  ids
+}
+
 #' Pedigree to additive-genetic relatedness matrix `A`
 #'
 #' Computes the dense numerator-relationship matrix \eqn{\mathbf A}
@@ -498,7 +509,7 @@ pedigree_to_A <- function(pedigree) {
     sire_col <- 2L
     dam_col <- 3L
   }
-  ids <- as.character(pedigree[[id_col]])
+  ids <- .gllvm_pedigree_ids(pedigree[[id_col]])
   sires <- as.character(pedigree[[sire_col]])
   dams <- as.character(pedigree[[dam_col]])
   ## Normalise missing-parent encodings: NA or "0" or "" -> NA.
@@ -518,7 +529,11 @@ pedigree_to_A <- function(pedigree) {
   ## (Assumes the user-supplied order is already valid OR can be made
   ## valid by a single founder-first pass; complex pedigrees may need
   ## external pre-sorting via e.g. nadiv::prepPed().)
-  parent_idx <- function(x) match(x, ids)
+  parent_idx <- function(x) {
+    idx <- match(x, ids)
+    idx[is.na(x)] <- NA_integer_
+    idx
+  }
   s_idx <- parent_idx(sires)
   d_idx <- parent_idx(dams)
   ## Detect forward-references (parent appearing AFTER offspring in
@@ -676,7 +691,7 @@ pedigree_to_Ainv_sparse <- function(pedigree) {
   }
   ## Build standardised data frame in MCMCglmm's (animal, sire, dam) order.
   ped_std <- data.frame(
-    animal = as.character(pedigree[[id_col]]),
+    animal = .gllvm_pedigree_ids(pedigree[[id_col]]),
     sire = as.character(pedigree[[sire_col]]),
     dam = as.character(pedigree[[dam_col]]),
     stringsAsFactors = FALSE

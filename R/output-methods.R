@@ -661,7 +661,9 @@ ordiplot.gllvmTMB_multi <- function(
 #' fitted report blocks: `rr_B`, `diag_B`, `rr_W`, `diag_W`, `diag_species`,
 #' `diag_cluster2`, `phylo_rr`, `phylo_diag`, `propto`, one `kernel_<name>`
 #' column per term of a fit with several named `kernel_*()` terms, one
-#' `re_int_<group>` column per `(1 | group)` random intercept, and `residual`.
+#' `re_int_<group>` column per `(1 | group)` random intercept,
+#' `spatial_rr` / `spatial_diag` for an intercept-only spatial field,
+#' `temporal_rr` / `temporal_diag` for a temporal state, and `residual`.
 #'
 #' A `(1 | group)` intercept is a single draw per group level added to every
 #' trait, so its column carries the same variance in every row. A `tree =`
@@ -685,12 +687,23 @@ ordiplot.gllvmTMB_multi <- function(
 #' responses are large. Non-Gaussian link-implicit residual shares are
 #' handled by [extract_proportions()], not by `VP()`.
 #'
+#' Intercept-only spatial fields enter on the linear-predictor scale. The
+#' SPDE engine stores a field-scale variance; `VP()` converts it with the
+#' Matérn \eqn{\nu = 1} continuum factor \eqn{1 / (4\pi\kappa^2)}, so a
+#' per-trait field contributes
+#' \eqn{\sigma_t^2 = \tau_t^{-2} / (4\pi\kappa^2)} and a
+#' `spatial_latent()` loading block contributes
+#' \eqn{\mathrm{rowSums}(\Lambda_{\mathrm{spa}}^2) / (4\pi\kappa^2)}.
+#' Temporal states are already on that scale: the AR1 / OU process has
+#' stationary variance 1, so the shared column is
+#' \eqn{\mathrm{rowSums}(\Lambda_{\mathrm{temporal}}^2)} and the diagonal
+#' column is the per-trait temporal variance from [extract_temporal()].
+#'
 #' Some active components are not partitioned: random-slope terms (their
 #' variance, intercept included, changes with the covariate value),
 #' response-column slopes and coefficients (likewise), the known sampling
-#' variance of `meta_V()` (it differs by observation), spatial fields (their
-#' variance is on the SPDE parameter scale) and temporal states
-#' ([extract_temporal()] reports their per-trait variances). `VP()` leaves
+#' variance of `meta_V()` (it differs by observation), and spatial slope
+#' fields (their variance changes with the covariate). `VP()` leaves
 #' each of them out, names them in a warning of class
 #' `gllvmTMB_vp_component_omitted`, and records them in the
 #' `"omitted_components"` attribute of the result. The shares are then
@@ -800,6 +813,26 @@ VP <- function(fit) {
       }
     }
   }
+  handled <- c("re_int", "propto", "kernel")
+  spatial <- .variance_share_spatial_components(fit)
+  if (!is.null(spatial$shared)) {
+    add_comp("spatial_rr", spatial$shared, label = "spatial_*() field")
+    handled <- c(handled, "spatial")
+  }
+  if (!is.null(spatial$unique)) {
+    add_comp("spatial_diag", spatial$unique, label = "spatial_*() field")
+    handled <- c(handled, "spatial")
+  }
+  temporal <- .variance_share_temporal_components(fit)
+  if (!is.null(temporal$shared)) {
+    add_comp("temporal_rr", temporal$shared, label = "temporal_*() state")
+    handled <- c(handled, "temporal")
+  }
+  if (!is.null(temporal$unique)) {
+    add_comp("temporal_diag", temporal$unique, label = "temporal_*() state")
+    handled <- c(handled, "temporal")
+  }
+
   ## Add only the observation-scale residual represented by sigma_eps. For
   ## non-Gaussian families the sigma_eps slot is not the canonical
   ## latent-scale residual; extract_proportions() is the family-aware
@@ -811,7 +844,7 @@ VP <- function(fit) {
 
   omitted <- c(
     omitted,
-    .variance_share_active_tiers(fit, handled = c("re_int", "propto", "kernel"))
+    .variance_share_active_tiers(fit, handled = unique(handled))
   )
   .variance_share_warn_omitted(
     omitted,
@@ -917,10 +950,169 @@ VP <- function(fit) {
   })
 }
 
+## Continuum Matérn nu = 1, d = 2 conversion from the SPDE field scale to
+## the linear-predictor scale: Var = field_scale / (4 * pi * kappa^2).
+.variance_share_matern_marginal_scale <- function(kappa) {
+  kappa <- as.numeric(kappa)[1L]
+  if (!is.finite(kappa) || kappa <= 0) {
+    return(NA_real_)
+  }
+  1 / (4 * pi * kappa^2)
+}
+
+.variance_share_spatial_slope_active <- function(fit) {
+  use <- fit$use %||% list()
+  any(vapply(
+    c("spde_slope", "spde_dep_slope", "spde_latent_slope",
+      "spatial_column_slope", "spde_indep_slope"),
+    function(flag) isTRUE(use[[flag]]),
+    logical(1)
+  ))
+}
+
+## Per-trait spatial variances on the linear-predictor scale. Returns NULL
+## when the fit has no intercept-only spatial field, when a spatial slope
+## is present (those stay omitted), or when the report slots needed for the
+## conversion are missing.
+.variance_share_spatial_components <- function(fit, report = NULL) {
+  if (!isTRUE(fit$use$spde) || .variance_share_spatial_slope_active(fit)) {
+    return(NULL)
+  }
+  report <- report %||% fit$report %||% list()
+  scale <- .variance_share_matern_marginal_scale(
+    report$kappa %||% fit$report$kappa
+  )
+  if (!is.finite(scale)) {
+    return(NULL)
+  }
+  trait_names <- levels(fit$data[[fit$trait_col]])
+  Tn <- length(trait_names)
+  out <- list()
+  if (isTRUE(fit$use$spatial_latent)) {
+    L <- report$Lambda_spde
+    if (is.null(L)) {
+      return(NULL)
+    }
+    shared <- rowSums(as.matrix(L)^2) * scale
+    if (length(shared) != Tn || anyNA(shared)) {
+      return(NULL)
+    }
+    out$shared <- as.numeric(shared)
+    if (isTRUE(fit$use$spatial_latent_unique)) {
+      sd <- report$sd_spde_unique
+      if (is.null(sd) && !is.null(report$log_tau_spde)) {
+        sd <- exp(-as.numeric(report$log_tau_spde))
+      }
+      unique_var <- as.numeric(sd)^2 * scale
+      if (length(unique_var) != Tn || anyNA(unique_var)) {
+        return(NULL)
+      }
+      out$unique <- unique_var
+    }
+  } else {
+    ltau <- report$log_tau_spde
+    if (is.null(ltau)) {
+      return(NULL)
+    }
+    unique_var <- exp(-2 * as.numeric(ltau)) * scale
+    if (length(unique_var) == 1L) {
+      unique_var <- rep(unique_var, Tn)
+    }
+    if (length(unique_var) != Tn || anyNA(unique_var)) {
+      return(NULL)
+    }
+    out$unique <- unique_var
+  }
+  out
+}
+
+## Per-trait temporal variances. The AR1 / OU state has stationary variance
+## 1, so shared variance is rowSums(Lambda_temporal^2) and the diagonal
+## variance is temporal_sd^2. Returns NULL when the fit has no temporal
+## term or the needed report / parameter slots are missing.
+.variance_share_temporal_components <- function(fit, report = NULL) {
+  if (!isTRUE(fit$temporal$active)) {
+    return(NULL)
+  }
+  report <- report %||% fit$report %||% list()
+  trait_names <- levels(fit$data[[fit$trait_col]])
+  Tn <- length(trait_names)
+  mode <- fit$temporal$mode %||% ""
+  rank <- if (identical(mode, "dep")) Tn else as.integer(fit$temporal$d %||% 0L)
+  unique_on <- isTRUE(fit$temporal$unique) || identical(mode, "indep")
+  out <- list()
+  if (isTRUE(rank > 0L)) {
+    L <- report$Lambda_temporal
+    if (is.null(L)) {
+      return(NULL)
+    }
+    shared <- rowSums(as.matrix(L)^2)
+    if (length(shared) != Tn || anyNA(shared)) {
+      return(NULL)
+    }
+    out$shared <- as.numeric(shared)
+  }
+  if (unique_on) {
+    sd <- report$temporal_sd
+    if (is.null(sd) && !is.null(fit$tmb_obj$env$parList) && !is.null(fit$opt$par)) {
+      par <- tryCatch(
+        fit$tmb_obj$env$parList(fit$opt$par),
+        error = function(e) NULL
+      )
+      if (!is.null(par$theta_temporal_diag)) {
+        sd <- exp(as.numeric(par$theta_temporal_diag))
+      }
+    }
+    unique_var <- as.numeric(sd)^2
+    if (length(unique_var) != Tn || anyNA(unique_var)) {
+      return(NULL)
+    }
+    out$unique <- unique_var
+  }
+  if (!length(out)) NULL else out
+}
+
+## Components VP() already counts that extract_proportions() leaves out by
+## default: `(1 | group)` intercepts, propto, and multi-kernel tiers.
+.variance_share_vp_extra_components <- function(fit) {
+  Tn <- length(levels(fit$data[[fit$trait_col]]))
+  comps <- list()
+  if (isTRUE(fit$use$propto)) {
+    lam <- fit$report$lam_phy %||% exp(unname(fit$opt$par["loglambda_phy"]))
+    comps$propto <- rep(as.numeric(lam)[1L], Tn)
+  }
+  for (k in .variance_share_kernel_tiers(fit)) {
+    Lk <- fit$report$Lambda_kernel
+    v <- NULL
+    if (length(dim(Lk)) == 3L && k$index <= dim(Lk)[3L]) {
+      v <- rowSums(matrix(
+        Lk[, seq_len(min(k$rank, dim(Lk)[2L])), k$index, drop = FALSE],
+        nrow = dim(Lk)[1L]
+      )^2)
+    }
+    if (!is.null(v) && length(v) == Tn) {
+      comps[[paste0("kernel_", k$name)]] <- as.numeric(v)
+    }
+  }
+  if (isTRUE(fit$use$re_int)) {
+    sig <- exp(as.numeric(fit$report$log_sigma_re_int %||% numeric(0)))
+    groups <- as.character(fit$re_int$groups %||% character(0))
+    if (length(sig) && length(groups) == length(sig)) {
+      cols <- make.unique(paste0("re_int_", groups), sep = "_")
+      for (k in seq_along(sig)) {
+        comps[[cols[k]]] <- rep(sig[k]^2, Tn)
+      }
+    }
+  }
+  comps
+}
+
 ## Active components the variance-share helpers do not turn into a per-trait
 ## column. Returns reader-facing labels named by an internal key; `handled`
-## drops the keys a caller does compute (VP() handles "re_int", "propto" and
-## "kernel"; extract_proportions() handles none of them).
+## drops the keys a caller does compute (VP() handles "re_int", "propto",
+## "kernel", and, when the report slots are present, "spatial" and
+## "temporal"; extract_proportions() handles spatial and temporal by
+## default, and the VP extras only when `include_vp_components = TRUE`).
 .variance_share_active_tiers <- function(fit, handled = character(0)) {
   use <- fit$use %||% list()
   on <- function(flag) isTRUE(use[[flag]])
@@ -997,11 +1189,11 @@ VP <- function(fit) {
   )
   hints <- c(
     vp = "{.fn VP} does count {.code (1 | group)} random intercepts, common-variance phylogenetic terms and multi-kernel terms.",
-    spatial = "A spatial field's variance is on the SPDE parameter scale, and these shares do not convert it to a per-trait variance.",
+    spatial = "An intercept-only spatial field is converted with the Matérn factor {.code 1 / (4 * pi * kappa^2)} when the fitted report slots are present; a spatial slope field's variance changes with the covariate.",
     slope = "A random-slope term's variance, intercept included, changes with the covariate value; {.fn extract_Sigma} reports its intercept-slope covariance (level {.code \"unit_slope\"}, {.code \"phy\"}, {.code \"phy_slope\"} or {.code \"spatial\"}).",
     slope_only = "A random slope's variance changes with the covariate value, so it has no single per-trait share.",
     column = "A response-column slope's variance changes with the covariate values; {.code extract_Sigma(fit, level = \"column_slope\")} reports its covariance across the slope columns.",
-    temporal = "{.fn extract_temporal} reports the temporal loadings and per-trait variances; these shares do not add them yet.",
+    temporal = "{.fn extract_temporal} reports the temporal loadings and per-trait variances; these shares add them when those report slots are present.",
     meta_V = "The known sampling variances are the {.code V} given to {.fn meta_V}; they differ by observation."
   )
   use_hint <- c(

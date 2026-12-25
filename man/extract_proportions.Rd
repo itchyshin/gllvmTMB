@@ -7,7 +7,8 @@
 extract_proportions(
   fit,
   link_residual = c("auto", "none"),
-  format = c("long", "wide")
+  format = c("long", "wide"),
+  include_vp_components = FALSE
 )
 }
 \arguments{
@@ -25,12 +26,18 @@ not a link-implied constant, so it is kept under either value.}
 \item{format}{\code{"long"} (default) returns a tibble-like data frame
 with one row per (trait, component); \code{"wide"} returns one row per
 trait with one column per component.}
+
+\item{include_vp_components}{Logical; default \code{FALSE}. When \code{TRUE},
+also add the \code{(1 | group)}, \code{propto} and multi-kernel columns that
+\code{\link[=VP]{VP()}} already counts. Spatial and temporal shares are included
+under either value.}
 }
 \value{
 Long format: data frame with columns \code{trait}, \code{component}
 (e.g. \code{"shared_unit"}, \code{"unique_unit"}, \code{"shared_unit_obs"},
 \code{"unique_unit_obs"}, \code{"unique_phy"}, \code{"shared_phy"}, \code{"unique_cluster"},
-\code{"unique_cluster2"}, \code{"residual"}, \code{"link_residual"}),
+\code{"unique_cluster2"}, \code{"shared_spatial"}, \code{"unique_spatial"},
+\code{"shared_temporal"}, \code{"unique_temporal"}, \code{"residual"}, \code{"link_residual"}),
 \code{variance} (the absolute variance), \code{proportion} (the share of
 the total). Wide format: data frame with one column per component
 plus a \code{total_variance} column; the per-trait proportions sum to 1.
@@ -57,21 +64,25 @@ shared (rr) and unique (diag) at each tier (unit, unit_obs, phy), diagonal
 cluster / cluster2 components when present, the observation residual
 \eqn{\sigma^2_\varepsilon} of Gaussian and lognormal traits (\code{residual}),
 plus optionally the link's implicit residual of non-Gaussian traits.
+Intercept-only spatial fields and temporal states are included on the
+same linear-predictor scale as \code{\link[=VP]{VP()}}.
 }
 \details{
-Some active components are not partitioned here: \code{(1 | group)} random
-intercepts, common-variance phylogenetic terms such as
-\code{phylo_indep(common = TRUE)}, terms of a fit with several named
-\verb{kernel_*()} terms, spatial fields, random-slope terms (intercepts
-included), response-column slopes and coefficients, temporal states, and
-the known sampling variance of \code{meta_V()}. \code{extract_proportions()} leaves
+Some active components are not partitioned here by default:
+\code{(1 | group)} random intercepts, common-variance phylogenetic terms such
+as \code{phylo_indep(common = TRUE)}, terms of a fit with several named
+\verb{kernel_*()} terms, random-slope terms (intercepts included),
+response-column slopes and coefficients, spatial slope fields, and the
+known sampling variance of \code{meta_V()}. \code{extract_proportions()} leaves
 each of them out, names them in a warning of class
 \code{gllvmTMB_proportions_component_omitted}, and records them in the
 \code{"omitted_components"} attribute of the result. The proportions are then
 shares of the included components only, and \code{total_variance} is their sum,
 not the trait's total variance. \code{\link[=VP]{VP()}} does count the \code{(1 | group)}
 intercepts, the common-variance phylogenetic terms and the multi-kernel
-terms.
+terms. Pass \code{include_vp_components = TRUE} to add those same columns
+here. The default remains \code{FALSE}, so existing calls keep the previous
+component set.
 
 This is the most general proportion-decomposition function in the
 package. \code{\link[=extract_phylo_signal]{extract_phylo_signal()}} is the focused PGLLVM

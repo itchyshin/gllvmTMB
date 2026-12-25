@@ -351,7 +351,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   if (length(train_cols) != length(bfix)) {
     cli::cli_abort(c(
       "Cannot align fixed-effect coefficients for prediction.",
-      "x" = "The fitted object stores {length(train_cols)} fixed-effect column name(s) but {length(bfix)} coefficient value(s)."
+      "x" = "The fitted object stores {length(train_cols)} fixed-effect column name(s) but {length(bfix)} coefficient value(s).",
+      ">" = "Refit with the current package version; do not modify the fitted object by hand."
     ))
   }
   unknown <- setdiff(colnames(X_new), train_cols)
@@ -361,7 +362,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
     cli::cli_abort(c(
       "New data produced fixed-effect column(s) absent from the fitted model.",
       "x" = "Unknown column(s): {.val {shown}}{suffix}.",
-      "i" = "Check factor levels, contrasts, and fixed-effect terms in {.arg newdata}."
+      "i" = "Check factor levels, contrasts, and fixed-effect terms in {.arg newdata}.",
+      ">" = "Match {.arg newdata} predictors and factor levels to the training data used to fit the model."
     ))
   }
   ## Multiplying only the columns that happen to be present treats a
@@ -374,7 +376,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
     cli::cli_abort(c(
       "New data is missing fixed-effect column(s) present in the fitted model.",
       "x" = "Missing column(s): {.val {shown}}{suffix}.",
-      "i" = "This usually means a character or factor predictor in {.arg newdata} does not carry the training levels."
+      "i" = "This usually means a character or factor predictor in {.arg newdata} does not carry the training levels.",
+      ">" = "Rebuild {.arg newdata} with the same contrasts and factor levels as the training data."
     ), class = "gllvmTMB_predict_missing_columns")
   }
   names(bfix) <- train_cols
@@ -391,7 +394,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   if (is.null(fit$formula) || is.null(fit$data)) {
     cli::cli_abort(c(
       "Cannot rebuild the fixed-effect design for {.arg newdata}.",
-      "x" = "The fitted object stores no formula or training data."
+      "x" = "The fitted object stores no formula or training data.",
+      ">" = "Refit with the current package version so the object retains its formula and training data."
     ))
   }
   form <- stats::delete.response(stats::terms(fit$formula))
@@ -435,7 +439,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   }
   cli::cli_abort(c(
     "The fixed-effect design for {.arg newdata} has {nrow(X_new)} row{?s} but {.arg newdata} has {n_nd}.",
-    "i" = "Rows with a missing covariate should stay in place as NA predictions."
+    "i" = "Rows with a missing covariate should stay in place as NA predictions.",
+    ">" = "Keep every {.arg newdata} row in the design (use {.code na.action = na.pass}) or fix the missing covariates."
   ), class = "gllvmTMB_predict_newdata_row_mismatch")
 }
 
@@ -742,20 +747,23 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   if (!is.null(newdata)) {
     cli::cli_abort(c(
       "{.code se.fit = TRUE} is not yet supported together with {.arg newdata}.",
-      "i" = "Standard errors are currently only available for the training rows ({.code newdata = NULL})."
+      "i" = "Standard errors are currently only available for the training rows ({.code newdata = NULL}).",
+      ">" = "Omit {.arg newdata} and use {.code predict(fit, se.fit = TRUE)} on the training rows."
     ), class = "gllvmTMB_predict_se_newdata_unsupported")
   }
   if (!is.null(object$tmb_data$family_id_vec) &&
         any(object$tmb_data$family_id_vec == 16L)) {
     cli::cli_abort(c(
       "{.code se.fit = TRUE} is not supported for {.fn multinomial} fits.",
-      "i" = "The response is a per-observation softmax over categories, not a per-row delta-method target yet."
+      "i" = "The response is a per-observation softmax over categories, not a per-row delta-method target yet.",
+      ">" = "Use {.code se.fit = FALSE} for point predictions on multinomial fits."
     ), class = "gllvmTMB_predict_se_multinomial_unsupported")
   }
   if (isTRUE(object$tmb_data$has_mi == 1L)) {
     cli::cli_abort(c(
       "{.code se.fit = TRUE} is not yet supported for fits with a missing-covariate {.fn mi} model.",
-      "i" = "The masked/imputed cells' linear predictor is not simply {.code X_fix \\%*\\% b_fix}, which {.code se.fit} assumes."
+      "i" = "The masked/imputed cells' linear predictor is not simply {.code X_fix \\%*\\% b_fix}, which {.code se.fit} assumes.",
+      ">" = "Use {.code se.fit = FALSE} until missing-covariate standard errors are supported."
     ), class = "gllvmTMB_predict_se_mi_unsupported")
   }
   if (isTRUE(object$REML)) {
@@ -811,7 +819,8 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
     cli::cli_abort(c(
       "Could not align the {.field b_fix} block in {.code sd_report$par.fixed} with the free fixed-effect columns.",
       "i" = "Expected {sum(free)} free {.field b_fix} entries; found {length(idx)}.",
-      "i" = "This usually means {.field sd_report} is stale relative to {.field tmb_obj}; refit and retry."
+      "i" = "This usually means {.field sd_report} is stale relative to {.field tmb_obj}; refit and retry.",
+      ">" = "Refit the model; do not attach an {.field sd_report} from another fit."
     ), class = "gllvmTMB_predict_se_block_mismatch")
   }
   V <- sd_rep$cov.fixed[idx, idx, drop = FALSE]
@@ -2188,7 +2197,10 @@ simulate.gllvmTMB_multi <- function(
       nsim_value < 1L ||
       nsim_value != floor(nsim_value)
   ) {
-    cli::cli_abort("{.arg nsim} must be a single positive integer.")
+    cli::cli_abort(c(
+      "{.arg nsim} must be a single positive integer.",
+      ">" = "Pass a whole number at least 1, for example {.code nsim = 100}."
+    ))
   }
   nsim <- as.integer(nsim_value)
   if (!is.null(newdata) && !is.null(object$tmb_data$tab_delta)) {
@@ -3605,8 +3617,10 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
       original <- object$data[match(strength$labels,as.character(object$data[[strength$grouping]])),xy,drop=FALSE]
       if(!isTRUE(all.equal(unname(as.matrix(nd[,xy,drop=FALSE])),
           unname(as.matrix(original[ids,,drop=FALSE])),tolerance=1e-12)))
-        cli::cli_abort("Known spatial location identifiers must retain their fitted coordinates.",
-          class="gllvmTMB_structured_rho_spatial_prediction")
+        cli::cli_abort(c(
+          "Known spatial location identifiers must retain their fitted coordinates.",
+          ">" = "Pass the same {.field x} and {.field y} (or mesh coordinate columns) recorded at fit time for each location group."
+        ), class = "gllvmTMB_structured_rho_spatial_prediction")
     }
     effect <- .structured_rho_spatial_contribution(object)
     return(effect[cbind(ids,tr_id+1L)])
@@ -3724,7 +3738,8 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   if (is.null(X)) {
     cli::cli_abort(c(
       "Cannot build the fixed-effects-only prediction.",
-      "x" = "The fitted object stores no fixed-effect design matrix."
+      "x" = "The fitted object stores no fixed-effect design matrix.",
+      ">" = "Refit with the current package version, or use the full conditional {.fn predict} path instead of {.code re_form = ~0}."
     ))
   }
   X <- as.matrix(X)
@@ -4095,7 +4110,8 @@ predict.gllvmTMB_multi <- function(
     if (!is.null(newdata)) {
       cli::cli_abort(c(
         "{.fn predict} with {.arg newdata} is not yet supported for {.fn multinomial} fits.",
-        "i" = "Training-row per-category predictions are available with the default {.code newdata = NULL}."
+        "i" = "Training-row per-category predictions are available with the default {.code newdata = NULL}.",
+        ">" = "Call {.code predict(fit)} without {.arg newdata} for in-sample category probabilities."
       ), class = "gllvmTMB_multinomial_predict_newdata")
     }
     return(.predict_multinomial(object, type))
@@ -4193,10 +4209,10 @@ predict.gllvmTMB_multi <- function(
       }
       source_raw <- as.character(newdata[[isdm_family_var]])
       if (anyNA(source_raw)) {
-        cli::cli_abort(
+        cli::cli_abort(c(
           "Integrated-source prediction does not allow missing source labels in {.arg newdata}.",
-          class = "gllvmTMB_predict_isdm_source_missing"
-        )
+          ">" = "Fill every row of the integrated-source column with a name declared in {.fn isdm_sources}."
+        ), class = "gllvmTMB_predict_isdm_source_missing")
       }
       unknown_source <- setdiff(unique(source_raw), names(object$family_input))
       if (length(unknown_source)) {
@@ -4281,7 +4297,8 @@ predict.gllvmTMB_multi <- function(
         cli::cli_abort(c(
           "{.arg newdata} is missing the species column {.field {species_show}}.",
           "x" = "Phylogenetic random effects ({.val {phylo_tiers}}) cannot be re-added without it.",
-          "i" = "Add {.field {species_show}} to {.arg newdata}, or pass {.code re_form = ~0} for the fixed-effects-only prediction."
+          "i" = "Add {.field {species_show}} to {.arg newdata}, or pass {.code re_form = ~0} for the fixed-effects-only prediction.",
+          ">" = "Add {.field {species_show}} with training tip labels, or pass {.code re_form = ~0}."
         ), class = "gllvmTMB_predict_newdata_species_missing")
       }
       ## A missing cluster2 column used to skip diag_cluster2 in silence (#1788).
@@ -4409,7 +4426,10 @@ predict.gllvmTMB_multi <- function(
           )
         }
         if (!identical(dim(s_B), c(object$n_traits, object$n_sites))) {
-          cli::cli_abort("The fitted unit-level diagonal effects have incompatible dimensions.")
+          cli::cli_abort(c(
+            "The fitted unit-level diagonal effects have incompatible dimensions.",
+            ">" = "Refit the model with the current package version; report a reproducible example if this persists on a fresh fit."
+          ))
         }
         for (i in seq_along(eta)) {
           s <- st_id[i]
@@ -5206,7 +5226,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
   if (is.null(Q)) {
     cli::cli_abort(c(
       "{.code route = \"joint\"} requires a joint precision from {.fn sdreport}.",
-      "i" = "{.fn TMB::sdreport} did not return a {.field jointPrecision} block for this fit."
+      "i" = "{.fn TMB::sdreport} did not return a {.field jointPrecision} block for this fit.",
+      ">" = "Try another {.arg route}, or refit and check that {.fn sdreport} succeeds at fit time."
     ), class = "gllvmTMB_predict_missing_se_joint_precision_unavailable")
   }
   par_names <- rownames(Q)
@@ -5218,7 +5239,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
   if (length(bfix_pos) != sum(free)) {
     cli::cli_abort(c(
       "Could not align the {.field b_fix} block in the joint precision with the free fixed-effect columns.",
-      "i" = "Expected {sum(free)} free {.field b_fix} entries; found {length(bfix_pos)}."
+      "i" = "Expected {sum(free)} free {.field b_fix} entries; found {length(bfix_pos)}.",
+      ">" = "Refit the model; a stale or hand-edited fit object often causes this block mismatch."
     ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
   }
 
@@ -5233,7 +5255,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
     if (length(zB_pos) != fit$d_B * fit$n_sites) {
       cli::cli_abort(c(
         "Could not align the {.field z_B} block in the joint precision.",
-        "i" = "Expected {fit$d_B * fit$n_sites} entries; found {length(zB_pos)}."
+        "i" = "Expected {fit$d_B * fit$n_sites} entries; found {length(zB_pos)}.",
+        ">" = "Refit the model; do not reuse a joint precision from another fit."
       ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
     }
     zB_pos_mat <- matrix(zB_pos, nrow = fit$d_B, ncol = fit$n_sites)
@@ -5253,7 +5276,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
       if (length(theta_idx) != expected_theta) {
         cli::cli_abort(c(
           "Could not align the {.field theta_rr_B} block in the joint precision.",
-          "i" = "Expected {expected_theta} free loading entries; found {length(theta_idx)}."
+          "i" = "Expected {expected_theta} free loading entries; found {length(theta_idx)}.",
+          ">" = "Refit the model with the current package version before using {.code route = \"joint_load\"}."
         ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
       }
       theta_pos_mat <- .gllvmTMB_rr_loading_theta_positions(n_traits, fit$d_B)
@@ -5385,7 +5409,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
   if (is.null(Q)) {
     cli::cli_abort(c(
       "{.code route = \"sim\"} requires a joint precision from {.fn sdreport}.",
-      "i" = "{.fn TMB::sdreport} did not return a {.field jointPrecision} block for this fit."
+      "i" = "{.fn TMB::sdreport} did not return a {.field jointPrecision} block for this fit.",
+      ">" = "Try {.code route = \"quad\"} or refit and confirm {.fn sdreport} succeeds."
     ), class = "gllvmTMB_predict_missing_se_joint_precision_unavailable")
   }
   par_names <- rownames(Q)
@@ -5398,7 +5423,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
   if (length(bfix_pos_all) != sum(free)) {
     cli::cli_abort(c(
       "Could not align the {.field b_fix} block in the joint precision with the free fixed-effect columns.",
-      "i" = "Expected {sum(free)} free {.field b_fix} entries; found {length(bfix_pos_all)}."
+      "i" = "Expected {sum(free)} free {.field b_fix} entries; found {length(bfix_pos_all)}.",
+      ">" = "Refit the model; a stale or hand-edited fit object often causes this block mismatch."
     ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
   }
 
@@ -5428,7 +5454,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
     if (length(zB_pos) != fit$d_B * fit$n_sites) {
       cli::cli_abort(c(
         "Could not align the {.field z_B} block in the joint precision.",
-        "i" = "Expected {fit$d_B * fit$n_sites} entries; found {length(zB_pos)}."
+        "i" = "Expected {fit$d_B * fit$n_sites} entries; found {length(zB_pos)}.",
+        ">" = "Refit the model; do not reuse a joint precision from another fit."
       ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
     }
     zB_pos_mat <- matrix(zB_pos, nrow = fit$d_B, ncol = fit$n_sites)
@@ -5445,7 +5472,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
     if (length(theta_idx) != expected_theta) {
       cli::cli_abort(c(
         "Could not align the {.field theta_rr_B} block in the joint precision.",
-        "i" = "Expected {expected_theta} free loading entries; found {length(theta_idx)}."
+        "i" = "Expected {expected_theta} free loading entries; found {length(theta_idx)}.",
+        ">" = "Refit the model with the current package version before using {.code route = \"sim\"}."
       ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
     }
     theta_pos_mat <- .gllvmTMB_rr_loading_theta_positions(n_traits, fit$d_B)
@@ -5488,10 +5516,10 @@ deviance.gllvmTMB_multi <- function(object, ...) {
     )
   }
   if (is.null(U)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "{.code route = \"sim\"}: the involved-parameter covariance is not numerically positive definite.",
-      class = "gllvmTMB_predict_missing_se_sim_not_pd"
-    )
+      ">" = "Try {.code route = \"quad\"} or {.code route = \"joint\"}, or refit from a better starting point."
+    ), class = "gllvmTMB_predict_missing_se_sim_not_pd")
   }
 
   ## RNG discipline: never disturb the caller's global RNG state.

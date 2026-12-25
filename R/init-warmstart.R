@@ -31,6 +31,61 @@
 ## Caller merges these onto the default-init `tmb_params` before
 ## invoking `TMB::MakeADFun()`.
 
+## Validate before integer coercion: as.integer() silently truncates ranks
+## and can turn large dimensions into NA before matrix allocation.
+.gllvmTMB_start_count <- function(x, name, minimum = 0L) {
+  if (!is.numeric(x) || !is.null(dim(x)) || length(x) != 1L ||
+      !is.finite(x) || x != trunc(x) || x < minimum ||
+      x > .Machine$integer.max) {
+    rlang::abort(c(
+      sprintf("%s must be a finite integer of at least %d.", name, minimum),
+      ">" = "Supply one whole number within R's integer range."
+    ))
+  }
+  as.integer(x)
+}
+
+.gllvmTMB_start_scale <- function(x, name) {
+  if (!is.numeric(x) || !is.null(dim(x)) || length(x) != 1L ||
+      !is.finite(x) || x < 0) {
+    rlang::abort(c(
+      sprintf("%s must be a finite non-negative number.", name),
+      ">" = "Supply one numeric value greater than or equal to zero."
+    ))
+  }
+  invisible(x)
+}
+
+.gllvmTMB_start_flag <- function(x) {
+  if (!is.logical(x) || !is.null(dim(x)) || length(x) != 1L || is.na(x)) {
+    rlang::abort(c(
+      "verbose must be a single non-missing logical value.",
+      ">" = "Set verbose to TRUE or FALSE."
+    ))
+  }
+}
+
+.gllvmTMB_start_ids <- function(x, n, size, name, origin = 0L) {
+  if (!is.numeric(x) || !is.null(dim(x)) || length(x) != n ||
+      any(!is.finite(x)) || any(x != trunc(x)) ||
+      any(x < origin | x - origin >= size)) {
+    rlang::abort(c(
+      sprintf("%s must contain one in-range integer ID per observation.", name),
+      ">" = sprintf("Use IDs starting at %d and check the declared dimension and row order.", origin)
+    ))
+  }
+}
+
+.gllvmTMB_start_loading_matrix <- function(x, name) {
+  if (!is.matrix(x) || !is.numeric(x) || ncol(x) > nrow(x) ||
+      any(!is.finite(x))) {
+    rlang::abort(c(
+      sprintf("%s must be a finite numeric matrix with rank no greater than its row count.", name),
+      ">" = "Supply a trait-by-rank matrix with one row per trait."
+    ))
+  }
+}
+
 #' Single-trait warm-up: per-trait phi seeds for the multivariate fit
 #'
 #' Internal helper for `gllvmTMB_multi_fit()`. Given a long-format
@@ -58,6 +113,17 @@
 #' @noRd
 .gllvmTMB_single_trait_warmup <- function(trait_vec, y, family_per_row,
                                           n_traits, verbose = FALSE) {
+  n_traits <- .gllvmTMB_start_count(n_traits, "n_traits", 1L)
+  .gllvmTMB_start_flag(verbose)
+  if (!is.numeric(y) || !is.null(dim(y)) || !length(y) ||
+      !is.list(family_per_row) || is.data.frame(family_per_row) ||
+      length(family_per_row) != length(y)) {
+    rlang::abort(c(
+      "Warm-up requires a nonempty numeric response vector and one family per row.",
+      ">" = "Align y, trait_vec and the family_per_row list before warm-up."
+    ))
+  }
+  .gllvmTMB_start_ids(trait_vec, length(y), n_traits, "trait_vec", 1L)
   ## Default values match the defaults in tmb_params (R/fit-multi.R
   ## line ~1243-1264). Caller pre-applies these; we only overwrite
   ## the entries we can warm-start for.
@@ -81,7 +147,8 @@
     ## continuous component); phi seeding applies to the continuous part.
     ## Reducing to a scalar also avoids a length > 1 condition error below.
     if (length(fam_nm) > 1L) fam_nm <- fam_nm[[length(fam_nm)]]
-    if (length(fam_nm) != 1L || is.na(fam_nm) || is.null(fam_nm)) next
+    if (!is.character(fam_nm) || length(fam_nm) != 1L ||
+        is.na(fam_nm) || !nzchar(fam_nm)) next
     y_t  <- y[rows_t]
     warm <- tryCatch(
       .gllvm_univariate_phi(y_t, fam_nm),
@@ -133,6 +200,21 @@
 ## Intercept-only model — for phi seeding only (the fixed-effect
 ## warm-up is a follow-on slice).
 .gllvm_univariate_phi <- function(y, family_name) {
+  if (!is.character(family_name) || !is.null(dim(family_name)) ||
+      length(family_name) != 1L || is.na(family_name) ||
+      !nzchar(trimws(family_name))) {
+    rlang::abort(c(
+      "family_name must be one nonempty family name.",
+      ">" = "Pass the scalar family name of the component being seeded."
+    ))
+  }
+  if (!is.numeric(y) || !is.null(dim(y))) {
+    rlang::abort(c(
+      "The univariate warm-up response must be a numeric vector.",
+      ">" = "Pass the response values for one trait."
+    ))
+  }
+  if (length(y) < 2L || any(!is.finite(y))) return(NULL)
   ## Family names are compared case-insensitively: constructors use
   ## mixed case (e.g. Beta() sets family = "Beta") while the seeds
   ## below key on lowercase names.
@@ -228,10 +310,33 @@
                                             n_traits, n_groups, rank,
                                             jitter.sd = 0,
                                             default_theta = NULL) {
-  rank <- as.integer(rank)
-  if (rank < 0L) cli::cli_abort("Internal error: residual-factor rank must be non-negative.")
+  if (is.numeric(rank) && length(rank) == 1L && is.finite(rank) && rank < 0) {
+    rlang::abort(c(
+      "Internal error: residual-factor rank must be non-negative.",
+      ">" = "Use zero for a diagonal start or a positive rank up to n_traits."
+    ))
+  }
+  rank <- .gllvmTMB_start_count(rank, "rank")
+  n_traits <- .gllvmTMB_start_count(n_traits, "n_traits")
+  n_groups <- .gllvmTMB_start_count(n_groups, "n_groups")
+  .gllvmTMB_start_scale(jitter.sd, "jitter.sd")
   if (n_traits < 1L || n_groups < 1L) {
     return(list(usable = FALSE, reason = "empty grouped residual matrix"))
+  }
+  if (rank > n_traits) {
+    rlang::abort(c(
+      "Residual-factor rank cannot exceed n_traits.",
+      ">" = "Reduce rank to the number of traits or fewer."
+    ))
+  }
+  packed_size <- as.double(rank) * (n_traits - (rank - 1) / 2)
+  if (rank > 0L && !is.null(default_theta) &&
+      (!is.numeric(default_theta) || !is.null(dim(default_theta)) ||
+       length(default_theta) != packed_size || any(!is.finite(default_theta)))) {
+    rlang::abort(c(
+      "default_theta must be a finite packed loading vector of the requested shape.",
+      ">" = "Pack a trait-by-rank loading matrix or leave default_theta NULL."
+    ))
   }
 
   mat <- .gllvmTMB_group_trait_residual_matrix(
@@ -257,8 +362,9 @@
   } else NULL
 
   observed_traits <- rowSums(mat$count > 0L)
-  enough_groups <- sum(observed_traits >= min(2L, n_traits)) >= max(2L, rank + 1L)
-  has_signal <- any(is.finite(R)) && stats::var(as.numeric(R)) > 1e-12
+  enough_groups <- sum(observed_traits >= min(2L, n_traits)) >= max(2, rank + 1)
+  has_signal <- length(R) > 1L && all(is.finite(R)) &&
+    isTRUE(stats::var(as.numeric(R)) > 1e-12)
 
   can_factor <- rank > 0L && enough_groups && has_signal
 
@@ -266,9 +372,11 @@
     r_svd <- min(rank, nrow(R), ncol(R))
     sv <- tryCatch(svd(R, nu = r_svd, nv = r_svd),
                    error = function(e) NULL)
-    if (!is.null(sv) && length(sv$d) > 0L) {
+    can_factor <- FALSE
+    if (!is.null(sv) && length(sv$d) >= r_svd && all(is.finite(sv$d))) {
       keep <- which(sv$d[seq_len(r_svd)] > sqrt(.Machine$double.eps))
       if (length(keep) > 0L) {
+        can_factor <- TRUE
         r_eff <- min(rank, max(keep))
         scale_n <- sqrt(max(n_groups - 1L, 1L))
         scores <- sv$u[, seq_len(r_eff), drop = FALSE] * scale_n
@@ -298,6 +406,7 @@
     usable = can_factor,
     reason = if (can_factor) "ok"
              else if (!has_signal) "residual matrix has no usable signal"
+             else if (rank > 0L && enough_groups) "residual decomposition failed"
              else "too few groups with multiple observed traits",
     theta_rr = theta_rr,
     z = z_tmb,
@@ -308,13 +417,24 @@
 
 .gllvmTMB_group_trait_residual_matrix <- function(resid, trait_id, group_id,
                                                   n_traits, n_groups) {
+  n_traits <- .gllvmTMB_start_count(n_traits, "n_traits")
+  n_groups <- .gllvmTMB_start_count(n_groups, "n_groups")
+  if (!is.numeric(resid) || !is.null(dim(resid)) ||
+      (!length(resid) && n_traits > 0L && n_groups > 0L)) {
+    rlang::abort(c(
+      "resid must be a numeric observation vector for the grouped residual matrix.",
+      ">" = "Supply residuals and both zero-based ID vectors in the same row order."
+    ))
+  }
+  .gllvmTMB_start_ids(trait_id, length(resid), n_traits, "trait_id")
+  .gllvmTMB_start_ids(group_id, length(resid), n_groups, "group_id")
   sums <- matrix(0.0, nrow = n_groups, ncol = n_traits)
   count <- matrix(0L, nrow = n_groups, ncol = n_traits)
   for (i in seq_along(resid)) {
     g <- group_id[i] + 1L
     t <- trait_id[i] + 1L
-    if (is.na(g) || is.na(t) || g < 1L || t < 1L ||
-        g > n_groups || t > n_traits || !is.finite(resid[i])) next
+    ## Missing working residuals are deliberately omitted, not missing IDs.
+    if (!is.finite(resid[i])) next
     sums[g, t] <- sums[g, t] + resid[i]
     count[g, t] <- count[g, t] + 1L
   }
@@ -341,6 +461,15 @@
 ## the mixture is visible WITHIN a single Lambda whenever the SVD recovers
 ## fewer directions than were asked for (see the caller).
 .gllvmTMB_default_rr_lambda <- function(p, rank, scale = 1.0) {
+  p <- .gllvmTMB_start_count(p, "p")
+  rank <- .gllvmTMB_start_count(rank, "rank")
+  .gllvmTMB_start_scale(scale, "scale")
+  if (rank > p) {
+    rlang::abort(c(
+      "Loading rank cannot exceed p.",
+      ">" = "Choose a rank between zero and the number of traits."
+    ))
+  }
   lambda <- matrix(0.0, nrow = p, ncol = rank)
   diag_idx <- seq_len(min(p, rank))
   if (length(diag_idx) > 0L) lambda[cbind(diag_idx, diag_idx)] <- 0.5 * scale
@@ -348,7 +477,15 @@
 }
 
 .gllvmTMB_lower_triangular_rotation <- function(loadings, scores) {
+  .gllvmTMB_start_loading_matrix(loadings, "loadings")
   rank <- ncol(loadings)
+  if (!is.matrix(scores) || !is.numeric(scores) || ncol(scores) != rank ||
+      any(!is.finite(scores))) {
+    rlang::abort(c(
+      "scores must be a finite numeric matrix with the same rank as loadings.",
+      ">" = "Supply a group-by-rank score matrix with one column per loading column."
+    ))
+  }
   if (rank == 0L) return(list(loadings = loadings, scores = scores))
   block <- loadings[seq_len(rank), seq_len(rank), drop = FALSE]
   ## tol = 0 disables LINPACK column moves: the packer below assumes the
@@ -367,6 +504,7 @@
 }
 
 .gllvmTMB_pack_rr_theta <- function(lambda) {
+  .gllvmTMB_start_loading_matrix(lambda, "lambda")
   p <- nrow(lambda)
   rank <- ncol(lambda)
   if (rank == 0L) return(numeric(0))
@@ -383,27 +521,63 @@
 ## one-tier latent fit can also seed the matching theta_rr_* and z_* block.
 .gllvmTMB_apply_start_from <- function(tmb_params, start_from,
                                        verbose = FALSE) {
+  .gllvmTMB_start_flag(verbose)
+  named_params <- function(x) {
+    is.list(x) && !is.data.frame(x) && is.null(dim(x)) &&
+      (!length(x) || (!is.null(names(x)) && !anyNA(names(x)) &&
+        all(nzchar(trimws(names(x)))) && !anyDuplicated(names(x))))
+  }
+  if (!named_params(tmb_params) ||
+      !all(vapply(tmb_params, is.numeric, logical(1L)))) {
+    rlang::abort(c(
+      "tmb_params must be a uniquely named list of numeric parameters.",
+      ">" = "Use the target model's TMB parameter list with one entry per parameter block."
+    ))
+  }
   if (is.null(start_from)) {
     return(list(params = tmb_params, copied = character(0)))
   }
-  if (!inherits(start_from, "gllvmTMB")) {
-    cli::cli_abort("{.arg start_from} must be a fitted {.cls gllvmTMB} object.")
+  if (!inherits(start_from, "gllvmTMB") || !is.list(start_from)) {
+    rlang::abort(c(
+      "start_from must be a fitted gllvmTMB object.",
+      ">" = "Supply a fitted gllvmTMB model or leave start_from NULL."
+    ))
   }
-  if (is.null(start_from$tmb_obj) || is.null(start_from$opt)) {
-    cli::cli_abort("{.arg start_from} does not contain the TMB object and optimizer result needed for warm starts.")
+  obj <- start_from[["tmb_obj"]]
+  opt <- start_from[["opt"]]
+  container <- function(x) is.environment(x) || (is.list(x) && !is.data.frame(x))
+  finite_par <- function(x) is.numeric(x) && is.null(dim(x)) && all(is.finite(x))
+  if (!container(obj) || !container(opt) || !container(obj[["env"]]) ||
+      !finite_par(opt[["par"]])) {
+    rlang::abort(c(
+      "start_from does not contain the TMB object and optimizer result needed for warm starts.",
+      ">" = "Use an intact fitted model with its TMB environment and finite optimizer parameters."
+    ))
   }
-
-  par_full <- start_from$tmb_obj$env$last.par.best
-  if (is.null(par_full)) {
-    invisible(start_from$tmb_obj$fn(start_from$opt$par))
-    par_full <- start_from$tmb_obj$env$last.par
+  env <- obj[["env"]]
+  source_params <- tryCatch({
+    par_full <- env[["last.par.best"]]
+    if (is.null(par_full) && is.function(obj[["fn"]])) {
+      invisible(obj[["fn"]](opt[["par"]]))
+      par_full <- env[["last.par"]]
+    }
+    if (finite_par(par_full) && is.function(env[["parList"]])) {
+      env[["parList"]](opt[["par"]], par_full)
+    } else NULL
+  }, error = function(e) NULL)
+  if (!named_params(source_params) || !length(source_params)) {
+    rlang::abort(c(
+      "Could not extract TMB parameters from start_from.",
+      ">" = "Refit the source model with a working TMB tape and named parameter blocks."
+    ))
   }
-  source_params <- tryCatch(
-    start_from$tmb_obj$env$parList(start_from$opt$par, par_full),
-    error = function(e) NULL
-  )
-  if (is.null(source_params)) {
-    cli::cli_abort("Could not extract TMB parameters from {.arg start_from}.")
+  report <- start_from[["report"]]
+  if ((isTRUE(start_from[["integrated_gaussian_diag_B"]]) ||
+       isTRUE(start_from[["standardized_column_coef"]])) && !container(report)) {
+    rlang::abort(c(
+      "start_from is missing the report required to reconstruct physical parameters.",
+      ">" = "Use the complete fitted model including its TMB report."
+    ))
   }
   if (isTRUE(start_from$integrated_gaussian_diag_B)) {
     ## Analytically integrated cell effects remain mapped placeholders on the
@@ -467,6 +641,13 @@
 ## on 89 fits of contrary evidence at sd(y) ~ 1.
 
 .gllvmTMB_loading_start_scale <- function(resid, floor = 1e-3) {
+  .gllvmTMB_start_scale(floor, "floor")
+  if (!is.numeric(resid)) {
+    rlang::abort(c(
+      "Residuals for the loading scale must be numeric.",
+      ">" = "Pass numeric working residuals, not factor codes or character values."
+    ))
+  }
   s <- suppressWarnings(stats::sd(as.numeric(resid)))
   if (!is.finite(s) || s <= 0) return(1.0)
   max(s, floor)
@@ -477,16 +658,14 @@
 ## caller keeps the historical start on the degenerate paths.
 .gllvmTMB_latent_score_start <- function(resid, trait_id, group_id,
                                          n_traits, n_groups, rank) {
-  rank <- as.integer(rank)
+  rank <- .gllvmTMB_start_count(rank, "rank")
+  n_traits <- .gllvmTMB_start_count(n_traits, "n_traits")
+  n_groups <- .gllvmTMB_start_count(n_groups, "n_groups")
   if (rank < 1L || n_groups < 2L || n_traits < 1L) return(NULL)
-  mat <- tryCatch(
-    .gllvmTMB_group_trait_residual_matrix(
-      resid = resid, trait_id = trait_id, group_id = group_id,
-      n_traits = n_traits, n_groups = n_groups
-    ),
-    error = function(e) NULL
+  mat <- .gllvmTMB_group_trait_residual_matrix(
+    resid = resid, trait_id = trait_id, group_id = group_id,
+    n_traits = n_traits, n_groups = n_groups
   )
-  if (is.null(mat)) return(NULL)
   R <- mat$resid
   R[!is.finite(R)] <- 0
   if (stats::var(as.numeric(R)) <= 1e-12) return(NULL)
@@ -530,21 +709,19 @@
 ## SVD approximation of the residual matrix.
 .gllvmTMB_svd_latent_start <- function(resid, trait_id, group_id,
                                        n_traits, n_groups, rank) {
-  rank <- as.integer(rank)
-  if (rank < 1L || n_groups < 2L || n_traits < rank) return(NULL)
-  mat <- tryCatch(
-    .gllvmTMB_group_trait_residual_matrix(
-      resid = resid, trait_id = trait_id, group_id = group_id,
-      n_traits = n_traits, n_groups = n_groups
-    ),
-    error = function(e) NULL
+  rank <- .gllvmTMB_start_count(rank, "rank")
+  n_traits <- .gllvmTMB_start_count(n_traits, "n_traits")
+  n_groups <- .gllvmTMB_start_count(n_groups, "n_groups")
+  if (rank < 1L || n_groups < 2L || n_traits < rank || rank > n_groups) return(NULL)
+  mat <- .gllvmTMB_group_trait_residual_matrix(
+    resid = resid, trait_id = trait_id, group_id = group_id,
+    n_traits = n_traits, n_groups = n_groups
   )
-  if (is.null(mat)) return(NULL)
   R <- mat$resid
   R[!is.finite(R)] <- 0
   if (stats::var(as.numeric(R)) <= 1e-12) return(NULL)
   sv <- tryCatch(svd(R, nu = rank, nv = rank), error = function(e) NULL)
-  if (is.null(sv) || length(sv$d) < rank ||
+  if (is.null(sv) || length(sv$d) < rank || any(!is.finite(sv$d)) ||
       any(sv$d[seq_len(rank)] <= sqrt(.Machine$double.eps))) {
     return(NULL)
   }
@@ -587,9 +764,13 @@
 ## `.gllvmTMB_max_loading_by_trait()`, so it is scale-free under
 ## Lambda -> c * Lambda. NA when it cannot be formed.
 .gllvmTMB_theta_relative_loading <- function(theta, n_traits, rank) {
-  rank <- as.integer(rank)
-  n_traits <- as.integer(n_traits)
-  if (length(theta) != rank + sum(pmax(n_traits - seq_len(rank), 0L)) ||
+  rank <- .gllvmTMB_start_count(rank, "rank")
+  n_traits <- .gllvmTMB_start_count(n_traits, "n_traits")
+  ## Unavailable loading evidence must never veto a restart. Check the
+  ## packed length without allocating a potentially huge seq_len(rank).
+  if (rank == 0L || rank > n_traits || !is.numeric(theta) ||
+      !is.null(dim(theta)) ||
+      length(theta) != as.double(rank) * (n_traits - (rank - 1) / 2) ||
       any(!is.finite(theta))) {
     return(NA_real_)
   }
@@ -617,9 +798,30 @@
 ## mapped-off slots keep `theta_fixed`. Identity when there is no map.
 .gllvmTMB_theta_unmap <- function(theta_free, map, theta_fixed) {
   if (is.null(map)) return(theta_free)
-  out <- theta_fixed
-  lev <- as.integer(map)
+  ## rep(NA, n) is a valid all-fixed map even before factor coercion.
+  if (is.logical(map) && is.null(dim(map)) && all(is.na(map))) {
+    map <- as.integer(map)
+  }
+  if ((!is.factor(map) && !is.numeric(map)) || !is.null(dim(map)) ||
+      !is.numeric(theta_fixed) || !is.null(dim(theta_fixed)) ||
+      !is.numeric(theta_free) || !is.null(dim(theta_free)) ||
+      length(map) != length(theta_fixed)) {
+    rlang::abort(c(
+      "The loading map must align with the full packed theta vector.",
+      ">" = "Use a factor or integer-index vector, numeric theta vectors and one map entry per fixed slot."
+    ))
+  }
+  lev <- if (is.factor(map)) as.integer(map) else map
   ok <- !is.na(lev)
+  if (any(is.nan(lev)) || any(!is.finite(lev[ok])) ||
+      any(lev[ok] != trunc(lev[ok])) ||
+      any(lev[ok] < 1 | lev[ok] > length(theta_free))) {
+    rlang::abort(c(
+      "The loading map contains invalid free-parameter indices.",
+      ">" = "Use NA for fixed slots and one-based indices into theta_free for estimated slots."
+    ))
+  }
+  out <- theta_fixed
   out[ok] <- theta_free[lev[ok]]
   out
 }
@@ -630,6 +832,7 @@
 ## the guard a silent no-op and the #1331 selection rule unchanged.
 .gllvmTMB_svd_runaway_blocked <- function(theta_new, theta_old, n_traits, rank,
                                           thresh = .gllvmTMB_runaway_thresh_default()) {
+  .gllvmTMB_start_scale(thresh, "thresh")
   rel_new <- .gllvmTMB_theta_relative_loading(theta_new, n_traits, rank)
   rel_old <- .gllvmTMB_theta_relative_loading(theta_old, n_traits, rank)
   list(blocked = isTRUE(rel_new >= thresh) && !isTRUE(rel_old >= thresh),

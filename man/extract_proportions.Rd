@@ -45,10 +45,11 @@ component is \eqn{\sigma^2_d} (the distribution-specific latent residual).
 For a Gaussian or lognormal trait with such a per-row term (including the
 default \code{latent()} Psi when each unit has one observation per trait), the
 package does not estimate \eqn{\sigma_\varepsilon}: it fixes it at 1/1000
-of the standard deviation of all responses pooled on the raw scale. That
-fixed value is still part of the fitted variance and appears as
-\code{residual}. It is negligible when the traits share a scale, but not when
-trait scales differ widely or when lognormal responses are large.
+of the standard deviation of all responses pooled on the raw scale, and for
+lognormal traits at no less than 1e-6. That fixed value is still part of
+the fitted variance and appears as \code{residual}. It is negligible when the
+traits share a scale, but not when trait scales differ widely or when
+lognormal responses are large.
 }
 \description{
 For each trait, returns the proportion of total latent variance

@@ -41,6 +41,10 @@ near it do not converge, when they show that the fitted model is not at
 its maximum (a fit that never left its starting values, for example), or
 when the likelihood is the same at every value of \eqn{H^2_t}.
 
+The limits do not change with the units of the response, as long as the model
+itself fits well in those units. If the SD of the response is very small
+(below about 1e-5) or very large, divide the response by its SD first.
+
 With \code{common = TRUE} the likelihood can have several maxima. The refits
 start from a range of shared variances, but a better solution can still be
 missed, and a limit would then be too close to the estimate.

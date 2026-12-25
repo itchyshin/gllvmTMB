@@ -8303,7 +8303,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         !(temporal_active && identical(temporal$workflow, "unreplicated"))) {
       level_lab <- if (per_row_diag_W) ss_name else site
       data_sd  <- stats::sd(y)
-      small_eps <- .sigma_eps_autosuppress_pin(data_sd)
+      small_eps <- .sigma_eps_autosuppress_pin(
+        data_sd,
+        lognormal = if (has_gaussian_rows && has_lognormal_rows) {
+          c(FALSE, TRUE)
+        } else {
+          has_lognormal_rows
+        }
+      )
       tmb_params$log_sigma_eps[] <- log(small_eps)
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
@@ -9645,7 +9652,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   }
   restart_history <- do.call(rbind, restart_history)
   if (is.null(best_opt))
-    .gllvmTMB_abort_all_restarts_failed(restart_history)
+    .gllvmTMB_abort_all_restarts_failed(
+      restart_history,
+      data_sd = if (has_gaussian_rows) stats::sd(y) else NA_real_
+    )
   opt <- best_opt
   restart_history <- .gllvmTMB_select_restart_history(restart_history)
   restart_history$selected <- restart_history$restart == best_i
@@ -13285,7 +13295,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 }
 
 ## #1333: say why each restart failed instead of only that they all did.
-.gllvmTMB_abort_all_restarts_failed <- function(restart_history) {
+## `data_sd` is the SD of a response with Gaussian rows. Some starting values
+## assume an SD near 1, so a response in tiny units can fail at every start.
+.gllvmTMB_abort_all_restarts_failed <- function(restart_history,
+                                                data_sd = NA_real_) {
   escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE),
                              fixed = TRUE)
   reasons <- vapply(seq_len(nrow(restart_history)), function(k) {
@@ -13304,10 +13317,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
            paste(parts, collapse = "; "))
   }, character(1))
   n <- nrow(restart_history)
+  tiny <- if (is.finite(data_sd) && data_sd > 0 && data_sd < 1e-3) {
+    c(">" = "The response is very small (SD {signif(data_sd, 2)}). Divide it by its standard deviation and refit.")
+  }
   cli::cli_abort(c(
     "All {n} restart{?s} failed.",
     stats::setNames(escape(reasons), rep("x", length(reasons))),
     "i" = "A non-finite objective usually means the start sits where the likelihood cannot be evaluated (for example near-separation in binary data, or too many latent dimensions for the data).",
+    tiny,
     ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = 5)}), a different {.arg start_method}, or a smaller {.arg d}."
   ), class = "gllvmTMB_all_restarts_failed")
 }
@@ -13806,14 +13823,19 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
 ## Fixed value for Q7 sigma_eps auto-suppress: a tiny fraction of the response
 ## sd, so the Gaussian density stays defined while diag(Psi) owns the residual.
-## There is no absolute floor, so the fit does not depend on the units of the
-## response. sqrt(machine epsilon) is used only when sd(y) is zero or not finite
-## (#2050).
-.sigma_eps_autosuppress_pin <- function(data_sd) {
-  if (!is.finite(data_sd) || data_sd <= 0) {
-    return(sqrt(.Machine$double.eps))
+## For Gaussian rows there is no lower limit, so the value follows the units of
+## the response; sqrt(machine epsilon) is used only when sd(y) is zero or not
+## finite (#2050). For lognormal rows sigma_eps is on the log scale, which does
+## not shrink with the units of the response, so the value stays at 1e-6 or
+## more: without that, a response in tiny units no longer converges.
+## `lognormal` has one element per `log_sigma_eps` slot.
+.sigma_eps_autosuppress_pin <- function(data_sd, lognormal = FALSE) {
+  pin <- if (is.finite(data_sd) && data_sd > 0) {
+    1e-3 * data_sd
+  } else {
+    sqrt(.Machine$double.eps)
   }
-  1e-3 * data_sd
+  ifelse(lognormal, max(pin, 1e-6), pin)
 }
 
 ## Auto-suppress note when a per-row diagonal already absorbs the
@@ -13822,17 +13844,28 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## and for a legacy `unique()` term (#1580).
 .inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
                                            data_sd = NA_real_) {
-  pin_note <- if (missing(data_sd) || (is.finite(data_sd) && data_sd > 0)) {
+  usable_sd <- is.finite(data_sd) && data_sd > 0
+  pin_note <- if (missing(data_sd) || usable_sd) {
     "1/1000 of sd(y)"
   } else {
     "a tiny number, because sd(y) is zero or cannot be computed"
   }
+  small_eps <- unique(small_eps)
+  pin_note <- ifelse(
+    usable_sd & small_eps > 1e-3 * data_sd,
+    "the lower limit for lognormal traits, whose residual is on the log scale",
+    pin_note
+  )
+  fixed_at <- paste0(
+    vapply(signif(small_eps, 3), format, character(1)), " (", pin_note, ")",
+    collapse = " and "
+  )
   cli::cli_inform(c(
     "i" = paste0(
       "Auto-suppressing {.code sigma_eps}: ",
       "the per-row diagonal at {.val {level_lab}} already absorbs the observation residual."
     ),
-    "*" = "Fixed at {.val {signif(small_eps, 3)}} ({pin_note}) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
+    "*" = "Fixed at {fixed_at} to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
 }
 

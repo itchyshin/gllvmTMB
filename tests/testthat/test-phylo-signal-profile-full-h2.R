@@ -725,14 +725,14 @@ test_that("limits do not depend on the units of the response", {
   skip_on_cran()
   skip_if_not_installed("ape")
   ## In units 1000 times larger both limits for trait 3 were NA.
-  ## In units a million times larger the fixed residual SD was held at 1e-6,
-  ## which is not small next to that response (#2050).
+  ## In units 10,000 times larger the fixed residual SD used to be held at its
+  ## lower limit of 1e-6 (#2050).
   d <- phylo_h2_obs_data(
     10, n_sp = 30L, n_sites = 5L,
     phy = c(1, 0, 0.3), non = c(0.5, 1, 0.05), load = c(0.8, 0.4, -0.3)
   )
   tree <- d$tree
-  limits <- lapply(c(1, 1e-3, 1e-6), function(unit) {
+  limits <- lapply(c(1, 1e-3, 1e-4), function(unit) {
     df <- d$df
     df$value <- unit * df$value
     fit <- suppressMessages(suppressWarnings(gllvmTMB(

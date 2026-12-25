@@ -1,5 +1,6 @@
-## refs #2050: sigma_eps auto-suppress pin is 1/1000 of sd(y), with only a
-## machine-epsilon guard when sd(y) is zero — not an absolute 1e-6 floor.
+## refs #2050: the fixed sigma_eps is 1/1000 of sd(y) for Gaussian traits, with
+## sqrt(machine epsilon) only when sd(y) is zero or not finite. Lognormal traits,
+## whose residual is on the log scale, keep a lower limit of 1e-6.
 
 capture_note <- function(expr) {
   msgs <- character()
@@ -57,6 +58,65 @@ test_that("auto-suppress note does not claim 1/1000 of sd(y) without a usable sd
   }
 })
 
+test_that("lognormal traits keep the lower limit and the note says so (#2050)", {
+  pin <- gllvmTMB:::.sigma_eps_autosuppress_pin
+  expect_equal(pin(6.4e-7, lognormal = TRUE), 1e-6)
+  expect_equal(pin(2, lognormal = TRUE), 0.002)
+  expect_equal(pin(6.4e-7, lognormal = c(FALSE, TRUE)), c(6.4e-10, 1e-6))
+  note <- capture_note(gllvmTMB:::.inform_sigma_eps_autosuppress(
+    "site", pin(6.4e-7, lognormal = c(FALSE, TRUE)), 6.4e-7
+  ))
+  expect_match(
+    note, "6.4e-10 (1/1000 of sd(y)) and 1e-06 (the lower limit for lognormal",
+    fixed = TRUE
+  )
+  ## Both slots hold the same value at ordinary scale, so it is named once.
+  note <- capture_note(gllvmTMB:::.inform_sigma_eps_autosuppress(
+    "site", pin(2, lognormal = c(FALSE, TRUE)), 2
+  ))
+  expect_match(note, "Fixed at 0.002 (1/1000 of sd(y)) to keep", fixed = TRUE)
+})
+
+test_that("a lognormal fit does not depend on the units of the response (#2050)", {
+  skip_on_cran()
+  set.seed(1150L)
+  n <- 40L
+  log_y <- outer(stats::rnorm(n), c(0.9, -0.4, 0.6)) +
+    matrix(stats::rnorm(n * 3L, sd = 0.35), n, 3L)
+  total <- function(unit) {
+    dd <- data.frame(
+      unit = factor(rep(seq_len(n), each = 3L)),
+      trait = factor(rep(paste0("t", 1:3), n)),
+      value = unit * exp(as.vector(t(log_y)))
+    )
+    fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
+      value ~ 0 + trait + latent(0 + trait | unit, d = 1),
+      data = dd, trait = "trait", unit = "unit",
+      family = gllvmTMB::lognormal(), silent = TRUE,
+      control = gllvmTMB::gllvmTMBcontrol(n_init = 1L, se = FALSE, init_jitter = 0)
+    )))
+    expect_equal(fit$opt$convergence, 0L)
+    suppressMessages(gllvmTMB::extract_Sigma(fit, level = "unit", part = "total"))$Sigma
+  }
+  expect_equal(total(1e-6), total(1), tolerance = 1e-3)
+})
+
+test_that("a failed fit of a tiny Gaussian response says to rescale it (#2050)", {
+  history <- data.frame(
+    restart = 1L, start_label = "initial", objective = NA_real_,
+    convergence = NA_integer_, message = "NA/NaN gradient evaluation"
+  )
+  err <- function(...) conditionMessage(expect_error(
+    gllvmTMB:::.gllvmTMB_abort_all_restarts_failed(history, ...),
+    class = "gllvmTMB_all_restarts_failed"
+  ))
+  expect_match(gsub("[[:space:]]+", " ", err(data_sd = 6.4e-7)),
+               "very small (SD 6.4e-07). Divide it by its standard deviation",
+               fixed = TRUE)
+  expect_false(grepl("Divide it", err(data_sd = 2), fixed = TRUE))
+  expect_false(grepl("Divide it", err(), fixed = TRUE))
+})
+
 fit_scale_issue_2050 <- function(Y, seed = 1150L) {
   set.seed(seed)
   n <- nrow(Y)
@@ -84,28 +144,30 @@ test_that("Gaussian latent() fits are scale-equivariant under sigma_eps pin (#20
   L <- c(0.9, -0.4, 0.6)
   Y0 <- outer(z, L) + matrix(stats::rnorm(n * 3L, sd = 0.35), n, 3L)
 
-  trait_sds <- function(fit) {
-    sqrt(pmax(diag(fit$report$Sigma), 0))
-  }
-  trait_cor <- function(fit) {
-    S <- fit$report$Sigma
-    d <- sqrt(diag(S))
-    S / outer(d, d)
+  ## The total covariance: with one factor the correlations of the loadings
+  ## part alone are 1 or -1 whatever the fit.
+  total <- function(fit) {
+    suppressMessages(gllvmTMB::extract_Sigma(fit, level = "unit", part = "total"))$Sigma
   }
 
   f_ref <- fit_scale_issue_2050(Y0)
   expect_equal(f_ref$opt$convergence, 0L)
-  sds_ref <- trait_sds(f_ref)
-  cor_ref <- trait_cor(f_ref)
+  S_ref <- total(f_ref)
 
-  for (sc in c(1e6, 1e-6)) {
+  for (sc in c(1e3, 1e-3, 1e-4, 1e-5, 1e-6)) {
     f <- fit_scale_issue_2050(Y0 * sc)
     expect_equal(f$opt$convergence, 0L)
-    sds <- trait_sds(f)
-    corrs <- trait_cor(f)
-    expect_equal(sds / sc, sds_ref, tolerance = 0.15)
-    expect_equal(corrs, cor_ref, tolerance = 0.2)
+    S <- total(f)
+    expect_equal(sqrt(diag(S)) / sc, sqrt(diag(S_ref)), tolerance = 1e-3)
+    expect_equal(stats::cov2cor(S), stats::cov2cor(S_ref), tolerance = 1e-3)
   }
+  ## Far above unit scale the optimiser stops at a slightly different solution,
+  ## with or without the change to the fixed residual SD.
+  f <- fit_scale_issue_2050(Y0 * 1e6)
+  expect_equal(f$opt$convergence, 0L)
+  expect_equal(
+    sqrt(diag(total(f))) / 1e6, sqrt(diag(S_ref)), tolerance = 0.15
+  )
 })
 
 test_that("a tiny-scale per-row fit uses sd(y)/1000 pin in its note (#2050)", {

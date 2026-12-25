@@ -2119,7 +2119,11 @@ extract_Sigma <- function(
   }
   ## Surface notes via cli at most once
   for (msg in notes) {
-    cli::cli_inform(msg)
+    ## cli reflows newlines, so give it each list line as its own bullet
+    lines <- strsplit(msg, "\n", fixed = TRUE)[[1L]]
+    items <- sub("^ *- ", "", lines[-1L])
+    names(items) <- rep("*", length(items))
+    cli::cli_inform(c(lines[1L], items))
   }
 
   out

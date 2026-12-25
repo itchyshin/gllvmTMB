@@ -5,9 +5,8 @@
 ## rather than warns: a warning would let a user keep a fit from outside the
 ## evidenced region, which is the outcome the fence exists to stop.
 ##
-## The fence takes `integration` as a plain string rather than matching a fixed
-## set, so it still guards any route reached by a hand-built control list, not
-## only the values `gllvmTMBcontrol()` admits.
+## Validate the route even for hand-built control lists. Laplace itself is
+## deliberately exempt from the variational model restrictions.
 ##
 ## The boundaries are not taste. Each is traceable:
 ##   * `unique = FALSE` -- every VA measurement in this package suppresses Psi.
@@ -76,6 +75,21 @@
                                               n = NULL,
                                               unique = FALSE,
                                               engine = "tmb") {
+  ## Admission is deliberately stricter than descriptive provenance. A
+  ## hand-built control list must never redirect an unknown route to Laplace.
+  if (missing(integration) || !.gllvmTMB_provenance_string(integration)) {
+    cli::cli_abort(c(
+      "Invalid {.arg integration}: expected one supported integration string.",
+      ">" = "Supply {.val laplace}, {.val va}, or {.val aghq}."
+    ), call = NULL)
+  }
+  integration <- unname(integration)
+  if (!integration %in% c("laplace", "va", "aghq")) {
+    cli::cli_abort(c(
+      "{.arg integration} = {.val {integration}} is not a routed integration method.",
+      ">" = "Supply {.val laplace}, {.val va}, or {.val aghq}."
+    ), call = NULL)
+  }
   if (identical(integration, "laplace")) return(invisible(TRUE))
   lim <- .gllvmTMB_integration_fence_limits()
 
@@ -88,17 +102,45 @@
     ), call = NULL)
   }
 
+  if (!.gllvmTMB_provenance_string(engine)) {
+    bad("Invalid {.arg engine}: expected one non-missing engine string.",
+        "Supply {.code engine = \"tmb\"} for the native variational route.")
+  }
+  engine <- unname(engine)
   if (!identical(engine, "tmb")) {
     bad("{.arg engine} = {.val {engine}} has no variational route.",
         "The variational engines are implemented for the native TMB engine only.")
+  }
+  if (!.gllvmTMB_provenance_flag(unique)) {
+    bad("{.arg unique} must be a single non-missing logical value.",
+        "Supply {.code unique = FALSE} to suppress diagonal Psi.")
   }
   if (isTRUE(unique)) {
     bad("The model carries a diagonal {.field Psi} ({.code unique = TRUE}).",
         "Every variational measurement in this package suppresses {.field Psi};
          no evidence exists for the Psi-carrying model.")
   }
+
+  ## Validate before coercion: a list, matrix or missing value must not be
+  ## silently flattened into an apparently admissible family/link vector.
+  valid_labels <- function(x) {
+    (is.character(x) || is.factor(x)) && is.null(dim(x)) &&
+      length(x) > 0L && !anyNA(x) && all(nzchar(trimws(as.character(x))))
+  }
+  if (!is.null(family) && !valid_labels(family)) {
+    bad("Invalid {.arg family}: expected non-empty, non-missing family names.",
+        "Supply a character vector with one admitted family per row.")
+  }
+  if (!is.null(link) && !valid_labels(link)) {
+    bad("Invalid {.arg link}: expected non-empty, non-missing link names.",
+        "Supply one shared link or one link per family row.")
+  }
+  if (is.null(family) && !is.null(link)) {
+    bad("A {.arg link} was supplied without a {.arg family}.",
+        "Supply the corresponding family so its link can be checked.")
+  }
   if (!is.null(family)) {
-    fams <- unique(as.character(family))
+    fams <- base::unique(as.character(family))
     bad_f <- setdiff(fams, lim$families)
     if (length(bad_f)) {
       bad("Family {.val {bad_f}} has no admitted variational evaluation.",
@@ -125,6 +167,21 @@
             "Admitted link(s) for {.val {fams[[i]]}}: {.val {want}}.")
       }
     }
+  }
+
+  ## Check dimensions before comparisons or integer conversion. A zero rank
+  ## represents the absence of latent axes; row and response counts are positive.
+  if (!is.null(q) && !.gllvmTMB_guard_count(q, minimum = 0L)) {
+    bad("{.arg q} must be a single finite non-negative integer rank.",
+        "Supply a whole-number rank within the supported integer range.")
+  }
+  if (!is.null(p) && !.gllvmTMB_guard_count(p)) {
+    bad("{.arg p} must be a single finite positive integer response count.",
+        "Supply the number of response columns as a whole number.")
+  }
+  if (!is.null(n) && !.gllvmTMB_guard_count(n)) {
+    bad("{.arg n} must be a single finite positive integer unit count.",
+        "Supply the number of sampling units as a whole number.")
   }
   if (!is.null(q) && q > lim$q_max) {
     bad("{.arg q} = {q} exceeds the evidenced maximum of {lim$q_max}.",

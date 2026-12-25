@@ -29,7 +29,8 @@
 #' @export
 plot_anisotropy <- function(object, return_data = FALSE) {
   if (
-    !is.logical(return_data) || length(return_data) != 1L || is.na(return_data)
+    !is.logical(return_data) || !is.null(dim(return_data)) ||
+      length(return_data) != 1L || is.na(return_data)
   ) {
     cli::cli_abort(c(
       "{.arg return_data} must be one non-missing logical value.",
@@ -69,7 +70,10 @@ plot_anisotropy <- function(object, return_data = FALSE) {
 #' @rdname plot_anisotropy
 #' @export
 plot_anisotropy2 <- function(object, model = 1L) {
-  if (!is.numeric(model) || length(model) != 1L || is.na(model) || model != 1) {
+  if (
+    !is.numeric(model) || !is.null(dim(model)) || length(model) != 1L ||
+      !is.finite(model) || model != 1
+  ) {
     cli::cli_abort(c(
       "{.arg model} must be 1; gllvmTMB fits one shared spatial range parameter.",
       ">" = "Leave {.arg model} out or pass {.code model = 1}."
@@ -96,7 +100,10 @@ plot_anisotropy2 <- function(object, model = 1L) {
 }
 
 .gllvm_spatial_range_geometry <- function(object) {
-  if (!inherits(object, "gllvmTMB_multi")) {
+  if (
+    missing(object) || !inherits(object, "gllvmTMB_multi") ||
+      !is.list(object) || is.data.frame(object)
+  ) {
     cli::cli_abort(c(
       "{.arg object} must be a fitted {.cls gllvmTMB_multi} model.",
       ">" = "Fit a model with a spatial term using {.fn gllvmTMB} and pass the object it returns."
@@ -108,7 +115,11 @@ plot_anisotropy2 <- function(object, model = 1L) {
       ">" = "Refit the spatial model with a non-delta family to plot its range."
     ))
   }
-  if (isTRUE(object$use$spatiotemporal)) {
+  use <- object[["use"]]
+  if (!(is.list(use) || is.environment(use)) || is.data.frame(use)) {
+    use <- list()
+  }
+  if (isTRUE(use[["spatiotemporal"]])) {
     cli::cli_abort(c(
       "Isotropic-range plotting is not supported for spatiotemporal models.",
       ">" = "Refit with a purely spatial field (no spatiotemporal term) to plot its range."
@@ -116,9 +127,9 @@ plot_anisotropy2 <- function(object, model = 1L) {
   }
 
   spatial_flags <- c(
-    isTRUE(object$use$spde),
-    isTRUE(object$use$spde_slope),
-    isTRUE(object$use$spde_latent_slope)
+    isTRUE(use[["spde"]]),
+    isTRUE(use[["spde_slope"]]),
+    isTRUE(use[["spde_latent_slope"]])
   )
   if (!any(spatial_flags)) {
     cli::cli_abort(c(
@@ -128,19 +139,36 @@ plot_anisotropy2 <- function(object, model = 1L) {
   }
 
   kappa <- .gllvm_spatial_kappa(object)
-  if (
-    !is.numeric(kappa) || length(kappa) != 1L || !is.finite(kappa) || kappa <= 0
-  ) {
-    cli::cli_abort(c(
-      "The fitted model does not contain one finite positive spatial kappa estimate.",
-      ">" = "Check that the fit converged with {.fn gllvmTMB_diagnose}, and refit if it did not."
-    ))
+  report <- object[["report"]]
+  H <- if (is.list(report) || is.environment(report)) report[["H"]] else NULL
+  if (!is.null(H)) {
+    if (
+      !is.matrix(H) || !is.numeric(H) ||
+        !identical(dim(H), c(2L, 2L)) || any(!is.finite(H)) ||
+        !isSymmetric(unname(H)) ||
+        is.null(tryCatch(chol(H), error = function(error) NULL))
+    ) {
+      cli::cli_abort(c(
+        "The fitted spatial matrix {.arg H} must be a finite, symmetric, positive-definite 2 by 2 matrix.",
+        ">" = "Check the spatial fit with {.fn gllvmTMB_diagnose} and refit before plotting."
+      ))
+    }
   }
 
   range <- sqrt(8) / as.numeric(kappa)
+  if (!is.finite(range) || range <= 0) {
+    cli::cli_abort(c(
+      "The fitted spatial kappa does not yield a finite positive practical range.",
+      ">" = "Check the spatial scale and convergence with {.fn gllvmTMB_diagnose}, then refit."
+    ))
+  }
   theta <- seq(0, 2 * pi, length.out = 361L)
-  axes <- object$mesh$xy_cols
-  if (!is.character(axes) || length(axes) != 2L) {
+  mesh <- object[["mesh"]]
+  axes <- if (is.list(mesh) || is.environment(mesh)) mesh[["xy_cols"]] else NULL
+  if (
+    !is.character(axes) || !is.null(dim(axes)) || length(axes) != 2L ||
+      anyNA(axes) || any(!nzchar(trimws(axes)))
+  ) {
     axes <- c("x", "y")
   }
   data.frame(
@@ -158,41 +186,73 @@ plot_anisotropy2 <- function(object, model = 1L) {
 }
 
 .gllvm_spatial_kappa <- function(object) {
-  if (!is.null(object$report$kappa)) {
-    return(object$report$kappa)
+  invalid_kappa <- function() {
+    cli::cli_abort(c(
+      "The fitted model does not contain one finite positive spatial kappa estimate.",
+      ">" = "Check that the fit converged with {.fn gllvmTMB_diagnose}, and refit if it did not."
+    ))
   }
-  if (!is.null(object$report$kappa_s)) {
-    return(object$report$kappa_s)
+  if (missing(object) || !is.list(object) || is.data.frame(object)) {
+    invalid_kappa()
+  }
+
+  report <- object[["report"]]
+  if (!is.null(report) &&
+      (!(is.list(report) || is.environment(report)) || is.data.frame(report))) {
+    invalid_kappa()
+  }
+  kappa <- report[["kappa"]]
+  if (is.null(kappa)) {
+    kappa <- report[["kappa_s"]]
   }
 
   # The reduced-rank spatial random-slope route estimates the same shared
   # log_kappa_spde parameter but does not currently duplicate it in REPORT().
   # Read the fitted parameter through TMB's retained parList contract rather
   # than changing the likelihood or inventing an anisotropy parameter.
-  parameter_list <- tryCatch(
-    object$tmb_obj$env$parList(object$opt$par),
-    error = function(error) NULL
-  )
-  if (!is.null(parameter_list$log_kappa_spde)) {
-    return(exp(parameter_list$log_kappa_spde))
+  if (is.null(kappa)) {
+    parameter_list <- tryCatch(
+      object$tmb_obj$env$parList(object$opt$par),
+      error = function(error) NULL
+    )
+    if (is.list(parameter_list)) {
+      log_kappa <- parameter_list[["log_kappa_spde"]]
+      if (
+        is.numeric(log_kappa) && length(log_kappa) == 1L &&
+          is.finite(log_kappa)
+      ) {
+        kappa <- exp(log_kappa)
+      }
+    }
   }
-  NULL
+  if (
+    !is.numeric(kappa) || length(kappa) != 1L ||
+      !is.finite(kappa) || kappa <= 0
+  ) {
+    invalid_kappa()
+  }
+  kappa
 }
 
 .gllvm_fit_uses_delta <- function(object) {
-  family <- object$family
-  if (is.null(family)) {
+  if (missing(object) || !is.list(object)) {
     return(FALSE)
   }
-  if (isTRUE(family$delta)) {
-    return(TRUE)
+  family <- object[["family"]]
+  if (is.environment(family)) {
+    return(isTRUE(family[["delta"]]))
   }
   if (!is.list(family)) {
     return(FALSE)
   }
+  if (isTRUE(family[["delta"]])) {
+    return(TRUE)
+  }
   any(vapply(
     family,
-    function(entry) is.list(entry) && isTRUE(entry$delta),
+    function(entry) {
+      (is.list(entry) || is.environment(entry)) && isTRUE(entry[["delta"]])
+    },
     logical(1)
   ))
 }

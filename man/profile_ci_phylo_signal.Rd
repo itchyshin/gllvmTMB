@@ -2,7 +2,7 @@
 % Please edit documentation in R/profile-derived.R
 \name{profile_ci_phylo_signal}
 \alias{profile_ci_phylo_signal}
-\title{Profile-likelihood CI for per-trait phylogenetic signal H^2}
+\title{Confidence interval for per-trait phylogenetic signal H^2}
 \usage{
 profile_ci_phylo_signal(fit, trait_idx = NULL, level = 0.95)
 }
@@ -15,20 +15,65 @@ profile_ci_phylo_signal(fit, trait_idx = NULL, level = 0.95)
 }
 \value{
 A data frame with columns \code{trait}, \code{H2}, \code{lower}, \code{upper},
-\code{method}.
+\code{method}. \code{method} is \code{"profile"} or \code{"wald(numeric)"}. A profile bound
+that could not be found is \code{NA}.
 }
 \description{
-For fits with \code{phylo_indep(species)} and \code{indep(0 + trait | species)}
-but no species-level \code{latent()} term, \code{H^2 = sigma2_phy / (sigma2_phy + sigma2_non)} is a 2-component ratio profileable via a single linear
-contrast (\code{log_sd_phy_diag[t] - theta_diag_species[t]}).
+Phylogenetic signal is
+\eqn{H^2_t = P_t / (P_t + N_t)}, where \eqn{P_t} is all the phylogenetic
+variance that the model estimates for trait \eqn{t} itself (shared
+\code{phylo_latent()} loadings plus the phylogenetic \code{Psi}) and \eqn{N_t} is its
+non-phylogenetic variance at the species level. The variance of a
+\code{phylo_scalar()}, \code{(1 | species)} or random-slope term is in neither, and a
+warning says so. The interval is always for this \eqn{H^2_t}, the value that
+\code{\link[=extract_phylo_signal]{extract_phylo_signal()}} reports.
 }
 \details{
-For richer 3-component decompositions (PGLLVM with \code{phylo_latent()} plus
-a species-level latent decomposition with Psi), full profile requires
-fix-and-refit on the multi-component constraint and remains planned. The
-current \code{method = "profile"} entry point returns the existing numerical
-delta-method Wald bounds with a clear \code{method = "wald(numeric)"} label
-rather than returning empty bounds.
+A profile-likelihood interval is computed when
+\code{phylo_indep(0 + trait | species)} and \code{indep(0 + trait | species)} are
+the only species-level terms. The fit may have site-level terms, \code{unit}
+may or may not be the species column, and \code{indep()} may use
+\code{common = TRUE}. There \eqn{H^2_t} depends on two parameters, and
+the model is refitted with \eqn{H^2_t} held exactly at each candidate
+value. A bound is 0 or 1 when the likelihood does not rule out that end.
+A bound is \code{NA}, with a warning that gives the reason, when the refits
+near it do not converge, when they show that the fitted model is not at
+its maximum (a fit that never left its starting values, for example), or
+when the likelihood is the same at every value of \eqn{H^2_t}.
+
+Limits do not depend on the units of the response, with one exception. When
+the model holds the residual SD fixed, as it does with an observation-level
+\code{latent()}, it uses 1/1000 of the SD of the response but never less than
+1e-6. For a response with an SD near 1e-6 that is a different model, so the
+signal and its limits change. A warning says so when 1e-6 is more than a
+tenth of the SD of a trait. Divide such a response by its SD and refit.
+
+With \code{common = TRUE} the likelihood can have several maxima. The refits
+start from a range of shared variances, but a better solution can still be
+missed, and a limit would then be too close to the estimate.
+
+With few species, limits from maximum likelihood cover less often than their
+level says, and most misses are intervals that lie too low. All figures here
+come from small simulations with 5 sites and true \eqn{H^2} of 0.71, 0.56
+and 0.25. In 339 datasets with 40 species and an observation-level
+\code{latent()}, 95\% intervals held the true value in 87\%, 79\% and 94\% of the
+datasets. For a Gaussian fit, \code{REML = TRUE} in \code{\link[=gllvmTMB]{gllvmTMB()}} largely repairs
+this: a separate REML likelihood, applied to the same simulated data one
+trait at a time, gave 95.6\%, 95.3\% and 98.5\%. More species help only slowly.
+In simulations of one trait at a time (about 1900 datasets for each number of
+species, coalescent trees), maximum likelihood covered 86\%, 84\% and 94\% with
+40 species, 89\%, 89\% and 82\% with 100, and 93\%, 92\% and 87\% with 400. REML
+covered 92\% to 98\% with 40 to 400 species.
+
+For every other model, including
+\code{phylo_latent(species, d, unique = TRUE)} with
+\code{indep(0 + trait | species)}, no profile is available. The function says
+so and returns the delta-method Wald interval, labelled
+\code{method = "wald(numeric)"}. The same happens in the rare fit that holds a
+species variance fixed instead of estimating it. Use
+\code{confint(fit, parm = "phylo_signal", method = "bootstrap")} for a
+parametric-bootstrap interval; its coverage has not been established.
+
 New structured source attenuation is excluded: this source-allocation
 interval does not account for rho. Use \code{\link[=extract_Sigma]{extract_Sigma()}} for point trait
 covariance and source-strength metadata.

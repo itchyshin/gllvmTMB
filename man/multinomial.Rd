@@ -124,6 +124,14 @@ terms.
 A two-category response is exactly \code{binomial(link = "logit")} and is
 redirected there. See also \code{\link{ordinal_probit}()} for \emph{ordered}
 categories.
+
+\strong{Data expanded by hand:} \code{gllvmTMB()} makes the \eqn{K-1} contrast
+rows itself, so supply the original categorical response where you can. Data
+that already hold these rows (response 0 or 1) need the columns
+\code{.multinom_group_} (a whole number from 0 for each observation, \code{-1}
+for rows of other traits) and \code{.multinom_L_} (\eqn{K-1}, and 0 for other
+traits). The rows of an observation must be adjacent, complete, in one unit and
+equally weighted; otherwise the fit stops.
 }
 \examples{
 multinomial()

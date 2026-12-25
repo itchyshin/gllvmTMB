@@ -539,6 +539,55 @@ link_residual_per_trait <- function(fit) {
 ## has a non-zero residual (#2134).
 .has_link_residual <- function(x) anyNA(x) || any(x != 0)
 
+## Which pseudo-traits belong to one `multinomial()` trait, and what they are
+## called. expand_multinomial_response() names them "<base>:<category>", and
+## both parts may contain ":", so the label alone does not say where to cut.
+## Pseudo-traits are one block when they share a `multinom_group_id`, that is an
+## observation. The category is cut off with the labels the fit recorded
+## (`categories`, baseline first). A fit to data that were already expanded has
+## none; there the common part of the block's labels up to a colon is the base.
+## Without a group id (or a common part) the cut is at the last colon.
+## Returns vectors along `trait_names`; `block` is 0 for other traits.
+.multinomial_blocks <- function(trait_names, tmb_data, categories = NULL) {
+  K1 <- tmb_data$multinom_K_per_trait
+  base <- sub(":[^:]*$", "", trait_names)
+  category <- sub("^.*:", "", trait_names)
+  block <- integer(length(trait_names))
+  is_mn <- !is.na(K1) & K1 > 0L
+  if (length(K1) != length(trait_names) || !any(is_mn)) {
+    return(list(block = block, base = base, category = category))
+  }
+  block[is_mn] <- match(base[is_mn], unique(base[is_mn]))
+  gid <- tmb_data$multinom_group_id
+  tid <- tmb_data$trait_id
+  if (is.null(gid) || length(gid) != length(tid)) {
+    return(list(block = block, base = base, category = category))
+  }
+  by_group <- split(as.integer(tid) + 1L, ifelse(gid < 0L, NA, gid))
+  members <- unique(lapply(unname(by_group), unique))
+  members <- members[order(lengths(members))]   # a complete observation wins
+  for (b in seq_along(members)) {
+    idx <- members[[b]]                 # category order
+    block[idx] <- b
+    lab <- trait_names[idx]
+    suffix <- paste0(":", categories[-1L])
+    if (length(suffix) == length(idx) && all(endsWith(lab, suffix))) {
+      base[idx] <- substr(lab, 1L, nchar(lab) - nchar(suffix))
+      category[idx] <- categories[-1L]
+    } else if (length(idx) > 1L) {
+      cuts <- gregexpr(":", lab[1L], fixed = TRUE)[[1L]]
+      common <- cuts[cuts > 0L & vapply(cuts, function(k) {
+        all(startsWith(lab, substr(lab[1L], 1L, k)))
+      }, logical(1))]
+      if (length(common) > 0L) {
+        base[idx] <- substr(lab[1L], 1L, max(common) - 1L)
+        category[idx] <- substring(lab, max(common) + 1L)
+      }
+    }
+  }
+  list(block = block, base = base, category = category)
+}
+
 ## Off-diagonal block of the multinomial softmax link residual.
 ##
 ## A `multinomial()` trait over K categories is fitted as K-1 baseline-category
@@ -554,7 +603,13 @@ link_residual_per_trait <- function(fit) {
 ## tier-agnostic -- extract_Sigma() adds it to whatever tier Sigma it builds --
 ## and multi-block safe (two multinomial traits couple only within their own
 ## block; a normal/Gaussian trait contributes nothing and receives no coupling).
-.multinomial_link_residual_offdiag <- function(trait_names, multinom_K_per_trait) {
+## `block` comes from .multinomial_blocks(); by default it is read off the labels.
+.multinomial_link_residual_offdiag <- function(
+  trait_names, multinom_K_per_trait,
+  block = .multinomial_blocks(
+    trait_names, list(multinom_K_per_trait = multinom_K_per_trait)
+  )$block
+) {
   Tn <- length(trait_names)
   M <- matrix(0, Tn, Tn, dimnames = list(trait_names, trait_names))
   if (is.null(multinom_K_per_trait) || length(multinom_K_per_trait) != Tn ||
@@ -562,11 +617,9 @@ link_residual_per_trait <- function(fit) {
     return(M)
   }
   is_mn <- multinom_K_per_trait > 0L
-  ## Group pseudo-traits into blocks by their shared "<base>:" prefix. Each base
-  ## is one multinomial trait; its members are that trait's K-1 contrasts.
-  base <- sub(":[^:]*$", "", trait_names)
-  for (b in unique(base[is_mn])) {
-    idx <- which(is_mn & base == b)
+  ## Each block is one multinomial trait; its members are its K-1 contrasts.
+  for (b in unique(block[is_mn])) {
+    idx <- which(is_mn & block == b)
     if (length(idx) < 2L) next          # K = 2 (single contrast) has no coupling
     M[idx, idx] <- pi^2 / 6
     M[cbind(idx, idx)] <- 0             # off-diagonal only; diagonal is pi^2/3 elsewhere
@@ -2088,7 +2141,8 @@ extract_Sigma <- function(
     ## added residual is (pi^2/6)(I + J). Only under link_residual = "auto".
     if (link_residual == "auto") {
       mn_off <- .multinomial_link_residual_offdiag(
-        trait_names, fit$tmb_data$multinom_K_per_trait
+        trait_names, fit$tmb_data$multinom_K_per_trait,
+        .multinomial_blocks(trait_names, fit$tmb_data)$block
       )
       if (any(mn_off != 0)) {
         Sigma <- Sigma + mn_off

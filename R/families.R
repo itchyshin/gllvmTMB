@@ -991,15 +991,28 @@ delta_beta <- function(link1 = "logit", link2 = "logit") {
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
 #'
-#' **Known limitation — unobserved top category.** For each ordinal trait the
-#' engine sets K from the largest observed integer response (masked rows do
-#' not count). If the highest category in your coding never appears, the fit
-#' uses a smaller K without a fit-time warning. Empty *intermediate* categories
-#' are warned at fit time instead. Before fitting, merge an unused top level
-#' into a neighbour or recode to consecutive integers `1..K` so every level
-#' you intend to model has at least one observation.
-#' The `boundary_ordinal_cutpoint` flag in [check_gllvmTMB()] covers a collapsed
-#' intermediate cutpoint only, so it does not catch an unused top level either.
+#' **Order of the categories.** The categories of a factor response are its
+#' `levels()`, in that order, for ordered and unordered factors alike. In wide
+#' [traits()] data each trait uses the levels of its own column. In long data
+#' all traits share one response column, so its `levels()` must be in the right
+#' order for every trait; combining factors with different levels (for example
+#' with [c()] or `pivot_longer()`) can change the order, so check it with
+#' `levels()`. Text that is not made of numbers has no known order and stops
+#' with an error.
+#'
+#' **Unobserved top category.** For each ordinal trait the engine sets K from
+#' the largest observed response (masked rows do not count). If the highest
+#' category in your coding never appears, the fit uses a smaller K and
+#' estimates nothing for that category. When the response is a factor, the fit
+#' warns (class `gllvmTMB_ordinal_unused_top_level`) and names the unused top
+#' levels, and [check_gllvmTMB()] shows an `ordinal_unused_top_level_<trait>`
+#' row. Integer codes do not say how many categories were intended, so for an
+#' integer response the smaller K is used without a warning: this remains a
+#' known limitation. Empty *intermediate* categories are warned at fit time for
+#' both. Before fitting, merge an unused top level into a neighbour or recode
+#' to consecutive integers `1..K` so every level you intend to model has at
+#' least one observation. The `boundary_ordinal_cutpoint` flag in
+#' [check_gllvmTMB()] covers a collapsed intermediate cutpoint only.
 #'
 #' @param link Always `"probit"`; provided for API symmetry with the
 #'   other family constructors.
@@ -1098,15 +1111,28 @@ ordinal_probit <- function(link = "probit") {
 #' The per-cell log-probability is floored at `log(1e-300)` only to avoid
 #' `-Inf` from underflow; this does not change fits in the ordinary range.
 #'
-#' **Known limitation — unobserved top category.** For each ordinal trait the
-#' engine sets K from the largest observed integer response (masked rows do
-#' not count). If the highest category in your coding never appears, the fit
-#' uses a smaller K without a fit-time warning. Empty *intermediate* categories
-#' are warned at fit time instead. Before fitting, merge an unused top level
-#' into a neighbour or recode to consecutive integers `1..K` so every level
-#' you intend to model has at least one observation.
-#' The `boundary_ordinal_cutpoint` flag in [check_gllvmTMB()] covers a collapsed
-#' intermediate cutpoint only, so it does not catch an unused top level either.
+#' **Order of the categories.** The categories of a factor response are its
+#' `levels()`, in that order, for ordered and unordered factors alike. In wide
+#' [traits()] data each trait uses the levels of its own column. In long data
+#' all traits share one response column, so its `levels()` must be in the right
+#' order for every trait; combining factors with different levels (for example
+#' with [c()] or `pivot_longer()`) can change the order, so check it with
+#' `levels()`. Text that is not made of numbers has no known order and stops
+#' with an error.
+#'
+#' **Unobserved top category.** For each ordinal trait the engine sets K from
+#' the largest observed response (masked rows do not count). If the highest
+#' category in your coding never appears, the fit uses a smaller K and
+#' estimates nothing for that category. When the response is a factor, the fit
+#' warns (class `gllvmTMB_ordinal_unused_top_level`) and names the unused top
+#' levels, and [check_gllvmTMB()] shows an `ordinal_unused_top_level_<trait>`
+#' row. Integer codes do not say how many categories were intended, so for an
+#' integer response the smaller K is used without a warning: this remains a
+#' known limitation. Empty *intermediate* categories are warned at fit time for
+#' both. Before fitting, merge an unused top level into a neighbour or recode
+#' to consecutive integers `1..K` so every level you intend to model has at
+#' least one observation. The `boundary_ordinal_cutpoint` flag in
+#' [check_gllvmTMB()] covers a collapsed intermediate cutpoint only.
 #'
 #' @param link Always `"logit"`; provided for API symmetry with the
 #'   other family constructors.
@@ -1251,6 +1277,14 @@ ordinal_logit <- function(link = "logit") {
 #' A two-category response is exactly \code{binomial(link = "logit")} and is
 #' redirected there. See also \code{\link{ordinal_probit}()} for \emph{ordered}
 #' categories.
+#'
+#' \strong{Data expanded by hand:} \code{gllvmTMB()} makes the \eqn{K-1} contrast
+#' rows itself, so supply the original categorical response where you can. Data
+#' that already hold these rows (response 0 or 1) need the columns
+#' \code{.multinom_group_} (a whole number from 0 for each observation, \code{-1}
+#' for rows of other traits) and \code{.multinom_L_} (\eqn{K-1}, and 0 for other
+#' traits). The rows of an observation must be adjacent, complete, in one unit and
+#' equally weighted; otherwise the fit stops.
 #'
 #' @param link Character; only the baseline-category \code{"logit"} link is
 #'   supported (present for API symmetry).

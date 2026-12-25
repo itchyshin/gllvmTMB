@@ -18,49 +18,60 @@
 .gllvmTMB_mspl_nbinom2_phi_poisson_limit <- 1e8
 
 .gllvmTMB_mspl_nbinom2_trait_moments <- function(y, trait_id) {
-  y <- as.numeric(y)
-  trait_id <- as.integer(trait_id)
-  if (length(y) != length(trait_id)) {
-    stop(
-      "nbinom2 MSPL moments require y and trait_id of equal length.",
-      call. = FALSE
-    )
-  }
-  traits <- sort(unique(trait_id))
-  out <- lapply(traits, function(t) {
-    yt <- y[trait_id == t]
-    n <- length(yt)
-    ybar <- if (n) mean(yt) else 0
-    s2 <- if (n >= 2L) stats::var(yt) else 0
-    list(trait = t, n = n, ybar = ybar, s2 = s2)
-  })
-  data.frame(
-    trait = vapply(out, `[[`, integer(1L), "trait"),
-    n = vapply(out, `[[`, integer(1L), "n"),
-    ybar = vapply(out, `[[`, numeric(1L), "ybar"),
-    s2 = vapply(out, `[[`, numeric(1L), "s2"),
-    stringsAsFactors = FALSE
-  )
+  .gllvmTMB_mspl_count_trait_moments(y, trait_id)
 }
 
 .gllvmTMB_mspl_nbinom2_phi_hat <- function(ybar, s2) {
-  ybar <- as.numeric(ybar)
-  s2 <- as.numeric(s2)
+  ybar <- .gllvmTMB_mspl_count_numeric(
+    ybar, "ybar", nonnegative = TRUE, allow_empty = TRUE
+  )
+  s2 <- .gllvmTMB_mspl_count_numeric(
+    s2, "s2", nonnegative = TRUE, allow_empty = TRUE
+  )
+  .gllvmTMB_mspl_count_same_length(ybar, s2, "ybar", "s2")
+  if (!length(ybar)) {
+    return(numeric(0L))
+  }
   excess <- s2 - ybar
-  ifelse(
-    is.finite(ybar) & ybar > 0 & is.finite(excess) & excess > 1e-8,
-    (ybar * ybar) / excess,
-    .gllvmTMB_mspl_nbinom2_phi_poisson_limit
+  .gllvmTMB_mspl_count_check_result(excess, "nbinom2 excess variance")
+  use_moments <- ybar > 0 & excess > 1e-8
+  phi_hat <- rep(
+    .gllvmTMB_mspl_nbinom2_phi_poisson_limit, length(ybar)
+  )
+  m <- ybar[use_moments]
+  d <- excess[use_moments]
+  estimate <- (m * m) / d
+  ## Avoid rejecting a representable estimate merely because the
+  ## intermediate square overflowed or underflowed.
+  retry <- !is.finite(estimate) | estimate == 0
+  estimate[retry] <- m[retry] * (m[retry] / d[retry])
+  phi_hat[use_moments] <- estimate
+  .gllvmTMB_mspl_count_check_result(
+    phi_hat, "nbinom2 phi_hat", positive = TRUE
   )
 }
 
 .gllvmTMB_mspl_nbinom2_wbar <- function(ybar, phi_hat) {
-  ybar <- pmax(as.numeric(ybar), 0)
-  phi_hat <- as.numeric(phi_hat)
-  ifelse(
-    ybar > 0 & is.finite(phi_hat) & phi_hat > 0,
-    ybar * phi_hat / (phi_hat + ybar),
-    0
+  ybar <- .gllvmTMB_mspl_count_numeric(
+    ybar, "ybar", nonnegative = TRUE, allow_empty = TRUE
+  )
+  phi_hat <- .gllvmTMB_mspl_count_numeric(
+    phi_hat, "phi_hat", positive = TRUE, allow_empty = TRUE
+  )
+  .gllvmTMB_mspl_count_same_length(ybar, phi_hat, "ybar", "phi_hat")
+  denominator <- phi_hat + ybar
+  wbar <- ybar * phi_hat / denominator
+  ## Preserve ordinary arithmetic, but use the equivalent scaled
+  ## expression when an intermediate operation loses the result.
+  retry <- !is.finite(denominator) | !is.finite(wbar) |
+    (ybar > 0 & wbar == 0)
+  if (any(retry)) {
+    lo <- pmin(ybar[retry], phi_hat[retry])
+    hi <- pmax(ybar[retry], phi_hat[retry])
+    wbar[retry] <- lo / (1 + lo / hi)
+  }
+  .gllvmTMB_mspl_count_check_result(
+    wbar, "nbinom2 weights", nonnegative = TRUE
   )
 }
 
@@ -73,70 +84,128 @@
 
 .gllvmTMB_mspl_nbinom2_info_size <- function(y, trait_id) {
   tw <- .gllvmTMB_mspl_nbinom2_trait_wbar(y, trait_id)
-  s <- sum(tw$n * tw$wbar)
-  if (!is.finite(s) || s < 1) 1 else s
+  .gllvmTMB_mspl_count_info_size(tw)
 }
 
 .gllvmTMB_mspl_nbinom2_rate <- function(p_free, y, trait_id) {
-  p_free <- as.numeric(p_free)
-  if (!is.finite(p_free) || p_free <= 0) {
-    stop("nbinom2 MSPL rate requires positive p_free.", call. = FALSE)
-  }
-  2 * sqrt(p_free / .gllvmTMB_mspl_nbinom2_info_size(y, trait_id))
+  p_free <- .gllvmTMB_mspl_count_numeric(
+    p_free, "p_free", scalar = TRUE, positive = TRUE, count = TRUE
+  )
+  .gllvmTMB_mspl_count_check_result(
+    2 * sqrt(p_free / .gllvmTMB_mspl_nbinom2_info_size(y, trait_id)),
+    "nbinom2 MSPL rate", positive = TRUE
+  )
 }
 
 .gllvmTMB_mspl_nbinom2_loading_atom <- function(Lambda, wbar) {
-  Lambda <- as.matrix(Lambda)
-  wbar <- as.numeric(wbar)
-  if (length(wbar) != nrow(Lambda)) {
-    stop("nbinom2 loading atom requires wbar length n_traits.", call. = FALSE)
-  }
-  wbar <- pmax(wbar, 0)
-  sum(sqrt(1 + rowSums(Lambda * Lambda) * wbar) - 1)
+  .gllvmTMB_mspl_count_loading(Lambda, wbar, "wbar")
 }
 
 .gllvmTMB_mspl_nbinom2_jeffreys <- function(X, mu, phi) {
-  X <- as.matrix(X)
-  mu <- as.numeric(mu)
-  phi <- as.numeric(phi)
+  X <- .gllvmTMB_mspl_count_matrix(X, "X")
+  mu <- .gllvmTMB_mspl_count_numeric(
+    mu, "mu", nonnegative = TRUE, allow_column = TRUE
+  )
+  phi <- .gllvmTMB_mspl_count_numeric(
+    phi, "phi", positive = TRUE, allow_column = TRUE
+  )
+  if (length(mu) != nrow(X)) {
+    cli::cli_abort(c(
+      "nbinom2 Jeffreys requires mu length nrow(X).",
+      ">" = "Supply one non-negative mean for each row of X."
+    ))
+  }
   if (length(phi) == 1L) {
     phi <- rep(phi, length(mu))
   }
   if (length(phi) != length(mu)) {
-    stop("nbinom2 Jeffreys requires phi recycled to mu.", call. = FALSE)
+    cli::cli_abort(c(
+      "nbinom2 Jeffreys requires scalar or observation-specific phi.",
+      ">" = "Supply a single positive phi or one positive phi for each mean."
+    ))
   }
-  w <- mu * phi / (phi + mu)
-  I <- crossprod(X, X * w)
-  0.5 * as.numeric(determinant(I, logarithm = TRUE)$modulus)
+  w <- .gllvmTMB_mspl_nbinom2_wbar(mu, phi)
+  .gllvmTMB_mspl_count_jeffreys(X, w)
 }
 
 .gllvmTMB_mspl_nbinom2_I_phi_one <- function(mu, phi, y_max = NULL) {
-  mu <- as.numeric(mu)[[1L]]
-  phi <- as.numeric(phi)[[1L]]
+  mu <- .gllvmTMB_mspl_count_numeric(
+    mu, "mu", scalar = TRUE, nonnegative = TRUE
+  )
+  phi <- .gllvmTMB_mspl_count_numeric(
+    phi, "phi", scalar = TRUE, positive = TRUE
+  )
   if (is.null(y_max)) {
-    v <- mu + (mu * mu) / phi
-    y_max <- max(80L, as.integer(ceiling(mu + 30 * sqrt(max(v, 1e-12)))))
+    v <- .gllvmTMB_mspl_count_check_result(
+      mu + (mu * mu) / phi, "nbinom2 variance", nonnegative = TRUE
+    )
+    bound <- ceiling(mu + 30 * sqrt(max(v, 1e-12)))
+    y_max <- max(80L, .gllvmTMB_mspl_count_ymax(bound))
+  } else {
+    y_max <- .gllvmTMB_mspl_count_ymax(y_max)
   }
+  ## At zero mean the distribution is a point mass at zero,
+  ## independent of phi. Avoid evaluating unsupported tail scores.
+  if (mu == 0) {
+    return(0)
+  }
+  .gllvmTMB_mspl_count_check_result(
+    phi + mu, "nbinom2 score denominator", positive = TRUE
+  )
   y <- 0:y_max
   p <- stats::dnbinom(y, mu = mu, size = phi)
+  .gllvmTMB_mspl_count_check_result(
+    p, "nbinom2 PMF", nonnegative = TRUE
+  )
   p_sum <- sum(p)
   if (!is.finite(p_sum) || p_sum <= 0) {
-    return(NA_real_)
+    cli::cli_abort(c(
+      "The truncated nbinom2 PMF has no finite positive mass.",
+      ">" = "Increase y_max or check that mu and phi give a representable PMF."
+    ))
   }
   p <- p / p_sum
   score <- digamma(y + phi) -
     digamma(phi) +
     log(phi / (phi + mu)) +
     (mu - y) / (phi + mu)
-  sum(p * score^2) - (sum(p * score))^2
+  .gllvmTMB_mspl_count_check_result(score, "nbinom2 phi score")
+  mean_score <- sum(p * score)
+  information <- sum(p * score^2) - mean_score^2
+  ## The score variance is non-negative. Recompute in centered form
+  ## if cancellation produces a negative result or raw moments overflow.
+  if (!is.finite(information) || information < 0) {
+    information <- sum(p * (score - mean_score)^2)
+  }
+  .gllvmTMB_mspl_count_check_result(
+    information, "nbinom2 phi information", nonnegative = TRUE
+  )
 }
 
 .gllvmTMB_mspl_nbinom2_I_phi <- function(mu, phi) {
-  mu <- as.numeric(mu)
+  mu <- .gllvmTMB_mspl_count_numeric(
+    mu, "mu", nonnegative = TRUE, allow_empty = TRUE,
+    allow_column = TRUE
+  )
+  phi <- .gllvmTMB_mspl_count_numeric(
+    phi, "phi", scalar = TRUE, positive = TRUE
+  )
   vapply(mu, function(m) .gllvmTMB_mspl_nbinom2_I_phi_one(m, phi), numeric(1L))
 }
 
 .gllvmTMB_mspl_nbinom2_I_log_phi <- function(mu, phi) {
-  phi <- as.numeric(phi)[[1L]]
-  phi * phi * sum(.gllvmTMB_mspl_nbinom2_I_phi(mu, phi))
+  phi <- .gllvmTMB_mspl_count_numeric(
+    phi, "phi", scalar = TRUE, positive = TRUE
+  )
+  information <- sum(.gllvmTMB_mspl_nbinom2_I_phi(mu, phi))
+  if (information == 0) {
+    return(0)
+  }
+  result <- phi * phi * information
+  if (!is.finite(result) || result == 0) {
+    result <- phi * (phi * information)
+  }
+  .gllvmTMB_mspl_count_check_result(
+    result, "nbinom2 log-phi information", nonnegative = TRUE
+  )
 }

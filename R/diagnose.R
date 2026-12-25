@@ -2615,6 +2615,27 @@ check_gllvmTMB <- function(
   if (!is.null(ordinal_row)) {
     rows <- c(rows, list(ordinal_row))
   }
+  ## Unused top levels of a factor ordinal response (refs #1397). The
+  ## fitted parameters cannot show this: K is the largest observed code.
+  unused_top <- object$ordinal_unused_top
+  if (is.data.frame(unused_top) && nrow(unused_top) > 0L) {
+    for (i in seq_len(nrow(unused_top))) {
+      rows <- c(
+        rows,
+        list(.gllvmTMB_check_row(
+          paste0("ordinal_unused_top_level_", unused_top$trait[[i]]),
+          "WARN",
+          paste0(
+            "unused: ", unused_top$unused[[i]],
+            "; fitted K = ", unused_top$K[[i]]
+          ),
+          "every declared level observed",
+          "the response factor has top levels with no observations for this trait, so the fit has fewer categories than the factor declares",
+          "drop unused levels with droplevels() if they were not intended, or recode to consecutive integers 1..K; report that the top category was not observed"
+        ))
+      )
+    }
+  }
 
   psi_specs <- c(
     unit = "sd_B",

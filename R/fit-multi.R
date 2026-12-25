@@ -5039,6 +5039,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   n_ordinal_cuts_per_trait  <- integer(n_traits)
   ordinal_offset_per_trait  <- integer(n_traits)
   ordinal_K_per_trait       <- integer(n_traits)
+  ## Factor responses whose declared top levels were never observed
+  ## (refs #1397). Integer codes cannot declare intended K, so this stays
+  ## empty for numeric responses. Fitted K is unchanged.
+  ordinal_unused_top        <- NULL
   ordinal_init_log_incs     <- numeric(0)
 
   ## multinomial (fid 16) metadata. C1a wires the TMB data with safe defaults so
@@ -5130,7 +5134,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## report success, so the fit looks healthy. Warn at fit time, naming
       ## the empty codes (refs #1397). Masked rows carry a sentinel y and do
       ## not count as observed. An unobserved TOP category is not detectable
-      ## from integer codes (K is the largest observed code).
+      ## from integer codes (K is the largest observed code). A factor
+      ## response does declare its levels, so unused top levels can be
+      ## named without changing the fitted K.
       obs_t <- as.integer(y[rows_t][!masked_response[rows_t]])
       empty_cats <- setdiff(seq_len(Kt), obs_t)
       if (length(empty_cats) > 0L)
@@ -5139,6 +5145,30 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
+      declared_levels <- if (is.factor(y_raw)) levels(y_raw) else NULL
+      if (length(declared_levels) > Kt) {
+        top_levels <- declared_levels[-seq_len(Kt)]
+        trait_label_t <- if (is.factor(data[[trait]])) {
+          levels(data[[trait]])[t]
+        } else {
+          as.character(t)
+        }
+        cli::cli_warn(c(
+          "{fam_label_t}: trait {t} ({trait_label_t}) has no observations in the top {cli::qty(length(top_levels))}level{?s} {.val {top_levels}} of the response factor.",
+          "x" = "The fit uses K = {Kt} categor{?y/ies} for this trait. Nothing is estimated for the unused {cli::qty(length(top_levels))}level{?s}.",
+          "i" = "Integer codes cannot declare the intended K, so this check applies only when the response is a factor.",
+          ">" = "Drop unused levels with {.fn droplevels} if they were not intended, or recode to consecutive integers 1..K and report that the unused top {cli::qty(length(top_levels))}categor{?y was/ies were} not observed."
+        ), class = "gllvmTMB_ordinal_unused_top_level")
+        ordinal_unused_top <- rbind(
+          ordinal_unused_top,
+          data.frame(
+            trait = trait_label_t,
+            K = Kt,
+            unused = paste(top_levels, collapse = ", "),
+            stringsAsFactors = FALSE
+          )
+        )
+      }
       ordinal_K_per_trait[t]      <- Kt
       n_ordinal_cuts_per_trait[t] <- Kt - 2L
       ordinal_offset_per_trait[t] <- cum_offset
@@ -11714,6 +11744,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   }
   if (isTRUE(warn_tweedie_boundary)) .gllvmTMB_warn_tweedie_p_boundary(fit)
   fit <- .aghq_sync_report_training_eta(fit)
+  ## check_gllvmTMB() reads this: unused top factor levels leave no trace
+  ## in the fitted parameters, because K is the largest observed code.
+  fit$ordinal_unused_top <- ordinal_unused_top
   fit
 }
 

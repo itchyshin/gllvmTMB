@@ -759,20 +759,24 @@ extract_phylo_signal <- function(
 #' cluster / cluster2 components when present, the observation residual
 #' \eqn{\sigma^2_\varepsilon} of Gaussian and lognormal traits (`residual`),
 #' plus optionally the link's implicit residual of non-Gaussian traits.
+#' Intercept-only spatial fields and temporal states are included on the
+#' same linear-predictor scale as [VP()].
 #'
-#' Some active components are not partitioned here: `(1 | group)` random
-#' intercepts, common-variance phylogenetic terms such as
-#' `phylo_indep(common = TRUE)`, terms of a fit with several named
-#' `kernel_*()` terms, spatial fields, random-slope terms (intercepts
-#' included), response-column slopes and coefficients, temporal states, and
-#' the known sampling variance of `meta_V()`. `extract_proportions()` leaves
+#' Some active components are not partitioned here by default:
+#' `(1 | group)` random intercepts, common-variance phylogenetic terms such
+#' as `phylo_indep(common = TRUE)`, terms of a fit with several named
+#' `kernel_*()` terms, random-slope terms (intercepts included),
+#' response-column slopes and coefficients, spatial slope fields, and the
+#' known sampling variance of `meta_V()`. `extract_proportions()` leaves
 #' each of them out, names them in a warning of class
 #' `gllvmTMB_proportions_component_omitted`, and records them in the
 #' `"omitted_components"` attribute of the result. The proportions are then
 #' shares of the included components only, and `total_variance` is their sum,
 #' not the trait's total variance. [VP()] does count the `(1 | group)`
 #' intercepts, the common-variance phylogenetic terms and the multi-kernel
-#' terms.
+#' terms. Pass `include_vp_components = TRUE` to add those same columns
+#' here. The default remains `FALSE`, so existing calls keep the previous
+#' component set.
 #'
 #' This is the most general proportion-decomposition function in the
 #' package. [extract_phylo_signal()] is the focused PGLLVM
@@ -799,10 +803,15 @@ extract_phylo_signal <- function(
 #' @param format `"long"` (default) returns a tibble-like data frame
 #'   with one row per (trait, component); `"wide"` returns one row per
 #'   trait with one column per component.
+#' @param include_vp_components Logical; default `FALSE`. When `TRUE`,
+#'   also add the `(1 | group)`, `propto` and multi-kernel columns that
+#'   [VP()] already counts. Spatial and temporal shares are included
+#'   under either value.
 #' @return Long format: data frame with columns `trait`, `component`
 #'   (e.g. `"shared_unit"`, `"unique_unit"`, `"shared_unit_obs"`,
 #'   `"unique_unit_obs"`, `"unique_phy"`, `"shared_phy"`, `"unique_cluster"`,
-#'   `"unique_cluster2"`, `"residual"`, `"link_residual"`),
+#'   `"unique_cluster2"`, `"shared_spatial"`, `"unique_spatial"`,
+#'   `"shared_temporal"`, `"unique_temporal"`, `"residual"`, `"link_residual"`),
 #'   `variance` (the absolute variance), `proportion` (the share of
 #'   the total). Wide format: data frame with one column per component
 #'   plus a `total_variance` column; the per-trait proportions sum to 1.
@@ -865,7 +874,8 @@ extract_phylo_signal <- function(
 extract_proportions <- function(
   fit,
   link_residual = c("auto", "none"),
-  format = c("long", "wide")
+  format = c("long", "wide"),
+  include_vp_components = FALSE
 ) {
   .structured_rho_source_allocation_assert(fit, "extract_proportions")
   if (!inherits(fit, "gllvmTMB_multi")) {
@@ -873,6 +883,10 @@ extract_proportions <- function(
   }
   link_residual <- match.arg(link_residual)
   format <- match.arg(format)
+  if (!is.logical(include_vp_components) || length(include_vp_components) != 1L ||
+      is.na(include_vp_components)) {
+    cli::cli_abort("{.arg include_vp_components} must be TRUE or FALSE.")
+  }
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)
 
@@ -944,6 +958,32 @@ extract_proportions <- function(
     ))
     if (!is.null(out)) add_comp("unique_cluster2", out$s)
   }
+  handled <- character(0)
+  spatial <- .variance_share_spatial_components(fit)
+  if (!is.null(spatial$shared)) {
+    add_comp("shared_spatial", spatial$shared)
+    handled <- c(handled, "spatial")
+  }
+  if (!is.null(spatial$unique)) {
+    add_comp("unique_spatial", spatial$unique)
+    handled <- c(handled, "spatial")
+  }
+  temporal <- .variance_share_temporal_components(fit)
+  if (!is.null(temporal$shared)) {
+    add_comp("shared_temporal", temporal$shared)
+    handled <- c(handled, "temporal")
+  }
+  if (!is.null(temporal$unique)) {
+    add_comp("unique_temporal", temporal$unique)
+    handled <- c(handled, "temporal")
+  }
+  if (isTRUE(include_vp_components)) {
+    extras <- .variance_share_vp_extra_components(fit)
+    for (nm in names(extras)) {
+      add_comp(nm, extras[[nm]])
+    }
+    handled <- c(handled, "re_int", "propto", "kernel")
+  }
   ## Observation residual sigma_eps^2 of Gaussian and lognormal traits
   ## (#1399). It is a model variance, not a link-implied constant, so it is
   ## counted under either `link_residual` value, and also when the engine
@@ -960,7 +1000,7 @@ extract_proportions <- function(
 
   omitted <- c(
     stats::setNames(omitted, rep("", length(omitted))),
-    .variance_share_active_tiers(fit)
+    .variance_share_active_tiers(fit, handled = unique(handled))
   )
   .variance_share_warn_omitted(
     omitted,

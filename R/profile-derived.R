@@ -1419,7 +1419,8 @@ profile_ci_correlation <- function(
 ## ---- Variance proportions: fix-and-refit profile -------------------------
 ## extract_proportions(fit) returns per-trait variance partitions across all
 ## components (shared_unit, unique_unit, shared_unit_obs, unique_unit_obs,
-## unique_cluster, unique_cluster2, shared_phy, unique_phy, residual,
+## unique_cluster, unique_cluster2, shared_phy, unique_phy, shared_spatial,
+## unique_spatial, shared_temporal, unique_temporal, residual,
 ## link_residual).
 ## profile_ci_proportions() supplies profile-likelihood CIs for each
 ## (trait, component) by Lagrange-style fix-and-refit on the proportion itself
@@ -1477,6 +1478,18 @@ profile_ci_correlation <- function(
   )
   use_rr_phy <- has_block("theta_rr_phy", isTRUE(fit$use$phylo_rr))
   use_diag_phy <- has_block("log_sd_phy_diag", isTRUE(fit$use$phylo_diag))
+  spatial_hat <- .variance_share_spatial_components(fit)
+  temporal_hat <- .variance_share_temporal_components(fit)
+  use_rr_spatial <- !is.null(spatial_hat$shared)
+  use_diag_spatial <- !is.null(spatial_hat$unique)
+  use_rr_temporal <- !is.null(temporal_hat$shared)
+  use_diag_temporal <- !is.null(temporal_hat$unique)
+  d_spde <- fit$d_spde_lv %||% fit$tmb_data$spde_lv_k %||% 0L
+  temporal_rank <- if (identical(fit$temporal$mode, "dep")) {
+    T
+  } else {
+    as.integer(fit$temporal$d %||% 0L)
+  }
 
   ## Gaussian/lognormal observation residual sigma_eps^2 (#1399), one slot
   ## per family. It always enters the denominator, including a sigma_eps the
@@ -1571,6 +1584,26 @@ profile_ci_correlation <- function(
     unique_phy = if (use_diag_phy) {
       function(b) diag_var(b$log_sd_phy_diag)
     } else NULL,
+    shared_spatial = if (use_rr_spatial) {
+      function(b) {
+        scale <- .variance_share_matern_marginal_scale(exp(b$log_kappa_spde))
+        loading_var(b$theta_rr_spde_lv, d_spde) * scale
+      }
+    } else NULL,
+    unique_spatial = if (use_diag_spatial) {
+      function(b) {
+        scale <- .variance_share_matern_marginal_scale(exp(b$log_kappa_spde))
+        ltau <- as.numeric(b$log_tau_spde)
+        if (length(ltau) == 1L) ltau <- rep(ltau, T)
+        exp(-2 * ltau[trait_idx]) * scale
+      }
+    } else NULL,
+    shared_temporal = if (use_rr_temporal) {
+      function(b) loading_var(b$theta_temporal_rr, temporal_rank)
+    } else NULL,
+    unique_temporal = if (use_diag_temporal) {
+      function(b) diag_var(b$theta_temporal_diag)
+    } else NULL,
     residual = if (resid_target) {
       function(b) resid_var(b)[trait_idx]
     } else NULL,
@@ -1593,6 +1626,23 @@ profile_ci_correlation <- function(
     if (use_diag_cluster2) s <- s + diag_var(b$theta_diag_cluster2)
     if (use_rr_phy) s <- s + loading_var(b$theta_rr_phy, d_phy)
     if (use_diag_phy) s <- s + diag_var(b$log_sd_phy_diag)
+    if (use_rr_spatial || use_diag_spatial) {
+      scale <- .variance_share_matern_marginal_scale(exp(b$log_kappa_spde))
+      if (use_rr_spatial) {
+        s <- s + loading_var(b$theta_rr_spde_lv, d_spde) * scale
+      }
+      if (use_diag_spatial) {
+        ltau <- as.numeric(b$log_tau_spde)
+        if (length(ltau) == 1L) ltau <- rep(ltau, T)
+        s <- s + exp(-2 * ltau[trait_idx]) * scale
+      }
+    }
+    if (use_rr_temporal) {
+      s <- s + loading_var(b$theta_temporal_rr, temporal_rank)
+    }
+    if (use_diag_temporal) {
+      s <- s + diag_var(b$theta_temporal_diag)
+    }
     if (use_resid) s <- s + resid_var(b)[trait_idx]
     s + link_resid_vec[trait_idx]
   }

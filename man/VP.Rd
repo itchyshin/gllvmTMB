@@ -22,7 +22,9 @@ the Gaussian or lognormal observation residual. Column names follow the
 fitted report blocks: \code{rr_B}, \code{diag_B}, \code{rr_W}, \code{diag_W}, \code{diag_species},
 \code{diag_cluster2}, \code{phylo_rr}, \code{phylo_diag}, \code{propto}, one \verb{kernel_<name>}
 column per term of a fit with several named \verb{kernel_*()} terms, one
-\verb{re_int_<group>} column per \code{(1 | group)} random intercept, and \code{residual}.
+\verb{re_int_<group>} column per \code{(1 | group)} random intercept,
+\code{spatial_rr} / \code{spatial_diag} for an intercept-only spatial field,
+\code{temporal_rr} / \code{temporal_diag} for a temporal state, and \code{residual}.
 }
 \details{
 A \code{(1 | group)} intercept is a single draw per group level added to every
@@ -47,12 +49,23 @@ share a scale, but not when trait scales differ widely or when lognormal
 responses are large. Non-Gaussian link-implicit residual shares are
 handled by \code{\link[=extract_proportions]{extract_proportions()}}, not by \code{VP()}.
 
+Intercept-only spatial fields enter on the linear-predictor scale. The
+SPDE engine stores a field-scale variance; \code{VP()} converts it with the
+Matérn \eqn{\nu = 1} continuum factor \eqn{1 / (4\pi\kappa^2)}, so a
+per-trait field contributes
+\eqn{\sigma_t^2 = \tau_t^{-2} / (4\pi\kappa^2)} and a
+\code{spatial_latent()} loading block contributes
+\eqn{\mathrm{rowSums}(\Lambda_{\mathrm{spa}}^2) / (4\pi\kappa^2)}.
+Temporal states are already on that scale: the AR1 / OU process has
+stationary variance 1, so the shared column is
+\eqn{\mathrm{rowSums}(\Lambda_{\mathrm{temporal}}^2)} and the diagonal
+column is the per-trait temporal variance from \code{\link[=extract_temporal]{extract_temporal()}}.
+
 Some active components are not partitioned: random-slope terms (their
 variance, intercept included, changes with the covariate value),
 response-column slopes and coefficients (likewise), the known sampling
-variance of \code{meta_V()} (it differs by observation), spatial fields (their
-variance is on the SPDE parameter scale) and temporal states
-(\code{\link[=extract_temporal]{extract_temporal()}} reports their per-trait variances). \code{VP()} leaves
+variance of \code{meta_V()} (it differs by observation), and spatial slope
+fields (their variance changes with the covariate). \code{VP()} leaves
 each of them out, names them in a warning of class
 \code{gllvmTMB_vp_component_omitted}, and records them in the
 \code{"omitted_components"} attribute of the result. The shares are then

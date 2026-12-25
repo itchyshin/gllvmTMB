@@ -91,9 +91,10 @@
 
 * When a phylogenetic term's species have the integer labels 1 to n and the tree or matrix has other names, the error now says how to line them up if the data came from `simulate_site_trait(Cphy = )`, where species `i` is row `i` of `Cphy`. `?simulate_site_trait` says the same. Which calls stop is unchanged (refs #1995).
 
-* The `sigma_eps` auto-suppress note now says when the absolute floor of 1e-6
-  fixed `sigma_eps` instead of 1/1000 of sd(y), so a tiny-scale response is not
-  told the wrong rule. The pin value is unchanged (#2050).
+* The `sigma_eps` auto-suppress pin for per-row diagonal Gaussian fits is now
+  `1/1000` of `sd(y)` without an absolute `1e-6` response-scale floor (only a
+  machine-epsilon guard when `sd(y)` is zero). The note matches that pin
+  (#2050).
 
 * `betabinomial()` accepts only the logit link. The beta-binomial likelihood uses a logit mean, so `link = "cloglog"` stops in the constructor and, if a family object still carries that link, in `gllvmTMB()`. Both messages name `link = "logit"`. Binomial models can still use cloglog (refs #2052).
 * A covariance keyword written with empty brackets, such as `phylo_indep()`, `spatial_latent()` or `temporal_indep()`, now stops with an error that names the keyword and shows how to write it, instead of "subscript out of bounds". A first argument without a bar, such as `indep(unit)` or `dep(trait)`, is now reported under the keyword you wrote instead of an internal name such as `diag()` or `rr()` (refs #1960).

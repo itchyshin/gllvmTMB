@@ -586,7 +586,8 @@ it also absorbs independent cell-level Gaussian variation. Estimating a second
 free observation variance would duplicate that diagonal contribution.
 
 The package therefore fixes the separate Gaussian residual standard deviation
-to `max(1e-3 * sd(y), 1e-6)` for these fits, as verified during validation.
+to `1e-3 * sd(y)` (with only a machine-epsilon guard when `sd(y)` is zero) for
+these fits, as verified during validation.
 This small numerical stabilizer is not an estimated biological component or
 separately identified measurement error. `control = gllvmTMBcontrol(se = FALSE)`
 omits standard-error calculations; it does not itself set that residual scale.

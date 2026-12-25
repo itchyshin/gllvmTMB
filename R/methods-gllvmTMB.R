@@ -3814,6 +3814,115 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   contrib
 }
 
+#' Reduced-rank phylogenetic random-regression contribution at `newdata` rows
+#'
+#' The `phylo_latent_slope` tier of `phylo_latent(1 + x | species, d = K)`
+#' and `animal_latent(1 + x | id, d = K, ...)` (#1138). The template states
+#' the layout:
+#'
+#' * `g_phy_slope` is `n_aug_phy x d_phy_slope x n_lhs_cols_lat`
+#'   (src/gllvmTMB.cpp:1721), with `n_lhs_cols_lat == 2` (column 1 = intercept,
+#'   column 2 = slope on `x`);
+#' * `Lambda_phy_slope` is `n_traits x d_phy_slope x n_lhs_cols_lat`
+#'   (src/gllvmTMB.cpp:3057-3086, REPORTed);
+#' * `Z_phy_lat` is `n_obs x 2`, `(1, x)` (R/fit-multi.R:6641-6644);
+#' * per row `o`, eta gets
+#'   `sum_k Z_phy_lat(o, k) * sum_f Lambda_phy_slope(t, f, k) * g_phy_slope(species_aug_id(o), f, k)`
+#'   (src/gllvmTMB.cpp:3713-3725).
+#'
+#' The augmented node index of each observed species/individual level is read
+#' off the training rows (`tmb_data$species_aug_id`), which covers trees with
+#' internal nodes and unobserved tips as well as sparse pedigrees and dense
+#' VCV matrices without a second lookup. Unseen species levels (including
+#' unobserved tips of the tree) get zero contribution. The two sums run in the
+#' template's order: over factors `f` inside, over design columns `k` outside.
+#'
+#' Returns `NULL` when the tier is not active or cannot be rebuilt (`newdata`
+#' without the grouping or covariate column, or parameter/report blocks whose
+#' sizes do not match the layout above), leaving the caller to name the tier
+#' as omitted. Otherwise returns `list(contrib = <numeric>, any_matched = <logical>)`.
+#' A matched row whose covariate is `NA` gets an `NA` contribution.
+#'
+#' @keywords internal
+#' @noRd
+.gllvmTMB_phylo_latent_slope_newdata_contrib <- function(object, nd, tr_id) {
+  td <- object$tmb_data
+  if (!is.list(td)) return(NULL)
+  flag <- td$use_phylo_latent_slope
+  if (length(flag) != 1L || is.na(flag) || as.integer(flag) != 1L) return(NULL)
+  d <- as.integer(td$d_phy_slope %||% 0L)
+  n_lhs <- as.integer(td$n_lhs_cols_lat %||% 0L)
+  n_aug <- as.integer(td$n_aug_phy %||% 0L)
+  n_traits <- as.integer(object$n_traits)
+  if (length(d) != 1L || is.na(d) || d < 1L ||
+        !identical(n_lhs, 2L) ||
+        length(n_aug) != 1L || is.na(n_aug) || n_aug < 1L ||
+        length(n_traits) != 1L || is.na(n_traits) || n_traits < 1L) {
+    return(NULL)
+  }
+
+  ## The slope covariate is the one the fit read: `extra$slope_col` on the
+  ## augmented phylo_rr term (R/fit-multi.R:3583-3628).
+  is_aug <- vapply(object$covstructs %||% list(), function(cs) {
+    identical(cs$kind, "phylo_rr") && isTRUE(cs$extra[[".latent_slope"]])
+  }, logical(1L))
+  if (sum(is_aug) != 1L) return(NULL)
+  x_col <- object$covstructs[[which(is_aug)]]$extra$slope_col
+  g_col <- object$species_col
+  if (!is.character(x_col) || length(x_col) != 1L || is.na(x_col) ||
+        !nzchar(x_col) || !x_col %in% names(nd) ||
+        !is.character(g_col) || length(g_col) != 1L || is.na(g_col) ||
+        !nzchar(g_col) || !g_col %in% names(nd) ||
+        !g_col %in% names(object$data)) {
+    return(NULL)
+  }
+
+  par <- object$tmb_obj$env$last.par.best
+  g <- par[names(par) == "g_phy_slope"]
+  lam <- object$report$Lambda_phy_slope
+  node_train <- as.integer(td$species_aug_id)
+  if (is.null(lam) || length(lam) != n_traits * d * n_lhs ||
+        length(g) != n_aug * d * n_lhs ||
+        length(node_train) != NROW(object$data) ||
+        anyNA(node_train)) {
+    return(NULL)
+  }
+
+  g_train <- as.character(object$data[[g_col]])
+  if (anyNA(g_train)) return(NULL)
+  lv_pls <- unique(g_train)
+  node_lv <- node_train[match(lv_pls, g_train)]
+  ## Refuse to guess if the stored rows and nodes do not line up as
+  ## one node per level.
+  if (!identical(node_lv[match(g_train, lv_pls)], node_train)) {
+    return(NULL)
+  }
+  node <- node_lv[match(as.character(nd[[g_col]]), lv_pls)]
+
+  g <- array(g, dim = c(n_aug, d, n_lhs))
+  lam <- array(as.numeric(lam), dim = c(n_traits, d, n_lhs))
+  Z <- cbind(rep(1, nrow(nd)), as.numeric(nd[[x_col]]))
+
+  contrib <- numeric(nrow(nd))
+  t1 <- tr_id + 1L
+  ok <- !is.na(node) & node >= 0L & node < n_aug &
+    !is.na(t1) & t1 >= 1L & t1 <= n_traits
+  if (!any(ok)) {
+    return(list(contrib = contrib, any_matched = FALSE))
+  }
+  rows <- which(ok)
+  n1 <- node[rows] + 1L
+  tr_rows <- t1[rows]
+  for (k in seq_len(n_lhs)) {
+    u <- numeric(length(rows))
+    for (f in seq_len(d)) {
+      u <- u + lam[tr_rows, f, k] * g[n1, f, k]
+    }
+    contrib[rows] <- contrib[rows] + Z[rows, k] * u
+  }
+  list(contrib = contrib, any_matched = TRUE)
+}
+
 #' Active random-effect tiers this predict path cannot re-add
 #'
 #' `predict(newdata=)` rebuilds eta in R and re-adds a named subset of the
@@ -4630,6 +4739,19 @@ predict.gllvmTMB_multi <- function(
         }
       }
 
+      ## phylo_latent_slope: reduced-rank phylogenetic / animal random
+      ## regression, `phylo_latent(1 + x | species, d = K)` or
+      ## `animal_latent(1 + x | id, d = K, ...)` (#1138). The template adds
+      ## this block straight after `phylo_slope` and before `re_int`
+      ## (src/gllvmTMB.cpp:3713-3725); the same order is kept here.
+      phylo_latent_slope_res <-
+        .gllvmTMB_phylo_latent_slope_newdata_contrib(object, nd, tr_id)
+      if (!is.null(phylo_latent_slope_res) &&
+            isTRUE(phylo_latent_slope_res$any_matched)) {
+        eta <- eta + phylo_latent_slope_res$contrib
+        added <- c(added, "phylo_latent_slope")
+      }
+
       ## re_int: ordinary `(1 | group)` random intercepts.
       ## src/gllvmTMB.cpp:2609 -- eta(o) += u_re_int(re_int_offsets(term) + gid),
       ## where gid indexes the term's own grouping factor and the terms are
@@ -4707,6 +4829,13 @@ predict.gllvmTMB_multi <- function(
         added <- c(added, "spde_latent_slope")
       }
       handled <- added
+      if (!is.null(phylo_latent_slope_res) &&
+            !isTRUE(phylo_latent_slope_res$any_matched)) {
+        ## Every row had an unseen or missing species level while both the
+        ## grouping and covariate columns were present: zero contribution is
+        ## intentional, not an omitted tier.
+        handled <- c(handled, "phylo_latent_slope")
+      }
       if (length(unit_index_tiers) && !any(unit_ok) &&
             !is.null(unit_lbl) && unit_lbl %in% names(nd)) {
         ## Every row had an unseen or missing unit level: tiers were intentionally skipped,

@@ -45,29 +45,33 @@
 fixed_effect_priors <- function(link, intercepts = character(), slopes = character(),
                                 standardized = FALSE, intercept_scale = 1,
                                 slope_scale = 1, additional_variance = 0) {
-  if (!is.character(link) || length(link) != 1L || is.na(link) ||
+  if (!is.character(link) || !is.null(dim(link)) || length(link) != 1L || is.na(link) ||
       !link %in% c("logit", "probit")) {
     cli::cli_abort(c("{.arg link} must be 'logit' or 'probit'.",
                    ">" = "Choose {.code link = 'logit'} or {.code link = 'probit'}."))
   }
-  if (!isTRUE(standardized)) {
+  if (!isTRUE(standardized) || !is.null(dim(standardized))) {
     cli::cli_abort(c("Confirm already standardized predictors with standardized = TRUE; no data rescaling is performed.",
                    ">" = "Standardize continuous predictors first, then set {.code standardized = TRUE}; this helper does not rescale data."))
   }
-  coefficients <- c(intercepts, slopes)
-  if (!is.character(intercepts) || !is.character(slopes) || !length(coefficients) ||
-      anyNA(coefficients) || any(!nzchar(coefficients)) || anyDuplicated(coefficients)) {
+  valid_names <- function(x) is.character(x) && is.null(dim(x)) &&
+    !anyNA(x) && all(nzchar(trimws(x)))
+  if (!valid_names(intercepts) || !valid_names(slopes) ||
+      !(length(intercepts) + length(slopes)) ||
+      anyDuplicated(c(intercepts, slopes))) {
     cli::cli_abort(c("{.arg intercepts} and {.arg slopes} must contain distinct, nonempty coefficient names.",
                    ">" = "Supply distinct, nonempty coefficient names matching the fixed-effects model matrix."))
   }
-  positive_scalar <- function(x) is.numeric(x) && length(x) == 1L &&
-    is.finite(x) && x > 0
+  coefficients <- unname(c(intercepts, slopes))
+  positive_scalar <- function(x) is.numeric(x) && is.null(dim(x)) &&
+    length(x) == 1L && is.finite(x) && x > 0
   if (!positive_scalar(intercept_scale) || !positive_scalar(slope_scale)) {
     cli::cli_abort(c("Intercept and slope scales must be finite positive scalars.",
                    ">" = "Choose one finite positive number for each scale."))
   }
-  if (!is.numeric(additional_variance) || length(additional_variance) != 1L ||
-      !is.finite(additional_variance) || additional_variance < 0) {
+  if (!is.numeric(additional_variance) || !is.null(dim(additional_variance)) ||
+      length(additional_variance) != 1L || !is.finite(additional_variance) ||
+      additional_variance < 0) {
     cli::cli_abort(c("Additional variance must be a finite nonnegative scalar.",
                    ">" = "Choose one finite nonnegative number for {.arg additional_variance}."))
   }
@@ -95,7 +99,8 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
 .gllvmTMB_fixed_prior_route <- function(priors, engine, estimator, REML, control) {
   if (is.null(priors)) return(invisible(NULL))
   if (!identical(engine, "tmb") || !identical(estimator, "ml") ||
-      isTRUE(REML) ||
+      !isFALSE(REML) || !is.null(dim(REML)) ||
+      (!is.null(control) && !is.list(control) && !is.environment(control)) ||
       !identical(control$integration %||% "laplace", "laplace")) {
     cli::cli_abort(c(
       "{.arg fixed_effect_priors} requires native TMB estimation with REML = FALSE.",
@@ -124,15 +129,33 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
   if (is.null(priors)) return(NULL)
   base_columns <- c("coefficient", "mean", "sd")
   table_columns <- c(base_columns, "distribution", "df")
-  if (!is.data.frame(priors) ||
+  if (!is.data.frame(priors) || anyNA(names(priors)) ||
+      anyDuplicated(names(priors)) ||
       !any(vapply(list(base_columns, table_columns), function(columns)
-        identical(sort(names(priors)), sort(columns)), logical(1)))) {
+        length(priors) == length(columns) && setequal(names(priors), columns),
+        logical(1)))) {
     cli::cli_abort(c("{.arg fixed_effect_priors} must be a data.frame with coefficient, mean, and sd columns.",
                    ">" = "Supply the legacy three columns or add distribution and df for the generalized table."))
   }
+  if (!is.character(coefficient_names) || !is.null(dim(coefficient_names)) ||
+      anyNA(coefficient_names) || any(!nzchar(trimws(coefficient_names)))) {
+    cli::cli_abort(c(
+      "Fixed-effects model-matrix column names must be nonmissing, nonempty character strings.",
+      ">" = "Supply the expanded fixed-effects column names as a character vector."
+    ))
+  }
+  if (!nrow(priors) || any(!vapply(priors, function(x)
+      is.null(dim(x)) && length(x) == nrow(priors), logical(1)))) {
+    cli::cli_abort(c(
+      "The fixed-effect prior table must have at least one row and one value per column per row.",
+      ">" = "Supply a nonempty data.frame of vector columns, or use NULL for no priors."
+    ))
+  }
   if (!is.character(priors$coefficient) || anyNA(priors$coefficient) ||
+      any(!nzchar(trimws(priors$coefficient))) ||
       anyDuplicated(priors$coefficient) ||
-      any(!priors$coefficient %in% coefficient_names)) {
+      any(!priors$coefficient %in% coefficient_names) ||
+      any(priors$coefficient %in% coefficient_names[duplicated(coefficient_names)])) {
     cli::cli_abort(c("Each prior coefficient must name one distinct column of the fixed-effects model matrix.",
                    ">" = "Check the model-matrix column names and supply each coefficient at most once."))
   }
@@ -158,6 +181,7 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
       ))
     }
     if (!is.numeric(priors$df) || length(priors$df) != nrow(priors) ||
+        any(is.nan(priors$df)) ||
         any(priors$distribution == "student_t" & (!is.finite(priors$df) | priors$df <= 0)) ||
         any(priors$distribution != "student_t" & !is.na(priors$df))) {
       cli::cli_abort(c(
@@ -191,15 +215,26 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
     "use_re_int", "has_mi", "use_aghq")
   kernel_flags <- c("use_phylo_rr", "use_phylo_diag")
   unsupported_flags <- setdiff(flags, kernel_flags)
-  unsupported <- any(vapply(unsupported_flags,
-    function(nm) any(data[[nm]] %||% 0 != 0), logical(1))) ||
-    (!isTRUE(allow_kernel_psi) && any(vapply(kernel_flags,
-      function(nm) any(data[[nm]] %||% 0 != 0), logical(1))))
-  pure_family <- all(family_id == 0L) || all(family_id == 1L & link_id %in% c(0L, 1L))
-  if (!pure_family || unsupported || isTRUE(is_dep_B) || n_missing_response > 0L ||
+  flag_active <- function(nm) {
+    x <- data[[nm]] %||% 0L
+    !(is.numeric(x) || is.logical(x)) || !isTRUE(all(x == 0L))
+  }
+  kernel_allowed <- isTRUE(allow_kernel_psi) && is.null(dim(allow_kernel_psi))
+  unsupported <- any(vapply(unsupported_flags, flag_active, logical(1))) ||
+    (!kernel_allowed && any(vapply(kernel_flags, flag_active, logical(1))))
+  pure_family <- is.numeric(family_id) && length(family_id) > 0L &&
+    (isTRUE(all(family_id == 0L)) ||
+      (isTRUE(all(family_id == 1L)) && is.numeric(link_id) &&
+       length(link_id) %in% c(1L, length(family_id)) &&
+       all(link_id %in% c(0L, 1L))))
+  complete <- function(x) is.null(x) ||
+    ((is.numeric(x) || is.logical(x)) && isTRUE(all(x == 1L)))
+  if (!pure_family || unsupported || !isFALSE(is_dep_B) || !is.null(dim(is_dep_B)) ||
+      !is.numeric(n_missing_response) || length(n_missing_response) != 1L ||
+      !is.null(dim(n_missing_response)) || !isTRUE(n_missing_response == 0L) ||
       !is.null(Xcoef_fixed) || !is.null(known_V) ||
       any(vapply(lambda_constraint %||% list(), function(x) !is.null(x), logical(1))) ||
-      any(data$weights_i != 1) || any(data$is_y_observed == 0L)) {
+      !complete(data$weights_i) || !complete(data$is_y_observed)) {
     cli::cli_abort(c(
       "Fixed-effect priors currently support ordinary unit-tier latent/indep Gaussian or binomial logit/probit models only.",
       ">" = "Use complete observed responses, unit likelihood weights and unconstrained fixed coefficients; omit structured sources, extra grouping tiers and loading constraints."
@@ -215,10 +250,14 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
     cli::cli_abort(c("This objective already has fixed-effect priors attached.",
                    ">" = "Refit from a fresh objective instead of attaching the priors twice."))
   }
-  n_coefficients <- attr(priors, "n_coefficients")
+  n_coefficients <- attr(priors, "n_coefficients", exact = TRUE)
   priors <- priors[active, , drop = FALSE]
   beta <- which(names(obj$par) == "b_fix")
-  if (!identical(length(beta), n_coefficients) || length(beta) < max(priors$index)) {
+  index <- priors[["index", exact = TRUE]]
+  if (!identical(length(beta), n_coefficients) ||
+      !is.numeric(index) || !is.null(dim(index)) || length(index) != nrow(priors) ||
+      any(!is.finite(index)) || any(index < 1L | index > length(beta)) ||
+      any(index != floor(index)) || anyDuplicated(index)) {
     cli::cli_abort(c("Fixed-effect priors require an unmapped outer b_fix parameter vector.",
                    ">" = "Refit with supported fixed coefficients; if the error persists, report a reproducible example."))
   }

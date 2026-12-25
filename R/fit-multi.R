@@ -13804,10 +13804,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
      .frequency_id = "gllvmTMB-phylo-q-decomposition-inform")
 }
 
-## Pin for Q7 sigma_eps auto-suppress: a tiny fraction of the response sd so
-## the Gaussian density stays defined while diag(Psi) owns the residual.
-## No absolute response-scale floor — only a machine-epsilon guard when
-## sd(y) is missing or zero (#2050).
+## Fixed value for Q7 sigma_eps auto-suppress: a tiny fraction of the response
+## sd, so the Gaussian density stays defined while diag(Psi) owns the residual.
+## There is no absolute floor, so the fit does not depend on the units of the
+## response. sqrt(machine epsilon) is used only when sd(y) is zero or not finite
+## (#2050).
 .sigma_eps_autosuppress_pin <- function(data_sd) {
   if (!is.finite(data_sd) || data_sd <= 0) {
     return(sqrt(.Machine$double.eps))
@@ -13821,14 +13822,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## and for a legacy `unique()` term (#1580).
 .inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
                                            data_sd = NA_real_) {
-  pin_note <- if (is.finite(data_sd)) {
-    if (data_sd > 0) {
-      "1/1000 of sd(y)"
-    } else {
-      "a tiny numerical floor where sd(y) is zero"
-    }
-  } else {
+  pin_note <- if (missing(data_sd) || (is.finite(data_sd) && data_sd > 0)) {
     "1/1000 of sd(y)"
+  } else {
+    "a tiny number, because sd(y) is zero or cannot be computed"
   }
   cli::cli_inform(c(
     "i" = paste0(

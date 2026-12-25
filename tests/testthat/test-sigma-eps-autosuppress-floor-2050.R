@@ -45,6 +45,18 @@ test_that("auto-suppress note says 1/1000 of sd(y) at ordinary scale (#2050)", {
   expect_match(note2, "1/1000 of sd(y)", fixed = TRUE)
 })
 
+test_that("auto-suppress note does not claim 1/1000 of sd(y) without a usable sd (#2050)", {
+  for (data_sd in c(0, NA)) {
+    pin <- gllvmTMB:::.sigma_eps_autosuppress_pin(data_sd)
+    expect_equal(pin, sqrt(.Machine$double.eps))
+    note <- capture_note(
+      gllvmTMB:::.inform_sigma_eps_autosuppress("site", pin, data_sd)
+    )
+    expect_match(note, "a tiny number, because sd(y) is zero", fixed = TRUE)
+    expect_false(grepl("1/1000", note, fixed = TRUE))
+  }
+})
+
 fit_scale_issue_2050 <- function(Y, seed = 1150L) {
   set.seed(seed)
   n <- nrow(Y)

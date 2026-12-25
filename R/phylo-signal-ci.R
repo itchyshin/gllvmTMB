@@ -59,7 +59,6 @@
     ))
   }
   .phylo_signal_warn_omitted_terms(fit)
-  .phylo_signal_warn_residual_floor(fit)
   invisible(TRUE)
 }
 

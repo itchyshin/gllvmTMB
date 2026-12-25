@@ -220,34 +220,6 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
   )
 }
 
-## Warn when the residual SD is held at its absolute floor (1e-6, set in
-## `gllvmTMB_multi_fit()`) and that is not small next to the response. It then
-## takes up variance that belongs to other terms, and H^2 moves with the units.
-#' @keywords internal
-#' @noRd
-.phylo_signal_warn_residual_floor <- function(fit) {
-  if ("log_sigma_eps" %in% names(fit$opt$par)) {
-    return(invisible(NULL))
-  }
-  floor <- 1e-6
-  if (!any(abs(as.numeric(fit$report$sigma_eps) / floor - 1) < 1e-6)) {
-    return(invisible(NULL))
-  }
-  affected <- floor > 0.1 * .phylo_signal_units(fit)$trait_sd
-  if (!any(affected)) {
-    return(invisible(NULL))
-  }
-  traits <- levels(fit$data[[fit$trait_col]])[affected]
-  cli::cli_warn(
-    c(
-      "The response is too small for a reliable phylogenetic signal: {.val {traits}}.",
-      "i" = "The model holds the residual SD at 1e-6, which is more than a tenth of the SD of {cli::qty(length(traits))}{?this trait/these traits}. The signal and its interval would differ in other units.",
-      ">" = "Divide the response by its standard deviation, refit, and ask again."
-    ),
-    class = "gllvmTMB_phylo_signal_residual_floor"
-  )
-}
-
 ## Which parameters carry H^2 when the exact profile applies; NULL otherwise.
 #' @keywords internal
 #' @noRd
@@ -296,10 +268,7 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
   phy <- unname(par[ix_phy])^2
   ratio <- phy / (phy + exp(2 * unname(par[ix_non])))
   reported <- tryCatch(
-    suppressWarnings(
-      suppressMessages(extract_phylo_signal(fit)),
-      classes = "gllvmTMB_phylo_signal_residual_floor"
-    )$H2,
+    suppressMessages(extract_phylo_signal(fit))$H2,
     error = function(e) NULL
   )
   if (is.null(reported) || length(reported) != n_traits ||
@@ -929,13 +898,6 @@ profile_ci_repeatability <- function(fit, trait_idx = NULL, level = 0.95) {
 #' its maximum (a fit that never left its starting values, for example), or
 #' when the likelihood is the same at every value of \eqn{H^2_t}.
 #'
-#' Limits do not depend on the units of the response, with one exception. When
-#' the model holds the residual SD fixed, as it does with an observation-level
-#' `latent()`, it uses 1/1000 of the SD of the response but never less than
-#' 1e-6. For a response with an SD near 1e-6 that is a different model, so the
-#' signal and its limits change. A warning says so when 1e-6 is more than a
-#' tenth of the SD of a trait. Divide such a response by its SD and refit.
-#'
 #' With `common = TRUE` the likelihood can have several maxima. The refits
 #' start from a range of shared variances, but a better solution can still be
 #' missed, and a limit would then be too close to the estimate.
@@ -998,7 +960,6 @@ profile_ci_phylo_signal <- function(fit, trait_idx = NULL, level = 0.95) {
 
   route <- .phylo_signal_profile_route(fit)
   if (!is.null(route)) {
-    .phylo_signal_warn_residual_floor(fit)
     out_list <- vector("list", length(trait_idx))
     bounds <- .phylo_signal_profile_all(fit, route, trait_idx, level)
     for (k in seq_along(trait_idx)) {

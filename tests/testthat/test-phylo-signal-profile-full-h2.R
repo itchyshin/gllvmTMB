@@ -725,12 +725,14 @@ test_that("limits do not depend on the units of the response", {
   skip_on_cran()
   skip_if_not_installed("ape")
   ## In units 1000 times larger both limits for trait 3 were NA.
+  ## In units a million times larger the fixed residual SD was held at 1e-6,
+  ## which is not small next to that response (#2050).
   d <- phylo_h2_obs_data(
     10, n_sp = 30L, n_sites = 5L,
     phy = c(1, 0, 0.3), non = c(0.5, 1, 0.05), load = c(0.8, 0.4, -0.3)
   )
   tree <- d$tree
-  limits <- lapply(c(1, 1e-3), function(unit) {
+  limits <- lapply(c(1, 1e-3, 1e-6), function(unit) {
     df <- d$df
     df$value <- unit * df$value
     fit <- suppressMessages(suppressWarnings(gllvmTMB(
@@ -744,41 +746,7 @@ test_that("limits do not depend on the units of the response", {
   })
   expect_false(anyNA(unlist(limits)))
   expect_equal(limits[[1]], limits[[2]], tolerance = 1e-3)
-})
-
-test_that("a response near the residual SD floor gives a warning", {
-  skip_on_cran()
-  skip_if_not_installed("ape")
-  d <- phylo_h2_obs_data(
-    10, n_sp = 30L, n_sites = 5L,
-    phy = c(1, 0, 0.3), non = c(0.5, 1, 0.05), load = c(0.8, 0.4, -0.3)
-  )
-  tree <- d$tree
-  floor_warnings <- function(unit, f) {
-    df <- d$df
-    df$value <- unit * df$value
-    fit <- suppressMessages(suppressWarnings(gllvmTMB(
-      value ~ 0 + trait + phylo_indep(0 + trait | species, tree = tree) +
-        indep(0 + trait | species) + latent(0 + trait | obs, d = 1),
-      data = df, trait = "trait", unit = "species", unit_obs = "obs",
-      cluster = "species"
-    )))
-    n <- 0L
-    withCallingHandlers(suppressMessages(f(fit)), warning = function(w) {
-      if (inherits(w, "gllvmTMB_phylo_signal_residual_floor")) n <<- n + 1L
-      invokeRestart("muffleWarning")
-    })
-    n
-  }
-  uses <- list(
-    extract_phylo_signal,
-    function(fit) extract_phylo_signal(fit, ci = TRUE),
-    function(fit) profile_phylo_signal(fit, trait_idx = 1L, n_grid = 3L)
-  )
-  for (f in uses) expect_equal(floor_warnings(1e-6, f), 1L)
-  for (unit in c(1, 1e-3)) {
-    expect_equal(floor_warnings(unit, extract_phylo_signal), 0L)
-  }
+  expect_equal(limits[[1]], limits[[3]], tolerance = 1e-3)
 })
 
 ## ---- Species-level terms that H2 leaves out --------------------------------

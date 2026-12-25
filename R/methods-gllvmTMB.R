@@ -3831,6 +3831,129 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #' alarm on a prediction that is exactly right, which is worse than useless:
 #' it teaches the reader to ignore the warning.
 #'
+#' Correlated / `phylo_dep` augmented phylogenetic slope contribution at `newdata`
+#'
+#' Rebuilds the `use_phylo_slope_correlated == 1` block of `src/gllvmTMB.cpp`
+#' (both the unstructured/block-diagonal `use_phylo_dep_slope == 1` path and the
+#' legacy closed-form 2-column `use_phylo_dep_slope == 0` path):
+#'
+#' * `b_phy_aug` is `n_aug_phy x n_lhs_cols x 1` (column-major, matching TMB);
+#' * for `use_phylo_dep_slope == 1` with `s` slope covariates (`x_1, ..., x_s`),
+#'   `n_lhs_cols = (1 + s) * n_traits` with columns interleaved per trait as
+#'   `(alpha_t0, beta1_t0, ..., betas_t0, alpha_t1, ...)`, and `Z_phy_aug` puts
+#'   `1` in column `stride * t0 + 1` and `x_j` in `stride * t0 + 1 + j`
+#'   (`stride = 1 + s`);
+#' * for `use_phylo_dep_slope == 0`, `n_lhs_cols = 2`, column 1 is the
+#'   intercept (`1`) and column 2 is the single slope covariate (`x`);
+#' * `eta(o) += sum_{j} b_phy_aug(species_aug_id(o), j, 0) * Z_phy_aug(o, j, 0)`.
+#'
+#' Returns `NULL` when the tier is inactive, uses the response-column /
+#' standardized parameterisation (`use_phylo_column_slope == 1` or
+#' `standardize_column_coef == 1`), lacks required grouping or covariate columns
+#' in `newdata`, or fails dimension / node-mapping checks so the caller leaves
+#' the tier in `gllvmTMB_predict_newdata_re_dropped`. Unseen species levels
+#' receive a `0` contribution.
+#'
+#' @keywords internal
+#' @noRd
+.gllvmTMB_phylo_slope_correlated_newdata_contrib <- function(object, nd, tr_id) {
+  td <- object$tmb_data
+  flag_on <- function(name) {
+    v <- td[[name]]
+    length(v) == 1L && !is.na(v) && as.integer(v) == 1L
+  }
+  if (!is.list(td) || !flag_on("use_phylo_slope_correlated")) return(NULL)
+  if (flag_on("use_phylo_column_slope") ||
+        flag_on("standardize_column_coef")) {
+    return(NULL)
+  }
+  is_dep <- flag_on("use_phylo_dep_slope")
+
+  cs_aug <- Filter(function(cs) {
+    identical(cs$kind, "phylo_slope") &&
+      (isTRUE(cs$extra$.phylo_unique_augmented) ||
+         isTRUE(cs$extra$.phylo_dep_augmented))
+  }, object$covstructs %||% list())
+  if (length(cs_aug) != 1L) return(NULL)
+  cs <- cs_aug[[1L]]
+
+  x_cols <- if (is_dep) {
+    cs$extra$slope_cols %||% cs$extra$slope_col
+  } else {
+    cs$extra$slope_col
+  }
+  if (is.null(x_cols) || !is.character(x_cols) || length(x_cols) < 1L ||
+        anyNA(x_cols) || !all(nzchar(x_cols)) ||
+        !all(x_cols %in% names(nd))) {
+    return(NULL)
+  }
+
+  g_col <- object$species_col
+  if (!is.character(g_col) || length(g_col) != 1L || is.na(g_col) ||
+        !nzchar(g_col) || !g_col %in% names(nd) ||
+        !g_col %in% names(object$data)) {
+    return(NULL)
+  }
+
+  n_traits <- as.integer(object$n_traits)
+  n_aug <- as.integer(td$n_aug_phy %||% 0L)
+  n_lhs <- as.integer(td$n_lhs_cols %||% 0L)
+  z_dim <- dim(td$Z_phy_aug)
+  n_blocks <- if (length(z_dim) == 3L) as.integer(z_dim[3L]) else 0L
+  n_slope <- length(x_cols)
+  expected_lhs <- if (is_dep) (1L + n_slope) * n_traits else 2L
+  if (n_aug < 1L || !identical(n_blocks, 1L) ||
+        !identical(n_lhs, expected_lhs)) {
+    return(NULL)
+  }
+  if (!is_dep && !identical(n_slope, 1L)) return(NULL)
+  if (is_dep && (is.na(n_traits) || n_traits < 1L ||
+        length(tr_id) != nrow(nd))) {
+    return(NULL)
+  }
+
+  par <- object$tmb_obj$env$last.par.best
+  b_vec <- par[names(par) == "b_phy_aug"]
+  if (length(b_vec) != n_aug * n_lhs * n_blocks) return(NULL)
+  b_aug <- array(b_vec, dim = c(n_aug, n_lhs, n_blocks))
+
+  node_train <- as.integer(td$species_aug_id)
+  if (length(node_train) != NROW(object$data) ||
+        anyNA(node_train) || any(node_train < 0L) ||
+        any(node_train >= n_aug)) {
+    return(NULL)
+  }
+  g_train <- as.character(object$data[[g_col]])
+  lv_sp <- unique(g_train)
+  node_lv <- node_train[match(lv_sp, g_train)]
+  if (!identical(node_lv[match(g_train, lv_sp)], node_train)) return(NULL)
+  node <- node_lv[match(as.character(nd[[g_col]]), lv_sp)]
+
+  contrib <- numeric(nrow(nd))
+  if (is_dep) {
+    ok <- !is.na(node) & !is.na(tr_id) & tr_id >= 0L & tr_id < n_traits
+    if (!any(ok)) return(contrib)
+    rows <- which(ok)
+    n_idx <- node[rows] + 1L
+    stride <- 1L + n_slope
+    base <- stride * tr_id[rows]
+    acc <- b_aug[cbind(n_idx, base + 1L, 1L)]
+    for (j in seq_len(n_slope)) {
+      acc <- acc + b_aug[cbind(n_idx, base + 1L + j, 1L)] *
+        as.numeric(nd[[x_cols[j]]])[rows]
+    }
+    contrib[rows] <- acc
+  } else {
+    ok <- !is.na(node)
+    if (!any(ok)) return(contrib)
+    rows <- which(ok)
+    n_idx <- node[rows] + 1L
+    contrib[rows] <- b_aug[cbind(n_idx, 1L, 1L)] +
+      b_aug[cbind(n_idx, 2L, 1L)] * as.numeric(nd[[x_cols[1L]]])[rows]
+  }
+  contrib
+}
+
 #' @keywords internal
 #' @noRd
 .gllvmTMB_predict_unhandled_re_tiers <- function(object, handled) {
@@ -4628,6 +4751,24 @@ predict.gllvmTMB_multi <- function(
             }
           }
         }
+      }
+
+      ## phylo_slope_correlated / phylo_dep_slope: the augmented phylogenetic
+      ## random-regression block (`b_phy_aug`, `Z_phy_aug`, `species_aug_id`).
+      ## Handled when `use_phylo_slope_correlated == 1` and neither the
+      ## response-column slope nor standardized coordinates are active.
+      phylo_corr_contrib <-
+        .gllvmTMB_phylo_slope_correlated_newdata_contrib(object, nd, tr_id)
+      if (!is.null(phylo_corr_contrib)) {
+        eta <- eta + phylo_corr_contrib
+        ps_added <- "phylo_slope_correlated"
+        if (isTRUE(as.integer(td_ps$use_phylo_slope) == 1L)) {
+          ps_added <- c("phylo_slope", ps_added)
+        }
+        if (isTRUE(as.integer(td_ps$use_phylo_dep_slope) == 1L)) {
+          ps_added <- c(ps_added, "phylo_dep_slope")
+        }
+        added <- c(added, ps_added)
       }
 
       ## re_int: ordinary `(1 | group)` random intercepts.

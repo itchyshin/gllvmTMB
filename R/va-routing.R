@@ -47,13 +47,41 @@
 ## `optimizer = "nlminb"`: the former keeps the VA family registry's `auto`
 ## policy, while the latter pins nlminb.
 .va_route_optimizer_spec <- function(control) {
-  optimizer <- control$optimizer %||% "nlminb"
-  explicit <- isTRUE(control$optimizer_explicit)
-  opt_args <- control$optArgs %||% list()
-  va_polish <- control$va_polish %||% TRUE
+  if (!.approximation_named_list(control)) {
+    rlang::abort(c(
+      "VA optimizer controls must be a uniquely named list.",
+      ">" = "Supply a control list with distinct, non-empty field names."
+    ))
+  }
+  optimizer <- control[["optimizer"]] %||% "nlminb"
+  if (is.character(optimizer) && is.null(dim(optimizer))) optimizer <- unname(optimizer)
+  explicit <- control[["optimizer_explicit"]] %||% FALSE
+  opt_args <- control[["optArgs"]] %||% list()
+  va_polish <- control[["va_polish"]] %||% TRUE
 
-  if (!is.logical(va_polish) || length(va_polish) != 1L || is.na(va_polish)) {
-    cli::cli_abort("{.arg va_polish} must be one non-missing logical value.")
+  if (!.approximation_flag(va_polish)) {
+    rlang::abort(c(
+      "`va_polish` must be one non-missing logical value.",
+      ">" = "Set va_polish to TRUE or FALSE."
+    ))
+  }
+  if (!.approximation_flag(explicit)) {
+    rlang::abort(c(
+      "optimizer_explicit must be one non-missing logical value.",
+      ">" = "Set optimizer_explicit to TRUE for an explicitly selected solver or FALSE for auto."
+    ))
+  }
+  if (!identical(optimizer, "nlminb") && !identical(optimizer, "optim")) {
+    rlang::abort(c(
+      "VA `optimizer` must be \"nlminb\" or \"optim\".",
+      ">" = "Choose one supported optimizer or omit optimizer to retain the automatic policy."
+    ))
+  }
+  if (!.approximation_named_list(opt_args)) {
+    rlang::abort(c(
+      "`optArgs` must be a uniquely named list for VA optimisation.",
+      ">" = "Use list() or give each optimizer argument a distinct non-empty name."
+    ))
   }
   if (!explicit) {
     if (length(opt_args)) {
@@ -67,10 +95,14 @@
                 va_polish = va_polish))
   }
 
-  if (!is.list(opt_args) || (length(opt_args) &&
-      (is.null(names(opt_args)) || any(!nzchar(names(opt_args))) ||
-       anyDuplicated(names(opt_args))))) {
-    cli::cli_abort("{.arg optArgs} must be a uniquely named list for VA optimisation.")
+  ## Validate before modifyList() can silently discard unnamed entries or
+  ## collapse duplicated names. Exact extraction avoids partial matching.
+  supplied_control <- opt_args[["control"]] %||% list()
+  if (!.approximation_named_list(supplied_control)) {
+    rlang::abort(c(
+      "The native optimiser `control` must be a uniquely named list.",
+      ">" = "Supply optArgs = list(control = list(...)) with distinct non-empty control names."
+    ))
   }
   if (identical(optimizer, "nlminb")) {
     allowed <- c("control", "lower", "upper", "scale")
@@ -81,17 +113,18 @@
       ))
     }
     native_control <- utils::modifyList(
-      list(eval.max = 2000L, iter.max = 2000L), opt_args$control %||% list()
+      list(eval.max = 2000L, iter.max = 2000L), supplied_control
     )
     allowed_control <- c("eval.max", "iter.max", "trace", "abs.tol", "rel.tol",
                          "x.tol", "xf.tol", "step.min", "diff.g")
     method <- "nlminb"
   } else if (identical(optimizer, "optim")) {
-    method <- opt_args$method %||% "BFGS"
-    if (!method %in% c("BFGS", "L-BFGS-B")) {
-      cli::cli_abort(c(
-        "VA {.val optim} supports only {.val BFGS} or {.val L-BFGS-B}.",
-        "x" = "Requested method: {.val {method}}."
+    method <- opt_args[["method"]] %||% "BFGS"
+    if (is.character(method) && is.null(dim(method))) method <- unname(method)
+    if (!identical(method, "BFGS") && !identical(method, "L-BFGS-B")) {
+      rlang::abort(c(
+        "VA \"optim\" supports only \"BFGS\" or \"L-BFGS-B\".",
+        ">" = "Supply one method string in optArgs, either 'BFGS' or 'L-BFGS-B'."
       ))
     }
     allowed <- c("method", "control", if (identical(method, "L-BFGS-B")) c("lower", "upper"))
@@ -102,7 +135,7 @@
       ))
     }
     native_control <- utils::modifyList(
-      list(maxit = 2000L), opt_args$control %||% list()
+      list(maxit = 2000L), supplied_control
     )
     allowed_control <- if (identical(method, "BFGS")) {
       c("trace", "fnscale", "parscale", "ndeps", "maxit", "abstol", "reltol",
@@ -136,20 +169,61 @@
       !(is.numeric(value) || is.logical(value)) || length(value) != 1L ||
         is.na(value) || (is.numeric(value) && !is.finite(value))
     }
-    if (malformed) {
-      cli::cli_abort("Native optimiser control {.arg {name}} has an invalid type, length, or non-finite value.")
+    if (malformed || !is.null(dim(value))) {
+      rlang::abort(c(
+        sprintf("Native optimiser control `%s` has an invalid type, length, or non-finite value.", name),
+        ">" = "Supply finite scalar controls, or finite numeric vectors for parscale and ndeps."
+      ))
+    }
+    if (name %in% c("eval.max", "iter.max", "maxit", "trace", "REPORT", "type", "lmm") &&
+        !.approximation_whole(value, lower = 0)) {
+      rlang::abort(c(
+        sprintf("Native optimiser control `%s` must be one non-negative integer.", name),
+        ">" = "Use a whole number between zero and the R integer maximum."
+      ))
+    }
+    if (name %in% c("REPORT", "lmm") && value == 0) {
+      rlang::abort(c(
+        sprintf("Native optimiser control `%s` must be positive.", name),
+        ">" = "Supply an integer of at least one."
+      ))
+    }
+    if (name %in% c("abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min", "diff.g",
+                    "reltol", "factr", "pgtol") && (!is.numeric(value) || value < 0)) {
+      rlang::abort(c(
+        sprintf("Native optimiser control `%s` must be a non-negative finite number.", name),
+        ">" = "Supply a numeric tolerance greater than or equal to zero."
+      ))
     }
   }
   for (name in intersect(c("lower", "upper", "scale"), names(opt_args))) {
     value <- opt_args[[name]]
-    if (!is.numeric(value) || !length(value) || anyNA(value) ||
-        any(!is.finite(value) & !(name %in% c("lower", "upper") & is.infinite(value)))) {
-      cli::cli_abort(paste0("VA optArgs$", name,
-                            " must be a non-empty numeric vector with valid bounds/scale values."))
+    if (!is.numeric(value) || !is.null(dim(value)) || !length(value) || anyNA(value) ||
+        (name == "scale" && any(!is.finite(value))) ||
+        (name == "lower" && any(value == Inf)) ||
+        (name == "upper" && any(value == -Inf))) {
+      rlang::abort(c(
+        paste0("VA optArgs$", name, " must be a non-empty numeric vector with valid bounds/scale values."),
+        ">" = "Use finite positive scales, finite bounds, -Inf for open lower bounds or Inf for open upper bounds."
+      ))
     }
   }
   if ("scale" %in% names(opt_args) && any(opt_args$scale <= 0)) {
-    cli::cli_abort("VA {.arg optArgs$scale} entries must be positive.")
+    rlang::abort(c(
+      "VA `optArgs$scale` entries must be positive.",
+      ">" = "Use strictly positive finite scale values."
+    ))
+  }
+  if (all(c("lower", "upper") %in% names(opt_args))) {
+    lower <- opt_args[["lower"]]
+    upper <- opt_args[["upper"]]
+    if ((length(lower) != length(upper) && min(length(lower), length(upper)) != 1L) ||
+        any(lower > upper)) {
+      rlang::abort(c(
+        "VA optimizer bounds have incompatible lengths or lower exceeds upper.",
+        ">" = "Use scalar or equally sized bounds, with lower <= upper at every coordinate."
+      ))
+    }
   }
   if (identical(optimizer, "optim")) {
     for (name in intersect(c("fnscale", "parscale", "ndeps"), names(native_control))) {
@@ -157,13 +231,6 @@
       if (!is.numeric(value) || !length(value) || anyNA(value) ||
           any(!is.finite(value)) || any(value <= 0)) {
         cli::cli_abort("Native optimiser control {.arg {name}} must contain positive finite numeric values.")
-      }
-    }
-    for (name in intersect(c("maxit", "trace", "REPORT", "type", "lmm"), names(native_control))) {
-      value <- native_control[[name]]
-      if (!is.numeric(value) || length(value) != 1L || is.na(value) ||
-          !is.finite(value) || value < 0 || value != as.integer(value)) {
-        cli::cli_abort("Native optimiser control {.arg {name}} must be one non-negative integer.")
       }
     }
   }
@@ -178,22 +245,27 @@
 ## Resolve family / link vectors for the fence and VA engine (Design 108 Stage 2).
 ## Mixed families are admitted when every row maps to a fenced VA family/link.
 .va_route_family_link <- function(family_per_row, family_id_vec, link_id_vec) {
-  family_id_vec <- as.integer(family_id_vec)
-  link_id_vec <- as.integer(link_id_vec)
-  if (length(family_id_vec) != length(link_id_vec) ||
+  if (!length(family_id_vec) || length(family_id_vec) != length(link_id_vec) ||
       length(family_id_vec) != length(family_per_row)) {
     .va_route_abort(
       "The family/link vectors do not align with the response rows.",
       "This is an internal routing error; no variational objective was built."
     )
   }
-  if (anyNA(family_id_vec) || anyNA(link_id_vec) ||
-      any(!family_id_vec %in% 0:15L)) {
+  if (!.approximation_ids(family_id_vec, 16L)) {
     .va_route_abort(
       "The model uses a non-scalar or unknown response family.",
       "The scalar VA programme admits Laplace family IDs 0 through 15; multinomial (16) is a separate coupled-softmax design."
     )
   }
+  if (!.approximation_ids(link_id_vec, 3L)) {
+    .va_route_abort(
+      "A response uses a family/link pair the scalar variational engine does not recognise.",
+      "Supply finite integer link IDs 0 through 2 without fractional or missing values."
+    )
+  }
+  family_id_vec <- as.integer(family_id_vec)
+  link_id_vec <- as.integer(link_id_vec)
 
   ## Design 110 uses the SAME family_id/link_id registry as the Laplace
   ## template. This removes the old VA-only enum where 3 meant NB2 and 4 meant
@@ -241,16 +313,31 @@
 ## `integration = "va"` fit a different model without warning.
 .va_route_fixed_family_parameters <- function(family_per_row, family_codes,
                                               trait_id, n_traits) {
+  if (!.approximation_whole(n_traits) || !.approximation_ids(trait_id, n_traits) ||
+      !.approximation_ids(family_codes, 16L) ||
+      length(family_per_row) != length(trait_id) || length(family_codes) != length(trait_id)) {
+    .va_route_abort(
+      "Fixed family metadata does not align with the response traits.",
+      "Supply one family constructor, family code and valid zero-based trait ID per row."
+    )
+  }
   collect <- function(code, field, label, lower, upper = Inf) {
     out <- rep(NA_real_, n_traits)
     for (t in seq_len(n_traits)) {
       rows <- which(trait_id == (t - 1L) & family_codes == code)
       if (!length(rows)) next
+      if (!is.list(family_per_row) ||
+          !all(vapply(family_per_row[rows], is.list, logical(1L)))) {
+        .va_route_abort(
+          "The fixed {.arg {field}} metadata for {label} is inconsistent within response {t}.",
+          "Supply family constructor objects for every row of the response."
+        )
+      }
       raw <- lapply(family_per_row[rows], `[[`, field)
       supplied <- !vapply(raw, is.null, logical(1L))
       if (!any(supplied)) next
       malformed <- vapply(raw, function(value) {
-        !is.null(value) && (!is.numeric(value) || length(value) != 1L)
+        !is.null(value) && (!is.numeric(value) || !is.null(dim(value)) || length(value) != 1L)
       }, logical(1L))
       if (!all(supplied) || any(malformed)) {
         .va_route_abort(
@@ -284,12 +371,28 @@
 
 .va_route_ordinal_metadata <- function(y, trait_id, family_codes,
                                        is_y_observed, n_traits) {
+  if (!.approximation_whole(n_traits) || !is.numeric(y) || !is.null(dim(y)) ||
+      !.approximation_ids(trait_id, n_traits) || !.approximation_ids(family_codes, 16L) ||
+      length(trait_id) != length(y) || length(family_codes) != length(y)) {
+    .va_route_abort(
+      "Ordinal metadata does not align with the response rows.",
+      "Supply one family code and one valid zero-based trait ID for every numeric response."
+    )
+  }
+  if (!is.null(is_y_observed) &&
+      (!(is.logical(is_y_observed) || is.numeric(is_y_observed)) ||
+       !is.null(dim(is_y_observed)) || length(is_y_observed) != length(y) ||
+       anyNA(is_y_observed) || any(!is_y_observed %in% 0:1))) {
+    .va_route_abort(
+      "The response observation mask does not align with y.",
+      "Supply one non-missing logical or binary observation indicator per row."
+    )
+  }
   n_cuts <- integer(n_traits)
   offsets <- integer(n_traits)
   starts <- numeric(0)
   running <- 0L
-  observed <- as.logical(is_y_observed)
-  if (length(observed) != length(y)) observed <- rep(TRUE, length(y))
+  observed <- if (is.null(is_y_observed)) rep.int(TRUE, length(y)) else as.logical(is_y_observed)
 
   for (t in seq_len(n_traits)) {
     rows <- which(trait_id == (t - 1L))
@@ -310,13 +413,20 @@
         "Observed ordinal categories must be integers starting at 1."
       )
     }
-    K <- as.integer(max(values))
-    if (K < 2L) {
+    K <- max(values)
+    if (K < 2L || length(unique(values)) < 2L) {
       .va_route_abort(
         "An ordinal-probit response has fewer than two observed categories.",
         "At least two categories are required to define an ordinal likelihood."
       )
     }
+    if (K > .Machine$integer.max || K != length(unique(values))) {
+      .va_route_abort(
+        "An ordinal-probit response has no valid observed category set.",
+        "Encode observed ordinal categories as consecutive integers starting at 1."
+      )
+    }
+    K <- as.integer(K)
     n_cuts[t] <- K - 2L
     if (K > 2L) starts <- c(starts, rep(log(0.5), K - 2L))
     running <- running + K - 2L
@@ -334,10 +444,19 @@
 ## one clear message rather than a deep internal stop(). Design 107 keeps this
 ## dense layout under response="include" (masked cells remain as rows).
 .va_route_check_complete_design <- function(unit_id, trait_id, n_units, n_traits) {
-  cell <- as.integer(unit_id) * n_traits + as.integer(trait_id)
-  expected <- n_units * n_traits
-  if (length(cell) != expected || anyDuplicated(cell) != 0L ||
-      !identical(sort(cell), seq.int(0L, expected - 1L))) {
+  if (!.approximation_whole(n_units) || !.approximation_whole(n_traits) ||
+      length(unit_id) != length(trait_id) ||
+      !.approximation_ids(unit_id, n_units) || !.approximation_ids(trait_id, n_traits)) {
+    .va_route_abort(
+      "The unit x response design is not complete: invalid unit or trait indices.",
+      "Supply equally sized zero-based integer ID vectors within positive unit and response dimensions."
+    )
+  }
+  cell <- as.double(unit_id) * n_traits + trait_id
+  expected <- as.double(n_units) * n_traits
+  ## With bounded IDs, cardinality and uniqueness prove completeness without
+  ## allocating or sorting a second vector of all possible cells.
+  if (length(cell) != expected || anyDuplicated(cell) != 0L) {
     ## `n_units` is `nlevels()`, which counts levels with no rows. When that is
     ## the cause, the count in the message above looks wrong to the user, so
     ## name the real problem instead of leaving them to find it.
@@ -379,6 +498,17 @@
     optimizer = optimizer, optimizer_explicit = optimizer_explicit,
     optArgs = optArgs, va_polish = va_polish
   ))
+  if (!is.list(parsed) || !is.list(parsed[["covstructs"]]) ||
+      !all(vapply(parsed[["covstructs"]], function(cs) {
+        is.list(cs) && is.character(cs[["kind"]]) && length(cs[["kind"]]) == 1L &&
+          !is.na(cs[["kind"]]) && nzchar(cs[["kind"]]) &&
+          (is.null(cs[["extra"]]) || is.list(cs[["extra"]]))
+      }, logical(1L)))) {
+    .va_route_abort(
+      "The parsed covariance structure is malformed.",
+      "Rebuild the model from a formula containing an ordinary latent term."
+    )
+  }
   covstructs <- parsed$covstructs
   rr_idx <- .va_route_ordinary_rr_idx(covstructs)
 
@@ -398,8 +528,24 @@
   }
 
   cs <- covstructs[[rr_idx]]
-  q <- as.integer(cs$extra$d %||% 1L)
+  q <- cs[["extra"]][["d"]] %||% 1L
+  if (!.approximation_whole(q)) {
+    .va_route_abort(
+      "The latent rank d must be one positive finite integer.",
+      "Choose a whole-number rank supported by the variational integration fence."
+    )
+  }
+  q <- as.integer(q)
   lv_group <- deparse(cs$group)
+  .approximation_engine_scalar_character(unit_col, "unit_col")
+  .approximation_engine_scalar_character(engine, "engine")
+  .approximation_engine_scalar_character(va_eval_method, "va_eval_method")
+  if (!va_eval_method %in% c("auto", "gh", "jj") || !.approximation_whole(va_H)) {
+    .va_route_abort(
+      "The variational evaluation method or quadrature order is invalid.",
+      "Choose auto, gh or jj and supply a positive integer va_H."
+    )
+  }
 
   ## The engine is handed ONE `unit_id` vector -- the fit's unit column. A
   ## latent term at any other admitted grouping (`site_species`, `species`,
@@ -482,6 +628,17 @@
   }
 
   fl <- .va_route_family_link(family_per_row, family_id_vec, link_id_vec)
+  if (!.approximation_whole(n_units) || !.approximation_whole(n_traits) ||
+      length(fl$family_codes) != length(y) || length(unit_id) != length(y) ||
+      length(trait_id) != length(y) || !is.matrix(X) || !is.numeric(X) ||
+      nrow(X) != length(y) || any(!is.finite(X)) ||
+      (!is.null(n_trials) && length(n_trials) != length(y)) ||
+      (!is.null(weights_i) && length(weights_i) != length(y))) {
+    .va_route_abort(
+      "The variational response, family, design and observation vectors do not align.",
+      "Supply positive dimensions, a finite numeric X matrix and one entry per response in each row-level vector."
+    )
+  }
   ordinal <- .va_route_ordinal_metadata(
     y = y, trait_id = trait_id, family_codes = fl$family_codes,
     is_y_observed = is_y_observed, n_traits = n_traits
@@ -647,6 +804,14 @@
   ## convergence == 0 on degenerate fits, which is why the engine computes its
   ## own multi-start / variance-domain status. A non-healthy status must abort
   ## rather than return an object whose problem is buried in $diagnostics.
+  if (!is.list(fit) || !is.list(fit[["engine_result"]]) ||
+      !is.character(fit[["status"]]) || length(fit[["status"]]) != 1L ||
+      is.na(fit[["status"]]) || !nzchar(trimws(fit[["status"]]))) {
+    rlang::abort(c(
+      "The variational fit did not pass its own health gate.",
+      ">" = "Refit with a supported variational engine returning a status and retained engine result, or use Laplace."
+    ))
+  }
   if (!identical(fit$status, "healthy")) {
     reason <- fit$engine_result$reason %||% NULL
     cli::cli_abort(c(

@@ -885,7 +885,10 @@ extract_proportions <- function(
   format <- match.arg(format)
   if (!is.logical(include_vp_components) || length(include_vp_components) != 1L ||
       is.na(include_vp_components)) {
-    cli::cli_abort("{.arg include_vp_components} must be TRUE or FALSE.")
+    cli::cli_abort(c(
+      "{.arg include_vp_components} must be TRUE or FALSE.",
+      ">" = "Supply a single TRUE or FALSE."
+    ))
   }
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)

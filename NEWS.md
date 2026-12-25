@@ -1,5 +1,10 @@
 # gllvmTMB (development version)
 
+* `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
+  gllvm was not available while gllvmTMB was being installed. `R CMD check
+  --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method
+  in that case.
+
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
   and holds the fixed effects only: no offset, weights or latent variables.

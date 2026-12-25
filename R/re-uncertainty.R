@@ -148,17 +148,25 @@ getREsd <- function(
     "phylo", "re_int", "equalto"
   )
 ) {
+  if (!missing(block) && !is.null(block) &&
+      (!is.character(block) || length(block) != 1L || !is.null(dim(block)) ||
+       is.na(block) || !nzchar(block))) {
+    cli::cli_abort(c(
+      "{.arg block} must be a single non-missing block name.",
+      ">" = "Pass one of {.val diag_unit}, {.val diag_unit_obs}, {.val diag_species}, {.val phylo}, {.val re_int}, or {.val equalto}."
+    ), class = "gllvmTMB_getREsd_bad_block")
+  }
   block <- match.arg(block)
-  if (!inherits(fit, "gllvmTMB_multi")) {
-    cli::cli_abort(
+  if (missing(fit) || !inherits(fit, "gllvmTMB_multi") || !is.list(fit)) {
+    cli::cli_abort(c(
       "{.arg fit} must be a {.cls gllvmTMB_multi} fit (as returned by {.fn gllvmTMB}).",
-      class = "gllvmTMB_getREsd_bad_fit"
-    )
+      ">" = "Pass the fitted model returned by {.fn gllvmTMB}."
+    ), class = "gllvmTMB_getREsd_bad_fit")
   }
   .gllvmTMB_mspl_assert_inference(fit, "getREsd")
   .gllvmTMB_require_unweighted_inference(fit, "getREsd")
-  sd_rep <- fit$sd_report
-  if (is.null(sd_rep)) {
+  sd_rep <- fit[["sd_report"]]
+  if (!is.list(sd_rep)) {
     cli::cli_abort(c(
       "{.fn getREsd} requires the fit's TMB {.fn sdreport}.",
       "i" = "This fit has no {.field sd_report} ({.code gllvmTMBcontrol(se = FALSE)}, or {.fn sdreport} failed at fitting time).",
@@ -166,35 +174,46 @@ getREsd <- function(
     ), class = "gllvmTMB_getREsd_no_sdreport")
   }
 
+  mismatch <- function(detail) {
+    cli::cli_abort(c(
+      "Invalid uncertainty data for the {.field {block}} random-effect block.",
+      "x" = "{detail}",
+      ">" = "Refit the model with {.code control = gllvmTMBcontrol(se = TRUE)} and use its matching, unmodified fit object."
+    ), class = "gllvmTMB_getREsd_block_mismatch")
+  }
+  if (!is.null(fit[["use"]]) && !is.list(fit[["use"]])) {
+    mismatch("The fit's block-usage metadata is not a list.")
+  }
+
   spec <- switch(
     block,
     diag_unit = list(
-      par_name = "s_B", active = isTRUE(fit$use$diag_B),
-      nrow = fit$n_traits, ncol = fit$n_sites,
+      par_name = "s_B", active = isTRUE(fit[["use"]][["diag_B"]]),
+      nrow = fit[["n_traits"]], ncol = fit[["n_sites"]],
       absent_msg = "{.fn indep} / {.fn diag} on the unit ({.field {fit$unit_col}}) grouping"
     ),
     diag_unit_obs = list(
-      par_name = "s_W", active = isTRUE(fit$use$diag_W),
-      nrow = fit$n_traits, ncol = fit$n_site_species,
+      par_name = "s_W", active = isTRUE(fit[["use"]][["diag_W"]]),
+      nrow = fit[["n_traits"]], ncol = fit[["n_site_species"]],
       absent_msg = "{.fn indep} / {.fn diag} on the within-unit ({.field {fit$unit_obs_col}}) grouping"
     ),
     diag_species = list(
-      par_name = "q_sp", active = isTRUE(fit$use$diag_species),
-      nrow = fit$n_traits, ncol = fit$n_species,
+      par_name = "q_sp", active = isTRUE(fit[["use"]][["diag_species"]]),
+      nrow = fit[["n_traits"]], ncol = fit[["n_species"]],
       absent_msg = "{.fn indep} / {.fn diag} on the species ({.field {fit$species_col}}) grouping"
     ),
     phylo = list(
-      par_name = "p_phy", active = isTRUE(fit$use$propto),
-      nrow = fit$n_species, ncol = fit$n_traits,
+      par_name = "p_phy", active = isTRUE(fit[["use"]][["propto"]]),
+      nrow = fit[["n_species"]], ncol = fit[["n_traits"]],
       absent_msg = "{.fn propto}"
     ),
     re_int = list(
-      par_name = "u_re_int", active = isTRUE(fit$use$re_int),
+      par_name = "u_re_int", active = isTRUE(fit[["use"]][["re_int"]]),
       nrow = NULL, ncol = NULL,
       absent_msg = "a {.code (1 | group)} term"
     ),
     equalto = list(
-      par_name = "e_eq", active = isTRUE(fit$use$equalto),
+      par_name = "e_eq", active = isTRUE(fit[["use"]][["equalto"]]),
       nrow = NULL, ncol = NULL,
       absent_msg = "{.fn equalto}"
     )
@@ -209,21 +228,44 @@ getREsd <- function(
   }
 
   integrated <- identical(block, "diag_unit") &&
-    isTRUE(fit$integrated_gaussian_diag_B)
-  par_names <- if (integrated) names(sd_rep$value) else names(sd_rep$par.random)
-  idx <- which(par_names == if (integrated) "s_B_conditional_mean" else spec$par_name)
+    isTRUE(fit[["integrated_gaussian_diag_B"]])
+  coordinates <- if (integrated) sd_rep[["value"]] else sd_rep[["par.random"]]
+  par_names <- names(coordinates)
+  target <- if (integrated) "s_B_conditional_mean" else spec$par_name
+  idx <- which(par_names == target)
   if (length(idx) == 0L) {
     if (integrated) {
-      cli::cli_abort("The sdreport lacks the reconstructed Gaussian cell means.")
+      cli::cli_abort(c(
+        "The sdreport lacks the reconstructed Gaussian cell means.",
+        ">" = "Refit with {.code control = gllvmTMBcontrol(se = TRUE)} to reconstruct these cells."
+      ), class = "gllvmTMB_getREsd_block_missing")
     }
     cli::cli_abort(c(
       "Could not locate the {.field {spec$par_name}} random-effect block in {.code sd_report$par.random}.",
       "i" = "{.field fit$use${block}} is {.code TRUE} but the parameter is absent from the fit's {.field sd_report}.",
-      "i" = "This usually means the fit's {.field sd_report} is stale relative to its {.field tmb_obj}; refit and retry."
+      ">" = "Refit and retry with the matching {.field sd_report} and {.field tmb_obj}."
     ), class = "gllvmTMB_getREsd_block_missing")
   }
+  ## TMB repeats each block name once per coordinate; duplication is expected.
+  if (!is.numeric(coordinates) || !is.null(dim(coordinates)) ||
+      anyNA(par_names) || any(!nzchar(par_names))) {
+    mismatch("The sdreport coordinates must be a numeric vector with complete block names.")
+  }
+  matrix_block <- !block %in% c("re_int", "equalto")
+  if (matrix_block) {
+    valid_dim <- function(x) {
+      is.numeric(x) && length(x) == 1L && is.null(dim(x)) &&
+        is.finite(x) && x >= 1 && x <= .Machine$integer.max && x == floor(x)
+    }
+    if (!valid_dim(spec$nrow) || !valid_dim(spec$ncol)) {
+      mismatch("The block dimensions must be positive, finite integer scalars.")
+    }
+    ## Calculate products in double precision, including in error messages.
+    spec$nrow <- as.double(spec$nrow)
+    spec$ncol <- as.double(spec$ncol)
+  }
 
-  if (!isTRUE(sd_rep$pdHess)) {
+  if (!isTRUE(sd_rep[["pdHess"]])) {
     cli::cli_warn(c(
       "Fit's Hessian is not positive-definite at the optimum.",
       "i" = "Returning {.code NA} standard errors -- Wald inference is unavailable for this fit."
@@ -233,25 +275,75 @@ getREsd <- function(
     ## pmax(., 0) guards against floating-point noise producing a
     ## microscopically negative variance for an entry that is truly ~0
     ## (same guard `.getLV_se()` uses, R/output-methods.R).
+    uncertainty <- if (integrated) sd_rep[["sd"]] else sd_rep[["diag.cov.random"]]
+    if (!is.numeric(uncertainty) || !is.null(dim(uncertainty)) ||
+        length(uncertainty) != length(coordinates) ||
+        (!is.null(names(uncertainty)) &&
+         !identical(names(uncertainty), par_names))) {
+      mismatch("The marginal uncertainty vector does not align with the sdreport coordinates.")
+    }
+    selected <- uncertainty[idx]
+    if (any(!is.finite(selected))) {
+      mismatch("The selected marginal uncertainties must be finite.")
+    }
     variance <- if (integrated) {
-      conditional <- as.numeric(fit$report$s_B_conditional_variance)
-      if (length(conditional) != length(idx) || any(!is.finite(conditional)) ||
-          any(conditional < 0)) {
-        cli::cli_abort("The reconstructed Gaussian cell variances are missing or invalid.")
+      report <- fit[["report"]]
+      conditional <- if (is.list(report)) report[["s_B_conditional_variance"]] else NULL
+      if (!is.numeric(conditional) || length(conditional) != length(idx) ||
+          (!is.null(dim(conditional)) &&
+           (!is.matrix(conditional) || nrow(conditional) != spec$nrow ||
+            ncol(conditional) != spec$ncol)) ||
+          any(!is.finite(conditional)) || any(conditional < 0)) {
+        mismatch("The reconstructed Gaussian cell variances are missing or invalid.")
       }
-      as.numeric(sd_rep$sd[idx])^2 + conditional
+      if (any(selected < 0)) {
+        mismatch("The reconstructed Gaussian cell standard errors cannot be negative.")
+      }
+      total <- as.numeric(selected)^2 + as.numeric(conditional)
+      if (any(!is.finite(total))) {
+        mismatch("The reconstructed Gaussian cell variances overflowed.")
+      }
+      total
     } else {
-      sd_rep$diag.cov.random[idx]
+      if (any(selected < -sqrt(.Machine$double.eps))) {
+        mismatch("The selected marginal variances contain materially negative values.")
+      }
+      selected
     }
     se_vec <- sqrt(pmax(variance, 0))
   }
 
   if (block == "re_int") {
-    info <- fit$re_int
-    out <- vector("list", length(info$groups))
-    names(out) <- info$groups
-    for (k in seq_along(info$groups)) {
-      rng <- (info$offsets[k] + 1L):(info$offsets[k] + info$n_groups[k])
+    info <- fit[["re_int"]]
+    if (!is.list(info)) {
+      mismatch("The random-intercept packing metadata is missing or invalid.")
+    }
+    groups <- info[["groups"]]
+    counts <- info[["n_groups"]]
+    offsets <- info[["offsets"]]
+    if (!is.character(groups) || !length(groups) || !is.null(dim(groups)) ||
+        anyNA(groups) || any(!nzchar(trimws(groups))) || anyDuplicated(groups)) {
+      mismatch("Random-intercept grouping names must be non-empty, unique strings.")
+    }
+    n_terms <- length(groups)
+    if (!is.numeric(counts) || !is.null(dim(counts)) ||
+        length(counts) != n_terms || any(!is.finite(counts)) ||
+        any(counts < 1 | counts != floor(counts)) ||
+        sum(as.double(counts)) != length(se_vec)) {
+      mismatch("Random-intercept group counts must be positive integers covering the entire block.")
+    }
+    ## Accept either one start per term or a final end sentinel as well.
+    boundaries <- c(0, cumsum(as.double(counts)))
+    if (!is.numeric(offsets) || !is.null(dim(offsets)) ||
+        !length(offsets) %in% c(n_terms, n_terms + 1L) ||
+        any(!is.finite(offsets)) ||
+        any(offsets != boundaries[seq_along(offsets)])) {
+      mismatch("Random-intercept offsets must describe contiguous, non-overlapping groups starting at zero.")
+    }
+    out <- vector("list", n_terms)
+    names(out) <- groups
+    for (k in seq_along(groups)) {
+      rng <- seq.int(boundaries[k] + 1, boundaries[k + 1L])
       out[[k]] <- se_vec[rng]
     }
     return(out)
@@ -265,16 +357,27 @@ getREsd <- function(
   ## their `s_B` / `s_W` rows mapped off at fit time, so `par.random` holds
   ## only the free rows. Report those traits as NA rather than mistaking the
   ## shorter vector for a stale sd_report.
-  skip_mask <- switch(
-    block,
-    diag_unit = fit$tmb_data$diag_B_skip,
-    diag_unit_obs = fit$tmb_data$diag_W_skip,
-    NULL
-  )
-  skip_mask <- as.logical(skip_mask)
-  if (!integrated && !is.null(spec$nrow) && length(skip_mask) == spec$nrow &&
-      any(skip_mask) &&
-      length(idx) == sum(!skip_mask) * spec$ncol) {
+  skip_mask <- NULL
+  if (!integrated && block %in% c("diag_unit", "diag_unit_obs")) {
+    data <- fit[["tmb_data"]]
+    if (!is.null(data) && !is.list(data)) {
+      mismatch("The TMB data containing the diagonal skip mask is invalid.")
+    }
+    key <- if (block == "diag_unit") "diag_B_skip" else "diag_W_skip"
+    skip_mask <- data[[key]]
+    if (!is.null(skip_mask) && length(skip_mask)) {
+      if (!(is.logical(skip_mask) || is.numeric(skip_mask)) ||
+          !is.null(dim(skip_mask)) || length(skip_mask) != spec$nrow ||
+          anyNA(skip_mask) || any(!skip_mask %in% c(0, 1))) {
+        mismatch("The diagonal skip mask must contain one logical or 0/1 value per trait.")
+      }
+      skip_mask <- as.logical(skip_mask)
+    }
+  }
+  if (length(skip_mask) && any(skip_mask)) {
+    if (length(idx) != sum(!skip_mask) * spec$ncol) {
+      mismatch("The diagonal skip mask does not match the number of free random-effect coordinates.")
+    }
     out <- matrix(NA_real_, nrow = spec$nrow, ncol = spec$ncol)
     out[!skip_mask, ] <- matrix(se_vec, nrow = sum(!skip_mask), ncol = spec$ncol)
     return(out)
@@ -284,7 +387,7 @@ getREsd <- function(
     cli::cli_abort(c(
       "Could not reshape the {.field {spec$par_name}} standard errors.",
       "i" = "Expected {spec$nrow * spec$ncol} entries ({spec$nrow} x {spec$ncol}); found {length(idx)}.",
-      "i" = "This usually means the fit's {.field sd_report} is stale relative to its {.field tmb_obj}; refit and retry."
+      ">" = "Refit and retry with the matching {.field sd_report} and {.field tmb_obj}."
     ), class = "gllvmTMB_getREsd_block_mismatch")
   }
   matrix(se_vec, nrow = spec$nrow, ncol = spec$ncol)

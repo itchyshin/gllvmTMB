@@ -1,30 +1,57 @@
 ## Pure-R contracts for the internal count-family LA-MSPL atoms.
 ## No model fitting, compilation, simulation or Julia process is needed.
 
-count_bad_numeric <- function() {
-  list(
-    NULL, numeric(), "1", TRUE, factor("1"), list(1), 1 + 0i,
+## Shape exceptions are opt-in: scalar and ordinary vector contracts
+## continue to reject empty inputs and matrices unless explicitly allowed.
+count_bad_numeric <- function(allow_empty = FALSE) {
+  bad <- list(
+    NULL, "1", TRUE, factor("1"), list(1), 1 + 0i,
     as.Date("2020-01-01"), structure(1, class = "invalid_numeric"),
     NA_real_, NaN, Inf, -Inf
   )
+  if (!allow_empty) {
+    bad <- c(bad, list(numeric()))
+  }
+  bad
 }
 
-count_bad_vectors <- function() {
-  c(
-    count_bad_numeric(),
-    list(matrix(1), array(1, dim = c(1L, 1L, 1L)))
+count_bad_vectors <- function(allow_empty = FALSE, allow_column = FALSE) {
+  bad <- c(
+    count_bad_numeric(allow_empty = allow_empty),
+    list(
+      matrix(1, 1L, 2L), matrix(1, 2L, 2L),
+      array(1, dim = c(1L, 1L, 1L))
+    )
   )
+  if (!allow_column) {
+    bad <- c(bad, list(matrix(1), matrix(1:2, ncol = 1L)))
+  } else {
+    bad <- c(bad, list(
+      matrix("1"), matrix(TRUE), matrix(1 + 0i),
+      matrix(NA_real_), matrix(NaN), matrix(Inf), matrix(-Inf),
+      structure(matrix(1), class = "invalid_matrix"),
+      matrix(numeric(), 1L, 0L)
+    ))
+    if (!allow_empty) {
+      bad <- c(bad, list(matrix(numeric(), 0L, 1L)))
+    }
+  }
+  bad
 }
 
-count_bad_matrices <- function() {
-  list(
+count_bad_matrices <- function(allow_zero_cols = FALSE) {
+  bad <- list(
     NULL, numeric(), 1, c(1, 2), data.frame(x = 1),
     matrix("1"), matrix(TRUE), matrix(1 + 0i),
-    matrix(numeric(), 0L, 1L), matrix(numeric(), 1L, 0L),
+    matrix(numeric(), 0L, 1L), matrix(numeric(), 0L, 0L),
     array(1, dim = c(1L, 1L, 1L)),
     matrix(NA_real_), matrix(NaN), matrix(Inf), matrix(-Inf),
     structure(matrix(1), class = "invalid_matrix")
   )
+  if (!allow_zero_cols) {
+    bad <- c(bad, list(matrix(numeric(), 1L, 0L)))
+  }
+  bad
 }
 
 count_nb_atoms <- function() {
@@ -52,6 +79,55 @@ count_nb_atoms <- function() {
   )
 }
 
+test_that("shared numeric guards keep caller shape exceptions independent", {
+  validate <- gllvmTMB:::.gllvmTMB_mspl_count_numeric
+  validate_matrix <- gllvmTMB:::.gllvmTMB_mspl_count_matrix
+  empty_column <- matrix(numeric(), 0L, 1L)
+  zero_cols <- matrix(numeric(), 2L, 0L)
+  column <- matrix(1:3, ncol = 1L)
+  row <- matrix(1:3, nrow = 1L)
+
+  expect_error(validate(numeric(), "x"), "length")
+  expect_error(validate(column, "x"), "dimension")
+  expect_error(validate(column, "x", allow_empty = TRUE), "dimension")
+  expect_error(validate(numeric(), "x", allow_column = TRUE), "length")
+  expect_error(validate(empty_column, "x", allow_column = TRUE), "length")
+  expect_error(validate(row, "x", allow_column = TRUE), "dimension")
+  expect_error(validate(zero_cols, "x", allow_column = TRUE), "dimension")
+  expect_error(validate(numeric(), "x", scalar = TRUE, allow_empty = TRUE),
+               "length")
+  expect_error(validate(column, "x", scalar = TRUE, allow_column = TRUE),
+               "length")
+  expect_error(validate(NULL, "x", allow_empty = TRUE), "numeric")
+  expect_error(validate(matrix(NA_real_), "x", allow_column = TRUE), "finite")
+  expect_error(validate(matrix(-1), "x", allow_column = TRUE, count = TRUE),
+               "non-negative")
+  expect_error(validate(matrix(0.5), "x", allow_column = TRUE, count = TRUE),
+               "whole-number")
+
+  expect_identical(validate(integer(), "x", allow_empty = TRUE), numeric())
+  expect_identical(validate(column, "x", allow_column = TRUE), c(1, 2, 3))
+  expect_identical(
+    validate(empty_column, "x", allow_empty = TRUE, allow_column = TRUE),
+    numeric()
+  )
+  expect_identical(validate(row, "x", allow_matrix = TRUE), c(1, 2, 3))
+  expect_error(validate(zero_cols, "x", allow_matrix = TRUE), "length")
+  expect_identical(
+    validate(zero_cols, "x", allow_matrix = TRUE, allow_empty = TRUE),
+    numeric()
+  )
+  expect_error(validate_matrix(zero_cols, "X"), "X")
+  expect_identical(
+    validate_matrix(zero_cols, "Lambda", allow_zero_cols = TRUE),
+    zero_cols
+  )
+  expect_error(
+    validate_matrix(empty_column, "Lambda", allow_zero_cols = TRUE),
+    "Lambda"
+  )
+})
+
 test_that("Poisson event counts preserve matrix input and the unit floor", {
   events <- gllvmTMB:::.gllvmTMB_mspl_poisson_event_count
   expect_identical(events(0), 1)
@@ -60,14 +136,23 @@ test_that("Poisson event counts preserve matrix input and the unit floor", {
   expect_identical(events(matrix(0:3, 2L)), 6)
   expect_identical(events(c(a = 2, b = 5)), 7)
   expect_identical(events(matrix(0, 2L, 3L)), 1)
+  expect_identical(events(numeric()), 1)
+  expect_identical(events(integer()), 1)
+  expect_identical(events(matrix(numeric(), 0L, 1L)), 1)
+  expect_identical(events(matrix(numeric(), 2L, 0L)), 1)
+  expect_identical(events(matrix(numeric(), 0L, 0L)), 1)
+  expect_identical(events(matrix(1:3, ncol = 1L)), 6)
+  expect_identical(events(matrix(1:3, nrow = 1L)), 6)
 
-  for (bad in count_bad_numeric()) {
+  for (bad in count_bad_numeric(allow_empty = TRUE)) {
     expect_error(events(bad), "y")
   }
   for (bad in list(
     -1, 0.5, c(1, -1), c(0, 2.5), c(0, NA_real_),
     matrix(c(1, Inf)), matrix(-1), matrix(0.5),
-    matrix(numeric(), 0L, 1L), array(1, c(1L, 1L, 1L))
+    matrix("1"), matrix(TRUE), matrix(1 + 0i),
+    structure(matrix(1), class = "invalid_matrix"),
+    array(1, c(1L, 1L, 1L)), array(numeric(), c(0L, 1L, 1L))
   )) {
     expect_error(events(bad), "y")
   }
@@ -98,16 +183,22 @@ test_that("all loading atoms reject malformed loadings and invalid weights", {
     gllvmTMB:::.gllvmTMB_mspl_nbinom2_loading_atom
   )
   for (atom in atoms) {
-    for (bad in count_bad_matrices()) {
+    for (bad in count_bad_matrices(allow_zero_cols = TRUE)) {
       expect_error(atom(bad, 1), "Lambda")
     }
-    for (bad in c(count_bad_vectors(), list(-1))) {
+    for (bad in c(count_bad_vectors(allow_column = TRUE), list(-1))) {
       expect_error(atom(matrix(1), bad), "ybar|wbar")
     }
     expect_error(atom(diag(2), 1), "n_traits")
     expect_error(atom(diag(2), 1:3), "n_traits")
+    expect_error(atom(diag(2), matrix(1)), "n_traits")
+    expect_error(atom(diag(2), matrix(1:2, nrow = 1L)), "dimension")
     expect_error(atom(diag(2), c(1, -1)), "non-negative")
+    expect_error(atom(diag(2), matrix(c(1, -1))), "non-negative")
     expect_error(atom(diag(2), c(1, NA_real_)), "finite")
+    expect_error(atom(diag(2), matrix(c(1, Inf))), "finite")
+    expect_error(atom(matrix(numeric(), 2L, 0L), 1), "n_traits")
+    expect_error(atom(matrix(numeric(), 1L, 0L), -1), "non-negative")
     expect_error(atom(matrix(1e200), 1), "loading norms")
     expect_error(atom(matrix(1e150), 1e100), "loading atom")
   }
@@ -131,11 +222,19 @@ test_that("loading atoms have the stated radial and zero-weight invariances", {
     expect_true(is.finite(value))
     expect_gt(value, 0)
     expect_identical(atom(-Lambda, weights), value)
+    expect_identical(atom(Lambda, matrix(weights, ncol = 1L)), value)
     expect_equal(atom(Lambda %*% Q, weights), value)
     expect_equal(atom(Lambda[perm, ], weights[perm]), value)
     expect_identical(atom(Lambda, rep(0, 3L)), 0)
     expect_identical(atom(matrix(0, 3L, 2L), weights), 0)
+    expect_identical(atom(matrix(numeric(), 1L, 0L), 1), 0)
+    expect_identical(atom(matrix(numeric(), 3L, 0L), weights), 0)
+    expect_identical(
+      atom(matrix(numeric(), 3L, 0L), matrix(weights, ncol = 1L)), 0
+    )
+    expect_identical(atom(matrix(1e200), matrix(0)), 0)
     expect_equal(atom(matrix(2, 1L), 2), 2)
+    expect_equal(atom(matrix(2, 1L), matrix(2)), 2)
     expect_gt(atom(2 * Lambda, weights), value)
   }
 })
@@ -145,12 +244,15 @@ test_that("Poisson Jeffreys validates the design and linear predictor", {
   for (bad in count_bad_matrices()) {
     expect_error(J(bad, 0), "X")
   }
-  for (bad in count_bad_vectors()) {
+  for (bad in count_bad_vectors(allow_column = TRUE)) {
     expect_error(J(matrix(1), bad), "eta")
   }
   expect_error(J(diag(2), 0), "eta")
   expect_error(J(diag(2), 0:2), "eta")
+  expect_error(J(diag(2), matrix(0)), "eta")
+  expect_error(J(diag(2), matrix(0:1, nrow = 1L)), "dimension")
   expect_error(J(diag(2), c(0, Inf)), "eta")
+  expect_error(J(diag(2), matrix(c(0, Inf))), "finite")
   expect_error(J(matrix(1e200), 0), "information matrix")
 })
 
@@ -166,6 +268,8 @@ test_that("Poisson Jeffreys is the logistic working-weight twin", {
   expect_equal(I, t(I))
   expect_true(all(eigen(I, symmetric = TRUE)$values > 0))
   expect_equal(J(X, eta), expected)
+  expect_equal(J(X, matrix(eta, ncol = 1L)), expected)
+  expect_identical(J(matrix(1), matrix(1)), J(matrix(1), 1))
   expect_equal(J(X, -eta), expected)
   expect_equal(J(-X, eta), expected)
   expect_equal(J(X, eta), J(X[4:1, ], eta[4:1]))
@@ -182,17 +286,27 @@ test_that("Poisson Jeffreys is the logistic working-weight twin", {
 })
 
 test_that("negative-binomial moments validate counts and trait identifiers", {
+  bad_inputs <- count_bad_vectors(allow_empty = TRUE, allow_column = TRUE)
   for (a in count_nb_atoms()) {
-    for (bad in c(count_bad_vectors(), list(-1, 0.5))) {
+    for (bad in c(bad_inputs, list(-1, 0.5))) {
       expect_error(a$moments(bad, 1), "y")
     }
     for (bad in c(
-      count_bad_vectors(),
+      bad_inputs,
       list(0, -1, 1.5, .Machine$integer.max + 1)
     )) {
       expect_error(a$moments(1, bad), "trait_id")
     }
+    expect_error(a$moments(numeric(), 1), "equal length")
+    expect_error(a$moments(1, integer()), "equal length")
+    expect_error(a$moments(matrix(numeric(), 0L, 1L), 1), "equal length")
     expect_error(a$moments(1:3, 1:2), "equal length")
+    expect_error(a$moments(matrix(1:2, nrow = 1L), 1:2), "dimension")
+    expect_error(a$moments(1:2, matrix(1:2, nrow = 1L)), "dimension")
+    expect_error(a$moments(matrix(c(1, -1)), 1:2), "non-negative")
+    expect_error(a$moments(matrix(c(1, 0.5)), 1:2), "whole-number")
+    expect_error(a$moments(1:2, matrix(c(1, 0))), "positive")
+    expect_error(a$moments(1:2, matrix(c(1, 1.5))), "whole-number")
     expect_error(a$moments(c(1, NA_real_), c(1, 1)), "finite")
     expect_error(a$moments(c(1, 2), c(1, NaN)), "finite")
     expect_error(a$moments(c(0, 1e200), c(1, 1)), "trait moments")
@@ -208,14 +322,25 @@ test_that("trait moments preserve sorting, integer fields and sample variance", 
     ybar = c(0, 4, 7),
     s2 = c(0, 4, 0)
   )
+  empty <- data.frame(
+    trait = integer(), n = integer(), ybar = numeric(), s2 = numeric()
+  )
+  empty_column <- matrix(numeric(), 0L, 1L)
   for (a in count_nb_atoms()) {
     expect_identical(a$moments(y, id), expected)
     expect_identical(a$moments(rev(y), rev(id)), expected)
     expect_identical(a$moments(as.numeric(y), as.numeric(id)), expected)
+    expect_identical(a$moments(matrix(y), id), expected)
+    expect_identical(a$moments(y, matrix(id)), expected)
+    expect_identical(a$moments(matrix(y), matrix(id)), expected)
+    expect_identical(a$moments(numeric(), integer()), empty)
+    expect_identical(a$moments(empty_column, empty_column), empty)
+    expect_identical(a$moments(integer(), empty_column), empty)
     expect_identical(
       a$moments(0, 1),
       data.frame(trait = 1L, n = 1L, ybar = 0, s2 = 0)
     )
+    expect_identical(a$moments(matrix(0), matrix(1)), a$moments(0, 1))
   }
 })
 
@@ -234,8 +359,10 @@ test_that("negative-binomial moment estimators validate paired inputs", {
   nb1 <- gllvmTMB:::.gllvmTMB_mspl_nbinom1_phi_hat
   nb2 <- gllvmTMB:::.gllvmTMB_mspl_nbinom2_phi_hat
   expect_error(nb1(1e-300, 1e100), "variance-to-mean")
-  expect_error(nb2(1e200, 2e200), "phi_hat")
   expect_error(nb2(1e-200, 1), "phi_hat")
+  ## The representable ratio must survive overflow of a naive ybar^2.
+  expect_equal(nb2(1e200, 2e200), 1e200)
+  expect_error(nb2(1e308, 1.1e308), "phi_hat")
 })
 
 test_that("moment dispersions retain family-specific Poisson limits", {
@@ -274,8 +401,15 @@ test_that("negative-binomial weights require matching, finite positive dispersio
   }
 
   w <- gllvmTMB:::.gllvmTMB_mspl_nbinom2_wbar
-  expect_error(w(1e200, 1e200), "weights")
-  expect_error(w(.Machine$double.xmax, .Machine$double.xmax), "denominator")
+  ## Equal positive operands give half the operand even when either
+  ## the naive product or the naive denominator would overflow.
+  for (large in c(1e200, .Machine$double.xmax)) {
+    result <- w(large, large)
+    expect_true(is.finite(result))
+    expect_equal(result, large / 2)
+    expect_error(w(large, Inf), "phi_hat")
+    expect_error(w(Inf, large), "ybar")
+  }
 })
 
 test_that("nbinom2 weights have the closed form and expected bounds", {
@@ -365,6 +499,7 @@ test_that("trait weight tables preserve data-frame structure and zero traits", {
     expect_true(all(is.finite(tab$wbar)))
     expect_true(all(tab$wbar[-1L] > 0))
     expect_equal(a$trait_wbar(rev(y), rev(id)), tab)
+    expect_identical(a$trait_wbar(matrix(y), matrix(id)), tab)
     expect_error(a$trait_wbar(c(0, -1), c(1, 1)), "y")
     expect_error(a$trait_wbar(1:2, 1), "equal length")
     expect_error(a$trait_wbar(1, NA_real_), "trait_id")
@@ -379,7 +514,9 @@ test_that("negative-binomial information sizes and rates obey their contracts", 
     expected <- max(sum(tw$n * tw$wbar), 1)
     expect_equal(a$info(y, id), expected)
     expect_equal(a$info(rev(y), rev(id)), expected)
+    expect_equal(a$info(matrix(y), matrix(id)), expected)
     expect_equal(a$rate(3, y, id), 2 * sqrt(3 / expected))
+    expect_equal(a$rate(3, matrix(y), matrix(id)), a$rate(3, y, id))
     expect_equal(a$rate(12, y, id), 2 * a$rate(3, y, id))
     expect_true(is.finite(a$rate(3, y, id)))
     expect_gt(a$rate(3, y, id), 0)
@@ -430,33 +567,59 @@ test_that("shared numerical guards reject unusable information and PMF bounds", 
 })
 
 test_that("negative-binomial Jeffreys validates designs, means and dispersions", {
-  for (a in count_nb_atoms()) {
+  atoms <- count_nb_atoms()
+  for (family in names(atoms)) {
+    a <- atoms[[family]]
     for (bad in count_bad_matrices()) {
       expect_error(a$jeffreys(bad, 1, 1), "X")
     }
-    for (bad in c(count_bad_vectors(), list(-1))) {
+    for (bad in c(count_bad_vectors(allow_column = TRUE), list(-1))) {
       expect_error(a$jeffreys(matrix(1), bad, 1), "mu")
     }
-    for (bad in c(count_bad_vectors(), list(0, -1))) {
+    ## NB1 requires scalar phi; NB2 also accepts an observation column.
+    bad_phi <- count_bad_vectors(allow_column = family == "nb2")
+    for (bad in c(bad_phi, list(0, -1))) {
       expect_error(a$jeffreys(matrix(1), 1, bad), "phi")
     }
     expect_error(a$jeffreys(diag(2), 1, 1), "mu")
     expect_error(a$jeffreys(diag(2), 1:3, 1), "mu")
+    expect_error(a$jeffreys(diag(2), matrix(1), 1), "mu")
+    expect_error(a$jeffreys(diag(2), matrix(1:2, nrow = 1L), 1), "mu")
+    expect_error(a$jeffreys(diag(2), matrix(c(1, -1)), 1), "mu")
     expect_error(a$jeffreys(diag(2), c(1, NA_real_), 1), "mu")
+    expect_error(a$jeffreys(diag(2), matrix(c(1, Inf)), 1), "mu")
     expect_error(a$jeffreys(matrix(1e200), 1, 1), "information matrix")
+    expect_equal(
+      a$jeffreys(matrix(1), matrix(1), 1),
+      a$jeffreys(matrix(1), 1, 1)
+    )
+    expect_equal(
+      a$jeffreys(diag(2), matrix(1:2), 1),
+      a$jeffreys(diag(2), 1:2, 1)
+    )
   }
 
   J1 <- gllvmTMB:::.gllvmTMB_mspl_nbinom1_jeffreys
   J2 <- gllvmTMB:::.gllvmTMB_mspl_nbinom2_jeffreys
   expect_error(J1(diag(2), 1:2, c(1, 2)), "phi")
+  expect_error(J1(diag(2), 1:2, matrix(1:2)), "phi")
   expect_error(J2(diag(2), 1:2, 1:3), "phi")
+  expect_error(J2(diag(2), 1:2, matrix(1:3)), "phi")
+  expect_error(J2(diag(2), 1:2, matrix(1:2, nrow = 1L)), "phi")
   expect_error(J2(diag(2), 1:2, c(1, 0)), "phi")
+  expect_error(J2(diag(2), 1:2, matrix(c(1, 0))), "phi")
   expect_error(J2(diag(2), 1:2, c(1, Inf)), "phi")
-  expect_error(J2(matrix(1), 1e200, 1e200), "weights")
-  expect_error(
-    J2(matrix(1), .Machine$double.xmax, .Machine$double.xmax),
-    "denominator"
-  )
+  expect_error(J2(diag(2), 1:2, matrix(c(1, Inf))), "phi")
+  expect_equal(J2(matrix(1), 1, matrix(1)), J2(matrix(1), 1, 1))
+
+  ## Stable NB2 weights remain finite at these scales; genuinely
+  ## overflowing weighted crossproducts must still be rejected.
+  for (large in c(1e200, .Machine$double.xmax)) {
+    value <- J2(matrix(1), large, large)
+    expect_true(is.finite(value))
+    expect_equal(value, 0.5 * log(large / 2))
+  }
+  expect_error(J2(matrix(1e100), 1e200, 1e200), "information matrix")
 })
 
 test_that("negative-binomial Jeffreys matches the weighted log determinant", {
@@ -478,6 +641,8 @@ test_that("negative-binomial Jeffreys matches the weighted log determinant", {
   }
   expect_equal(J1(X, mu, phi), 0.5 * log(det(I1)))
   expect_equal(J2(X, mu, phi), 0.5 * log(det(I2)))
+  expect_equal(J1(X, matrix(mu), phi), 0.5 * log(det(I1)))
+  expect_equal(J2(X, matrix(mu), phi), 0.5 * log(det(I2)))
   expect_equal(J1(-X, mu, phi), J1(X, mu, phi))
   expect_equal(J2(-X, mu, phi), J2(X, mu, phi))
   expect_equal(J1(X[4:1, ], rev(mu), phi), J1(X, mu, phi))
@@ -486,10 +651,10 @@ test_that("negative-binomial Jeffreys matches the weighted log determinant", {
 
   phi_vec <- c(1, 2, 3, 4)
   w <- mu * phi_vec / (phi_vec + mu)
-  expect_equal(
-    J2(X, mu, phi_vec),
-    0.5 * log(det(crossprod(X, X * w)))
-  )
+  expected <- 0.5 * log(det(crossprod(X, X * w)))
+  expect_equal(J2(X, mu, phi_vec), expected)
+  expect_equal(J2(X, mu, matrix(phi_vec)), expected)
+  expect_equal(J2(X, matrix(mu), matrix(phi_vec)), expected)
   expect_equal(J2(diag(2), c(2, 2), 2), 0)
   expect_equal(J1(matrix(1), 1, 1), 0.5 * log(exact(1, 1)))
   expect_identical(J1(matrix(1), 0, 1), -Inf)
@@ -503,17 +668,22 @@ test_that("nbinom2 phi information validates scalar and vector contracts", {
 
   for (bad in c(count_bad_vectors(), list(-1))) {
     expect_error(one(bad, 1), "mu")
+  }
+  expect_error(one(c(1, 2), 1), "mu")
+  bad_means <- count_bad_vectors(allow_empty = TRUE, allow_column = TRUE)
+  for (bad in c(bad_means, list(-1, matrix(-1), matrix(c(1, -1))))) {
     expect_error(many(bad, 1), "mu")
     expect_error(log_info(bad, 1), "mu")
   }
-  expect_error(one(c(1, 2), 1), "mu")
   for (bad in c(count_bad_vectors(), list(0, -1, c(1, 2)))) {
     expect_error(one(1, bad), "phi")
     expect_error(many(1:2, bad), "phi")
     expect_error(log_info(1:2, bad), "phi")
   }
+  ## NULL is the documented automatic truncation sentinel, not a bound.
+  bad_bounds <- Filter(Negate(is.null), count_bad_vectors())
   for (bad in c(
-    count_bad_vectors()[-1L],
+    bad_bounds,
     list(-1, 0.5, c(1, 2), .Machine$integer.max)
   )) {
     expect_error(one(1, 1, bad), "y_max")
@@ -526,7 +696,33 @@ test_that("nbinom2 phi information validates scalar and vector contracts", {
     one(.Machine$double.xmax, .Machine$double.xmax, 0),
     "denominator"
   )
-  expect_error(log_info(1, 1e200), "information")
+  ## A finite dispersion whose square overflows is not itself invalid.
+  large_info <- log_info(1, 1e200)
+  expect_type(large_info, "double")
+  expect_length(large_info, 1L)
+  expect_true(is.finite(large_info))
+  expect_gte(large_info, 0)
+  expect_error(log_info(1, Inf), "phi")
+})
+
+test_that("nbinom2 phi information accepts empty and column mean inputs", {
+  many <- gllvmTMB:::.gllvmTMB_mspl_nbinom2_I_phi
+  log_info <- gllvmTMB:::.gllvmTMB_mspl_nbinom2_I_log_phi
+  means <- c(0, 0.5, 1, 2, 3)
+  phi <- 2
+
+  for (empty in list(numeric(), integer(), matrix(numeric(), 0L, 1L))) {
+    expect_identical(many(empty, phi), numeric())
+    expect_identical(log_info(empty, phi), 0)
+  }
+  expect_identical(many(matrix(1), phi), many(1, phi))
+  expect_identical(log_info(matrix(1), phi), log_info(1, phi))
+  expect_identical(many(matrix(means), phi), many(means, phi))
+  expect_equal(log_info(matrix(means), phi), log_info(means, phi))
+  expect_error(many(matrix(means, nrow = 1L), phi), "mu")
+  expect_error(log_info(matrix(means, nrow = 1L), phi), "mu")
+  expect_error(many(matrix(c(1, NA_real_)), phi), "mu")
+  expect_error(log_info(matrix(c(1, Inf)), phi), "mu")
 })
 
 test_that("nbinom2 phi information matches an independent truncated score variance", {

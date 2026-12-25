@@ -3,10 +3,12 @@
 
 .structured_rho_validate <- function(value) {
   if (is.null(value)) return(invisible(NULL))
-  if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
-      value < 0 || value > 1) {
-    cli::cli_abort("{.arg rho} must be a single finite number in [0, 1], or {.code NULL} to estimate source strength.",
-      class = "gllvmTMB_structured_rho_invalid")
+  if (!is.numeric(value) || !is.null(dim(value)) || length(value) != 1L ||
+      !is.finite(value) || value < 0 || value > 1) {
+    cli::cli_abort(c(
+      "{.arg rho} must be a single finite number in [0, 1], or {.code NULL} to estimate source strength.",
+      ">" = "Pass a numeric scalar between zero and one, or NULL to estimate rho."
+    ), class = "gllvmTMB_structured_rho_invalid")
   }
   invisible(value)
 }
@@ -17,16 +19,28 @@
   helpers <- as.vector(outer(sources, modes, paste, sep = "_"))
   # Legacy structured blocks also count when any new attenuation is requested.
   blocks <- c(helpers, "phylo_rr", "phylo", "phylo_slope", "animal_slope",
-              "spatial", "spatial_rr", "propto", "equalto",
+              "spatial", "spatial_rr", "spde", "propto", "equalto",
               "phylo_coef", "animal_coef", "kernel_coef", "spatial_coef")
   env <- environment(formula)
   found <- list()
   active <- list()
   match_marker <- function(definition, e) {
     tryCatch(match.call(definition, e, expand.dots = FALSE), error = function(err) {
-      cli::cli_abort("Could not match structured source arguments; supply {.arg rho} once, preferably by name.",
-        class = "gllvmTMB_structured_rho_invalid", parent = err)
+      cli::cli_abort(c(
+        "Could not match structured source arguments.",
+        ">" = "Supply {.arg rho} once, preferably by name, and check the helper's argument order."
+      ), class = "gllvmTMB_structured_rho_invalid", parent = err)
     })
+  }
+  eval_rho <- function(expr) {
+    value <- tryCatch(eval(expr, env), error = function(err) {
+      cli::cli_abort(c(
+        "Could not evaluate {.arg rho} in the formula environment.",
+        ">" = "Pass a numeric scalar, NULL, or an expression defined in the formula environment."
+      ), class = "gllvmTMB_structured_rho_invalid", parent = err)
+    })
+    .structured_rho_validate(value)
+    value
   }
   walk <- function(e) {
     if (!is.call(e)) return(e)
@@ -34,11 +48,18 @@
     if (fn %in% blocks) found[[length(found) + 1L]] <<- fn
     if (fn %in% setdiff(blocks, c(helpers, "phylo_coef", "animal_coef", "kernel_coef", "spatial_coef")) &&
         "rho" %in% names(as.list(e))) {
-      value <- eval(e$rho, env)
-      .structured_rho_validate(value)
+      if (sum(names(as.list(e)) == "rho") > 1L) {
+        cli::cli_abort(c(
+          "Repeated {.arg rho} arguments in {.fn {fn}}.",
+          ">" = "Supply {.arg rho} only once per structured term."
+        ), class = "gllvmTMB_structured_rho_invalid")
+      }
+      value <- eval_rho(e$rho)
       if (is.null(value) || value != 1) {
-        cli::cli_abort("New {.arg rho} requires a canonical {.code phylo_*}, {.code animal_*} or {.code kernel_*} indep/dep/latent helper; it is not supported on {.fn {fn}}.",
-          class = "gllvmTMB_structured_rho_alias")
+        cli::cli_abort(c(
+          "New {.arg rho} requires a canonical indep/dep/latent helper; it is not supported on {.fn {fn}}.",
+          ">" = "Use the corresponding phylo, animal, kernel or spatial canonical helper."
+        ), class = "gllvmTMB_structured_rho_alias")
       }
       e <- as.call(as.list(e)[names(as.list(e)) != "rho"])
     }
@@ -48,8 +69,10 @@
       if (is.null(nms)) nms <- rep("", length(args))
       rho_idx <- which(nms == "rho")
       if (length(rho_idx) > 1L) {
-        cli::cli_abort("Supply {.arg rho} only once per structured term.",
-          class = "gllvmTMB_structured_rho_invalid")
+        cli::cli_abort(c(
+          "Repeated {.arg rho} arguments in {.fn {fn}}.",
+          ">" = "Supply {.arg rho} only once per structured term."
+        ), class = "gllvmTMB_structured_rho_invalid")
       }
       # Trailing positional rho is admitted on canonical helpers. Using the
       # actual public formals keeps their argument order authoritative.
@@ -68,11 +91,7 @@
         }
       }
       if (length(rho_idx)) {
-        value <- tryCatch(eval(args[[rho_idx]], env), error = function(err) {
-          cli::cli_abort("Could not evaluate {.arg rho} in the formula environment.",
-            class = "gllvmTMB_structured_rho_invalid", parent = err)
-        })
-        .structured_rho_validate(value)
+        value <- eval_rho(args[[rho_idx]])
         enabled <- is.null(value) || value != 1
         source <- sub("_.*", "", fn)
         mode <- sub("^[^_]+_", "", fn)
@@ -81,7 +100,7 @@
           extra <- if (mode == "scalar") ", common = TRUE" else ""
           cli::cli_abort(c(
             "New source attenuation requires a canonical helper.",
-            "i" = "Replace {.code {fn}(...)} with {.code {replacement}(...{extra}, rho = ...)}."
+            ">" = "Replace {.code {fn}(...)} with {.code {replacement}(...{extra}, rho = ...)}."
           ), class = "gllvmTMB_structured_rho_alias")
         }
         if (enabled) {
@@ -90,13 +109,17 @@
             definition <- get(fn, mode = "function", inherits = TRUE)
             options <- as.list(match_marker(definition, e))[-1L]
           }
-          first <- options[[1L]]
-          is_bar <- is.call(first) && as.character(first[[1L]]) %in% c("|", "||")
+          first_name <- names(formals(definition))[1L]
+          first <- options[[first_name]]
+          is_bar <- is.call(first) && length(first) == 3L &&
+            is.symbol(first[[1L]]) && as.character(first[[1L]]) %in% c("|", "||")
           group <- if (is_bar) first[[3L]] else first
           lhs_ok <- !is_bar || .structured_rho_intercept_lhs(first[[2L]], trait_col)
           if (!is.symbol(group) || !lhs_ok) {
-            cli::cli_abort("New {.arg rho} supports structured trait intercepts only; augmented slopes are not admitted.",
-              class = "gllvmTMB_structured_rho_slope")
+            cli::cli_abort(c(
+              "New {.arg rho} supports structured trait intercepts only; augmented slopes are not admitted.",
+              ">" = "Pass a grouping symbol or a trait intercept such as {.code 0 + trait | group}."
+            ), class = "gllvmTMB_structured_rho_slope")
           }
           eval_option <- function(name, default) {
             idx <- which(names(options) == name)
@@ -134,7 +157,8 @@
   if (length(active) && length(found) != 1L) {
     cli::cli_abort(c(
       "New source attenuation admits one structured covariance block per fit.",
-      "i" = "A latent term with {.code unique = TRUE} counts as one block; separate structured terms cannot be combined with new {.arg rho}."
+      "i" = "A latent term with {.code unique = TRUE} counts as one block; separate structured terms cannot be combined with new {.arg rho}.",
+      ">" = "Keep one structured covariance block or remove the new rho specification."
     ), class = "gllvmTMB_structured_rho_blocks")
   }
   list(formula = out, spec = if (length(active)) active[[1L]] else NULL)
@@ -160,9 +184,30 @@
       is.symbol(lhs[[3L]]) && identical(as.character(lhs[[3L]]), trait_col))
 }
 
+# Check stored entries rather than materializing implicit sparse zeros.
+.structured_rho_matrix_ok <- function(x, square = FALSE) {
+  if (!(is.matrix(x) || inherits(x, "Matrix")) || length(dim(x)) != 2L ||
+      any(dim(x) < 1L) || (square && nrow(x) != ncol(x))) return(FALSE)
+  if (inherits(x, "Matrix")) {
+    return(inherits(x, "dMatrix") && all(is.finite(x@x)))
+  }
+  is.numeric(x) && all(is.finite(x))
+}
+
 .structured_rho_covariance <- function(K, rho) {
+  if (inherits(K, "Matrix")) {
+    diag <- Matrix::diag
+    `diag<-` <- Matrix::`diag<-`
+  }
   .structured_rho_validate(rho)
-  if (is.null(rho)) stop("A numerical rho is required to form a covariance.")
+  if (is.null(rho)) cli::cli_abort(c(
+    "A numerical rho is required to form a covariance.",
+    ">" = "Pass a fixed or fitted numerical rho in [0, 1]."
+  ), class = "gllvmTMB_structured_rho_invalid")
+  if (!.structured_rho_matrix_ok(K, square = TRUE)) cli::cli_abort(c(
+    "The source covariance must be a nonempty finite numeric square matrix.",
+    ">" = "Supply a square covariance matrix with finite entries."
+  ), class = "gllvmTMB_structured_rho_source")
   if (rho == 1) return(K)
   out <- rho * K
   diag(out) <- diag(K)
@@ -170,9 +215,35 @@
 }
 
 .structured_rho_marginal_diagonal <- function(precision, labels) {
-  index <- match(labels, rownames(precision))
-  if (anyNA(index)) stop("Modeled source labels are absent from the resolved precision.")
-  factor <- Matrix::Cholesky(Matrix::forceSymmetric(precision), LDL = FALSE)
+  rn <- rownames(precision)
+  cn <- colnames(precision)
+  if (!.structured_rho_matrix_ok(precision, square = TRUE) || is.null(rn) ||
+      anyNA(rn) || anyDuplicated(rn) || (!is.null(cn) && !identical(rn, cn)) ||
+      !length(labels) || anyNA(labels) || anyDuplicated(labels)) {
+    cli::cli_abort(c(
+      "The resolved precision or its source labels are invalid or ambiguous.",
+      ">" = "Supply a finite square precision with unique row names, matching column order, and unique modeled labels."
+    ), class = "gllvmTMB_structured_rho_source")
+  }
+  index <- match(labels, rn)
+  if (anyNA(index)) cli::cli_abort(c(
+    "Modeled source labels are absent from the resolved precision.",
+    ">" = "Match every modeled label to a row name of the resolved precision."
+  ), class = "gllvmTMB_structured_rho_source")
+  precision <- Matrix::Matrix(precision, sparse = TRUE)
+  if (!isTRUE(Matrix::isSymmetric(precision, checkDN = FALSE))) {
+    cli::cli_abort(c(
+      "The resolved source precision must be symmetric.",
+      ">" = "Supply a symmetric positive-definite precision with matching row and column order."
+    ), class = "gllvmTMB_structured_rho_source")
+  }
+  factor <- tryCatch(
+    Matrix::Cholesky(Matrix::forceSymmetric(precision), LDL = FALSE),
+    error = function(err) cli::cli_abort(c(
+      "Could not factor the resolved source precision.",
+      ">" = "Supply a positive-definite precision and check the source ordering."
+    ), class = "gllvmTMB_structured_rho_source", parent = err)
+  )
   diagonal <- numeric(length(index))
   contrast <- 0
   # Selected inverse columns with one sparse factorization. Never materialize
@@ -194,12 +265,20 @@
                                              REML = FALSE,
                                              n_groups = length(unique(group_id))) {
   if (is.null(spec) || spec$status != "estimated") return(invisible(NULL))
-  abort <- function(message) cli::cli_abort(message,
-    class = "gllvmTMB_structured_rho_identification")
-  if (any(family_id != 0L) || isTRUE(REML)) {
+  abort <- function(message) cli::cli_abort(c(message,
+    ">" = "Check the replication and source design, or pass a fixed numerical rho."
+  ), class = "gllvmTMB_structured_rho_identification")
+  valid_count <- function(x) is.numeric(x) && length(x) == 1L &&
+    is.finite(x) && x >= 1 && x == floor(x)
+  if (!valid_count(n_traits) || !valid_count(n_groups) || !length(group_id) ||
+      length(observation_id) != length(group_id) || length(trait_id) != length(group_id) ||
+      length(is_observed) != length(group_id)) {
+    abort("Estimated structured {.arg rho} requires valid trait and group counts and aligned observation vectors.")
+  }
+  if (!length(family_id) || anyNA(family_id) || any(family_id != 0L) || !isFALSE(REML)) {
     abort("Estimated structured {.arg rho} currently requires Gaussian maximum likelihood with retained observation residual variance.")
   }
-  if (any(competing)) {
+  if (anyNA(competing) || any(competing)) {
     abort(c("Estimated structured {.arg rho} does not admit competing ordinary covariance or other unproved observation models.",
       "i" = "An ordinary covariance on the same units can absorb changes in rho exactly. Remove the competing term or fix rho; optimizer convergence cannot establish identification."))
   }
@@ -229,21 +308,31 @@
 
 .structured_rho_assert_source <- function(diagonal, contrast) {
   # Scale-aware declared contrast tolerance, independent of fit outcomes.
-  if (any(!is.finite(diagonal) | diagonal <= 0) || !is.finite(contrast) ||
+  if (!is.numeric(diagonal) || !length(diagonal) ||
+      any(!is.finite(diagonal) | diagonal <= 0) || !is.numeric(contrast) ||
+      length(contrast) != 1L || !is.finite(contrast) ||
       contrast <= 1e-10 * max(diagonal)) {
-    cli::cli_abort("Estimated structured {.arg rho} requires positive source diagonals and nonzero between-group source contrast; a diagonal source cannot identify rho.",
-      class = "gllvmTMB_structured_rho_identification")
+    cli::cli_abort(c(
+      "Estimated structured {.arg rho} requires positive source diagonals and nonzero between-group source contrast; a diagonal source cannot identify rho.",
+      ">" = "Supply an informative finite source covariance or fix rho."
+    ), class = "gllvmTMB_structured_rho_identification")
   }
   invisible(NULL)
 }
 
 .structured_rho_spectral <- function(K) {
+  invalid <- function() cli::cli_abort(c(
+    "The resolved source for estimated {.arg rho} must be positive definite.",
+    ">" = "Supply a finite symmetric positive-definite covariance with positive diagonal entries."
+  ), class = "gllvmTMB_structured_rho_source")
+  if (!.structured_rho_matrix_ok(K, square = TRUE)) invalid()
+  K <- as.matrix(K)
+  if (any(diag(K) <= 0) || !isSymmetric(unname(K))) invalid()
   d <- sqrt(diag(K))
-  eig <- eigen(K / outer(d,d), symmetric=TRUE)
-  if (any(!is.finite(eig$values) | eig$values <= 0)) {
-    cli::cli_abort("The resolved source for estimated {.arg rho} must be positive definite.",
-      class = "gllvmTMB_structured_rho_source")
-  }
+  correlation <- K / outer(d,d)
+  if (any(!is.finite(correlation))) invalid()
+  eig <- eigen(correlation, symmetric=TRUE)
+  if (any(!is.finite(eig$values) | eig$values <= 0)) invalid()
   list(vectors=eig$vectors, values=eig$values)
 }
 

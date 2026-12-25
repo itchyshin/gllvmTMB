@@ -110,6 +110,9 @@
 .auto_psi_skip_message <- function(binomial_labs = character(),
                                    multinomial_labs = character(),
                                    ordinal_labs = character()) {
+  binomial_labs <- .gllvmTMB_cli_escape(binomial_labs)
+  multinomial_labs <- .gllvmTMB_cli_escape(multinomial_labs)
+  ordinal_labs <- .gllvmTMB_cli_escape(ordinal_labs)
   affected <- c(binomial_labs, multinomial_labs, ordinal_labs)
   n_affected <- length(affected)
   noun <- if (n_affected == 1L) "trait" else "traits"
@@ -924,6 +927,10 @@
   observed <- unique(as.character(data[[species]]))
   unused_missing   <- intersect(missing_levs, setdiff(levs, observed))
   observed_missing <- intersect(missing_levs, observed)
+  ## From here on these are only pasted into the message. `what` is markup.
+  species <- .gllvmTMB_cli_escape(species)
+  unused_missing <- .gllvmTMB_cli_escape(unused_missing)
+  observed_missing <- .gllvmTMB_cli_escape(observed_missing)
   bullets <- c(sprintf("%s do not cover all %s levels.", what, level_word))
   if (length(unused_missing)) {
     bullets <- c(
@@ -959,7 +966,7 @@
         if (length(observed_missing) > 1L) "s" else "",
         species,
         paste(observed_missing, collapse = ", "),
-        mismatch_tail
+        .gllvmTMB_cli_escape(mismatch_tail)
       )
     }
     bullets <- c(bullets, "i" = observed_line)
@@ -973,8 +980,7 @@
     if (length(covered) > 3L) {
       shown <- paste0(shown, ", ...")
     }
-    ## cli reads braces as code; a label may contain them.
-    shown <- gsub("([{}])", "\\1\\1", shown)
+    shown <- .gllvmTMB_cli_escape(shown)
     bullets <- c(
       bullets,
       "i" = sprintf(
@@ -1227,7 +1233,7 @@
     }
     .gllvm_abort_uncovered_species_levels(
       levs, phylo_tree$tip.label, data, group,
-      "{.arg tree} tip labels for {.fn {helper}}"
+      sprintf("{.arg tree} tip labels for {.fn %s}", helper)
     )
     tree_precision <- .gllvm_phylo_tree_precision(
       phylo_tree, correlation = TRUE
@@ -4681,7 +4687,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             "Offending design column",
             if (length(bad_cols) > 1L) "s" else "",
             ": ",
-            paste(shown, collapse = ", "),
+            .gllvmTMB_cli_escape(paste(shown, collapse = ", ")),
             ellipsis,
             "."
           ),
@@ -7481,7 +7487,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       if (inherits(auto_start, "error")) {
         cli::cli_warn(c(
           "{.arg start_method = list(method = \"indep\")} failed while fitting the simpler independent model; continuing with the default starts.",
-          "i" = conditionMessage(auto_start)
+          "i" = .gllvmTMB_cli_escape(conditionMessage(auto_start))
         ))
       } else if (is.null(start_from_fit)) {
         start_from_fit <- auto_start
@@ -11640,7 +11646,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       cli::cli_warn(c(
         "The missing-predictor report could not be evaluated.",
         "i" = "Conditional probabilities / scores for the missing units are {.val NA}.",
-        "x" = conditionMessage(e)
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e))
       ))
       NULL
     })
@@ -13244,8 +13250,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
 ## #1333: say why each restart failed instead of only that they all did.
 .gllvmTMB_abort_all_restarts_failed <- function(restart_history) {
-  escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE),
-                             fixed = TRUE)
   reasons <- vapply(seq_len(nrow(restart_history)), function(k) {
     row <- restart_history[k, , drop = FALSE]
     parts <- character()
@@ -13264,7 +13268,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   n <- nrow(restart_history)
   cli::cli_abort(c(
     "All {n} restart{?s} failed.",
-    stats::setNames(escape(reasons), rep("x", length(reasons))),
+    stats::setNames(.gllvmTMB_cli_escape(reasons), rep("x", length(reasons))),
     "i" = "A non-finite objective usually means the start sits where the likelihood cannot be evaluated (for example near-separation in binary data, or too many latent dimensions for the data).",
     ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = 5)}), a different {.arg start_method}, or a smaller {.arg d}."
   ), class = "gllvmTMB_all_restarts_failed")

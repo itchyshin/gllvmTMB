@@ -17,6 +17,15 @@
   now lists one trait per line. It used to run the list together in one
   paragraph. The returned values are unchanged (refs #1580).
 
+* Names that contain `{` or `}` no longer break messages. With a trait called
+  `a{b}`, `gllvmTMB()` could stop on a binary response and `extract_Sigma()`
+  could stop when it listed the link residuals, both with the error
+  "object 'b' not found". Other messages that quote a trait, level, column or
+  R error had the same fault. They now print the name as you wrote it.
+
+* When the tree given to `phylo_coef()` misses a trait, the error now names the
+  missing trait. It used to stop with "object 'helper' not found".
+
 * `block_V()` now stops when `sampling_var` contains an infinite value, which
   used to give `Inf` and `NaN` entries in the covariance matrix. Drop such rows
   before calling it (refs #2126).

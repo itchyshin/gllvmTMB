@@ -285,7 +285,9 @@ screen_gllvmTMB <- function(
   if (!is.null(prep$fixed_one_level_factor)) {
     cnd <- prep$fixed_one_level_factor
     cli::cli_warn(
-      c(cnd$message, if (length(cnd$body)) unname(cnd$body)),
+      .gllvmTMB_cli_escape(
+        c(cnd$message, if (length(cnd$body)) unname(cnd$body))
+      ),
       class = "gllvmTMB_one_level_factor"
     )
   }

@@ -3339,7 +3339,7 @@ gllvmTMB_diagnose <- function(
       cli::cli_inform(c("v" = "Nothing flagged. Fit looks healthy."))
     } else {
       for (h in hints) {
-        cli::cli_inform(c("*" = h))
+        cli::cli_inform(c("*" = .gllvmTMB_cli_escape(h)))
       }
     }
   }

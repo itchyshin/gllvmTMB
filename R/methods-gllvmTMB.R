@@ -461,7 +461,7 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
     error = function(e) {
       cli::cli_abort(c(
         "Cannot build the fixed-effect design for {.arg newdata}.",
-        "x" = conditionMessage(e),
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
         "i" = "Use the training factor levels and the same transforms as the fitted formula."
       ), parent = e, class = "gllvmTMB_predict_newdata_design")
     }
@@ -2357,7 +2357,7 @@ simulate.gllvmTMB_multi <- function(
   }, character(1))
   msg <- c(
     "{.fn simulate} ignored {length(items)} unused argument{?s} passed in {.arg ...}.",
-    stats::setNames(gsub("([{}])", "\\1\\1", bullets), rep("!", length(bullets)))
+    stats::setNames(.gllvmTMB_cli_escape(bullets), rep("!", length(bullets)))
   )
   if ("family" %in% items) {
     msg <- c(msg, "i" = "{.fn simulate} always uses the family fitted to each row.")
@@ -3370,7 +3370,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   }, character(1))
   cli::cli_warn(c(
     "{.fn predict} ignored {length(items)} unused argument{?s} passed in {.arg ...}.",
-    stats::setNames(gsub("([{}])", "\\1\\1", bullets), rep("!", length(bullets)))
+    stats::setNames(.gllvmTMB_cli_escape(bullets), rep("!", length(bullets)))
   ), class = "gllvmTMB_predict_unused_arg")
   invisible(NULL)
 }

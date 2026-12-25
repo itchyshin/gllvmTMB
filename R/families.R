@@ -21,7 +21,7 @@
     error = function(e) {
       cli::cli_abort(c(
         "{.fn {caller}} does not recognise link {.val {candidate}}.",
-        "i" = conditionMessage(e)
+        "i" = .gllvmTMB_cli_escape(conditionMessage(e))
       ))
     }
   )

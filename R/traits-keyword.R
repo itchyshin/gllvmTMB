@@ -455,7 +455,7 @@ is_traits_lhs <- function(formula) {
       eval(a, data, eval_env),
       error = function(e) cli::cli_abort(c(
         "{.fn offset} could not evaluate {.code {deparse(a)}}.",
-        "x" = conditionMessage(e)
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e))
       ))
     )
     if (!is.numeric(v))
@@ -566,7 +566,7 @@ rewrite_traits_lhs <- function(
         eval(expr, data, eval_env),
         error = function(e) cli::cli_abort(c(
           "{.fn traits} could not evaluate {.code {deparse(expr)}}.",
-          "x" = conditionMessage(e)
+          "x" = .gllvmTMB_cli_escape(conditionMessage(e))
         ), class = "gllvmTMB_traits_cbind_eval")
       )
       if (!is.numeric(v) || length(v) != nrow(data))
@@ -602,7 +602,7 @@ rewrite_traits_lhs <- function(
                                   data = data),
           error = function(e) cli::cli_abort(c(
             "{.fn traits} could not resolve the column selection.",
-            "x" = conditionMessage(e),
+            "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
             "i" = "Check that the columns exist in {.arg data} or use {.fn all_of} for variables holding column names."
           ))
         )
@@ -656,7 +656,7 @@ rewrite_traits_lhs <- function(
       error = function(e) {
         cli::cli_abort(c(
           "{.fn traits} could not resolve the column selection.",
-          "x" = conditionMessage(e),
+          "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
           "i" = "Check that the columns exist in {.arg data} or use {.fn all_of} for variables holding column names."
         ))
       }

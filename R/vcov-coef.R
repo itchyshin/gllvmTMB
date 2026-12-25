@@ -73,7 +73,7 @@
 #' lambda <- c(0.9, 0.7, 0.6, -0.5)  # loadings on that axis
 #' slope <- c(0.5, 0, -0.3, 0.2)     # true temperature effects
 #' for (j in 1:4) {
-#'   site_eff <- lambda[j] * z + rnorm(n_site, sd = 0.6)
+#'   site_eff <- lambda[j] * z + rnorm(n_site, sd = 0.5)
 #'   dat[[paste0("y", j)]] <- slope[j] * dat$temp +
 #'     site_eff[dat$site] + rnorm(nrow(dat), sd = 0.5)
 #' }
@@ -107,21 +107,88 @@ NULL
 #' @rdname gllvmTMB_multi-vcov
 #' @export
 coef.gllvmTMB_multi <- function(object, ...) {
-  nm <- object$X_fix_names %||% character(0)
+  nm <- .multi_checked_fix_names(object)
   if (length(nm) == 0L) {
     return(stats::setNames(numeric(0), character(0)))
   }
-  stats::setNames(as.numeric(.gllvmTMB_b_fix_values(object)), nm)
+  ## Use the existing extractor: it knows about mapped parameters and fits
+  ## made without an sdreport. Never require a covariance for point estimates.
+  values <- tryCatch(
+    .gllvmTMB_b_fix_values(object),
+    error = function(e) {
+      cli::cli_abort(c(
+        "Cannot extract fixed-effect parameters from object.",
+        "x" = "The fitted parameter components are missing or corrupted.",
+        ">" = "Use the original gllvmTMB_multi fit or refit the model."
+      ), parent = e)
+    }
+  )
+  if (!is.numeric(values) || !is.null(dim(values)) ||
+      length(values) != length(nm) || any(!is.finite(values))) {
+    cli::cli_abort(c(
+      "Invalid fixed-effect parameters in object.",
+      "x" = "Expected {length(nm)} finite numeric coefficient values matching X_fix_names.",
+      ">" = "Check the fitted parameter vector and refit the model if it is incomplete."
+    ))
+  }
+  stats::setNames(as.numeric(values), nm)
 }
 
 #' @rdname gllvmTMB_multi-vcov
 #' @export
 vcov.gllvmTMB_multi <- function(object, corr = FALSE, ...) {
+  nm <- .multi_checked_fix_names(object)
+  if (!is.logical(corr) || !is.null(dim(corr)) || length(corr) != 1L ||
+      is.na(corr)) {
+    cli::cli_abort(c(
+      "corr must be a single non-missing logical value.",
+      "x" = "Only a scalar TRUE or FALSE selects a covariance or correlation matrix.",
+      ">" = "Use corr = FALSE for covariances or corr = TRUE for correlations."
+    ))
+  }
   .gllvmTMB_mspl_assert_inference(object, "vcov")
   .gllvmTMB_require_unweighted_inference(object, "vcov", prior_curvature = TRUE)
-  nm <- object$X_fix_names %||% character(0)
   if (length(nm) == 0L) {
     return(matrix(numeric(0), 0L, 0L))
+  }
+
+  ## Do not let malformed report containers trigger an opaque `$` error in
+  ## the shared Wald gate. A genuinely absent report still goes through that
+  ## gate, retaining the package's shared no-sdreport condition and remedy.
+  sdr <- object[["sd_report"]]
+  if (!is.null(sdr) && (!is.list(sdr) || is.data.frame(sdr) ||
+      !is.null(attr(sdr, "dim", exact = TRUE)))) {
+    cli::cli_abort(c(
+      "Invalid sd_report in object.",
+      "x" = "The standard-error report is not a valid report container.",
+      ">" = "Recompute standard errors with standard_errors() or refit the model."
+    ), class = "gllvmTMB_confint_no_sdreport")
+  }
+  if (!is.null(sdr)) {
+    par_fixed <- sdr[["par.fixed"]]
+    if (!is.null(par_fixed) && (!is.numeric(par_fixed) ||
+        !is.null(dim(par_fixed)) || any(!is.finite(par_fixed)))) {
+      cli::cli_abort(c(
+        "Invalid par.fixed in sd_report.",
+        "x" = "The estimated parameter vector must be numeric, finite and one-dimensional.",
+        ">" = "Recompute standard errors with standard_errors() or refit the model."
+      ), class = "gllvmTMB_confint_nonfinite_se")
+    }
+    cv <- sdr[["cov.fixed"]]
+    if (inherits(cv, "Matrix")) {
+      cv <- as.matrix(cv)
+      ## The shared Wald gate must see the same base matrix we extract.
+      sdr[["cov.fixed"]] <- cv
+      object[["sd_report"]] <- sdr
+    }
+    if (!is.null(cv) && (!is.matrix(cv) || !is.numeric(cv) ||
+        nrow(cv) != ncol(cv))) {
+      cli::cli_abort(c(
+        "Invalid cov.fixed in sd_report.",
+        "x" = "The estimated-parameter covariance must be a square numeric matrix.",
+        ">" = "Recompute standard errors with standard_errors() or refit the model."
+      ), class = "gllvmTMB_confint_nonfinite_se")
+    }
   }
 
   ## Same gate and condition classes as confint()'s Wald path. vcov() has
@@ -136,42 +203,150 @@ vcov.gllvmTMB_multi <- function(object, corr = FALSE, ...) {
     return(out)
   }
 
-  cv <- object$sd_report$cov.fixed
   out <- matrix(NA_real_, length(nm), length(nm), dimnames = list(nm, nm))
-  if (!is.null(object$fixed_effect_priors) ||
-      !is.null(object$kernel_psi_sd_prior)) {
-    attr(out,"inference_status") <- "local_approximate_posterior_curvature"
+  if (!is.null(object[["fixed_effect_priors"]]) ||
+      !is.null(object[["kernel_psi_sd_prior"]])) {
+    attr(out, "inference_status") <- "local_approximate_posterior_curvature"
+  }
+  ## The shared gate normally rejects a missing report. Keep a defensive
+  ## fallback for alternate report implementations and incomplete objects.
+  if (is.null(sdr)) {
+    cli::cli_abort(c(
+      "vcov() requires an sd_report.",
+      "x" = "The fitted object has no standard-error report.",
+      ">" = "Run standard_errors() on the fit before calling vcov()."
+    ), class = "gllvmTMB_confint_no_sdreport")
+  }
+  status <- tryCatch(
+    .gllvmTMB_xcoef_status(object),
+    error = function(e) {
+      cli::cli_abort(c(
+        "Cannot determine fixed-effect parameter status in object.",
+        "x" = "The coefficient mapping is missing or corrupted.",
+        ">" = "Use an intact fitted object with its original Xcoef_fixed mapping."
+      ), parent = e)
+    }
+  )
+  if ((!is.character(status) && !is.factor(status)) ||
+      !is.null(dim(status)) || length(status) != length(nm) || anyNA(status)) {
+    cli::cli_abort(c(
+      "Invalid fixed-effect parameter status in object.",
+      "x" = "The coefficient mapping does not match X_fix_names.",
+      ">" = "Restore the original coefficient mapping or refit the model."
+    ))
+  }
+  free <- status != "fixed"
+  if (!any(free)) {
+    return(out)
   }
   if (is.null(cv) || length(cv) == 0L) {
-    return(out)
+    cli::cli_abort(c(
+      "Missing cov.fixed in sd_report.",
+      "x" = "No covariance matrix is available for the estimated fixed effects.",
+      ">" = "Recompute standard errors with standard_errors() or refit the model."
+    ), class = "gllvmTMB_confint_nonfinite_se")
+  }
+  if (!is.null(par_fixed) && length(par_fixed) != nrow(cv)) {
+    cli::cli_abort(c(
+      "Inconsistent par.fixed and cov.fixed in sd_report.",
+      "x" = "The parameter count does not match the covariance dimensions.",
+      ">" = "Recompute standard errors from the original fitted object."
+    ), class = "gllvmTMB_confint_nonfinite_se")
   }
 
   ## `cov.fixed` covers the ESTIMATED parameters only, and its rows are named
   ## by parameter block. Coefficients held fixed via `Xcoef_fixed` never enter
   ## it, so the block can be shorter than `nm` -- align on the free ones rather
   ## than assuming a 1:1 correspondence.
-  idx <- which(rownames(cv) == "b_fix")
-  if (length(idx) == 0L) {
-    return(out)
+  rn <- rownames(cv)
+  cn <- colnames(cv)
+  if (is.null(rn) || anyNA(rn) || any(!nzchar(trimws(rn))) ||
+      (!is.null(cn) && !identical(unname(rn), unname(cn)))) {
+    cli::cli_abort(c(
+      "Invalid cov.fixed parameter names in sd_report.",
+      "x" = "The covariance rows must identify parameter blocks and match the columns.",
+      ">" = "Restore the original covariance dimnames or recompute standard errors."
+    ), class = "gllvmTMB_confint_nonfinite_se")
   }
-  free <- .gllvmTMB_xcoef_status(object) != "fixed"
-
+  idx <- which(rn == "b_fix")
   if (length(idx) == sum(free)) {
-    out[free, free] <- cv[idx, idx, drop = FALSE]
-  } else if (length(idx) >= length(nm)) {
-    keep <- idx[seq_along(nm)]
-    out[] <- cv[keep, keep, drop = FALSE]
+    keep <- idx
+  } else if (length(idx) == length(nm)) {
+    ## Some report layouts contain the full block, including mapped terms.
+    keep <- idx[free]
+  } else {
+    cli::cli_abort(c(
+      "Invalid b_fix block in cov.fixed.",
+      "x" = "Found {length(idx)} covariance rows for {sum(free)} estimated fixed effects.",
+      ">" = "Check the parameter mapping and recompute standard errors from the original fit."
+    ), class = "gllvmTMB_confint_nonfinite_se")
   }
+  block <- cv[keep, keep, drop = FALSE]
+  ## Do not turn missing or non-finite covariance entries into infinite
+  ## correlations. The shared Wald gate remains authoritative for unusable SEs.
+  if (!isTRUE(corr) && any(!is.finite(block))) {
+    cli::cli_abort(c(
+      "Non-finite fixed-effect covariance in cov.fixed.",
+      "x" = "The estimated covariance block contains missing or infinite entries.",
+      ">" = "Check model convergence and recompute standard errors before requesting vcov()."
+    ), class = "gllvmTMB_confint_nonfinite_se")
+  }
+  ## Allow numerical roundoff, but never return a materially asymmetric
+  ## covariance. In correlation mode paired non-finite cells become NA.
+  upper <- upper.tri(block)
+  a <- block[upper]
+  b <- t(block)[upper]
+  finite <- is.finite(a) & is.finite(b)
+  if (any(is.finite(a) != is.finite(b)) ||
+      any(abs(a[finite] - b[finite]) > sqrt(.Machine$double.eps) *
+          pmax(abs(a[finite]), abs(b[finite]), .Machine$double.xmin))) {
+    cli::cli_abort(c(
+      "Asymmetric fixed-effect covariance in cov.fixed.",
+      "x" = "Opposite entries of the estimated covariance block disagree.",
+      ">" = "Recompute standard errors from the original fitted object."
+    ), class = "gllvmTMB_confint_nonfinite_se")
+  }
+  block[upper] <- b
+  out[free, free] <- block
   if (isTRUE(corr)) {
     ## Coefficients without a finite, positive variance (for example held
     ## fixed via `Xcoef_fixed`) are NA. Assigning in place keeps the names
     ## and `inference_status`.
     valid <- is.finite(diag(out)) & diag(out) > 0
     if (any(valid)) {
-      out[valid, valid] <- stats::cov2cor(out[valid, valid, drop = FALSE])
+      sub <- out[valid, valid, drop = FALSE]
+      sub[!is.finite(sub)] <- NA_real_
+      sub <- stats::cov2cor(sub)
+      sub[!is.finite(sub)] <- NA_real_
+      upper <- upper.tri(sub)
+      sub[upper] <- t(sub)[upper]
+      out[valid, valid] <- sub
     }
     out[!valid, ] <- NA_real_
     out[, !valid] <- NA_real_
   }
   out
+}
+
+.multi_checked_fix_names <- function(object) {
+  if (!inherits(object, "gllvmTMB_multi") || !is.list(object) ||
+      is.data.frame(object) || !is.null(attr(object, "dim", exact = TRUE))) {
+    cli::cli_abort(c(
+      "object must be a fitted gllvmTMB_multi object.",
+      "x" = "The supplied object does not have the expected fitted-model structure.",
+      ">" = "Pass the intact multivariate fit returned by gllvmTMB()."
+    ))
+  }
+  ## NULL is the historical representation for a fit without fixed effects.
+  ## Exact indexing avoids accidentally matching similarly named components.
+  nm <- object[["X_fix_names"]] %||% character(0)
+  if (!is.character(nm) || !is.null(dim(nm)) || anyNA(nm) ||
+      any(!nzchar(trimws(nm)))) {
+    cli::cli_abort(c(
+      "Invalid X_fix_names in object.",
+      "x" = "Fixed-effect names must be a character vector of non-missing, non-empty labels.",
+      ">" = "Restore the original coefficient names or refit the model."
+    ))
+  }
+  nm
 }

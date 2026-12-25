@@ -4215,6 +4215,12 @@ predict.gllvmTMB_multi <- function(
     allow_unseen_cols <- stats::na.omit(c(
       object$unit_col, object$species_col, observation_only_vars
     ))
+    if (isTRUE(as.integer(object$tmb_data$use_phylo_column_slope %||% 0L) == 1L) &&
+          !is.null(trait_lbl_nd) && nzchar(trait_lbl_nd) &&
+          !trait_lbl_nd %in% fixed_vars &&
+          !isTRUE(object$use$rr_B) && !isTRUE(object$use$diag_B)) {
+      allow_unseen_cols <- unique(c(allow_unseen_cols, trait_lbl_nd))
+    }
     nd <- .gllvmTMB_restore_newdata_factor_levels(
       newdata,
       object$data,
@@ -4249,6 +4255,7 @@ predict.gllvmTMB_multi <- function(
     if (!re_zero) {
       par <- object$tmb_obj$env$last.par.best
       added <- character(0)
+      pcs_handled <- character(0)
       ## A missing unit *column* used to leave every st_id NA, skip the
       ## contributions, and still report rr_B / diag_B as re-added (#1782).
       ## An unseen level of a column that is present stays fixed-effects-only.
@@ -4628,6 +4635,95 @@ predict.gllvmTMB_multi <- function(
             }
           }
         }
+      } else if (isTRUE(as.integer(td_ps$use_phylo_column_slope %||% 0L) == 1L) &&
+                   isTRUE(as.integer(td_ps$use_phylo_slope_correlated %||% 0L) == 1L) &&
+                   isTRUE(as.integer(td_ps$use_phylo_dep_slope %||% 0L) == 1L)) {
+        ## phylo_column_slope: slope-only response-column random effects
+        ## (`phylo_indep(0 + x1 + ... | trait)`, `phylo_dep(0 + ... | trait)`,
+        ## `slope(...)`, `animal_*`, `kernel_*`, and `*_coef(...)`).
+        ## src/gllvmTMB.cpp adds:
+        ##   contrib_aug += b_phy_aug_physical(phylo_slope_aug_id(o), j, k) *
+        ##     Z_phy_aug(o, j, k)
+        ##   eta(o) += contrib_aug
+        ## When `standardize_column_coef == 1`, `b_phy_aug` on the tape holds
+        ## standardized U while `report$b_phy_aug_physical` holds B = U L'.
+        ## Otherwise `b_phy_aug` already holds physical B.
+        cs_ps <- Filter(
+          function(cs) identical(cs$kind, "phylo_slope"),
+          object$covstructs
+        )
+        n_aug_ps <- as.integer(td_ps$n_aug_phy_slope %||% 0L)
+        n_lhs_ps <- as.integer(td_ps$n_lhs_cols %||% 0L)
+        z_dim_ps <- dim(td_ps$Z_phy_aug)
+        n_blocks_ps <- if (length(z_dim_ps) == 3L) as.integer(z_dim_ps[3L]) else 1L
+        is_std_pcs <- isTRUE(as.integer(td_ps$standardize_column_coef %||% 0L) == 1L)
+        b_phys <- if (is_std_pcs) {
+          object$report$b_phy_aug_physical
+        } else {
+          b_raw <- par[names(par) == "b_phy_aug"]
+          if (n_aug_ps > 0L && n_lhs_ps > 0L && n_blocks_ps > 0L &&
+                length(b_raw) == n_aug_ps * n_lhs_ps * n_blocks_ps) {
+            array(b_raw, dim = c(n_aug_ps, n_lhs_ps, n_blocks_ps))
+          } else {
+            NULL
+          }
+        }
+        node_train <- as.integer(td_ps$phylo_slope_aug_id)
+        x_cols_ps <- if (length(cs_ps) == 1L) {
+          cs_ps[[1L]]$extra$column_slope_cols %||% object$use$phylo_dep_slope_cols
+        } else {
+          object$use$phylo_dep_slope_cols
+        }
+        b_ok_ps <- is.numeric(b_phys) &&
+          length(dim(b_phys)) == 3L &&
+          identical(as.integer(dim(b_phys)), c(n_aug_ps, n_lhs_ps, n_blocks_ps))
+        if (length(cs_ps) == 1L && is.name(cs_ps[[1L]]$group) &&
+              b_ok_ps &&
+              is.character(x_cols_ps) && length(x_cols_ps) == n_lhs_ps &&
+              all(nzchar(x_cols_ps)) &&
+              length(node_train) == NROW(object$data) &&
+              all(!is.na(node_train)) &&
+              all(node_train >= 0L & node_train < n_aug_ps)) {
+          g_col <- as.character(cs_ps[[1L]]$group)
+          data_cols <- setdiff(x_cols_ps, "(Intercept)")
+          if (all(c(g_col, data_cols) %in% names(nd)) &&
+                g_col %in% names(object$data)) {
+            g_train <- as.character(object$data[[g_col]])
+            lv_ps <- unique(g_train)
+            node_lv <- node_train[match(lv_ps, g_train)]
+            if (identical(node_lv[match(g_train, lv_ps)], node_train)) {
+              node <- node_lv[match(as.character(nd[[g_col]]), lv_ps)]
+              ok_ps <- !is.na(node)
+              if (any(ok_ps)) {
+                rows_ps <- which(ok_ps)
+                idx_ps <- node[rows_ps] + 1L
+                contrib_ps <- numeric(length(rows_ps))
+                for (k in seq_len(n_blocks_ps)) {
+                  for (j in seq_len(n_lhs_ps)) {
+                    col_j <- x_cols_ps[j]
+                    z_j <- if (identical(col_j, "(Intercept)")) {
+                      1
+                    } else {
+                      as.numeric(nd[[col_j]])[rows_ps]
+                    }
+                    contrib_ps <- contrib_ps + b_phys[idx_ps, j, k] * z_j
+                  }
+                }
+                eta[rows_ps] <- eta[rows_ps] + contrib_ps
+                added <- c(added, "phylo_column_slope")
+              }
+              pcs_handled <- c(
+                "phylo_column_slope",
+                "phylo_slope",
+                "phylo_slope_correlated",
+                "phylo_dep_slope"
+              )
+              if (isTRUE(as.integer(td_ps$use_column_coef_estimated_rho %||% 0L) == 1L)) {
+                pcs_handled <- c(pcs_handled, "column_coef_estimated_rho")
+              }
+            }
+          }
+        }
       }
 
       ## re_int: ordinary `(1 | group)` random intercepts.
@@ -4706,7 +4802,7 @@ predict.gllvmTMB_multi <- function(
         eta <- eta + spde_latent_slope_contrib
         added <- c(added, "spde_latent_slope")
       }
-      handled <- added
+      handled <- c(added, pcs_handled)
       if (length(unit_index_tiers) && !any(unit_ok) &&
             !is.null(unit_lbl) && unit_lbl %in% names(nd)) {
         ## Every row had an unseen or missing unit level: tiers were intentionally skipped,

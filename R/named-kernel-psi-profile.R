@@ -1,3 +1,8 @@
+.psi_profile_scalar <- function(x) {
+  !missing(x) && is.numeric(x) && length(x) == 1L &&
+    is.null(dim(x)) && is.finite(x)
+}
+
 # Search away from the fitted value, refining the first bracket found.
 .psi_profile_limit <- function(
   estimate,
@@ -6,6 +11,39 @@
   cutoff,
   budget = 12L
 ) {
+  if (!.psi_profile_scalar(estimate) || estimate < 0) {
+    cli::cli_abort(c(
+      "{.arg estimate} must be a single finite non-negative number.",
+      ">" = "Supply the fitted direct Psi variance."
+    ))
+  }
+  if (!.psi_profile_scalar(direction) || !direction %in% c(-1, 1)) {
+    cli::cli_abort(c(
+      "{.arg direction} must be either -1 or 1.",
+      ">" = "Use {.code -1} for the lower limit or {.code 1} for the upper limit."
+    ))
+  }
+  if (missing(evaluate) || !is.function(evaluate)) {
+    cli::cli_abort(c(
+      "{.arg evaluate} must be a function.",
+      ">" = "Supply a function returning one likelihood-ratio value per candidate variance."
+    ))
+  }
+  if (!.psi_profile_scalar(cutoff) || cutoff <= 0) {
+    cli::cli_abort(c(
+      "{.arg cutoff} must be a single finite positive number.",
+      ">" = "Supply a positive likelihood-ratio threshold."
+    ))
+  }
+  if (!.psi_profile_scalar(budget) || budget < 0 || budget != floor(budget) ||
+      budget >= .Machine$integer.max) {
+    cli::cli_abort(c(
+      "{.arg budget} must be a single finite non-negative integer below the integer limit.",
+      ">" = "Set the maximum number of evaluations to a value such as {.code budget = 12L}."
+    ))
+  }
+  estimate <- unname(estimate)
+  direction <- unname(direction)
   inside <- c(value = estimate, lr = 0)
   outside <- NULL
   unresolved <- list(value = NA_real_, status = "unresolved")
@@ -40,7 +78,7 @@
       return(unresolved)
     }
     lr <- evaluate(value)
-    if (!is.finite(lr)) {
+    if (!.psi_profile_scalar(lr)) {
       return(list(value = NA_real_, status = "optimizer_failure"))
     }
     point <- c(value = value, lr = unname(lr))
@@ -55,7 +93,15 @@
   kernel = NULL,
   trait = NULL
 ) {
-  if (!identical(as.integer(object$tmb_data$use_exact_pair_marginal), 1L)) {
+  if (!.psi_profile_scalar(level) || level <= 0 || level >= 1) {
+    cli::cli_abort(c(
+      "{.arg level} must be a single finite number strictly between 0 and 1.",
+      ">" = "Pass a value such as {.code level = 0.95}."
+    ))
+  }
+  tmb_data <- if (!missing(object) && is.list(object)) object[["tmb_data"]]
+  exact <- if (is.list(tmb_data)) tmb_data[["use_exact_pair_marginal"]]
+  if (!(identical(exact, TRUE) || (.psi_profile_scalar(exact) && exact == 1))) {
     cli::cli_abort(
       c(
         "Named-kernel Psi profiling requires an exact paired Gaussian fit.",
@@ -64,25 +110,40 @@
       class = "gllvmTMB_kernel_derived_interval_unsupported"
     )
   }
-  kernels <- as.character(object$kernel_levels$name)
-  traits <- levels(object$data[[object$trait_col]])
-  recorded <- as.character(object$tmb_data$trait_names)
+  kernel_levels <- object[["kernel_levels"]]
+  kernel_names <- if (is.list(kernel_levels)) kernel_levels[["name"]]
+  as_names <- function(x) {
+    if ((!is.character(x) && !is.factor(x)) || !is.null(dim(x))) return(NULL)
+    as.character(x)
+  }
+  kernels <- as_names(kernel_names)
+  data <- object[["data"]]
+  trait_col <- object[["trait_col"]]
+  traits <- NULL
+  if (is.list(data) && length(trait_col) == 1L && is.null(dim(trait_col)) &&
+      ((is.character(trait_col) && !is.na(trait_col) && trait_col %in% names(data)) ||
+       (.psi_profile_scalar(trait_col) && trait_col == floor(trait_col) &&
+        trait_col >= 1 && trait_col <= length(data)))) {
+    traits <- levels(data[[trait_col]])
+  }
+  recorded <- as_names(tmb_data[["trait_names"]])
   if (!length(traits)) {
     traits <- recorded
   }
   valid_names <- function(x) {
-    length(x) && !anyNA(x) && all(nzchar(x)) && !anyDuplicated(x)
+    is.character(x) && length(x) && !anyNA(x) && all(nzchar(trimws(x))) && !anyDuplicated(x)
   }
   if (
     length(kernels) != 2L ||
       !valid_names(kernels) ||
       !valid_names(traits) ||
+      (!is.null(tmb_data[["trait_names"]]) && is.null(recorded)) ||
       (length(recorded) && !identical(traits, recorded)) ||
       !is.character(kernel) ||
-      length(kernel) != 1L ||
+      length(kernel) != 1L || !is.null(dim(kernel)) || is.na(kernel) ||
       !kernel %in% kernels ||
       !is.character(trait) ||
-      length(trait) != 1L ||
+      length(trait) != 1L || !is.null(dim(trait)) || is.na(trait) ||
       !trait %in% traits
   ) {
     cli::cli_abort(c(
@@ -91,15 +152,19 @@
     ))
   }
 
-  par <- object$opt$par
-  obj <- object$tmb_obj
+  opt <- object[["opt"]]
+  par <- if (is.list(opt)) opt[["par"]]
+  obj <- object[["tmb_obj"]]
   psi <- which(names(par) == "psi_kernel_variance")
   if (
-    length(psi) != length(traits) * length(kernels) ||
+    !is.numeric(par) || !is.null(dim(par)) || anyNA(names(par)) ||
+      length(psi) != length(traits) * length(kernels) ||
+      (!is.list(obj) && !is.environment(obj)) ||
+      !is.numeric(obj$par) || !is.null(dim(obj$par)) ||
       !identical(names(par), names(obj$par)) ||
       !is.function(obj$fn) ||
       !is.function(obj$gr) ||
-      !isTRUE(object$opt$convergence == 0) ||
+      !.psi_profile_scalar(opt[["convergence"]]) || opt[["convergence"]] != 0 ||
       any(!is.finite(par)) ||
       any(par[psi] < 0)
   ) {
@@ -116,7 +181,7 @@
   lower[psi] <- 0
 
   stationary <- function(p, g, indices) {
-    if (length(g) != length(p) || any(!is.finite(g))) {
+    if (!is.numeric(g) || length(g) != length(p) || any(!is.finite(g))) {
       return(FALSE)
     }
     boundary <- intersect(indices, psi[p[psi] <= 1e-8])
@@ -126,11 +191,13 @@
     g[boundary] <- 0
     max(abs(g[indices])) <= 0.01
   }
-  reference <- obj$fn(par)
+  reference <- tryCatch(obj$fn(par), error = function(e) NULL)
+  gradient <- tryCatch(obj$gr(par), error = function(e) NULL)
   if (
-    !is.finite(reference) ||
-      !isTRUE(abs(reference - object$opt$objective) <= 1e-6) ||
-      !stationary(par, as.numeric(obj$gr(par)), seq_along(par))
+    !.psi_profile_scalar(reference) ||
+      !.psi_profile_scalar(opt[["objective"]]) ||
+      !isTRUE(abs(reference - opt[["objective"]]) <= 1e-6) ||
+      !stationary(par, gradient, seq_along(par))
   ) {
     cli::cli_abort(c(
       "The fitted point fails the objective or projected-gradient check.",
@@ -150,6 +217,7 @@
         p
       }
       initial <- obj$fn(start)
+      if (!.psi_profile_scalar(initial)) return(NA_real_)
       result <- stats::nlminb(
         start[free],
         function(x) obj$fn(expand(x)),
@@ -159,6 +227,7 @@
       )
       endpoint <- expand(result$par)
       objective <- obj$fn(endpoint)
+      if (!.psi_profile_scalar(objective)) return(NA_real_)
       lr <- 2 * (objective - reference)
       if (
         !isTRUE(
@@ -168,7 +237,7 @@
             lr >= -1e-5 &&
             objective <= initial + 1e-6 &&
             abs(objective - result$objective) <= 1e-6 &&
-            stationary(endpoint, as.numeric(obj$gr(endpoint)), free)
+            stationary(endpoint, obj$gr(endpoint), free)
         )
       ) {
         return(NA_real_)

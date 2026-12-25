@@ -3475,11 +3475,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param aghq_shift_tol,aghq_grad_tol,aghq_f_tol Convergence tolerances for the
 #'   adaptation loop: the quadrature-point shift, the gradient at the adaptation
 #'   point, and the change in objective. Defaults `1e-4`, `1e-4`, `1e-9`.
-#'   In the ordinary adaptation loop, `aghq_grad_tol` and `aghq_grad_tol_rel`
-#'   are checked against the gradient with the quadrature points held fixed;
-#'   the gradient of the full AGHQ objective can be larger. Two stops use the
-#'   full objective's gradient instead: recovery after a cap-1 stall, and the
-#'   direct solver (stop reason containing "fully adapted").
+#'   A convergence claim requires the gradient of the full AGHQ objective,
+#'   including movement of the adaptation point, to meet `aghq_grad_tol` or
+#'   `aghq_grad_tol_rel`. The inner optimiser still uses the frozen-node
+#'   gradient; that inner gradient alone is not enough to certify convergence
+#'   (`fit$aghq$grad_max` is the true AGHQ gradient at a converged stop).
 #' @param aghq_grad_tol_rel Relative gradient tolerance, tested as
 #'   `max|grad| / max(1, |objective|)`. Default `1e-6`. The gradient of a
 #'   likelihood summed over many observations grows with the sample, so the

@@ -9981,15 +9981,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ##     DIFFERENT tapes -- so its "objective gain" mixed real progress with
       ##     the change in quadrature error from re-adapting, and never fell below
       ##     its 1e-8 threshold. It converged by exhausting aghq_n_adapt instead.
-      ##     The rule here is stationarity of the AD-exact gradient of the
-      ##     surrogate at its own adaptation point (max |grad| < aghq_grad_tol)
-      ##     together with a settled adaptation point (max |mode shift| <
-      ##     aghq_shift_tol). At a fixed point of the adaptation map that is
-      ##     stationarity of F only up to the gradient of F through the
-      ##     adaptation point, which the surrogate omits and which does not
+      ##     The inner loop still uses the AD-exact gradient of the surrogate
+      ##     (nodes frozen) together with a settled adaptation point (max
+      ##     |mode shift| < aghq_shift_tol). At a fixed point of the adaptation
+      ##     map that is stationarity of F only up to the gradient of F through
+      ##     the adaptation point, which the surrogate omits and which does not
       ##     vanish at finite k (#1746: 0.017 against the surrogate's 0.0019 on
-      ##     a k = 9 binomial cell). The cap-1 stall exit below is therefore
-      ##     judged on F's own gradient.
+      ##     a k = 9 binomial cell; #1776: a q = 1 cell whose inner relative
+      ##     gradient is 5.4e-7 while the true relative gradient is 1.2e-6).
+      ##     A convergence claim therefore also requires F's own gradient,
+      ##     measured by central differences of the re-adapted objective, to
+      ##     meet the same `aghq_grad_tol` / `aghq_grad_tol_rel` pair.
       ##
       ##  2. A STEP THAT RAISES F IS REJECTED. That single test is what makes a
       ##     larger cap safe: a runaway is precisely a step that looks good
@@ -10392,9 +10394,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ## re-lands on par_best, so its dF is exactly 0 and its mode shift can be
         ## tiny -- both legs would pass vacuously one pass after a failure. Require
         ## two consecutive accepted passes before the test is allowed to fire.
-        ## `g_ok` is the gradient leg of the convergence test: absolute OR relative
-        ## (#874). Computed once here so the test, the message and the reported
-        ## fields cannot disagree about what was decided.
+        ## `g_ok` is the INNER gradient leg: absolute OR relative (#874).
+        ## The surrogate gradient can meet this test while the true AGHQ
+        ## gradient does not (#1776). A convergence claim is therefore
+        ## certified only after F's own gradient is checked below.
         g_rel_cur <- rel_grad(g_cur, F_cur)
         g_ok <- (is.finite(g_cur) && g_cur < grad_tol) ||
                 (grad_tol_rel > 0 && is.finite(g_rel_cur) && g_rel_cur < grad_tol_rel)
@@ -10418,6 +10421,48 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           ## converges here (12 passes, par_shift 0.55). What changes is that it
           ## is no longer CALLED convergence when the gradient says otherwise.
           stalled <- isTRUE(identical(par_cur, par_start_aghq)) && !g_ok
+          if (!stalled && g_ok) {
+            ## #1776: certify on the true AGHQ gradient, not the frozen-node
+            ## surrogate. One central-difference gradient of F is cheap next
+            ## to the adaptation loop; it runs only at this candidate stop.
+            honest <- .gllvmTMB_aghq_true_gradient_setup(
+              obj_try = obj_try, obj_lap = obj_lap,
+              tmb_params = tmb_params, map_aghq = map_aghq,
+              fixed_prior_spec = fixed_prior_spec,
+              kernel_psi_sd_prior_spec = kernel_psi_sd_prior_spec,
+              residual_sd_prior = control$residual_sd_prior,
+              d_B = d_B, n_sites = n_sites,
+              ridge_tau = aghq_ridge_tau
+            )
+            g_true_vec <- honest$grad(par_best)
+            g_true <- if (is.null(g_true_vec)) NA_real_ else max(abs(g_true_vec))
+            g_true_rel <- rel_grad(g_true, F_best)
+            true_ok <- (is.finite(g_true) && g_true < grad_tol) ||
+              (grad_tol_rel > 0 && is.finite(g_true_rel) &&
+                 g_true_rel < grad_tol_rel)
+            if (!true_ok) {
+              rec <- .gllvmTMB_aghq_recover_descent(
+                honest$F_eval, obj_try, par_best, F_best, aghq_ridge_tau,
+                run_one, rho_min = rho_min, sync = honest$sync
+              )
+              if (!is.null(rec)) {
+                if (rec$F < F_best) {
+                  par_best <- rec$par
+                  F_best   <- rec$F
+                  opt_best <- rec$opt %||% opt_best
+                  par_cur  <- par_best
+                }
+                g_true <- max(abs(rec$grad))
+                g_true_rel <- rel_grad(g_true, F_best)
+                true_ok <- (is.finite(g_true) && g_true < grad_tol) ||
+                  (grad_tol_rel > 0 && is.finite(g_true_rel) &&
+                     g_true_rel < grad_tol_rel)
+              }
+            }
+            g_cur <- g_true
+            g_rel_cur <- g_true_rel
+            g_ok <- true_ok
+          }
           aghq_stop <- if (stalled) {
             sprintf(paste0("STALLED at the warm start: the optimiser moved nothing, ",
                            "so the objective and adaptation mode were unchanged; ",
@@ -10425,8 +10470,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                            "%.3g / %.3g. NOT converged."),
                     g_cur, g_rel_cur, grad_tol, grad_tol_rel)
           } else if (g_ok) {
-            sprintf(paste0("converged (adaptation mode fixed; gradient below tolerance; ",
-                           "max |grad| = %.3g, relative %.3g)"), g_cur, g_rel_cur)
+            sprintf(paste0("converged (adaptation mode fixed; true AGHQ gradient ",
+                           "below tolerance; max |grad| = %.3g, relative %.3g)"),
+                    g_cur, g_rel_cur)
           } else {
             sprintf(paste0("stopped: adaptation mode fixed and objective stagnated, ",
                            "but max |grad| = %.3g (relative %.3g) exceeds the tolerances ",
@@ -13492,6 +13538,58 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   list(value = value, sync = sync, obj = obj_live)
 }
 
+## Central finite difference of a scalar objective. Used for the honest AGHQ
+## gradient, which includes how the adaptation point moves with the parameters.
+.gllvmTMB_aghq_fd_grad <- function(F_eval, p) {
+  h <- 1e-5 * pmax(1, abs(p))
+  vapply(seq_along(p), function(i) {
+    e <- numeric(length(p))
+    e[i] <- h[i]
+    (F_eval(p + e) - F_eval(p - e)) / (2 * h[i])
+  }, numeric(1))
+}
+
+## Live (or retaped) honest objective plus a gradient function. `grad(p)`
+## returns NULL when F cannot be differentiated at `p`.
+.gllvmTMB_aghq_true_gradient_setup <- function(obj_try, obj_lap, tmb_params,
+                                               map_aghq, fixed_prior_spec,
+                                               kernel_psi_sd_prior_spec,
+                                               residual_sd_prior, d_B, n_sites,
+                                               ridge_tau) {
+  live <- tryCatch(
+    .gllvmTMB_aghq_live_value(
+      obj_try = obj_try, obj_lap = obj_lap,
+      tmb_params = tmb_params, map_aghq = map_aghq,
+      fixed_prior_spec = fixed_prior_spec,
+      kernel_psi_sd_prior_spec = kernel_psi_sd_prior_spec,
+      residual_sd_prior = residual_sd_prior,
+      d_B = d_B, n_sites = n_sites,
+      ridge_tau = ridge_tau
+    ),
+    error = function(e) {
+      .gllvmTMB_aghq_tape_trace$live_error <- conditionMessage(e)
+      NULL
+    }
+  )
+  if (is.null(live)) {
+    F_eval <- function(p) {
+      .gllvmTMB_aghq_sync_surrogate(
+        obj_try, obj_lap, p, d_B, n_sites
+      )
+      .gllvmTMB_aghq_honest_value(obj_try, p, ridge_tau)
+    }
+    sync <- NULL
+  } else {
+    F_eval <- live$value
+    sync <- live$sync
+  }
+  grad <- function(p) {
+    g <- tryCatch(.gllvmTMB_aghq_fd_grad(F_eval, p), error = function(e) NULL)
+    if (is.null(g) || any(!is.finite(g))) NULL else g
+  }
+  list(F_eval = F_eval, sync = sync, grad = grad)
+}
+
 ## Recover descent on the honest AGHQ objective after a cap-1 stall (#1746).
 ##
 ## The adaptation loop minimises a SURROGATE whose nodes are frozen at the
@@ -13529,16 +13627,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                                            run_one, max_iter = 3L,
                                            rho_min = 1 / 64, iter_cap = 25L,
                                            sync = NULL) {
-  fd_grad <- function(p) {
-    h <- 1e-5 * pmax(1, abs(p))
-    vapply(seq_along(p), function(i) {
-      e <- numeric(length(p))
-      e[i] <- h[i]
-      (F_eval(p + e) - F_eval(p - e)) / (2 * h[i])
-    }, numeric(1))
-  }
   finite_or_null <- function(g) if (is.null(g) || any(!is.finite(g))) NULL else g
-  g <- finite_or_null(tryCatch(fd_grad(par), error = function(e) NULL))
+  g <- finite_or_null(tryCatch(.gllvmTMB_aghq_fd_grad(F_eval, par),
+                               error = function(e) NULL))
   if (is.null(g)) return(NULL)
   opt <- NULL
   n_iter <- 0L
@@ -13587,7 +13678,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       rho <- rho / 2
     }
     if (!moved) break
-    g_try <- finite_or_null(tryCatch(fd_grad(p_try), error = function(e) NULL))
+    g_try <- finite_or_null(tryCatch(.gllvmTMB_aghq_fd_grad(F_eval, p_try),
+                                     error = function(e) NULL))
     if (is.null(g_try)) break
     par <- p_try
     F0 <- F_try

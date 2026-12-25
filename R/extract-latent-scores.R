@@ -76,7 +76,7 @@ extract_latent_scores <- function(x, level = c("unit", "unit_obs")) {
   if (is.na(idx)) {
     cli::cli_abort(c(
       "Invalid latent score {.arg level}.",
-      ">" = "Choose one of {.val unit} or {.val unit_obs}."
+      ">" = "{.arg level} should be one of {.val unit} or {.val unit_obs}."
     ))
   }
   choices[[idx]]

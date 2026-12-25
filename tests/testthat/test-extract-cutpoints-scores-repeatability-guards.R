@@ -122,7 +122,7 @@ test_that('malformed latent score matrices and ambiguous levels fail explicitly'
   }
   for (level in list(NA_character_, 1L, FALSE, '', 'u', 'unknown',
                      character(), c('unit_obs', 'unit'))) {
-    expect_error(extract_latent_scores(guard_sim(), level), 'Choose')
+    expect_error(extract_latent_scores(guard_sim(), level), 'should be one of')
   }
   sim <- guard_sim()
   sim$truth <- 1
@@ -153,7 +153,7 @@ test_that('fitted and VA scores delegate to innovation ordination without reorde
     fit <- structure(list(), class = cls)
     expect_identical(extract_latent_scores(fit), z)
     expect_null(extract_latent_scores(fit, 'unit_obs'))
-    expect_error(extract_latent_scores(fit, NA_character_), 'Choose')
+    expect_error(extract_latent_scores(fit, NA_character_), 'should be one of')
   }
   z[1L] <- Inf
   expect_error(extract_latent_scores(fit), 'finite numeric matrix')

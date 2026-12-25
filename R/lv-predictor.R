@@ -6,10 +6,60 @@
 ## parameter-dimension gate. Retained
 ## recovery and interval evidence remains cell-specific.
 
+gll_lv_string <- function(x) {
+  is.character(x) && is.null(dim(x)) && length(x) == 1L &&
+    !is.na(x) && nzchar(trimws(x))
+}
+
+gll_lv_integer_codes <- function(x) {
+  is.numeric(x) && is.null(dim(x)) && all(is.finite(x)) &&
+    all(x >= 0 & x <= .Machine$integer.max & x == trunc(x))
+}
+
+gll_lv_check_covstruct <- function(cs) {
+  if (!is.list(cs) || is.data.frame(cs) || !is.null(dim(cs)) ||
+      anyDuplicated(names(cs)) || !gll_lv_string(cs[["kind"]])) {
+    rlang::abort(c(
+      "Each covariance structure must be a list with one nonempty kind.",
+      ">" = "Use the covariance structures produced by the formula parser."
+    ))
+  }
+  extra <- cs[["extra"]]
+  if (!is.null(extra) && (!is.list(extra) || is.data.frame(extra) ||
+      !is.null(dim(extra)) || (length(extra) && (is.null(names(extra)) ||
+      anyNA(names(extra)) || any(!nzchar(trimws(names(extra)))) ||
+      anyDuplicated(names(extra)))))) {
+    rlang::abort(c(
+      "Covariance structure extra metadata must be a uniquely named list.",
+      ">" = "Store lv and its modifiers in the parsed term's extra list."
+    ))
+  }
+  invisible(cs)
+}
+
+gll_lv_check_formula <- function(formula) {
+  if (!inherits(formula, "formula") || !is.call(formula) ||
+      length(formula) != 2L || !identical(formula[[1L]], as.name("~")) ||
+      is.null(formula[[2L]]) || !is.environment(environment(formula))) {
+    rlang::abort(c(
+      "lv must be a one-sided formula.",
+      ">" = "Use a formula such as lv = ~ x, with predictors on the right-hand side only."
+    ))
+  }
+}
+
 gll_lv_covstruct_indices <- function(covstructs) {
+  if (is.null(covstructs)) return(integer(0))
+  if (!is.list(covstructs) || is.data.frame(covstructs) || !is.null(dim(covstructs))) {
+    rlang::abort(c(
+      "covstructs must be a list of parsed covariance structures.",
+      ">" = "Pass the formula parser's covariance list or an empty list for no covariance terms."
+    ))
+  }
   which(vapply(
     covstructs,
     function(cs) {
+      gll_lv_check_covstruct(cs)
       !is.null(cs$extra[["lv_formula"]]) || !is.null(cs$extra[["lv"]])
     },
     logical(1L)
@@ -17,6 +67,7 @@ gll_lv_covstruct_indices <- function(covstructs) {
 }
 
 gll_lv_term_label <- function(cs) {
+  gll_lv_check_covstruct(cs)
   if (identical(cs$kind, "rr")) {
     mode <- cs$extra[[".kernel_mode"]]
     if (!is.null(mode) && identical(as.character(mode), "latent")) {
@@ -38,15 +89,18 @@ gll_lv_term_label <- function(cs) {
 }
 
 gll_lv_formula <- function(cs) {
+  gll_lv_check_covstruct(cs)
   cs$extra[["lv_formula"]] %||% cs$extra[["lv"]]
 }
 
 gll_lv_rhs_functions <- function(formula) {
+  gll_lv_check_formula(formula)
   rhs <- formula[[length(formula)]]
   unique(all.names(rhs, functions = TRUE))
 }
 
 gll_lv_no_intercept_formula <- function(formula) {
+  gll_lv_check_formula(formula)
   stats::as.formula(
     call("~", call("+", 0, formula[[length(formula)]])),
     env = environment(formula)
@@ -64,7 +118,14 @@ gll_prepare_lv_predictor_setup <- function(
   n_missing_response = 0L,
   REML = FALSE
 ) {
-  lv_idx <- gll_lv_covstruct_indices(parsed$covstructs)
+  if (!is.list(parsed) || is.data.frame(parsed) || !is.null(dim(parsed)) ||
+      anyDuplicated(names(parsed))) {
+    rlang::abort(c(
+      "parsed must be a parsed model list.",
+      ">" = "Pass the formula parser's result with its covariance and fixed-effect components."
+    ))
+  }
+  lv_idx <- gll_lv_covstruct_indices(parsed[["covstructs"]])
   if (length(lv_idx) == 0L) {
     return(list(enabled = FALSE))
   }
@@ -74,17 +135,52 @@ gll_prepare_lv_predictor_setup <- function(
       gll_lv_term_label,
       character(1L)
     )
-    cli::cli_abort(c(
-      "Only one {.arg lv} predictor-informed latent-score term is allowed.",
-      "x" = "Found terms: {paste(unique(labels), collapse = ', ')}.",
-      "i" = "This route targets one ordinary unit-tier {.fn latent} block."
+    rlang::abort(c(
+      "Only one lv predictor-informed latent-score term is allowed.",
+      "x" = paste0("Found terms: ", paste(unique(labels), collapse = ", "), "."),
+      ">" = "Use one ordinary unit-tier latent block with an lv formula."
     ))
   }
 
   cs <- parsed$covstructs[[lv_idx]]
   label <- gll_lv_term_label(cs)
-  group <- deparse(cs$group)
-  lhs_form <- cs$extra$lhs_form %||% "unsupported"
+  if (!gll_lv_string(trait) || !gll_lv_string(site) || trait == site) {
+    rlang::abort(c(
+      "trait and site must name distinct nonempty identifier columns.",
+      ">" = "Supply one trait column name and one sampling-unit column name."
+    ))
+  }
+  trait <- unname(trait)
+  site <- unname(site)
+  if (is.null(cs[["group"]]) ||
+      !(is.name(cs[["group"]]) || is.call(cs[["group"]]) || gll_lv_string(cs[["group"]]))) {
+    rlang::abort(c(
+      "The lv covariance term must have a valid grouping expression.",
+      ">" = "Parse a latent term grouped by the sampling-unit column."
+    ))
+  }
+  group <- if (is.character(cs[["group"]])) {
+    unname(cs[["group"]])
+  } else {
+    paste(deparse(cs[["group"]]), collapse = " ")
+  }
+  lhs_form <- cs$extra[["lhs_form"]] %||% "unsupported"
+  if (!gll_lv_string(lhs_form)) {
+    rlang::abort(c(
+      "The lv covariance term has invalid lhs_form metadata.",
+      ">" = "Use the parsed intercept-only latent term without an augmented left-hand side."
+    ))
+  }
+  for (nm in c(".dep", ".latent_slope")) {
+    flag <- cs$extra[[nm]]
+    if (!is.null(flag) && (!is.logical(flag) || !is.null(dim(flag)) ||
+        length(flag) != 1L || is.na(flag))) {
+      rlang::abort(c(
+        sprintf("The lv covariance modifier %s must be a logical scalar.", nm),
+        ">" = "Use TRUE or FALSE for each parsed latent-term flag."
+      ))
+    }
+  }
 
   if (
     !identical(cs$kind, "rr") ||
@@ -108,6 +204,18 @@ gll_prepare_lv_predictor_setup <- function(
       ">" = "Use {.code latent(0 + trait | {site}, d = K, lv = ~ x)} without an augmented LHS."
     ))
   }
+  if (!is.logical(REML) || !is.null(dim(REML)) || length(REML) != 1L || is.na(REML)) {
+    rlang::abort(c(
+      "REML must be one non-missing logical value.",
+      ">" = "Set REML = FALSE for predictor-informed latent scores."
+    ))
+  }
+  if (length(n_missing_response) != 1L || !gll_lv_integer_codes(n_missing_response)) {
+    rlang::abort(c(
+      "n_missing_response must be one non-negative integer.",
+      ">" = "Pass the number of missing responses before response filtering."
+    ))
+  }
   ## The Gaussian REML engine restricts the ordinary mean-effect block
   ## (`b_fix`). A predictor-informed score mean also estimates `alpha_lv_B`;
   ## that coefficient block is not part of the current restriction.
@@ -120,15 +228,49 @@ gll_prepare_lv_predictor_setup <- function(
     ))
   }
   if (length(link_id_vec) != length(family_id_vec)) {
-    cli::cli_abort(c(
-      "Internal error: {.arg link_id_vec} must match {.arg family_id_vec}.",
-      "i" = "This should be reported as a gllvmTMB bug."
+    rlang::abort(c(
+      "Internal error: link_id_vec must match family_id_vec.",
+      ">" = "Supply one link ID for every family ID in the same row order."
     ))
   }
-  if (!trait %in% names(data) || length(family_id_vec) != nrow(data)) {
-    cli::cli_abort(c(
+  if (!is.data.frame(data) || !nrow(data) || anyDuplicated(names(data)) ||
+      !all(c(trait, site) %in% names(data)) || length(family_id_vec) != nrow(data)) {
+    rlang::abort(c(
       "Internal error: family/link rows must align with the trait-stacked data.",
-      "i" = "This should be reported as a gllvmTMB bug."
+      ">" = "Use a nonempty data frame with distinct trait and unit columns and one family/link pair per row."
+    ))
+  }
+  if (!gll_lv_integer_codes(family_id_vec) || !gll_lv_integer_codes(link_id_vec)) {
+    rlang::abort(c(
+      "Family and link IDs must be finite non-negative integer vectors.",
+      ">" = "Use registered numeric row codes without missing values or fractional IDs."
+    ))
+  }
+  for (nm in c(trait, site)) {
+    ids <- data[[nm]]
+    if (!is.atomic(ids) || !is.null(dim(ids)) || length(ids) != nrow(data) ||
+        anyNA(ids) || (is.numeric(ids) && any(!is.finite(ids))) ||
+        anyNA(as.character(ids)) || any(!nzchar(trimws(as.character(ids))))) {
+      rlang::abort(c(
+        sprintf("The lv identifier column '%s' contains invalid trait or unit IDs.", nm),
+        ">" = "Supply one finite, non-missing and nonempty identifier per observation."
+      ))
+    }
+  }
+  if (!is.null(weights) && (!is.numeric(weights) || !is.null(dim(weights)) ||
+      length(weights) != nrow(data) || any(!is.finite(weights)) || any(weights < 0))) {
+    rlang::abort(c(
+      "lv weights must be a finite non-negative numeric vector aligned with data.",
+      ">" = "Pass one weight per retained observation or leave weights NULL."
+    ))
+  }
+  fixed <- parsed[["fixed"]]
+  if (!is.null(fixed) && (!inherits(fixed, "formula") || !is.call(fixed) ||
+      !length(fixed) || !identical(fixed[[1L]], as.name("~")) ||
+      !length(fixed) %in% c(2L, 3L))) {
+    rlang::abort(c(
+      "The parsed fixed-effect component must be a formula.",
+      ">" = "Supply the fixed formula produced by the model parser."
     ))
   }
   trait_rows <- split(
@@ -177,6 +319,14 @@ gll_prepare_lv_predictor_setup <- function(
         "Pre-expanded {.fn multinomial} data have incomplete expansion metadata.",
         "x" = "Both {.var .multinom_group_} and {.var .multinom_L_} must describe the family-16 rows.",
         "i" = "Supply the original categorical response and let {.fn gllvmTMB} create its contrast rows."
+      ))
+    }
+    if (!is.null(dim(data$.multinom_L_)) || !is.null(dim(data$.multinom_group_)) ||
+        !gll_lv_integer_codes(data$.multinom_L_[multinomial_rows]) ||
+        !gll_lv_integer_codes(data$.multinom_group_[multinomial_rows])) {
+      rlang::abort(c(
+        "Pre-expanded multinomial contrast groups are malformed.",
+        ">" = "Use finite non-negative integer group IDs and integer contrast counts, or supply the original categorical response."
       ))
     }
     multinomial_L <- unique(as.integer(data$.multinom_L_[multinomial_rows]))
@@ -244,17 +394,15 @@ gll_prepare_lv_predictor_setup <- function(
     all(link_id_vec[family_id_vec != 1L] == 0L) &&
     all(link_id_vec[family_id_vec == 1L] %in% c(0L, 1L, 2L))
 
-  lv_rank <- as.integer(cs$extra[["d"]] %||% NA_integer_)
-  if (
-    length(lv_rank) != 1L || is.na(lv_rank) || lv_rank < 1L ||
-      lv_rank > n_logical_response_traits
-  ) {
-    cli::cli_abort(c(
-      "Predictor-informed {.arg lv} rank cannot exceed the number of logical responses.",
-      "x" = "Found {.code d = {lv_rank}} for {n_logical_response_traits} logical response(s).",
-      ">" = "Choose {.code d} between 1 and the number of logical responses."
+  lv_rank <- cs$extra[["d"]]
+  if (length(lv_rank) != 1L || !gll_lv_integer_codes(lv_rank) ||
+      lv_rank < 1L || lv_rank > n_logical_response_traits) {
+    rlang::abort(c(
+      "Predictor-informed lv rank cannot exceed the number of logical responses.",
+      ">" = sprintf("Choose one integer d between 1 and %d, the number of logical responses.", n_logical_response_traits)
     ))
   }
+  lv_rank <- as.integer(lv_rank)
 
   if (is_programme_cell) {
     if (!programme_links_ok) {
@@ -299,6 +447,12 @@ gll_prepare_lv_predictor_setup <- function(
     } else {
       character(0L)
     }
+    if (!all(response_vars_programme %in% names(data))) {
+      rlang::abort(c(
+        "The parsed lv response columns are missing from data.",
+        ">" = "Include every response column referenced by the fixed formula in the trait-stacked data."
+      ))
+    }
     if (
       isTRUE(as.integer(n_missing_response) > 0L) ||
         (
@@ -314,19 +468,7 @@ gll_prepare_lv_predictor_setup <- function(
     }
   }
   lv_formula <- gll_lv_formula(cs)
-  if (!inherits(lv_formula, "formula")) {
-    cli::cli_abort(c(
-      "{.arg lv} must be a one-sided formula.",
-      ">" = "Use {.code lv = ~ x}, not {.code lv = x}."
-    ))
-  }
-  if (length(lv_formula) != 2L) {
-    cli::cli_abort(c(
-      "{.arg lv} must be a one-sided formula.",
-      "x" = "Two-sided {.arg lv} formulas are not supported.",
-      ">" = "Use {.code lv = ~ x}, not {.code lv = y ~ x}."
-    ))
-  }
+  gll_lv_check_formula(lv_formula)
 
   rhs_functions <- gll_lv_rhs_functions(lv_formula)
   if (any(rhs_functions %in% c("|", "||"))) {
@@ -457,10 +599,11 @@ gll_prepare_lv_predictor_setup <- function(
       ">" = "Use {.code lv = ~ x} where {.code x} is one numeric vector."
     ))
   }
-  if (anyNA(X_row) || any(!is.finite(X_row))) {
-    cli::cli_abort(c(
-      "{.arg lv} predictor design contains missing or non-finite values.",
-      "i" = "Missing {.arg lv} predictors are not yet supported."
+  if (!is.numeric(X_row) || nrow(X_row) != nrow(data) ||
+      anyNA(X_row) || any(!is.finite(X_row))) {
+    rlang::abort(c(
+      "lv predictor design contains missing or non-finite values.",
+      ">" = "Supply finite predictors and transformations that retain one design row per observation."
     ))
   }
 
@@ -527,7 +670,15 @@ gll_prepare_lv_predictor_setup <- function(
     logical(1L)
   )]
   if (length(auto_psi) > 0L) {
-    psi_is_common <- isTRUE(auto_psi[[1L]]$extra[["common"]])
+    common <- auto_psi[[1L]]$extra[["common"]]
+    if (length(auto_psi) != 1L || (!is.null(common) &&
+        (!is.logical(common) || !is.null(dim(common)) || length(common) != 1L || is.na(common)))) {
+      rlang::abort(c(
+        "The lv automatic Psi companion is ambiguous or has invalid common metadata.",
+        ">" = "Use one automatic unit-tier diagonal companion with common set to TRUE or FALSE."
+      ))
+    }
+    psi_is_common <- isTRUE(common)
     n_trials <- rep(1, nrow(data))
     response_frame <- tryCatch(
       stats::model.frame(parsed$fixed, data = data, na.action = stats::na.pass),
@@ -536,6 +687,12 @@ gll_prepare_lv_predictor_setup <- function(
     if (!is.null(response_frame)) {
       response_value <- stats::model.response(response_frame)
       if (is.matrix(response_value) && ncol(response_value) == 2L) {
+        if (!is.numeric(response_value) || nrow(response_value) != nrow(data)) {
+          rlang::abort(c(
+            "The lv two-column response must be numeric and row-aligned.",
+            ">" = "Supply numeric success and failure columns aligned with the retained data."
+          ))
+        }
         n_trials <- rowSums(response_value)
       } else if (
         any(family_id_vec == 1L) && is.numeric(weights) &&
@@ -550,7 +707,7 @@ gll_prepare_lv_predictor_setup <- function(
       rows <- which(trait_values == trait_level)
       family_rows <- family_id_vec[rows]
       if (all(family_rows == 16L)) return(FALSE)
-      if (all(family_rows == 1L) && all(n_trials[rows] == 1L) &&
+      if (all(family_rows == 1L) && isTRUE(all(n_trials[rows] == 1L)) &&
           !anyDuplicated(unit_id[rows])) {
         return(FALSE)
       }
@@ -559,11 +716,13 @@ gll_prepare_lv_predictor_setup <- function(
     if (all(family_id_vec %in% c(12L, 13L, 14L, 20L))) {
       psi_is_free[] <- FALSE
     }
-    n_physical_response_traits <- n_response_traits
-    n_lv_predictors <- ncol(X_lv_B)
+    ## Count coordinates in double precision to avoid integer overflow
+    ## before the dimension screen can compare the two totals.
+    n_physical_response_traits <- as.double(n_response_traits)
+    n_lv_predictors <- as.double(ncol(X_lv_B))
     n_loading_free <-
       n_physical_response_traits * lv_rank -
-        lv_rank * (lv_rank - 1L) / 2L
+        lv_rank * (lv_rank - 1) / 2
     n_alpha_free <- lv_rank * n_lv_predictors
     n_psi_free <- if (psi_is_common) {
       as.integer(any(psi_is_free))

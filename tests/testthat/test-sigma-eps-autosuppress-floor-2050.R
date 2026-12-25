@@ -213,6 +213,94 @@ test_that("a two-level latent() fit in tiny units is right or an error (#2050)",
   expect_equal(two_level(1L, 1e-4), two_level(1L, 1), tolerance = 0.01)
 })
 
+test_that("the lowest possible Gaussian objective is right (#2050)", {
+  bound <- gllvmTMB:::.gllvmTMB_gaussian_objective_bound
+  w <- c(1, 0.5, 0, 2)
+  sd <- 1e-8
+  ## Reached when every row sits exactly on its mean.
+  best <- -sum(w * stats::dnorm(0, 0, sd, log = TRUE))
+  expect_lte(bound(log(sd), w), best)
+  expect_equal(bound(log(sd), w), best, tolerance = 1e-5)
+})
+
+## Data set `seed` of a grid of spatial fits. In seed 1 (unweighted) and seed 3
+## (weighted) one jittered start of the response times 3e-5 runs away to an
+## impossible objective with convergence code 0.
+fit_spatial_2050 <- function(seed, unit, weighted = FALSE,
+                             control = gllvmTMB::gllvmTMBcontrol(se = FALSE)) {
+  set.seed(seed)
+  n_species <- 25L
+  n_obs <- 125L
+  tree <- ape::rcoal(n_species)
+  invisible(stats::rnorm(n_species * 10L))
+  obs_score <- stats::rnorm(n_obs)
+  obs_noise <- matrix(stats::rnorm(n_obs * 3L, sd = 0.5), ncol = 3L)
+  x <- stats::rnorm(n_obs)
+  group_effect <- stats::rnorm(8L, sd = 0.5)
+  lon <- stats::runif(n_obs)
+  lat <- stats::runif(n_obs)
+  dd <- expand.grid(trait = paste0("t", 1:3), rep = 1:5,
+                    species = paste0("s", seq_len(n_species)))
+  dd$obs <- factor(paste(dd$species, dd$rep))
+  o <- as.integer(dd$obs)
+  t <- as.integer(dd$trait)
+  dd$lon <- lon[o]
+  dd$lat <- lat[o]
+  y <- (obs_score %*% t(c(0.5, 0.3, -0.4)) + obs_noise)[cbind(o, t)] +
+    0.3 * x[o] + group_effect[as.integer(factor(o %% 8L))] +
+    sin(4 * dd$lon) * c(0.6, -0.4, 0.5)[t]
+  dd$value <- unit * y
+  set.seed(99)
+  w <- if (weighted) stats::runif(nrow(dd), 0.5, 2) else rep(1, nrow(dd))
+  suppressWarnings(suppressMessages({
+    mesh <- gllvmTMB::make_mesh(dd, c("lon", "lat"), cutoff = 0.12)
+    gllvmTMB::gllvmTMB(
+      value ~ 0 + trait + spatial_indep(0 + trait | coords, mesh = mesh) +
+        latent(0 + trait | obs, d = 1),
+      data = dd, trait = "trait", unit = "obs", weights = w, silent = TRUE,
+      control = control
+    )
+  }))
+}
+
+test_that("a restart with an impossible objective is not selected (#2050)", {
+  skip_on_cran()
+  skip_if_not_installed("fmesher")
+  sds <- function(fit) {
+    sqrt(diag(suppressMessages(
+      gllvmTMB::extract_Sigma(fit, level = "unit", part = "total")
+    )$Sigma))
+  }
+  for (weighted in c(FALSE, TRUE)) {
+    seed <- if (weighted) 3L else 1L
+    tiny <- fit_spatial_2050(seed, 3e-5, weighted)
+    expect_equal(sds(tiny) / 3e-5, sds(fit_spatial_2050(seed, 1, weighted)),
+                 tolerance = 0.001)
+    history <- tiny$restart_history
+    rejected <- grepl("rejected: the objective", history$message, fixed = TRUE)
+    expect_identical(history$success, !rejected)
+    expect_false(any(rejected & history$selected))
+  }
+})
+
+test_that("a fit with only impossible restarts is an error (#2050)", {
+  skip_on_cran()
+  skip_if_not_installed("fmesher")
+  testthat::local_mocked_bindings(
+    .gllvmTMB_gaussian_objective_bound = function(log_sd, weights) Inf,
+    .package = "gllvmTMB"
+  )
+  err <- expect_error(
+    fit_spatial_2050(1L, 1e-4, control = gllvmTMB::gllvmTMBcontrol(
+      se = FALSE, n_init = 1L, svd_start = FALSE
+    )),
+    class = "gllvmTMB_all_restarts_failed"
+  )
+  message <- gsub("[[:space:]]+", " ", conditionMessage(err))
+  expect_match(message, "rejected: the objective", fixed = TRUE)
+  expect_match(message, "Divide it by its standard deviation", fixed = TRUE)
+})
+
 fit_scale_issue_2050 <- function(Y, seed = 1150L) {
   set.seed(seed)
   n <- nrow(Y)

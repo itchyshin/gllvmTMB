@@ -9491,6 +9491,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     !weighted_objective && !use_mi_predictor && !isTRUE(isdm_internal) &&
     all(family_id_vec == 0L & link_id_vec == 0L)
   spatial_start <- NULL
+  objective_bound <- -Inf
+  if (sigma_eps_autosuppressed && identical(estimator, "ml") &&
+      !isTRUE(REML) && !use_mi_predictor &&
+      is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
+      all(family_id_vec == 0L & link_id_vec == 0L)) {
+    objective_bound <- .gllvmTMB_gaussian_objective_bound(
+      tmb_params$log_sigma_eps[1L], weights_i * is_y_observed
+    )
+  }
   for (i in seq_len(n_restarts)) {
     ## Under a mapped theta_rr_B the svd start is an extra start: the later
     ## jittered starts see the inner-optimiser state the default start left,
@@ -9582,6 +9591,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       opt_i$objective <- reevaluated_i
       success_i <- is.finite(objective_i)
     }
+    ## #2050: a restart that ran away can report an objective that no parameter
+    ## values can give, and being the lowest it would be selected.
+    impossible_i <- success_i && objective_i < objective_bound
+    if (impossible_i) success_i <- FALSE
     if (isTRUE(control$verbose))
       cat(sprintf("  restart %d: -logLik = %.3f, conv = %s\n",
                   i, objective_i,
@@ -9595,7 +9608,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       objective = objective_i,
       convergence = opt_i$convergence %||% NA_integer_,
       message = paste(c(if (nzchar(opt_i$message %||% "")) opt_i$message,
-                        if (nzchar(reeval_note)) reeval_note),
+                        if (nzchar(reeval_note)) reeval_note,
+                        if (impossible_i) sprintf(
+                          "rejected: the objective %.4g is impossible (it cannot be below %.4g)",
+                          objective_i, objective_bound
+                        )),
                       collapse = "; "),
       elapsed_s = elapsed_s,
       iterations = opt_i$iterations %||% NA_integer_,
@@ -13307,6 +13324,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     "The response is very small (SD ", format(signif(data_sd, 2)),
     "). Divide it by its standard deviation and refit."
   ))
+}
+
+## Lowest objective that an all-Gaussian maximum-likelihood fit with a fixed
+## residual SD can have. Given the random effects each row's density is at most
+## 1 / (sqrt(2 * pi) * sd), and averaging over them cannot raise it. A weight
+## multiplies the row's log density; a masked row has weight 0. The margin is
+## for rounding.
+.gllvmTMB_gaussian_objective_bound <- function(log_sd, weights) {
+  bound <- sum(weights) * (0.5 * log(2 * pi) + log_sd)
+  bound - 1e-6 * max(1, abs(bound))
 }
 
 ## With the residual SD fixed at 1/1000 of a tiny SD, an optimiser that does not

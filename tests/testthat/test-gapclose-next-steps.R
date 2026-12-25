@@ -185,7 +185,7 @@ test_that("weights = shape and value aborts name a next step (#1247)", {
   mask <- matrix(c(TRUE, FALSE, FALSE, FALSE), 2, 2)
   expect_match(wm(matrix(c(1, NA, 1, 1), 2, 2), na_mask = mask),
                "set the matching cells of", fixed = TRUE)
-  expect_match(wm(matrix(1, 2, 2), na_mask = mask),
+  expect_match(wm(matrix(2, 2, 2), na_mask = mask),
                "weights[is.na(Y)] <- NA", fixed = TRUE)
   wd <- function(w) {
     nw(w, "wide_df", n_obs = 4, n_units = 2, n_traits = 2)

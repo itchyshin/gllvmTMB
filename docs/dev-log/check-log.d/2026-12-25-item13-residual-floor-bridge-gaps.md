@@ -7,7 +7,7 @@ help that #2197 makes false, and record the Julia bridge gaps of #488.
 six processes. The package was installed with `R CMD INSTALL --no-docs` and each
 test file run with `testthat::test_file()`.
 
-**Test files.**
+**Test files before the repair of non-converged tiny fits** (described below).
 
 | Source | Files | Result |
 |---|---|---|
@@ -22,9 +22,48 @@ The stop at 1e-6 is described below; that case now uses a multiplier of 1e-4.
 
 | Model | main | this branch |
 |---|---|---|
-| Gaussian `latent(site, d = 2)`; `indep(site)`; `latent(site)` with a site-species `indep()` | trait SDs drift from 1e-5 (0.3%) and are wrong at 1e-6 (for example 0.11 for 1.01) | the same trait SDs at every multiplier |
+| Gaussian `latent(site, d = 2)`; `indep(site)`; `latent(site)` with a site-species `indep()` (one data set each) | trait SDs drift from 1e-5 (0.3%) and are wrong at 1e-6 (for example 0.11 for 1.01) | the same trait SDs at every multiplier; the next table shows that this does not hold for every data set |
 | Gaussian `phylo_indep()` + `indep()` + observation-level `latent()` | H2 of trait 3 is 0.721 down to 1e-5, then 0.711 and 0.980 | 0.721 down to 3e-5; at 1e-5 and below every restart fails with an error |
 | lognormal `latent(site, d = 1)` | the same at every multiplier | the same as main, because lognormal traits keep the lower limit; without it the fit did not converge from 3e-5 down and SDs were about ten times too large at 1e-6 |
+
+**Units, more data sets.** An independent review found that some two-level fits
+returned absurd estimates. Seven Gaussian models were then fitted to 12
+simulated data sets each at six multipliers (504 fits), before the repair.
+"Absurd" means that the largest trait SD was 34,000 to 19 million times too
+large. All 46 such fits had optimiser code 1, and no fit with code 0 was absurd.
+
+| Model | 1e-4 | 3e-5 | 1e-5 | 3e-6 | 1e-6 | 1e-7 |
+|---|---|---|---|---|---|---|
+| one level: `latent(site)` with `d = 1` or `2`, `indep(site)`; also `indep(site)` + `indep(obs)` | all right | all right | all right | all right | all right | all right |
+| `latent(site)` + `latent(obs)` | all right | all right | 8 absurd | 4 absurd, 8 errors | 2 absurd, 10 errors | 2 absurd, 10 errors |
+| `latent(site)` + `indep(obs)` | all right | all right | 3 absurd | 4 absurd | 9 absurd | 11 absurd |
+| `phylo_indep()` + `latent(obs)` | all right | 1 absurd | 2 absurd, 9 errors | 12 errors | 12 errors | 12 errors |
+
+"All right" means the unit-scale solution or, in five data sets with code 0, a
+second local optimum with SDs up to 25% different. Main reaches that second
+optimum too in the four phylogenetic data sets, though not always at the same
+multiplier. In the fifth (`latent(site)` + `indep(obs)` at 1e-5, SDs up to 7%
+different) main kept the first optimum at every multiplier tried. On main the
+two-level models in the reviewer's 8 data sets were within 2% at 1e-5
+and up to 22% too small at 3e-6.
+
+The repair: when the residual SD is fixed, the response SD is below 1e-3 and the
+optimiser did not converge, the fit stops with class
+`gllvmTMB_tiny_response_not_converged` and says to divide the response by its SD.
+
+The same grid of the three affected models after the repair: the 46 absurd fits
+are now that error, and every other fit is as before.
+
+**Test files on the repaired code** (`bfd198420`; later commits change only
+`NEWS.md` and records), at most four test processes at a time.
+
+| Run | Files | Result |
+|---|---|---|
+| ordinary run | the same 260 files | 260 pass, but in 62 of them every test was skipped because the heavy tests were off |
+| `GLLVMTMB_HEAVY_TESTS=1` | 83: the 62 above, the 26 files of the first heavy run, and the ordinal, multinomial and phylogenetic files with heavy tests (the lists overlap) | 83 pass; `test-phylo-q-decomposition.R` now finished (14 passes, about 18 minutes) |
+
+With the code before the repair, three of the 12 tests in
+`test-sigma-eps-autosuppress-floor-2050.R` fail, among them the two-level one.
 
 **Bridge.** `bridge_capabilities()` of GLLVModels.jl main `0d6357752` was
 compared with `gllvm_julia_capabilities()`: 13 rows by default and 10 with

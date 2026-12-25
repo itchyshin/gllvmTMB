@@ -20,6 +20,9 @@ stays parked.
 - The phylogenetic-signal warning of #2190 about the 1e-6 limit is removed with
   its test and text. In its place, the error for a fit that fails at every
   start says to divide a tiny Gaussian response by its SD.
+- With the residual SD fixed, a Gaussian response with an SD below 1e-3 and an
+  optimiser that did not converge, the fit stops with the same advice. Before
+  this repair it returned SDs at least 1e4 times too large.
 - `.gllvm_julia_expected_capability_drifts()` lists the 13 bridge gaps.
 
 ## 3. Files Changed
@@ -38,8 +41,10 @@ changed.
 
 - Lognormal traits keep the limit. Their residual SD is on the log scale, which
   has no units. Removing the limit there, as #2197 did, stopped fits converging.
-- The starting values of the phylogenetic terms were not rescaled. That would
-  change ordinary fits and is a separate decision.
+- The starting values of the observation-level and phylogenetic terms were not
+  rescaled. That would change ordinary fits and is a separate decision.
+- The non-converged fit is an error, not a warning: in 504 fits every one of the
+  46 non-converged fits was unusable, and rescaling the response loses nothing.
 - The bridge list records gaps. Admitting a route in R was not asked for.
 
 ## 4. Checks Run
@@ -69,7 +74,9 @@ N/A.
 
 #2190 and #2197 merge without a text conflict but contradict each other. The
 first version of the lognormal behaviour came from #2197 unmeasured; the
-comparison over units showed that it was worse than main.
+comparison over units showed that it was worse than main. The first comparison
+used one data set per model and missed the absurd two-level fits; an independent
+review found them.
 
 ## 9. Team Learning (per AGENTS.md Standing Review Roles)
 
@@ -78,9 +85,11 @@ a likelihood review before merge.
 
 ## 10. Known Limitations And Next Actions
 
-- A Gaussian model with a phylogenetic term and an observation-level `latent()`
-  now stops for a response multiplied by 1e-5 or less. On main it returned a
-  good answer at 1e-5 and unit-dependent answers below that.
+- A Gaussian model with an observation-level `latent()` or `indep()` next to a
+  site-level `latent()` or a phylogenetic term often stops when the response SD
+  is near 1e-5 or less (one phylogenetic data set already at 3e-5). On main it
+  returned an answer, usually within a few per cent at 1e-5 and increasingly
+  wrong below that. The response has to be divided by its SD.
 - The fixed residual SD is still 1/1000 of the pooled SD of all traits on the
   raw scale, so it can be large for one trait when trait scales differ widely,
   and for lognormal traits it still depends on the raw scale.

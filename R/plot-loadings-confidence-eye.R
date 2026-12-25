@@ -14,6 +14,133 @@
 ## ggplot2 is the only viz dependency; no patchwork / cowplot /
 ## gridExtra needed because we use facet_wrap.
 
+# Shared by the loading plots. Keep match.arg()'s partial matching and
+# default-choice behaviour, but give malformed arguments an actionable error.
+.gtmb_loading_plot_choice <- function(value, choices, arg) {
+  if (is.null(value) || identical(value, choices)) {
+    return(choices[[1L]])
+  }
+  if (
+    is.character(value) && is.null(dim(value)) && length(value) == 1L &&
+      !is.na(value) && nzchar(value)
+  ) {
+    matched <- pmatch(value, choices)
+    if (!is.na(matched)) {
+      return(choices[[matched]])
+    }
+  }
+  cli::cli_abort(c(
+    "{.arg {arg}} must be one of {.val {choices}}.",
+    ">" = "Pass one supported value for {.arg {arg}}, such as {.val {choices[[1L]]}}."
+  ))
+}
+
+.gtmb_loading_plot_fit <- function(fit, arg) {
+  if (
+    !inherits(fit, "gllvmTMB_multi") || !is.list(fit) ||
+      is.data.frame(fit) ||
+      (!is.null(fit[["report"]]) &&
+         (!is.list(fit[["report"]]) || is.data.frame(fit[["report"]])))
+  ) {
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a fitted {.cls gllvmTMB_multi} model or a loading data frame.",
+      ">" = "Pass the complete fit returned by {.fn gllvmTMB} or its extracted loading table."
+    ))
+  }
+}
+
+.gtmb_loading_plot_labels <- function(x, n) {
+  is.null(dim(x)) && length(x) == n &&
+    (is.character(x) || is.factor(x) || is.numeric(x)) &&
+    !anyNA(x) && (!is.numeric(x) || all(is.finite(x))) &&
+    all(nzchar(trimws(as.character(x))))
+}
+
+.gtmb_validate_eye_data <- function(df) {
+  needed <- c(
+    "trait", "axis", "estimate", "se", "lower", "upper", "pinned",
+    "loading_scale"
+  )
+  if (!is.data.frame(df) || !all(needed %in% names(df))) {
+    cli::cli_abort(c(
+      "Data-frame input must have columns {.code {needed}} (output of {.fn loading_ci}).",
+      ">" = "Pass the complete data frame returned by {.fn loading_ci}."
+    ))
+  }
+  if (nrow(df) == 0L) {
+    cli::cli_abort(c(
+      "No loading interval rows to plot.",
+      ">" = "Pass a non-empty loading table from {.fn loading_ci}."
+    ))
+  }
+  if (
+    anyDuplicated(names(df)) ||
+      !.gtmb_loading_plot_labels(df$trait, nrow(df)) ||
+      !.gtmb_loading_plot_labels(df$axis, nrow(df))
+  ) {
+    cli::cli_abort(c(
+      "Loading intervals must have unique column names and non-missing trait and axis labels.",
+      ">" = "Supply one non-empty trait and axis label per loading row."
+    ))
+  }
+  if (
+    !is.logical(df$pinned) || !is.null(dim(df$pinned)) ||
+      length(df$pinned) != nrow(df) || anyNA(df$pinned) ||
+      ("unreliable" %in% names(df) &&
+         (!is.logical(df$unreliable) || !is.null(dim(df$unreliable)) ||
+            length(df$unreliable) != nrow(df)))
+  ) {
+    cli::cli_abort(c(
+      "Loading flags must be logical vectors with one value per row; {.code pinned} cannot be missing.",
+      ">" = "Use the flags returned by {.fn loading_ci} or {.fn flag_unreliable_loadings}."
+    ))
+  }
+  if (
+    !is.numeric(df$estimate) || !is.null(dim(df$estimate)) ||
+      length(df$estimate) != nrow(df) || any(!is.finite(df$estimate))
+  ) {
+    cli::cli_abort(c(
+      "Loading estimates must be finite numeric values.",
+      ">" = "Pass a loading table with a finite estimate for every plotted row."
+    ))
+  }
+
+  # Unavailable Wald intervals (including an all-NA column inferred as
+  # logical by data.frame()) are valid: the plot then shows points only.
+  for (column in c("se", "lower", "upper")) {
+    values <- df[[column]]
+    if (
+      !is.null(dim(values)) || length(values) != nrow(df) ||
+        !(is.numeric(values) || (is.logical(values) && all(is.na(values)))) ||
+        any(is.infinite(values)) || any(is.nan(values))
+    ) {
+      cli::cli_abort(c(
+        "Loading {.code {column}} values must be finite numeric values or NA.",
+        ">" = "Use NA for unavailable uncertainty and finite numbers for reported intervals."
+      ))
+    }
+  }
+  if (
+    any(df$se < 0, na.rm = TRUE) ||
+      any(df$lower > df$upper, na.rm = TRUE)
+  ) {
+    cli::cli_abort(c(
+      "Loading standard errors must be non-negative and lower bounds cannot exceed upper bounds.",
+      ">" = "Check the standard errors and interval endpoints returned by {.fn loading_ci}."
+    ))
+  }
+  if (
+    !(is.character(df$loading_scale) || is.factor(df$loading_scale)) ||
+      !is.null(dim(df$loading_scale)) || length(df$loading_scale) != nrow(df)
+  ) {
+    cli::cli_abort(c(
+      "Loading intervals must carry one unambiguous {.code loading_scale}.",
+      ">" = "Supply a loading table with one recorded scale, either {.val raw} or {.val standardized}."
+    ))
+  }
+  invisible(df)
+}
+
 #' Confidence Eye plot for per-species loading uncertainty
 #'
 #' A bar-and-whisker visualisation of raw or standardised loadings with
@@ -101,39 +228,76 @@ plot_loadings_confidence_eye <- function(fit,
                                          ylim        = NULL,
                                          loading_scale = NULL) {
 
-  if (!requireNamespace("ggplot2", quietly = TRUE))
-    cli::cli_abort("{.pkg ggplot2} is required for {.fn plot_loadings_confidence_eye}.")
+  if (!requireNamespace("ggplot2", quietly = TRUE)) {
+    cli::cli_abort(c(
+      "{.pkg ggplot2} is required for {.fn plot_loadings_confidence_eye}.",
+      ">" = "Run {.code install.packages(\"ggplot2\")} and try again."
+    ))
+  }
 
-  sort_by <- match.arg(sort_by)
-
-  if (!is.null(null_region) &&
-      (!is.numeric(null_region) || length(null_region) != 2L ||
-       any(!is.finite(null_region))))
-    cli::cli_abort(
-      "{.arg null_region} must be a length-2 finite numeric vector, e.g. {.code c(-0.1, 0.1)}."
+  if (missing(fit)) {
+    cli::cli_abort(c(
+      "{.arg fit} is required.",
+      ">" = "Pass a fitted model or the data frame returned by {.fn loading_ci}."
+    ))
+  }
+  sort_by <- .gtmb_loading_plot_choice(
+    sort_by, c("trait_order", "magnitude"), "sort_by"
+  )
+  if (!is.null(loading_scale)) {
+    loading_scale <- .gtmb_loading_plot_choice(
+      loading_scale, c("raw", "standardized"), "loading_scale"
     )
+  }
+  if (
+    !is.numeric(conf_level) || !is.null(dim(conf_level)) ||
+      length(conf_level) != 1L || !is.finite(conf_level) ||
+      conf_level <= 0 || conf_level >= 1
+  ) {
+    cli::cli_abort(c(
+      "{.arg conf_level} must be one finite number strictly between 0 and 1.",
+      ">" = "Pass {.code conf_level = 0.95} for 95% confidence intervals."
+    ))
+  }
+  if (!is.null(null_region) &&
+      (!is.numeric(null_region) || !is.null(dim(null_region)) ||
+       length(null_region) != 2L || any(!is.finite(null_region)) ||
+       null_region[[1L]] > null_region[[2L]])) {
+    cli::cli_abort(c(
+      "{.arg null_region} must be a length-2 finite numeric vector, e.g. {.code c(-0.1, 0.1)}.",
+      ">" = "Pass the lower endpoint first, or use {.code null_region = NULL} to omit the band."
+    ))
+  }
+  if (!is.null(ylim) &&
+      (!is.numeric(ylim) || !is.null(dim(ylim)) || length(ylim) != 2L ||
+       any(!is.finite(ylim)) || ylim[[1L]] >= ylim[[2L]])) {
+    cli::cli_abort(c(
+      "{.arg ylim} must be two finite numeric limits in increasing order.",
+      ">" = "Pass {.code ylim = c(-1, 1)} or leave {.arg ylim} as NULL."
+    ))
+  }
 
   if (is.data.frame(fit)) {
-    needed <- c(
-      "trait", "axis", "estimate", "se", "lower", "upper", "pinned",
-      "loading_scale"
-    )
-    if (!all(needed %in% names(fit)))
-      cli::cli_abort(
-        "Data-frame input must have columns {.code {needed}} (output of {.fn loading_ci})."
-      )
     df <- fit
-    if (!is.null(loading_scale)) {
-      loading_scale <- match.arg(loading_scale, c("raw", "standardized"))
-      observed_scale <- unique(as.character(df$loading_scale))
-      observed_scale <- observed_scale[!is.na(observed_scale)]
-      if (length(observed_scale) != 1L ||
-          !identical(loading_scale, observed_scale))
-        cli::cli_abort(
-          "{.arg loading_scale} must match the scale recorded in the data frame."
-        )
-    }
   } else {
+    .gtmb_loading_plot_fit(fit, "fit")
+    # level names a covariance component; conf_level is the probability.
+    # Leave defaults, supported aliases and method-specific checks to loading_ci().
+    for (arg in c("level", "method")) {
+      value <- if (arg == "level") level else method
+      if (is.null(value)) {
+        next
+      }
+      if (
+        !is.character(value) || !is.null(dim(value)) ||
+          length(value) != 1L || is.na(value) || !nzchar(trimws(value))
+      ) {
+        cli::cli_abort(c(
+          "{.arg {arg}} must be one non-missing character value.",
+          ">" = "Pass a covariance level and method supported by {.fn loading_ci}, such as {.code level = \"unit\"} and {.code method = \"wald\"}."
+        ))
+      }
+    }
     df <- if (!is.null(null_region)) {
       flag_unreliable_loadings(fit, null_region = null_region,
                                level = level, method = method,
@@ -150,19 +314,29 @@ plot_loadings_confidence_eye <- function(fit,
     }
   }
 
-  ## When we received a data frame as input but null_region is specified,
-  ## annotate reliability post-hoc.
-  if (!is.null(null_region) && is.null(df$unreliable))
-    df <- flag_unreliable_loadings(df, null_region = null_region)
-
+  .gtmb_validate_eye_data(df)
   scale_values <- unique(as.character(df$loading_scale))
   scale_values <- scale_values[!is.na(scale_values)]
+  if (is.data.frame(fit) && !is.null(loading_scale) &&
+      (length(scale_values) != 1L || !identical(loading_scale, scale_values))) {
+    cli::cli_abort(c(
+      "{.arg loading_scale} must match the scale recorded in the data frame.",
+      ">" = "Omit {.arg loading_scale} or pass the scale recorded by {.fn loading_ci}."
+    ))
+  }
   if (length(scale_values) != 1L ||
-      !scale_values %in% c("raw", "standardized"))
-    cli::cli_abort(
-      "Loading intervals must carry one unambiguous {.code loading_scale}."
-    )
+      !scale_values %in% c("raw", "standardized")) {
+    cli::cli_abort(c(
+      "Loading intervals must carry one unambiguous {.code loading_scale}.",
+      ">" = "Pass intervals recorded on one scale, either {.val raw} or {.val standardized}."
+    ))
+  }
   displayed_scale <- scale_values[[1L]]
+
+  ## When we received a data frame as input but null_region is specified,
+  ## annotate reliability post-hoc.
+  if (!is.null(null_region) && !"unreliable" %in% names(df))
+    df <- flag_unreliable_loadings(df, null_region = null_region)
 
   ## ---- CI-availability gate: refuse to draw eyes when no bounds ----
   ## The fallback ("Hessian non-PD; CIs unavailable. Hollow points only.")
@@ -230,7 +404,7 @@ plot_loadings_confidence_eye <- function(fit,
     ## Build the polygon coordinates inside each axis facet separately so
     ## the x_pos integer encoding is panel-local (matches ggplot's
     ## facet-wise discrete x scale).
-    eye_list <- lapply(split(df, df$axis), function(d_axis) {
+    eye_list <- lapply(split(df, df$axis, drop = TRUE), function(d_axis) {
       poly <- .eye_polygon_df(d_axis, x_pos = d_axis$.x_pos, width_max = 0.70)
       if (nrow(poly) == 0L) return(NULL)
       ## Attach reliability + axis labels to each polygon row so colour

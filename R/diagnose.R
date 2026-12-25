@@ -242,6 +242,20 @@
   )
 }
 
+## Copy the issue-named convergence fields onto the fit object. `fit_health`
+## remains the full diagnostic record; these top-level fields are what the
+## 18 Nov 2026 rule asked every fit to report.
+.gllvmTMB_sync_convergence_fields <- function(fit) {
+  health <- fit$fit_health
+  if (is.null(health)) return(fit)
+  fit$convergence_status <- health$convergence_status
+  fit$converged <- health$converged
+  fit$boundary_params <- health$boundary_params
+  fit$pd_hessian <- health$pd_hessian
+  fit$max_gradient <- health$max_gradient
+  fit
+}
+
 .gllvmTMB_record_fit_convergence <- function(fit) {
   penalised <- .gllvmTMB_has_penalty(fit)
   components <- fit$objective_components %||% list()
@@ -263,7 +277,7 @@
     all(vapply(prior_parts, function(x) length(x) == 1L && is.finite(x), logical(1)))
   prior_nll <- if (!penalised) 0 else if (decomposed) sum(prior_parts) else NA_real_
   fit$fit_health <- .gllvmTMB_build_fit_health(fit)
-  fit$convergence_status <- fit$fit_health$convergence_status
+  fit <- .gllvmTMB_sync_convergence_fields(fit)
   if (penalised) {
     fit$penalised <- TRUE
     fit$objective <- -as.numeric(objective_nll)[1L]
@@ -419,7 +433,10 @@
     .gllvmTMB_active_bound_params(active_bounds),
     .gllvmTMB_dispersion_ceiling_params(object),
     .gllvmTMB_single_level_params(object),
-    .gllvmTMB_slope_correlation_params(object)
+    .gllvmTMB_slope_correlation_params(object),
+    .gllvmTMB_sigma_eps_boundary_params(object),
+    .gllvmTMB_zi_boundary_params(object),
+    .gllvmTMB_temporal_boundary_params(object)
   )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
@@ -739,6 +756,85 @@
 .gllvmTMB_single_level_params <- function(object) {
   if (!isTRUE(object$use$rr_B) || !isTRUE(object$n_sites == 1L)) return(NULL)
   data.frame(name = "unit", kind = "single_level", stringsAsFactors = FALSE)
+}
+
+## Residual scale at its lower limit. `check_gllvmTMB()` already WARNs on
+## this (`boundary_sigma_eps`); the same cut-off feeds `boundary_params` so
+## the converged rule sees a dispersion at its limit. Mapped-off residual
+## scales are plumbing, not estimates.
+.gllvmTMB_sigma_eps_boundary_params <- function(object, sigma_eps_thresh = 1e-4) {
+  if (isTRUE(.gllvmTMB_sigma_eps_mapped_off(object))) return(NULL)
+  sigma_eps <- as.numeric(object$report$sigma_eps %||% numeric(0L))
+  if (!length(sigma_eps)) return(NULL)
+  hit <- which(is.finite(sigma_eps) & sigma_eps < sigma_eps_thresh)
+  if (!length(hit)) return(NULL)
+  scale_names <- if (length(sigma_eps) >= 2L) {
+    c("gaussian", "lognormal")
+  } else {
+    "continuous"
+  }
+  name <- if (length(sigma_eps) == 1L) {
+    "sigma_eps"
+  } else if (length(sigma_eps) == 2L) {
+    paste0("sigma_eps_", scale_names[hit])
+  } else {
+    paste0("sigma_eps_", hit)
+  }
+  data.frame(name = name, kind = "dispersion", stringsAsFactors = FALSE)
+}
+
+## Zero-inflation probability at 0 or 1. Same cut-offs as the
+## `boundary_zi_<trait>` rows in `check_gllvmTMB()`.
+.gllvmTMB_zi_boundary_params <- function(object, zi_low = 0.01, zi_high = 0.95) {
+  zi_report <- as.numeric(object$report$zi %||% numeric(0L))
+  fid_zi <- as.integer(object$tmb_data$family_id_vec %||% integer(0L))
+  tid_zi <- as.integer(object$tmb_data$trait_id %||% integer(0L))
+  if (!length(fid_zi) || length(tid_zi) != length(fid_zi) || !length(zi_report)) {
+    return(NULL)
+  }
+  zi_traits <- sort(unique(tid_zi[fid_zi %in% c(17L, 18L, 19L, 23L)]))
+  zi_traits <- zi_traits[zi_traits + 1L <= length(zi_report)]
+  if (!length(zi_traits)) return(NULL)
+  trait_names <- .gllvmTMB_trait_names(object)
+  out <- character(0)
+  for (t in zi_traits) {
+    zi_t <- zi_report[t + 1L]
+    if (!is.finite(zi_t) || zi_t < zi_low || zi_t > zi_high) {
+      out <- c(out, paste0("zi_", .gllvmTMB_trait_label(trait_names, t + 1L)))
+    }
+  }
+  if (!length(out)) return(NULL)
+  data.frame(name = out, kind = "other", stringsAsFactors = FALSE)
+}
+
+## AR1 correlation at -1 or 1, and a temporal unique SD near 0. OU reports
+## `phi_temporal` too, but the fitted correlation there is the rate, so only
+## AR1 uses the correlation cut-off. These rows stay out of `boundary_flags`
+## so the warm restart is unchanged.
+.gllvmTMB_temporal_boundary_params <- function(
+  object, cor_thresh = 0.995, sd_thresh = 1e-4
+) {
+  if (!identical(object$temporal$structure, "ar1") &&
+      is.null(object$report$temporal_sd)) {
+    return(NULL)
+  }
+  out <- character(0)
+  kind <- character(0)
+  if (identical(object$temporal$structure, "ar1")) {
+    phi <- as.numeric(object$report$phi_temporal %||% numeric(0L))
+    if (any(is.finite(phi) & abs(phi) > cor_thresh)) {
+      out <- c(out, "phi_temporal")
+      kind <- c(kind, "other")
+    }
+  }
+  temporal_sd <- as.numeric(object$report$temporal_sd %||% numeric(0L))
+  temporal_sd <- temporal_sd[is.finite(temporal_sd)]
+  if (length(temporal_sd) > 0L && any(temporal_sd < sd_thresh)) {
+    out <- c(out, "temporal_sd")
+    kind <- c(kind, "sd")
+  }
+  if (!length(out)) return(NULL)
+  data.frame(name = out, kind = kind, stringsAsFactors = FALSE)
 }
 
 ## Slope correlation at -1 or 1 (#1831): `cor_b*` are the phylogenetic and
@@ -2258,14 +2354,26 @@ check_gllvmTMB <- function(
       "converged",
       "first match of not_converged, boundary, degenerate; a warning, not an error",
       "see fit$fit_health$boundary_params and the gradient, Hessian and boundary rows"
-    ) else .gllvmTMB_check_row(
-      "convergence_status",
-      if (aghq_record$converged) "PASS" else "WARN",
-      if (aghq_record$converged) "converged" else "not_converged",
-      "converged",
-      "taken from the AGHQ route's own convergence record",
-      "see fit$aghq$stop_reason"
-    ),
+    ) else {
+      ## AGHQ keeps its own optimiser verdict. A boundary or degenerate
+      ## Hessian on that same fit is still reported: those checks are not
+      ## part of the AGHQ stop reason.
+      aghq_status <- if (!isTRUE(aghq_record$converged)) {
+        "not_converged"
+      } else if (health$convergence_status %in% c("boundary", "degenerate")) {
+        health$convergence_status
+      } else {
+        "converged"
+      }
+      .gllvmTMB_check_row(
+        "convergence_status",
+        if (identical(aghq_status, "converged")) "PASS" else "WARN",
+        aghq_status,
+        "converged",
+        "AGHQ stop reason, then boundary and Hessian status from fit_health",
+        "see fit$aghq$stop_reason and fit$fit_health$boundary_params"
+      )
+    },
     .gllvmTMB_check_row(
       "max_gradient",
       if (

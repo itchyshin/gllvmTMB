@@ -194,6 +194,9 @@ standard_errors <- function(fit) {
   fit$fit_health <- .gllvmTMB_build_fit_health(fit)
   keep <- setdiff(names(old_health), names(fit$fit_health))
   fit$fit_health[keep] <- old_health[keep]
+  ## Hessian and SE status can change once sdreport exists, so the
+  ## top-level convergence fields must follow the rebuilt health record.
+  fit <- .gllvmTMB_sync_convergence_fields(fit)
   fit
 }
 

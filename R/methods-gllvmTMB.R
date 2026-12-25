@@ -1100,6 +1100,7 @@ print.gllvmTMB_multi <- function(x, ...) {
       print(cuts_show, row.names = FALSE)
     }
   }
+  .gllvmTMB_print_convergence_status(x)
   conv <- x$opt$convergence
   if (length(conv) == 1L && !is.na(conv) && conv != 0L) {
     cat(
@@ -1175,6 +1176,10 @@ summary.gllvmTMB_multi <- function(object, ...) {
     fixed_effect_prior = !is.null(object$fixed_effect_priors),
     kernel_psi_sd_prior = !is.null(object$kernel_psi_sd_prior),
     convergence = object$opt$convergence,
+    convergence_status = object$convergence_status %||%
+      object$fit_health$convergence_status,
+    boundary_params = object$boundary_params %||%
+      object$fit_health$boundary_params,
     engine = .aghq_engine_label(object),
     mspl = .gllvmTMB_is_mspl(object),
     objective = if (.gllvmTMB_is_mspl(object)) object$mspl$objective else "likelihood"
@@ -1375,6 +1380,7 @@ print.summary.gllvmTMB_multi <- function(x, digits = 3, ...) {
       }
     }
   })
+  .gllvmTMB_print_convergence_status(x$header)
 
   ## Fixed-effects table — one row per term, named. For mixed-family
   ## fits, append a `link` column so the reader can tell which trait's
@@ -1644,6 +1650,22 @@ logLik.gllvmTMB_multi <- function(object, ...) {
   }
   class(ll) <- "logLik"
   ll
+}
+
+## Print the 18 Nov 2026 convergence fields. Older saved fits have neither
+## field, so the lines are omitted rather than invented.
+.gllvmTMB_print_convergence_status <- function(x) {
+  status <- x$convergence_status
+  if (is.null(status) || length(status) != 1L || is.na(status) || !nzchar(status)) {
+    return(invisible(NULL))
+  }
+  cat(sprintf("  convergence_status = %s\n", status))
+  bp <- x$boundary_params
+  if (is.data.frame(bp) && nrow(bp) > 0L && all(c("name", "kind") %in% names(bp))) {
+    bits <- paste0(bp$name, " (", bp$kind, ")")
+    cat("  boundary_params: ", paste(bits, collapse = ", "), "\n", sep = "")
+  }
+  invisible(NULL)
 }
 
 ## Warn that a likelihood value comes from a fit outside the convergence rule.

@@ -4,7 +4,42 @@
 ## or likelihood-based model-comparison methods.  The result is a small common
 ## research contract, not a package fitting API.
 
+## Shared predicates deliberately check the original values before coercion:
+## as.integer() truncates fractions and turns overflow into NA with a warning.
+.approximation_whole <- function(x, lower = 1, upper = .Machine$integer.max) {
+  is.numeric(x) && is.null(dim(x)) && length(x) == 1L &&
+    is.finite(x) && x >= lower && x <= upper && x == floor(x)
+}
+
+.approximation_flag <- function(x) {
+  is.logical(x) && is.null(dim(x)) && length(x) == 1L && !is.na(x)
+}
+
+.approximation_named_list <- function(x) {
+  is.list(x) && !is.data.frame(x) && is.null(dim(x)) &&
+    (!length(x) || (!is.null(names(x)) && !anyNA(names(x)) &&
+      all(nzchar(trimws(names(x)))) && !anyDuplicated(names(x))))
+}
+
+.approximation_ids <- function(x, size) {
+  is.numeric(x) && is.null(dim(x)) && length(x) > 0L &&
+    all(is.finite(x)) && all(x == floor(x)) && all(x >= 0 & x < size)
+}
+
+.approximation_choice <- function(x, choices, name) {
+  x <- .approximation_engine_scalar_character(x, name)
+  index <- pmatch(x, choices, duplicates.ok = TRUE)
+  if (is.na(index)) {
+    rlang::abort(c(
+      sprintf("%s must identify one supported choice.", name),
+      ">" = paste("Choose one of:", paste(choices, collapse = ", "))
+    ))
+  }
+  choices[[index]]
+}
+
 .approximation_engine_regime <- function(engine) {
+  engine <- .approximation_choice(engine, c("va_r3", "eva"), "engine")
   switch(engine,
     va_r3 = list(
       family = "binomial or Poisson",
@@ -62,10 +97,110 @@
 }
 
 .approximation_engine_scalar_character <- function(x, name) {
-  if (!is.character(x) || length(x) != 1L || is.na(x)) {
-    stop(name, " must be one non-missing character string.", call. = FALSE)
+  if (!is.character(x) || !is.null(dim(x)) || length(x) != 1L ||
+      is.na(x) || !nzchar(trimws(x))) {
+    rlang::abort(c(
+      paste0(name, " must be one non-missing character string."),
+      ">" = paste0("Supply a single non-empty string for ", name, ".")
+    ))
   }
   x
+}
+
+## Check only the common data contract here. Family-specific response domains,
+## optional tiers and likelihood details remain the native validators' job.
+.approximation_validate_rows <- function(y, X, unit_id, trait_id, q,
+                                         N = NULL, T = NULL, n_trials = NULL,
+                                         is_y_observed = NULL) {
+  n <- length(y)
+  if (!is.numeric(y) || !is.null(dim(y)) || !n ||
+      !is.matrix(X) || !is.numeric(X) || nrow(X) != n ||
+      any(!is.finite(X)) || length(unit_id) != n || length(trait_id) != n) {
+    rlang::abort(c(
+      "The response, design matrix, unit_id and trait_id must have matching non-empty rows.",
+      ">" = "Supply a numeric response vector, a finite numeric X matrix and one pair of IDs per response."
+    ))
+  }
+  if (!.approximation_whole(q) ||
+      (!is.null(N) && !.approximation_whole(N)) ||
+      (!is.null(T) && !.approximation_whole(T))) {
+    rlang::abort(c(
+      "q, N and T must be positive finite integer dimensions.",
+      ">" = "Supply one positive integer rank and positive integer dimensions, or omit N and T."
+    ))
+  }
+  if (!.approximation_ids(unit_id, N %||% .Machine$integer.max) ||
+      !.approximation_ids(trait_id, T %||% .Machine$integer.max)) {
+    rlang::abort(c(
+      "unit_id and trait_id must contain valid zero-based integer indices.",
+      ">" = "Use one finite integer ID per row in 0:(N - 1) and 0:(T - 1), respectively."
+    ))
+  }
+  n_units <- N %||% (max(unit_id) + 1)
+  n_traits <- T %||% (max(trait_id) + 1)
+  if (q > n_traits) {
+    rlang::abort(c(
+      "The latent rank q exceeds the number of traits.",
+      ">" = "Choose a positive integer q no larger than T."
+    ))
+  }
+  if (as.double(n_units) * n_traits != n ||
+      anyDuplicated(as.double(unit_id) * n_traits + trait_id)) {
+    rlang::abort(c(
+      "The design requires exactly one observation per unit-trait cell.",
+      ">" = "Supply a complete crossed design with no duplicate or missing cells."
+    ))
+  }
+  observed <- rep.int(TRUE, n)
+  if (!is.null(is_y_observed)) {
+    if (!(is.logical(is_y_observed) || is.numeric(is_y_observed)) ||
+        !is.null(dim(is_y_observed)) || length(is_y_observed) != n ||
+        anyNA(is_y_observed) || any(!is_y_observed %in% 0:1)) {
+      rlang::abort(c(
+        "is_y_observed must be a complete binary mask aligned with y.",
+        ">" = "Supply one TRUE/FALSE or 0/1 observation indicator per response."
+      ))
+    }
+    observed <- as.logical(is_y_observed)
+  }
+  if (any(!is.finite(y[observed]))) {
+    rlang::abort(c(
+      "Observed responses must be finite.",
+      ">" = "Correct non-finite observations or mark missing responses in is_y_observed."
+    ))
+  }
+  if (!is.null(n_trials) && (!is.numeric(n_trials) || !is.null(dim(n_trials)) ||
+      length(n_trials) != n)) {
+    rlang::abort(c(
+      "n_trials must be a numeric vector aligned with y.",
+      ">" = "Supply one trial count per response, or NULL for a family without trials."
+    ))
+  }
+  invisible(TRUE)
+}
+
+.approximation_validate_controls <- function(control, rebuild, silent) {
+  if (!.approximation_named_list(control)) {
+    rlang::abort(c(
+      "The approximation-engine control must be a uniquely named list.",
+      ">" = "Supply list() or a list of uniquely named native optimizer controls."
+    ))
+  }
+  if (!.approximation_flag(rebuild) || !.approximation_flag(silent)) {
+    rlang::abort(c(
+      "rebuild and silent must each be one non-missing logical value.",
+      ">" = "Set each flag to TRUE or FALSE."
+    ))
+  }
+  for (key in intersect(names(control), c("eval.max", "iter.max", "maxit", "trace"))) {
+    if (!.approximation_whole(control[[key]], lower = 0)) {
+      rlang::abort(c(
+        sprintf("Native optimizer control %s must be one non-negative integer.", key),
+        ">" = "Use a finite whole number within the R integer range."
+      ))
+    }
+  }
+  invisible(TRUE)
 }
 
 .approximation_engine_va_r3_fit <- function(
@@ -89,7 +224,30 @@
     extra_tiers = NULL,
     optimizer = "auto", optimizer_args = list(),
     optimizer_request = NULL, va_polish = TRUE) {
-  eval_method <- match.arg(eval_method)
+  eval_method <- if (base::missing(eval_method)) "auto" else
+    .approximation_choice(eval_method, c("auto", "jj", "gh"), "eval_method")
+  rank_source <- if (base::missing(rank_source)) "fixed_fixture" else
+    .approximation_choice(rank_source, c("fixed_fixture", "ml_bic"), "rank_source")
+  family <- .approximation_engine_scalar_character(family, "family")
+  link <- .approximation_engine_scalar_character(link, "link")
+  optimizer <- .approximation_engine_scalar_character(optimizer, "optimizer")
+  if (!is.null(optimizer_request)) {
+    optimizer_request <- .approximation_engine_scalar_character(optimizer_request, "optimizer_request")
+  }
+  if (!optimizer %in% c("auto", "nlminb", "bfgs", "lbfgsb") ||
+      !.approximation_named_list(optimizer_args) || !.approximation_flag(va_polish)) {
+    rlang::abort(c(
+      "Invalid VA-R3 optimizer, optimizer_args or va_polish specification.",
+      ">" = "Choose auto, nlminb, bfgs or lbfgsb; use a uniquely named argument list and a logical polish flag."
+    ))
+  }
+  if (!.approximation_whole(H)) {
+    rlang::abort(c(
+      "H must be one positive finite integer quadrature order.",
+      ">" = "Supply a positive whole number of quadrature nodes."
+    ))
+  }
+  .approximation_validate_controls(control, rebuild, silent)
   ## Design 108 Gate A Stage 6 lifted the `unique` refusal here IN LOCKSTEP
   ## with .va_r3_validate_data() (R/va-r3-proto.R), and Stage 7 lifts the
   ## `structured` one the same way. Two copies of one gate that disagree is
@@ -106,40 +264,80 @@
   ## multi-tier, diag(psi) or phylogenetic model, and the fence is where that
   ## evidence gate lives.
   if (is.null(family_codes)) {
-    family <- .approximation_engine_scalar_character(family, "family")
-    link <- .approximation_engine_scalar_character(link, "link")
+    if (!is.null(link_ids)) {
+      rlang::abort(c(
+        "link_ids cannot be supplied without family_codes.",
+        ">" = "Supply both row-level code vectors or use scalar family and link arguments."
+      ))
+    }
     expected_link <- switch(family,
       binomial = "logit", poisson = "log",
       gaussian = "identity", gaussian_anchor = "identity",
       NA_character_
     )
     if (is.na(expected_link) || !identical(link, expected_link)) {
-      stop(
+      rlang::abort(c(
         "VA-R3 admits dense binomial-logit, Poisson-log, or Gaussian-identity data.",
-        call. = FALSE
-      )
+        ">" = "Select a supported family and its corresponding link."
+      ))
     }
     if (identical(eval_method, "jj") && !identical(family, "binomial")) {
-      stop(
+      rlang::abort(c(
         "eval_method = \"jj\" (Jaakkola-Jordan/PG bound) is only defined for the binomial family.",
-        call. = FALSE
-      )
+        ">" = "Use eval_method = 'gh' for this family."
+      ))
     }
   } else {
-    family_codes <- as.integer(family_codes)
-    link_ids <- as.integer(link_ids %||% rep.int(0L, length(family_codes)))
+    link_ids <- link_ids %||% rep.int(0L, length(family_codes))
     if (length(link_ids) != length(family_codes)) {
-      stop("link_ids must have the same length as family_codes.", call. = FALSE)
+      rlang::abort(c(
+        "link_ids must have the same length as family_codes.",
+        ">" = "Supply one link ID for each family code."
+      ))
     }
+    if (length(family_codes) != length(y) ||
+        !.approximation_ids(family_codes, 16L) || !.approximation_ids(link_ids, 3L) ||
+        any(family_codes != 1L & link_ids != 0L)) {
+      rlang::abort(c(
+        "Invalid VA-R3 family_codes or link_ids for the response rows.",
+        ">" = "Use one family ID 0 through 15 per row; only binomial admits nonzero link IDs 1 and 2."
+      ))
+    }
+    family_codes <- as.integer(family_codes)
+    link_ids <- as.integer(link_ids)
     if (identical(eval_method, "jj") &&
         !(all(family_codes == 1L) && all(link_ids == 0L))) {
-      stop(
+      rlang::abort(c(
         "eval_method = \"jj\" (Jaakkola-Jordan/PG bound) is only defined for pure binomial-logit VA fits.",
-        call. = FALSE
-      )
+        ">" = "Use eval_method = 'gh' for mixed families or other links."
+      ))
     }
   }
 
+  .approximation_validate_rows(y, X, unit_id, trait_id, q, N, T, n_trials, is_y_observed)
+  n_traits <- T %||% (max(trait_id) + 1)
+  for (field in c("fixed_tweedie_power", "fixed_student_df")) {
+    value <- if (field == "fixed_tweedie_power") fixed_tweedie_power else fixed_student_df
+    if (is.null(value)) next
+    ## Bare NA and rep(NA, n_traits) are logical all-free specifications.
+    if (is.logical(value) && is.null(dim(value)) && all(is.na(value))) {
+      value <- as.numeric(value)
+      if (field == "fixed_tweedie_power") {
+        fixed_tweedie_power <- value
+      } else {
+        fixed_student_df <- value
+      }
+    }
+    upper <- if (field == "fixed_tweedie_power") 2 else Inf
+    if (!is.numeric(value) || !is.null(dim(value)) || length(value) != n_traits ||
+        any(is.nan(value)) || any(!is.na(value) &
+          (!is.finite(value) | value <= 1 | value >= upper))) {
+      rlang::abort(c(
+        sprintf("Invalid per-trait %s values.", field),
+        ">" = "Supply one NA for each free parameter or a finite fixed value in its family domain (1 < power < 2; df > 1)."
+      ))
+    }
+  }
   ## Validate before .va_r3_fit() can construct a quadrature objective.
   .va_r3_validate_data(
     y = y, n_trials = n_trials, X = X, unit_id = unit_id,
@@ -217,37 +415,45 @@
   present <- vapply(required, exists, logical(1), envir = environment(),
                     inherits = TRUE)
   if (!all(present)) {
-    stop(
+    rlang::abort(c(
       "The sealed EVA Gate-1 helpers are unavailable; EVA cannot construct an objective.",
-      call. = FALSE
-    )
+      ">" = "Install a package build containing the sealed EVA Gate-1 helpers."
+    ))
   }
   mget(required, envir = environment(), inherits = TRUE)
 }
 
 .approximation_engine_validate_eva_fixture <- function(x) {
   required <- c("y", "X", "unit_id", "trait_id", "N", "T", "q")
-  if (!is.list(x) || !all(required %in% names(x))) {
-    stop("EVA requires a complete sealed Gate-1 fixture.", call. = FALSE)
+  if (!.approximation_named_list(x) || !all(required %in% names(x))) {
+    rlang::abort(c(
+      "EVA requires a complete sealed Gate-1 fixture.",
+      ">" = "Supply a uniquely named list containing y, X, unit_id, trait_id, N, T and q."
+    ))
   }
   N <- x$N
   T <- x$T
-  if (length(N) != 1L || length(T) != 1L || !is.finite(N) || !is.finite(T) ||
-      N != as.integer(N) || T != as.integer(T) || N < 1L || T < 1L ||
-      !is.numeric(x$y) || any(!is.finite(x$y)) || any(!(x$y %in% c(0, 1))) ||
+  if (!.approximation_whole(N) || !.approximation_whole(T) ||
+      !.approximation_whole(x$q, upper = T) ||
+      !is.numeric(x$y) || !is.null(dim(x$y)) || !length(x$y) ||
+      any(!is.finite(x$y)) || any(!(x$y %in% c(0, 1))) ||
       !is.matrix(x$X) || !is.numeric(x$X) || any(!is.finite(x$X)) ||
       nrow(x$X) != length(x$y) || length(x$unit_id) != length(x$y) ||
       length(x$trait_id) != length(x$y)) {
-    stop("EVA admits only complete Bernoulli-logit Gate-1 fixture data.", call. = FALSE)
+    rlang::abort(c(
+      "EVA admits only complete Bernoulli-logit Gate-1 fixture data.",
+      ">" = "Use positive integer N and T, integer rank 1 <= q <= T, binary y and a finite numeric X with matching rows."
+    ))
   }
-  unit <- as.integer(x$unit_id)
-  trait <- as.integer(x$trait_id)
-  cell <- unit * as.integer(T) + trait
-  if (length(x$y) != as.integer(N) * as.integer(T) ||
-      any(!is.finite(unit)) || any(!is.finite(trait)) ||
-      !identical(sort(cell), 0:(as.integer(N) * as.integer(T) - 1L))) {
-    stop("EVA admits only one complete Bernoulli observation per unit-trait cell.",
-         call. = FALSE)
+  ## Bounds must be checked separately: (-1, T) aliases (0, 0) in a
+  ## flattened index. Double arithmetic also avoids integer overflow.
+  if (length(x$y) != as.double(N) * T ||
+      !.approximation_ids(x$unit_id, N) || !.approximation_ids(x$trait_id, T) ||
+      anyDuplicated(as.double(x$unit_id) * T + x$trait_id)) {
+    rlang::abort(c(
+      "EVA admits only one complete Bernoulli observation per unit-trait cell.",
+      ">" = "Use each zero-based unit/trait pair exactly once, with no fractional or out-of-range IDs."
+    ))
   }
   invisible(x)
 }
@@ -255,15 +461,17 @@
 .approximation_engine_eva_fit_fixture <- function(
     fixture = c("bernoulli", "bernoulli_q2"), family = "bernoulli",
     link = "logit", unique = FALSE, rebuild = FALSE, silent = TRUE) {
-  fixture <- match.arg(fixture)
+  fixture <- if (missing(fixture)) "bernoulli" else
+    .approximation_choice(fixture, c("bernoulli", "bernoulli_q2"), "fixture")
+  .approximation_validate_controls(list(), rebuild, silent)
   family <- .approximation_engine_scalar_character(family, "family")
   link <- .approximation_engine_scalar_character(link, "link")
   if (!identical(family, "bernoulli") || !identical(link, "logit") ||
       !identical(unique, FALSE)) {
-    stop(
+    rlang::abort(c(
       "EVA admits only complete Bernoulli-logit data with unique = FALSE.",
-      call. = FALSE
-    )
+      ">" = "Use family = 'bernoulli', link = 'logit' and unique = FALSE for sealed fixtures."
+    ))
   }
   helpers <- .approximation_engine_eva_helpers()
   x <- helpers[[".eva_fixture"]](fixture)
@@ -324,6 +532,12 @@
     rebuild = FALSE, control = list(eval.max = 2000L, iter.max = 2000L),
     silent = TRUE) {
   if (!is.null(fixture)) {
+    if (any(!vapply(list(y, n_trials, X, unit_id, trait_id, q, N, T), is.null, logical(1L)))) {
+      rlang::abort(c(
+        "A sealed EVA fixture cannot be combined with caller-supplied data or dimensions.",
+        ">" = "Specify the fixture alone, or omit fixture to fit the supplied data."
+      ))
+    }
     return(.approximation_engine_eva_fit_fixture(
       fixture = fixture, family = family %||% "bernoulli",
       link = link %||% "logit", unique = unique, rebuild = rebuild,
@@ -341,11 +555,20 @@
                           gaussian_anchor = "identity", NA_character_)
   if (is.na(expected_link) || !identical(link, expected_link) ||
       !identical(unique, FALSE)) {
-    stop(
+    rlang::abort(c(
       "EVA admits only complete binomial-logit, Poisson-log, or Gaussian-identity data with unique = FALSE.",
-      call. = FALSE
-    )
+      ">" = "Choose a supported family/link pair and set unique = FALSE."
+    ))
   }
+  if (!is.numeric(gaussian_sd) || !is.null(dim(gaussian_sd)) ||
+      length(gaussian_sd) != 1L || !is.finite(gaussian_sd) || gaussian_sd <= 0) {
+    rlang::abort(c(
+      "gaussian_sd must be one positive finite number.",
+      ">" = "Supply a strictly positive Gaussian standard deviation."
+    ))
+  }
+  .approximation_validate_controls(control, rebuild, silent)
+  .approximation_validate_rows(y, X, unit_id, trait_id, q, N, T, n_trials)
 
   started <- proc.time()[["elapsed"]]
   raw <- .eva_fit(
@@ -388,7 +611,8 @@
 }
 
 .approximation_engine_fit <- function(engine = c("va_r3", "eva"), ...) {
-  engine <- match.arg(engine)
+  engine <- if (missing(engine)) "va_r3" else
+    .approximation_choice(engine, c("va_r3", "eva"), "engine")
   switch(engine,
     va_r3 = .approximation_engine_va_r3_fit(...),
     eva = .approximation_engine_eva_fit(...)

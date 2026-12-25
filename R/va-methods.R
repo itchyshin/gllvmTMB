@@ -31,7 +31,61 @@
   ), call = NULL)
 }
 
-.va_elbo <- function(x) -(x$score$negative_elbo_gh %||% NA_real_)
+.va_method_abort <- function(problem) {
+  rlang::abort(c(
+    problem,
+    ">" = "Refit with integration = 'va' and use the original, unmodified variational fit."
+  ))
+}
+
+.va_check_digits <- function(digits) {
+  if (!.approximation_whole(digits, lower = 0, upper = 22)) {
+    rlang::abort(c(
+      "digits must be one finite integer between 0 and 22.",
+      ">" = "Choose a non-negative whole number of decimal digits, for example digits = 3."
+    ))
+  }
+  invisible(digits)
+}
+
+.va_check_dimensions <- function(x, rank = TRUE) {
+  if (!is.list(x) || !.approximation_whole(x[["n"]]) ||
+      !.approximation_whole(x[["p"]]) ||
+      as.double(x[["n"]]) * x[["p"]] > .Machine$integer.max ||
+      (rank && !.approximation_whole(x[["q"]], upper = x[["p"]]))) {
+    .va_method_abort("Invalid variational fit dimensions: expected positive integer n and p and a valid latent rank q.")
+  }
+  invisible(x)
+}
+
+.va_check_header <- function(x) {
+  .va_check_dimensions(x)
+  for (key in c("integration", "eval_method", "family", "link", "objective_type", "status")) {
+    .approximation_engine_scalar_character(x[[key]], key)
+  }
+  invisible(x)
+}
+
+.va_finite_matrix <- function(x, nr, nc) {
+  is.matrix(x) && is.numeric(x) && nrow(x) == nr && ncol(x) == nc && all(is.finite(x))
+}
+
+.va_named_parameters <- function(x) {
+  is.numeric(x) && is.null(dim(x)) && length(x) > 0L && all(is.finite(x)) &&
+    !is.null(names(x)) && !anyNA(names(x)) && all(nzchar(trimws(names(x))))
+}
+
+.va_elbo <- function(x) {
+  if (!is.list(x) || (!is.null(x[["score"]]) && !is.list(x[["score"]]))) {
+    .va_method_abort("The variational fit has a malformed objective score.")
+  }
+  value <- x[["score"]][["negative_elbo_gh"]] %||% NA_real_
+  if (!is.numeric(value) || !is.null(dim(value)) || length(value) != 1L ||
+      is.nan(value) || is.infinite(value)) {
+    .va_method_abort("The variational fit has a malformed objective score.")
+  }
+  -value
+}
 
 #' Methods for variational (`integration = "va"`) fits
 #'
@@ -73,6 +127,27 @@ NULL
 #' @rdname gllvmTMB_va-methods
 #' @export
 print.gllvmTMB_va <- function(x, digits = 3, ...) {
+  .va_check_digits(digits)
+  .va_check_header(x)
+  raw <- x[["engine_result"]]
+  if ((!is.null(raw) && !is.list(raw)) ||
+      (!is.null(raw[["quadrature"]]) && !is.list(raw[["quadrature"]])) ||
+      (!is.null(raw[["health"]]) && !is.list(raw[["health"]]))) {
+    .va_method_abort("The variational fit has malformed engine diagnostics.")
+  }
+  h <- raw[["health"]]
+  order <- raw[["quadrature"]][["order"]]
+  if ((!is.null(order) && !.approximation_whole(order)) ||
+      (!is.null(h) && (!.approximation_whole(h[["healthy_starts"]], 0) ||
+        !.approximation_whole(h[["attempted_starts"]], 0) ||
+        h[["healthy_starts"]] > h[["attempted_starts"]] ||
+        !is.list(x[["diagnostics"]]) ||
+        !is.numeric(x[["diagnostics"]][["max_abs_gradient"]]) ||
+        !is.null(dim(x[["diagnostics"]][["max_abs_gradient"]])) ||
+        length(x[["diagnostics"]][["max_abs_gradient"]]) != 1L))) {
+    .va_method_abort("The variational fit has malformed engine diagnostics.")
+  }
+  .va_elbo(x)
   cat("Variational-approximation gllvmTMB fit (VA-R3, research route)\n")
   if (!is.null(x$call)) {
     cat("\nCall:\n")
@@ -107,7 +182,14 @@ print.gllvmTMB_va <- function(x, digits = 3, ...) {
 #' @rdname gllvmTMB_va-methods
 #' @export
 summary.gllvmTMB_va <- function(object, ...) {
-  pars <- object$fitted$parameters
+  .va_check_header(object)
+  if (!is.null(object[["fitted"]]) && !is.list(object[["fitted"]])) {
+    .va_method_abort("The variational fit has a malformed fitted parameter block.")
+  }
+  pars <- object[["fitted"]][["parameters"]]
+  if (!is.null(pars) && !.va_named_parameters(pars)) {
+    .va_method_abort("The variational fit requires a finite named parameter vector for summary.")
+  }
   out <- list(
     header = list(
       integration = object$integration,
@@ -134,7 +216,20 @@ summary.gllvmTMB_va <- function(object, ...) {
 #' @rdname gllvmTMB_va-methods
 #' @export
 print.summary.gllvmTMB_va <- function(x, digits = 3, ...) {
-  h <- x$header
+  .va_check_digits(digits)
+  if (!is.list(x) || !is.list(x[["header"]])) {
+    .va_method_abort("The variational summary has no valid header.")
+  }
+  h <- x[["header"]]
+  .va_check_header(h)
+  est <- x[["estimates"]]
+  if (!is.numeric(h[["elbo"]]) || length(h[["elbo"]]) != 1L ||
+      !is.null(dim(h[["elbo"]])) || is.infinite(h[["elbo"]]) || is.nan(h[["elbo"]]) ||
+      (!is.null(est) && (!is.data.frame(est) || !is.character(est[["parameter"]]) ||
+        !is.numeric(est[["estimate"]]) || !is.null(dim(est[["estimate"]])) ||
+        any(!is.finite(est[["estimate"]]))))) {
+    .va_method_abort("The variational summary has malformed estimates or ELBO.")
+  }
   cat("Variational-approximation gllvmTMB fit (VA-R3, research route)\n")
   if (!is.null(x$call)) {
     cat("\nCall:\n"); print(x$call); cat("\n")
@@ -175,6 +270,7 @@ print.summary.gllvmTMB_va <- function(x, digits = 3, ...) {
 nobs.gllvmTMB_va <- function(object, ...) {
   ## Purely descriptive -- the number of unit x response cells the objective
   ## was evaluated over. Not an inferential claim, so s10 does not touch it.
+  .va_check_dimensions(object, rank = FALSE)
   as.integer(object$n) * as.integer(object$p)
 }
 
@@ -192,11 +288,27 @@ logLik.gllvmTMB_va <- function(object, ...) {
 #' @rdname gllvmTMB_va-methods
 #' @export
 confint.gllvmTMB_va <- function(object, parm, level = 0.95, ...) {
+  if (!is.numeric(level) || !is.null(dim(level)) || length(level) != 1L ||
+      !is.finite(level) || level <= 0 || level >= 1) {
+    rlang::abort(c(
+      "level must be one finite number strictly between 0 and 1.",
+      ">" = "Choose a nominal confidence level such as level = 0.95."
+    ))
+  }
   .va_require_healthy_wald_fit(object)
-  ci <- .va_wald_beta_ci(object, level = level)
-  beta_names <- .va_beta_names(object, nrow(ci))
-  rownames(ci) <- beta_names
+  n_beta <- sum(names(object$engine_result$best$par) == "beta")
+  if (!n_beta) .va_method_abort("The variational fit has no fixed-effect beta block.")
+  beta_names <- .va_beta_names(object, n_beta)
   keep <- .va_resolve_beta_parm(parm, beta_names)
+  ci <- .va_wald_beta_ci(object, level = level)
+  if (!(is.data.frame(ci) || is.matrix(ci)) || nrow(ci) != n_beta ||
+      !all(c("lower", "upper") %in% colnames(ci)) ||
+      !is.numeric(ci[, "lower"]) || !is.numeric(ci[, "upper"]) ||
+      any(!is.finite(ci[, "lower"])) || any(!is.finite(ci[, "upper"])) ||
+      any(ci[, "lower"] > ci[, "upper"])) {
+    .va_method_abort("The fixed-effect VA-Wald interval block is malformed or non-finite.")
+  }
+  rownames(ci) <- beta_names
   out <- as.matrix(ci[keep, c("lower", "upper"), drop = FALSE])
   colnames(out) <- paste0(c((1 - level) / 2, 1 - (1 - level) / 2) * 100, "%")
   attr(out, "route") <- "va_wald_profile_schur"
@@ -213,22 +325,30 @@ vcov.gllvmTMB_va <- function(object, ...) {
   par <- raw$best$par
   nm <- names(par)
   dims <- .va_r3_infer_dims(nm)
-  if (is.null(dims)) {
-    cli::cli_abort(
-      "Could not infer the single-tier variational layout; fixed-effect VA-Wald covariance is unavailable."
-    )
+  if (!is.list(dims) || !.approximation_whole(dims[["N"]]) ||
+      !.approximation_whole(dims[["q"]])) {
+    .va_method_abort("Could not infer the single-tier variational layout; fixed-effect VA-Wald covariance is unavailable.")
   }
   schur <- .va_r3_schur_fixed_covariance(
     raw$objective, par, N = dims$N, q = dims$q
   )
-  if (!identical(schur$status, "ok") || is.null(schur$covariance)) {
-    cli::cli_abort(
-      "Profiled Schur information is unusable ({.val {schur$status}}); no fixed-effect VA-Wald covariance was returned."
-    )
+  if (!is.list(schur) || !identical(schur[["status"]], "ok") ||
+      is.null(schur[["covariance"]])) {
+    status <- if (is.list(schur)) schur[["status"]] else NULL
+    if (!is.character(status) || length(status) != 1L || is.na(status)) status <- "invalid"
+    .va_method_abort(sprintf("Profiled Schur information is unusable (%s); no fixed-effect VA-Wald covariance was returned.", status))
   }
-  beta_idx <- which(schur$names == "beta")
+  labels <- schur[["names"]]
+  if (!is.character(labels) || !is.null(dim(labels)) || anyNA(labels) ||
+      !.va_finite_matrix(schur[["covariance"]], length(labels), length(labels))) {
+    .va_method_abort("The profiled Schur covariance and parameter names have inconsistent dimensions or non-finite values.")
+  }
+  beta_idx <- which(labels == "beta")
   if (!length(beta_idx)) {
-    cli::cli_abort("The variational fit has no fixed-effect beta block.")
+    .va_method_abort("The variational fit has no fixed-effect beta block.")
+  }
+  if (length(beta_idx) != sum(nm == "beta")) {
+    .va_method_abort("The profiled Schur covariance does not match the fitted beta block.")
   }
   out <- schur$covariance[beta_idx, beta_idx, drop = FALSE]
   beta_names <- .va_beta_names(object, length(beta_idx))
@@ -240,45 +360,61 @@ vcov.gllvmTMB_va <- function(object, ...) {
 }
 
 .va_require_healthy_wald_fit <- function(object) {
-  if (!inherits(object, "gllvmTMB_va") ||
-      !identical(object$status, "healthy") ||
-      is.null(object$engine_result$objective) ||
-      is.null(object$engine_result$best$par)) {
-    cli::cli_abort(
-      "Fixed-effect VA-Wald inference requires a healthy variational fit with its retained objective."
-    )
+  if (!inherits(object, "gllvmTMB_va") || !is.list(object) ||
+      !identical(object[["status"]], "healthy") ||
+      !is.list(object[["engine_result"]]) ||
+      !is.list(object[["engine_result"]][["best"]]) ||
+      !(is.list(object[["engine_result"]][["objective"]]) ||
+        is.environment(object[["engine_result"]][["objective"]])) ||
+      !.va_named_parameters(object[["engine_result"]][["best"]][["par"]])) {
+    .va_method_abort("Fixed-effect VA-Wald inference requires a healthy variational fit with its retained objective.")
   }
   invisible(object)
 }
 
 .va_beta_names <- function(object, n_beta) {
-  candidate <- object$beta_names
-  if (is.null(candidate) || length(candidate) != n_beta || anyNA(candidate) ||
-      any(!nzchar(candidate))) {
+  if (!is.list(object) || !.approximation_whole(n_beta)) {
+    .va_method_abort("The fixed-effect beta block must have a positive integer size.")
+  }
+  candidate <- object[["beta_names"]]
+  if (!is.character(candidate) || !is.null(dim(candidate)) ||
+      length(candidate) != n_beta || anyNA(candidate) ||
+      any(!nzchar(trimws(candidate)))) {
     candidate <- paste0("beta[", seq_len(n_beta), "]")
   }
   make.unique(as.character(candidate))
 }
 
 .va_resolve_beta_parm <- function(parm, beta_names) {
+  if (!is.character(beta_names) || !is.null(dim(beta_names)) || !length(beta_names) ||
+      anyNA(beta_names) || any(!nzchar(trimws(beta_names))) || anyDuplicated(beta_names)) {
+    .va_method_abort("The fixed-effect beta names must be non-empty and unique.")
+  }
   if (missing(parm) || is.null(parm)) return(seq_along(beta_names))
   if (is.numeric(parm)) {
-    parm <- as.integer(parm)
-    if (anyNA(parm) || any(parm < 1L | parm > length(beta_names))) {
-      cli::cli_abort("Numeric {.arg parm} indices are outside the fixed-effect beta block.")
+    if (!is.null(dim(parm)) || !length(parm) || any(!is.finite(parm)) ||
+        any(parm != floor(parm)) || any(parm < 1L | parm > length(beta_names))) {
+      rlang::abort(c(
+        "Numeric `parm` indices are outside the fixed-effect beta block.",
+        ">" = sprintf("Use finite whole-number indices from 1 to %d, or omit parm for all coefficients.", length(beta_names))
+      ))
     }
-    return(parm)
+    return(as.integer(parm))
   }
   if (is.character(parm)) {
     idx <- match(parm, beta_names)
-    if (anyNA(idx)) {
-      cli::cli_abort(
-        "Unknown fixed-effect {.arg parm}: {.val {parm[is.na(idx)]}}."
-      )
+    if (!is.null(dim(parm)) || !length(parm) || anyNA(idx) || any(!nzchar(trimws(parm)))) {
+      rlang::abort(c(
+        paste0("Unknown fixed-effect `parm`: ", paste(parm[is.na(idx)], collapse = ", "), "."),
+        ">" = paste("Choose non-empty fixed-effect names from:", paste(beta_names, collapse = ", "))
+      ))
     }
     return(idx)
   }
-  cli::cli_abort("{.arg parm} must be NULL, numeric indices, or fixed-effect names.")
+  rlang::abort(c(
+    "`parm` must be NULL, numeric indices, or fixed-effect names.",
+    ">" = "Use a numeric or character vector, or omit parm for the full beta block."
+  ))
 }
 
 #' @rdname gllvmTMB_va-methods
@@ -367,7 +503,9 @@ weights.gllvmTMB_va <- function(object, ...) {
 ## R/julia-bridge.R): paste0("trait", seq_len(p)) / paste0("unit", seq_len(n)).
 .va_extract_ordination <- function(fit, level,
                                    component = c("total", "innovation", "mean")) {
-  component <- match.arg(component)
+  component <- if (missing(component)) "total" else
+    .approximation_choice(component, c("total", "innovation", "mean"), "component")
+  .approximation_engine_scalar_character(level, "level")
   level <- .normalise_level(level, arg_name = "level", .skip_warn = TRUE)
   if (identical(level, "W")) {
     ## The variational route fits no within-unit tier at all (R/va-routing.R
@@ -380,18 +518,26 @@ weights.gllvmTMB_va <- function(object, ...) {
       "i" = "The variational route fits one ordinary {.fn latent} term at the unit level; there is no within-unit tier to extract."
     ))
   }
-  best <- fit$engine_result$best
-  if (is.null(best) || is.null(best$par)) {
-    cli::cli_abort(
-      "This variational fit carries no fitted parameter vector to extract an ordination from."
-    )
+  if (!is.list(fit) || !is.list(fit[["engine_result"]]) ||
+      !is.list(fit[["engine_result"]][["best"]]) ||
+      !.va_named_parameters(fit[["engine_result"]][["best"]][["par"]])) {
+    .va_method_abort("This variational fit carries no fitted parameter vector to extract an ordination from.")
   }
+  .va_check_dimensions(fit)
+  best <- fit$engine_result$best
   ## Lambda is unpacked from the raw theta_rr block with the same helper the
   ## engine itself uses to build it (.va_r3_unpack_theta_rr(),
   ## R/va-r3-proto.R), so the T x q lower-triangular convention matches the
   ## TMB template's own `Lambda` exactly.
   theta_rr <- unname(best$par[names(best$par) == "theta_rr"])
+  expected <- as.double(fit$q) * (fit$p - (fit$q - 1) / 2)
+  if (length(theta_rr) != expected) {
+    .va_method_abort("The theta_rr loading block does not match the variational trait count and latent rank.")
+  }
   Lambda <- .va_r3_unpack_theta_rr(theta_rr, fit$p, fit$q)
+  if (!.va_finite_matrix(Lambda, fit$p, fit$q)) {
+    .va_method_abort("The unpacked variational loadings are malformed or non-finite.")
+  }
   trait_names <- paste0("trait", seq_len(fit$p))
   rownames(Lambda) <- trait_names
   colnames(Lambda) <- paste0("LV", seq_len(ncol(Lambda)))
@@ -399,13 +545,14 @@ weights.gllvmTMB_va <- function(object, ...) {
   ## The variational posterior mean IS the score entering the linear
   ## predictor -- the route refuses latent(..., lv = ~ x), so there is no
   ## predictor-informed score mean and "total"/"innovation" always coincide.
-  latent <- fit$engine_result$latent
-  if (is.null(latent) || is.null(latent$scores)) {
-    cli::cli_abort(
-      "This variational fit has no latent posterior to extract ({.field engine_result$latent$scores} is missing)."
-    )
+  latent <- fit$engine_result[["latent"]]
+  if (!is.list(latent) || is.null(latent[["scores"]])) {
+    .va_method_abort("This variational fit has no latent posterior to extract (`engine_result$latent$scores` is missing).")
   }
-  innovation <- latent$scores
+  innovation <- latent[["scores"]]
+  if (!.va_finite_matrix(innovation, fit$n, fit$q)) {
+    .va_method_abort("The latent posterior scores must be a finite n by q numeric matrix.")
+  }
   mean_scores <- matrix(0, nrow = nrow(innovation), ncol = ncol(innovation))
   scores <- switch(
     component,
@@ -436,7 +583,8 @@ weights.gllvmTMB_va <- function(object, ...) {
 ## measurement either way, so it is refused too, conservatively: this
 ## allow-lists "gh" rather than deny-listing "ac" alone.
 .va_getLV_se <- function(fit, scores) {
-  eval_method <- fit$eval_method
+  if (!is.list(fit)) .va_method_abort("The variational fit is malformed.")
+  eval_method <- .approximation_engine_scalar_character(fit[["eval_method"]], "eval_method")
   if (!identical(eval_method, "gh")) {
     reason <- if (identical(eval_method, "ac")) {
       "Under {.code eval_method = \"ac\"}, the per-unit variational posterior SD is provably the same value for every unit (to machine precision) -- the array has one row per unit but carries no per-unit information."
@@ -449,13 +597,19 @@ weights.gllvmTMB_va <- function(object, ...) {
       ">" = "Use {.code se = FALSE} for point estimates."
     ), class = "gllvmTMB_getLV_se_va_eval_method_unsupported")
   }
-  latent <- fit$engine_result$latent
-  if (is.null(latent) || is.null(latent$se)) {
-    cli::cli_abort(
-      "This variational fit has no latent posterior SD to extract ({.field engine_result$latent$se} is missing)."
-    )
+  raw <- fit[["engine_result"]]
+  if (!is.list(raw) || !is.list(raw[["latent"]]) || is.null(raw[["latent"]][["se"]])) {
+    .va_method_abort("This variational fit has no latent posterior SD to extract (`engine_result$latent$se` is missing).")
   }
-  se_mat <- latent$se
+  latent <- raw[["latent"]]
+  se_mat <- latent[["se"]]
+  if (!is.matrix(scores) || !is.numeric(scores) || !nrow(scores) || !ncol(scores) ||
+      any(!is.finite(scores)) || !.va_finite_matrix(se_mat, nrow(scores), ncol(scores)) ||
+      any(se_mat < 0) ||
+      (!is.null(fit[["n"]]) && !.approximation_whole(fit[["n"]], nrow(scores), nrow(scores))) ||
+      (!is.null(fit[["q"]]) && !.approximation_whole(fit[["q"]], ncol(scores), ncol(scores)))) {
+    .va_method_abort("Latent scores and posterior SDs must be matching finite numeric matrices with non-negative SDs.")
+  }
   dimnames(se_mat) <- dimnames(scores)
 
   ## DEGENERACY GATE -- checks the MECHANISM, not the tier label.
@@ -477,10 +631,10 @@ weights.gllvmTMB_va <- function(object, ...) {
   col_cv <- apply(se_mat, 2L, function(v) {
     v <- v[is.finite(v)]
     m <- mean(v)
-    if (!length(v) || !is.finite(m) || m == 0) return(0)
+    if (length(v) < 2L || !is.finite(m) || m == 0) return(0)
     stats::sd(v) / abs(m)
   })
-  if (any(col_cv < 1e-8)) {
+  if (any(!is.finite(col_cv)) || any(col_cv < 1e-8)) {
     cli::cli_abort(c(
       "{.code getLV(se = TRUE)} is not available for this variational fit.",
       "x" = "The per-unit posterior SD is constant across units (largest

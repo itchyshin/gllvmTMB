@@ -81,8 +81,8 @@
 #'   "simulation not available" error first. Cost is roughly
 #'   `n_sim` joint likelihood evaluations; budget 5-30 seconds on a
 #'   Tier-1 fixture and proportionally longer for larger fits.
-#' @param seed Optional integer seed for the simulation RNG. NULL
-#'   (default) draws a random seed.
+#' @param seed Optional non-negative integer seed for the simulation RNG.
+#'   NULL (default) draws a random seed.
 #' @param estimate Logical. When `TRUE`, also refits the model on
 #'   each simulated dataset (passed to `TMB::checkConsistency()`). The
 #'   refits are kept in `$raw`; TMB's deviance test of them is
@@ -142,7 +142,7 @@
 #' loadings <- c(0.8, 0.6, 0.5, 0.3)
 #' dat <- expand.grid(site = factor(seq_len(n_sites)),
 #'                    trait = factor(paste0("sp", 1:4)))
-#' mu <- exp(0.5 + loadings[as.integer(dat$trait)] * z[as.integer(dat$site)])
+#' mu <- exp(z[as.integer(dat$site)] * loadings[as.integer(dat$trait)])
 #' dat$count <- rpois(nrow(dat), mu)
 #' fit <- gllvmTMB(
 #'   count ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
@@ -166,10 +166,29 @@ gllvmTMB_check_consistency <- function(
   seed = NULL,
   estimate = FALSE
 ) {
+  if (missing(fit)) {
+    .gllvmTMB_cc_invalid("A fitted gllvmTMB model is required.")
+  }
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
+  if (!.gllvmTMB_cc_record(fit)) {
+    .gllvmTMB_cc_invalid("The fitted model has invalid storage.")
+  }
   .gllvmTMB_mspl_assert_inference(fit, "gllvmTMB_check_consistency")
+  if (!is.null(seed) && !.gllvmTMB_cc_count(seed, 0L)) {
+    cli::cli_abort(c(
+      "{.arg seed} must be NULL or a single finite non-negative integer.",
+      ">" = "Pass {.code seed = NULL} or an integer seed such as {.code seed = 1L}."
+    ))
+  }
+  if (!is.logical(estimate) || length(estimate) != 1L ||
+      !is.null(dim(estimate)) || is.na(estimate)) {
+    cli::cli_abort(c(
+      "{.arg estimate} must be a single non-missing logical value.",
+      ">" = "Pass {.code estimate = FALSE} for a score-only check or {.code estimate = TRUE} to refit."
+    ))
+  }
   .gllvmTMB_local_seed(seed)
 
   ## A template without a SIMULATE block returns the observed data from
@@ -179,25 +198,37 @@ gllvmTMB_check_consistency <- function(
     .gllvmTMB_cc_abort_no_simulation()
   }
 
-  n_sim <- as.integer(n_sim)
-  ## The score covariance from n_sim replicates has rank at most
-  ## n_sim - 1, so it can only be inverted when n_sim exceeds the number of
-  ## fixed parameters (TMB's own check, `nsim < npar`, is one short).
-  n_par <- length(fit$tmb_obj$par)
-  if (length(n_sim) != 1L || is.na(n_sim) || n_sim < 2L) {
-    ## The hint must name a count that also clears the parameter-count guard
-    ## below; "at least 2" would send every real fit straight into it.
-    n_hint <- max(100L, n_par + 1L)
+  ## The simulation probe is the availability gate. Validate n_sim before
+  ## requiring backend storage: callers can supply an available simulation
+  ## adapter without a complete TMB object. Use any available parameter
+  ## count for the hint, but never pass an invalid object to the backend.
+  obj <- fit[["tmb_obj"]]
+  par <- if (.gllvmTMB_cc_record(obj)) obj[["par"]] else NULL
+  n_par <- length(par)
+  if (!.gllvmTMB_cc_count(n_sim, 2L)) {
+    ## Validate before coercion: as.integer() silently truncates fractions.
+    n_hint <- max(100, n_par + 1)
     cli::cli_abort(c(
       "{.arg n_sim} must be an integer >= 2.",
       ">" = "Pass an integer replicate count larger than the number of fixed parameters in this fit ({n_par}), for example {.code n_sim = {n_hint}L}."
     ))
   }
+  if (!.gllvmTMB_cc_record(obj)) {
+    .gllvmTMB_cc_abort_no_simulation()
+  }
+  if (!.gllvmTMB_cc_numeric(par) || !is.null(dim(par)) ||
+      !length(par) || !all(is.finite(par))) {
+    .gllvmTMB_cc_invalid("The TMB fixed parameter vector must be non-empty, numeric and finite.")
+  }
+  ## The score covariance from n_sim replicates has rank at most
+  ## n_sim - 1, so it can only be inverted when n_sim exceeds the number of
+  ## fixed parameters (TMB's own check, `nsim < npar`, is one short).
+  n_sim <- as.integer(n_sim)
   if (n_sim <= n_par) {
     cli::cli_abort(
       c(
         "{.arg n_sim} = {n_sim} is too small for this fit, which has {n_par} fixed parameters.",
-        "i" = "Use {.arg n_sim} of at least {n_par + 1L}; more replicates give a steadier test."
+        ">" = "Use {.arg n_sim} of at least {n_par + 1}; more replicates give a steadier test."
       ),
       class = "gllvmTMB_check_consistency_n_sim_too_small"
     )
@@ -212,15 +243,14 @@ gllvmTMB_check_consistency <- function(
   cap <- character(0)
   withCallingHandlers(
     {
-      raw <- .gllvmTMB_cc_raw(fit$tmb_obj, n_sim, isTRUE(estimate))
-      ## summary() is where TMB actually computes the p-values and the
-      ## per-parameter bias (and where the information-matrix inversion
-      ## runs); the raw object does not carry them. Capture the summary
-      ## rather than only triggering it for its warning channel.
+      raw <- .gllvmTMB_cc_raw(obj, n_sim, isTRUE(estimate))
+      ## Reject corrupt gradients before summary() can recycle them or
+      ## turn a failed numerical evaluation into a centring verdict.
+      .gllvmTMB_cc_validate_scores(raw)
       ## A summary() error is reported in $warnings, not hidden: it is not
-      ## a singular matrix.
+      ## necessarily a singular matrix.
       smry <- tryCatch(
-        summary(raw),
+        .gllvmTMB_cc_summary(raw),
         error = function(e) {
           cap <<- c(cap, paste0("summary() failed: ", conditionMessage(e)))
           NULL
@@ -233,44 +263,46 @@ gllvmTMB_check_consistency <- function(
     }
   )
 
-  ## Identical score vectors across replicates (zero SD) mean the replicates
-  ## were not simulated; the covariance is exactly singular for that reason.
-  score <- tryCatch(
-    do.call(cbind, lapply(raw, function(r) as.vector(r$gradient))),
-    error = function(e) NULL
-  )
-  if (is.matrix(score) && ncol(score) > 1L) {
-    score_sd <- apply(score, 1L, stats::sd)
-    if (all(is.finite(score_sd)) && max(score_sd) == 0) {
-      .gllvmTMB_cc_abort_no_simulation()
-    }
-  }
-
-  ## Extract the marginal-score check result. Defensive against NULL
-  ## or zero-length p-value entries (TMB returns NA when the
-  ## information matrix is singular, but on some fixtures even the
-  ## NA isn't populated and the slot is empty).
-  marginal_p <- smry$marginal$p.value
-  if (is.null(marginal_p) || length(marginal_p) == 0L) {
-    marginal_p <- NA_real_
-  }
-  marginal_b <- smry$marginal$bias
-  if (is.null(marginal_b)) {
+  ## TMB may omit p-values or bias when the information matrix is
+  ## singular. Distinguish unavailable values from invalid numeric output.
+  marginal <- .gllvmTMB_cc_section(smry, "marginal")
+  joint <- .gllvmTMB_cc_section(smry, "joint")
+  marginal_p <- .gllvmTMB_cc_p_value(marginal[["p.value"]], "marginal")
+  joint_p <- .gllvmTMB_cc_p_value(joint[["p.value"]], "joint")
+  marginal_b <- marginal[["bias"]]
+  if (is.null(marginal_b) || !length(marginal_b)) {
     marginal_b <- numeric(0L)
-  }
-  joint_p <- smry$joint$p.value
-  if (is.null(joint_p) || length(joint_p) == 0L) {
-    joint_p <- NA_real_
+  } else {
+    ## Some TMB versions return a one-column matrix from solve().
+    if (is.matrix(marginal_b) && ncol(marginal_b) == 1L) {
+      marginal_b <- stats::setNames(as.vector(marginal_b), rownames(marginal_b))
+    }
+    if (is.logical(marginal_b) && all(is.na(marginal_b))) {
+      marginal_b <- stats::setNames(rep(NA_real_, length(marginal_b)), names(marginal_b))
+    }
+    if (!.gllvmTMB_cc_numeric(marginal_b) || !is.null(dim(marginal_b)) ||
+        any(is.infinite(marginal_b)) || any(is.nan(marginal_b))) {
+      .gllvmTMB_cc_invalid("The marginal score bias contains invalid or non-finite values.")
+    }
+    if (anyNA(marginal_b) && !is.na(marginal_p) &&
+        !any(grepl("invert information matrix", cap))) {
+      .gllvmTMB_cc_invalid("The marginal score bias contains missing values despite an available p-value.")
+    }
   }
 
   threshold <- 0.5
   flagged <- character(0L)
-  if (!is.null(marginal_b)) {
-    finite_bias <- marginal_b[is.finite(marginal_b)]
-    if (length(finite_bias) > 0L) {
-      hits <- abs(finite_bias) > threshold
-      if (any(hits)) flagged <- names(finite_bias)[hits]
+  hits <- which(is.finite(marginal_b) & abs(marginal_b) > threshold)
+  if (length(hits)) {
+    labels <- names(marginal_b)
+    if (is.null(labels)) labels <- rep.int("", length(marginal_b))
+    unnamed <- is.na(labels) | !nzchar(labels)
+    if (length(par) == length(labels) && !is.null(names(par))) {
+      labels[unnamed] <- names(par)[unnamed]
     }
+    unnamed <- is.na(labels) | !nzchar(labels)
+    labels[unnamed] <- paste0("parameter[", which(unnamed), "]")
+    flagged <- unname(labels[hits])
   }
 
   flags <- character(0L)
@@ -286,10 +318,8 @@ gllvmTMB_check_consistency <- function(
   if (length(flagged) > 0L && !"marginal_score_non_centred" %in% flags) {
     flags <- c(flags, "marginal_score_non_centred")
   }
-  ## When the marginal p-value is NA AND no other flag fires (no
-  ## singular-matrix warning, no per-parameter bias > threshold),
-  ## the test is inconclusive: report that explicitly rather than
-  ## falsely claiming that the score is proved centred.
+  ## When the marginal p-value is NA AND no other flag fires, the test
+  ## is inconclusive, rather than evidence of score centring.
   if (is.na(marginal_p) && length(flags) == 0L) {
     flags <- "marginal_p_value_unavailable"
   }
@@ -313,24 +343,138 @@ gllvmTMB_check_consistency <- function(
   out
 }
 
+.gllvmTMB_cc_record <- function(x) {
+  is.environment(x) || (is.list(x) && !is.data.frame(x) && is.null(dim(x)))
+}
+
+.gllvmTMB_cc_numeric <- function(x) {
+  (is.integer(x) || is.double(x)) && !is.object(x)
+}
+
+.gllvmTMB_cc_count <- function(x, minimum) {
+  .gllvmTMB_cc_numeric(x) && is.null(dim(x)) && length(x) == 1L &&
+    is.finite(x) && x >= minimum && x <= .Machine$integer.max &&
+    x == trunc(x)
+}
+
+.gllvmTMB_cc_invalid <- function(reason) {
+  cli::cli_abort(
+    c(
+      "Cannot run the consistency check: {reason}",
+      ">" = "Inspect the fitted TMB object and its numerical diagnostics with {.fn gllvmTMB_diagnose}, then refit before retrying."
+    ),
+    class = "gllvmTMB_check_consistency_invalid_state"
+  )
+}
+
 ## The TMB::checkConsistency() call, isolated so tests can supply synthetic
 ## replicates (the template has no SIMULATE block, #1582).
 .gllvmTMB_cc_raw <- function(obj, n, estimate) {
   TMB::checkConsistency(obj, n = n, estimate = estimate)
 }
 
+.gllvmTMB_cc_summary <- function(raw) {
+  summary(raw)
+}
+
+.gllvmTMB_cc_validate_scores <- function(raw) {
+  if (!is.list(raw) || is.data.frame(raw) || !is.null(dim(raw)) ||
+      !length(raw)) {
+    .gllvmTMB_cc_invalid("TMB returned no usable score replicates.")
+  }
+  gradients <- lapply(raw, function(r) {
+    if (!.gllvmTMB_cc_record(r)) {
+      .gllvmTMB_cc_invalid("TMB returned a malformed score replicate.")
+    }
+    r[["gradient"]]
+  })
+  ## Some summary-only adapters do not expose per-replicate gradients.
+  ## Retain their summary path, but never accept a partially missing set.
+  if (all(vapply(gradients, is.null, logical(1L)))) {
+    return(invisible(NULL))
+  }
+  sizes <- lengths(gradients)
+  if (any(sizes == 0L) || length(unique(sizes)) != 1L) {
+    .gllvmTMB_cc_invalid("The score gradients are missing or have inconsistent lengths.")
+  }
+  valid <- vapply(gradients, function(g) {
+    .gllvmTMB_cc_numeric(g) && (is.null(dim(g)) ||
+      (is.matrix(g) && (nrow(g) == 1L || ncol(g) == 1L))) &&
+      all(is.finite(g))
+  }, logical(1L))
+  if (!all(valid)) {
+    .gllvmTMB_cc_invalid("The score gradients must be numeric and finite.")
+  }
+  ## Compare directly rather than computing SD: finite, very large scores
+  ## can overflow a variance calculation, and tiny differences can underflow.
+  if (length(gradients) > 1L) {
+    first <- as.vector(gradients[[1L]])
+    same <- vapply(gradients[-1L], function(g) {
+      all(as.vector(g) == first)
+    }, logical(1L))
+    if (all(same)) {
+      .gllvmTMB_cc_abort_no_simulation()
+    }
+  }
+  invisible(NULL)
+}
+
+.gllvmTMB_cc_section <- function(smry, name) {
+  if (is.null(smry)) return(list())
+  if (!.gllvmTMB_cc_record(smry)) {
+    .gllvmTMB_cc_invalid("TMB returned a malformed consistency summary.")
+  }
+  section <- smry[[name]]
+  if (is.null(section)) return(list())
+  if (!.gllvmTMB_cc_record(section)) {
+    .gllvmTMB_cc_invalid(paste0("TMB returned a malformed ", name, " score summary."))
+  }
+  section
+}
+
+.gllvmTMB_cc_valid_p <- function(x) {
+  is.null(dim(x)) && length(x) == 1L &&
+    ((is.logical(x) && is.na(x)) ||
+      (.gllvmTMB_cc_numeric(x) && !is.nan(x) &&
+        (is.na(x) || (is.finite(x) && x >= 0 && x <= 1))))
+}
+
+.gllvmTMB_cc_p_value <- function(x, name) {
+  if (is.null(x) || !length(x)) return(NA_real_)
+  ## A scalar quadratic form can retain its 1-by-1 matrix dimensions in
+  ## a TMB summary. Normalize that representation, not arbitrary arrays.
+  if (is.matrix(x) && length(x) == 1L &&
+      (.gllvmTMB_cc_numeric(x) || is.logical(x))) {
+    x <- as.vector(x)
+  }
+  if (!.gllvmTMB_cc_valid_p(x)) {
+    .gllvmTMB_cc_invalid(paste0(
+      "The ", name, " score p-value must be a single probability or NA."
+    ))
+  }
+  if (is.na(x)) NA_real_ else x
+}
+
 ## TRUE when the fitted template's simulate() returns new responses; FALSE
 ## when it hands back the observed data (no SIMULATE block) or cannot run.
 .gllvmTMB_cc_simulation_available <- function(fit) {
-  td <- fit$tmb_data
-  sim <- tryCatch(
-    fit$tmb_obj$simulate(complete = TRUE),
-    error = function(e) NULL
-  )
-  if (is.null(sim) || is.null(td) || is.null(td$y) || is.null(sim$y)) {
-    return(FALSE)
-  }
-  !identical(sim$y, td$y)
+  tryCatch({
+    if (!.gllvmTMB_cc_record(fit)) return(FALSE)
+    td <- fit[["tmb_data"]]
+    obj <- fit[["tmb_obj"]]
+    if (!.gllvmTMB_cc_record(td) || !.gllvmTMB_cc_record(obj)) return(FALSE)
+    simulate <- obj[["simulate"]]
+    observed <- td[["y"]]
+    if (!is.function(simulate) || !.gllvmTMB_cc_numeric(observed) ||
+        !length(observed) || !all(is.finite(observed))) return(FALSE)
+    sim <- simulate(complete = TRUE)
+    if (!.gllvmTMB_cc_record(sim)) return(FALSE)
+    y <- sim[["y"]]
+    if (!.gllvmTMB_cc_numeric(y) || length(y) != length(observed) ||
+        !identical(dim(y), dim(observed)) || !all(is.finite(y))) return(FALSE)
+    ## Names and integer-versus-double storage are not new observations.
+    any(as.vector(y) != as.vector(observed))
+  }, error = function(e) FALSE)
 }
 
 .gllvmTMB_cc_abort_no_simulation <- function(call = rlang::caller_env()) {
@@ -346,9 +490,50 @@ gllvmTMB_check_consistency <- function(
   )
 }
 
+.gllvmTMB_cc_validate_print <- function(x) {
+  ## Only fields needed for the main display are required. Older and
+  ## summary-only objects may omit the optional marginal-bias section.
+  required <- c(
+    "n_sim", "marginal_p_value", "joint_p_value", "diagnostics",
+    "flagged_parameters", "threshold"
+  )
+  valid <- inherits(x, "gllvmTMB_check_consistency") && is.list(x) &&
+    !is.data.frame(x) && is.null(dim(x)) && !anyDuplicated(names(x)) &&
+    all(required %in% names(x))
+  if (valid) {
+    diagnostics <- x[["diagnostics"]]
+    flagged <- x[["flagged_parameters"]]
+    threshold <- x[["threshold"]]
+    bias <- x[["marginal_bias", exact = TRUE]]
+    valid <- .gllvmTMB_cc_count(x[["n_sim"]], 2L) &&
+      .gllvmTMB_cc_valid_p(x[["marginal_p_value"]]) &&
+      .gllvmTMB_cc_valid_p(x[["joint_p_value"]]) &&
+      is.character(diagnostics) && is.null(dim(diagnostics)) &&
+      length(diagnostics) > 0L && !anyNA(diagnostics) &&
+      all(nzchar(diagnostics)) &&
+      is.character(flagged) && is.null(dim(flagged)) &&
+      !anyNA(flagged) && all(nzchar(flagged)) &&
+      .gllvmTMB_cc_numeric(threshold) && is.null(dim(threshold)) &&
+      length(threshold) == 1L && is.finite(threshold) && threshold >= 0 &&
+      (is.null(bias) || (.gllvmTMB_cc_numeric(bias) && is.null(dim(bias)) &&
+        !any(is.infinite(bias)) && !any(is.nan(bias))))
+  }
+  if (!valid) {
+    cli::cli_abort(
+      c(
+        "Malformed {.cls gllvmTMB_check_consistency} object: missing or invalid diagnostic fields.",
+        ">" = "Print the unmodified result returned by {.fn gllvmTMB_check_consistency}."
+      ),
+      class = "gllvmTMB_check_consistency_invalid_print"
+    )
+  }
+  invisible(NULL)
+}
+
 #' @export
 #' @keywords internal
 print.gllvmTMB_check_consistency <- function(x, ...) {
+  .gllvmTMB_cc_validate_print(x)
   cli::cli_h1("gllvmTMB Laplace-consistency check")
   cli::cli_bullets(c(
     "*" = "n_sim: {x$n_sim}",
@@ -374,9 +559,10 @@ print.gllvmTMB_check_consistency <- function(x, ...) {
       )
     }
   }
-  if (length(x$marginal_bias) > 0L) {
+  bias <- x[["marginal_bias", exact = TRUE]]
+  if (length(bias) > 0L) {
     cli::cli_h2("Marginal bias per parameter")
-    print(round(x$marginal_bias, 4L))
+    print(round(bias, 4L))
   }
   invisible(x)
 }

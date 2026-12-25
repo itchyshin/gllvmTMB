@@ -45,11 +45,11 @@ equal-distance projection and document the unit.
 
 \subsection{In new code}{
 
-For one coefficient per response column, new code should use
+For one coefficient per response column in Gaussian data, new code should use
 \code{\link[=spatial_coef]{spatial_coef()}}, which also fits random intercepts and accepts wide data. It
 gives the same model as this helper when written as
 \code{spatial_coef(0 + x | trait, mesh = mesh)}.
-Extract that fit with \code{level = "column_coef"}.
+Extract the new fit with \code{level = "column_coef"}.
 }
 }
 \examples{

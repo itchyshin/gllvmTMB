@@ -592,9 +592,11 @@ mesh with \code{rho = 1}. All five support Gaussian point models in long and
 mixtures, and interval inference remain unavailable.
 
 The older helpers \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}},
-\code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}} fit slopes only, to Gaussian
-long-format data. They still work; for one coefficient per response column,
-new code uses the coefficient helpers.
+\code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}} still work. With the response-column
+factor on the right side, as in \code{slope(x | trait)}, they fit slopes only, to
+Gaussian long-format data; there, new code uses the coefficient helpers.
+With another grouping column on the right side, \code{\link[=phylo_slope]{phylo_slope()}} and
+\code{\link[=animal_slope]{animal_slope()}} also take non-Gaussian and \code{traits(...)} wide data.
 
 With a single ordinary \code{\link[=latent]{latent()}} term, \code{d = "auto"} calls \code{\link[=select_lv]{select_lv()}}
 to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses

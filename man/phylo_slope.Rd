@@ -55,12 +55,15 @@ the resolved response-column factor on the RHS.
 
 \subsection{In new code}{
 
-For one coefficient per response column, new code should use
+For one coefficient per response column in Gaussian data, new code should use
 \code{\link[=phylo_coef]{phylo_coef()}}, which also fits random intercepts and accepts wide data. It
 gives the same model as this helper when written as
-\code{phylo_coef(0 + x | trait, tree = tree, rho = 1)}. There is no
-such form for a right side other than the response-column factor.
-Extract that fit with \code{level = "column_coef"}.
+\code{phylo_coef(0 + x | trait, tree = tree, rho = 1)}.
+The same call also replaces this helper when the right side is a grouping
+column that copies the response-column labels. There is no such form for other
+grouping columns, or for non-Gaussian data, which this helper fits only with a
+grouping column on the right side.
+Extract the new fit with \code{level = "column_coef"}.
 }
 }
 \examples{

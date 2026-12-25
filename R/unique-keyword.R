@@ -1,8 +1,7 @@
-## Documentation-only stub for the `diag()` covstruct keyword used inside
-## gllvmTMB() formulas. The actual machinery lives in the TMB template
-## (src/gllvmTMB.cpp) and in fit-multi.R; this function body
-## is never called — its only purpose is to make `?diag_re` return real
-## documentation and to put `diag()` on the package's reference page.
+## Documentation-only stub for the legacy `unique()` formula keyword.
+## The formula parser and fitting machinery implement this syntax. Keep the
+## existing diag_re help topic and alias without defining a function that
+## would mask base::unique().
 
 #' Trait-specific unique variance term: `unique(0 + trait | group)`
 #'
@@ -173,11 +172,10 @@
 #'
 #' ## Note on the function name
 #'
-#' R's base [base::diag()] returns the diagonal of a matrix. The
-#' formula keyword `unique(0 + trait | group)` inside a `gllvmTMB()`
-#' formula is recognised by the formula parser at fit time; it is
-#' **not** a call to [base::diag()]. This help page documents the
-#' formula keyword.
+#' R's [base::unique()] removes duplicate elements or rows. The formula
+#' keyword `unique(0 + trait | group)` inside a `gllvmTMB()` formula is
+#' recognised by the formula parser at fit time; it is **not** a call to
+#' [base::unique()]. This help page documents the formula keyword.
 #'
 #' @param formula A formula of the form `0 + trait | group` (LHS
 #'   is the response factor — typically `0 + trait`; RHS is the

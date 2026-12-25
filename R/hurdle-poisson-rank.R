@@ -70,30 +70,79 @@ hurdle_nbinom2 <- function() {
 }
 
 .lv_is_hurdle_rank_family <- function(family) {
-  inherits(family, c("gllvmTMB_hurdle_poisson_family", "gllvmTMB_hurdle_nbinom2_family"))
+  if (missing(family) || !is.list(family) || !inherits(family, "family") ||
+      !identical(family[["link"]], c("logit", "log"))) {
+    return(FALSE)
+  }
+  poisson <- inherits(family, "gllvmTMB_hurdle_poisson_family")
+  nb2 <- inherits(family, "gllvmTMB_hurdle_nbinom2_family")
+  xor(poisson, nb2) &&
+    identical(family[["family"]], if (nb2) "hurdle_nbinom2" else "hurdle_poisson")
 }
 
-.lv_hurdle_is_nb2 <- function(family) inherits(family, "gllvmTMB_hurdle_nbinom2_family")
+.lv_hurdle_is_nb2 <- function(family) {
+  !missing(family) && .lv_is_hurdle_rank_family(family) &&
+    inherits(family, "gllvmTMB_hurdle_nbinom2_family")
+}
 
 .lv_hurdle_is_beta <- function(family) {
-  inherits(family, "family") && isTRUE(family$delta) &&
-    identical(family$family, c("binomial", "Beta"))
+  !missing(family) && is.list(family) && inherits(family, "family") &&
+    isTRUE(family[["delta"]]) &&
+    identical(family[["family"]], c("binomial", "Beta"))
 }
 
 .lv_hurdle_label <- function(family) {
   if (.lv_hurdle_is_beta(family)) return("Hurdle Beta")
+  if (!.lv_is_hurdle_rank_family(family)) {
+    cli::cli_abort(c(
+      "{.arg family} must be a supported hurdle family.",
+      ">" = "Use {.fn hurdle_poisson}, {.fn hurdle_nbinom2}, or a hurdle Beta family."
+    ))
+  }
   if (.lv_hurdle_is_nb2(family)) "Hurdle NB2" else "Hurdle Poisson"
 }
 
 .lv_hurdle_occurrence <- function(responses, label, count = TRUE) {
+  if (missing(label) || !is.character(label) || length(label) != 1L ||
+      !is.null(dim(label)) || is.na(label) || !nzchar(trimws(label))) {
+    cli::cli_abort(c(
+      "{.arg label} must be one non-empty string.",
+      ">" = "Supply the name of the hurdle family."
+    ))
+  }
+  if (!is.logical(count) || length(count) != 1L || !is.null(dim(count)) || is.na(count)) {
+    cli::cli_abort(c(
+      "{.arg count} must be a single non-missing logical value.",
+      ">" = "Use {.code TRUE} for counts or {.code FALSE} for proportions."
+    ))
+  }
+  if (!missing(responses) && inherits(responses, "Matrix")) {
+    responses <- as.matrix(responses)
+  }
+  if (missing(responses) || !is.matrix(responses) || !is.numeric(responses) ||
+      !length(responses) || any(is.nan(responses)) || any(is.infinite(responses)) ||
+      any(responses < 0, na.rm = TRUE) ||
+      (count && any(responses != floor(responses), na.rm = TRUE)) ||
+      (!count && any(responses > 1, na.rm = TRUE))) {
+    cli::cli_abort(c(
+      "{.arg responses} must be a non-empty numeric matrix of non-negative counts or proportions.",
+      ">" = "Supply whole counts or proportions in [0, 1], using {.code NA} for unmeasured cells."
+    ))
+  }
   measured <- colSums(!is.na(responses))
   positive <- colSums(responses > 0, na.rm = TRUE)
   if (any(positive == 0L | positive == measured)) {
     amount <- if (count) "counts" else "proportions"
-    stop(label, " requires zeros and positive ", amount, " for every trait.", call. = FALSE)
+    cli::cli_abort(c(
+      "{label} requires zeros and positive {amount} for every trait.",
+      ">" = "Include at least one measured zero and one positive observation for each trait."
+    ))
   }
   if (count && any(colSums(responses > 1L, na.rm = TRUE) == 0L)) {
-    stop(label, " requires a count above one for every trait.", call. = FALSE)
+    cli::cli_abort(c(
+      "{label} requires a count above one for every trait.",
+      ">" = "Include at least one measured count greater than one for each trait."
+    ))
   }
   probability <- positive / measured
   data.frame(trait = colnames(responses), measured = unname(measured), positive = unname(positive),
@@ -102,14 +151,18 @@ hurdle_nbinom2 <- function() {
 }
 
 .lv_hurdle_fit <- function(family, positive_fit, occurrence, responses, groups) {
+  label <- .lv_hurdle_label(family)
   observed <- !is.na(responses)
   positive <- observed & responses > 0
   beta <- .lv_hurdle_is_beta(family)
-  if (!isTRUE(stats::nobs(positive_fit) == sum(positive))) {
+  retained <- tryCatch(stats::nobs(positive_fit), error = function(e) NULL)
+  if (!is.numeric(retained) || length(retained) != 1L || !is.finite(retained) ||
+      !isTRUE(retained == sum(positive))) {
     component <- if (beta) "Beta" else "count"
-    stop(.lv_hurdle_label(family), " ", component,
-         " fit did not retain the expected number of positive cells.",
-         call. = FALSE)
+    cli::cli_abort(c(
+      "{label} {component} fit did not retain the expected number of positive cells.",
+      ">" = "Refit the positive component using exactly the measured positive cells."
+    ))
   }
   fit_class <- if (beta) {
     "gllvmTMB_hurdle_beta"
@@ -124,7 +177,21 @@ hurdle_nbinom2 <- function() {
 }
 
 .lv_hurdle_positive_fit <- function(fit) {
-  if (inherits(fit, "gllvmTMB_hurdle_beta")) fit$positive_fit else fit$count_fit
+  if (missing(fit) || !is.list(fit)) {
+    cli::cli_abort(c(
+      "{.arg fit} must be a hurdle fit with a positive component.",
+      ">" = "Supply a fitted hurdle model rather than a family specification."
+    ))
+  }
+  component <- if (inherits(fit, "gllvmTMB_hurdle_beta")) "positive_fit" else "count_fit"
+  positive <- fit[[component]]
+  if (is.null(positive) || (!is.list(positive) && !is.environment(positive) && !isS4(positive))) {
+    cli::cli_abort(c(
+      "The hurdle fit has no usable positive component.",
+      ">" = "Refit the hurdle model and retain its {.field {component}} component."
+    ))
+  }
+  positive
 }
 
 .lv_hurdle_blocked_score <- function(fit, responses, counts, training, groups, kernel) {

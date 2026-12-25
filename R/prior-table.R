@@ -38,6 +38,9 @@
     if (any(vapply(selectors, function(nm) nzchar(x[[nm]][[i]]), logical(1)))) {
       .gllvmTMB_abort_prior_table("GLLVM prior tables do not support group, block, or resp selectors")
     }
+    if (cls != "unique_variance" && (nzchar(trait) || nzchar(kernel))) {
+      .gllvmTMB_abort_prior_table("trait and kernel selectors are only supported for unique_variance rows")
+    }
     match <- regmatches(x$prior[[i]], regexec(pattern, x$prior[[i]], perl = TRUE))[[1L]]
     if (!length(match)) {
       if (grepl("^\\s*[A-Za-z][A-Za-z0-9_]*\\s*\\(", x$prior[[i]]) &&
@@ -84,9 +87,6 @@
       rate <- args[[2L]] / args[[1L]]
       if (!is.finite(rate) || rate <= 0) {
         .gllvmTMB_abort_prior_table("Gamma residual-SD parameters must imply a finite positive rate")
-      }
-      if (nzchar(trait) || nzchar(kernel)) {
-        .gllvmTMB_abort_prior_table("trait and kernel selectors are only supported for unique_variance rows")
       }
     } else if (cls == "unique_variance") {
       if (kind != "gamma") {

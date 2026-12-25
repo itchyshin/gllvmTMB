@@ -30,11 +30,7 @@ add_utm_columns <- function(
     ))
   }
   .gllvm_validate_coordinate_names(dat, ll_names, "ll_names")
-  if (
-    !is.character(utm_names) ||
-      length(utm_names) != 2L ||
-      anyDuplicated(utm_names)
-  ) {
+  if (!.gllvm_valid_coordinate_names(utm_names)) {
     cli::cli_abort(c(
       "{.arg utm_names} must contain two distinct output names.",
       ">" = "Pass e.g. {.code utm_names = c(\"X\", \"Y\")} (the default)."
@@ -52,15 +48,28 @@ add_utm_columns <- function(
     cli::cli_warn("{.arg ll_names} should be longitude followed by latitude.")
   }
   units <- match.arg(units)
-  coordinates <- as.matrix(dat[, ll_names, drop = FALSE])
-  if (!is.numeric(coordinates) || any(!is.finite(coordinates))) {
+  if (!.gllvm_finite_coordinate_columns(dat, ll_names)) {
     cli::cli_abort(c(
       "Longitude and latitude columns must be finite numeric values.",
       ">" = "Check {.arg ll_names} points at the right columns, and drop or impute rows with NA/Inf coordinates first."
     ))
   }
-  points <- sf::st_as_sf(dat, coords = ll_names, crs = ll_crs, remove = FALSE)
+  # An existing sf geometry need not describe the requested coordinates.
+  coordinates <- data.frame(
+    longitude = dat[[ll_names[[1L]]]],
+    latitude = dat[[ll_names[[2L]]]]
+  )
+  points <- sf::st_as_sf(coordinates, coords = c("longitude", "latitude"), crs = ll_crs)
   transformed <- sf::st_coordinates(sf::st_transform(points, utm_crs))
+  if (
+    nrow(transformed) != nrow(dat) || ncol(transformed) < 2L ||
+      any(!is.finite(transformed[, 1:2, drop = FALSE]))
+  ) {
+    cli::cli_abort(c(
+      "The coordinate transformation did not produce two finite coordinates per row.",
+      ">" = "Check the input coordinates, {.arg ll_crs}, and {.arg utm_crs}."
+    ))
+  }
   multiplier <- if (identical(units, "km")) 1 / 1000 else 1
   dat[[utm_names[[1L]]]] <- transformed[, 1L] * multiplier
   dat[[utm_names[[2L]]]] <- transformed[, 2L] * multiplier
@@ -78,10 +87,7 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
   longitude <- dat[[ll_names[[1L]]]]
   latitude <- dat[[ll_names[[2L]]]]
   if (
-    !is.numeric(longitude) ||
-      !is.numeric(latitude) ||
-      any(!is.finite(longitude)) ||
-      any(!is.finite(latitude)) ||
+    !.gllvm_finite_coordinate_columns(dat, ll_names) ||
       any(longitude < -180 | longitude > 180) ||
       any(latitude < -90 | latitude > 90)
   ) {
@@ -103,13 +109,9 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
       "North and south latitudes detected; using the predominant hemisphere."
     )
   }
-  predominant_zone <- as.integer(names(sort(table(zone), decreasing = TRUE))[[
-    1L
-  ]])
-  predominant_north <- as.logical(names(sort(
-    table(northern),
-    decreasing = TRUE
-  ))[[1L]])
+  # Preserve the table-order tie break: lower zone and southern hemisphere.
+  predominant_zone <- which.max(tabulate(zone, nbins = 60L))
+  predominant_north <- sum(northern) > sum(!northern)
   epsg <- if (predominant_north) {
     32600L + predominant_zone
   } else {
@@ -121,6 +123,24 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
   as.numeric(epsg)
 }
 
+.gllvm_valid_coordinate_names <- function(x) {
+  is.character(x) && is.null(dim(x)) && length(x) == 2L &&
+    !anyNA(x) && all(nzchar(x)) && !anyDuplicated(x)
+}
+
+.gllvm_unambiguous_columns <- function(data, columns) {
+  all(columns %in% names(data)) &&
+    !any(columns %in% names(data)[duplicated(names(data))])
+}
+
+.gllvm_finite_coordinate_columns <- function(data, columns) {
+  all(vapply(columns, function(column) {
+    x <- data[[column]]
+    is.numeric(x) && is.null(dim(x)) && length(x) == nrow(data) &&
+      all(is.finite(x))
+  }, logical(1)))
+}
+
 .gllvm_validate_coordinate_names <- function(dat, coordinate_names, argument) {
   if (!is.data.frame(dat) || !nrow(dat)) {
     cli::cli_abort(c(
@@ -129,10 +149,8 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
     ))
   }
   if (
-    !is.character(coordinate_names) ||
-      length(coordinate_names) != 2L ||
-      anyDuplicated(coordinate_names) ||
-      !all(coordinate_names %in% names(dat))
+    !.gllvm_valid_coordinate_names(coordinate_names) ||
+      !.gllvm_unambiguous_columns(dat, coordinate_names)
   ) {
     cli::cli_abort(c(
       "{.arg {argument}} must name two distinct columns in {.arg dat}.",

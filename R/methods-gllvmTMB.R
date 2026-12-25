@@ -730,7 +730,7 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 ## Validate that a `predict(..., se.fit = TRUE)` request is one this
 ## function can currently answer. Kept separate from the SE computation
 ## itself so the guard runs (and fails fast) before any prediction work.
-.gllvmTMB_predict_se_guard <- function(object, newdata) {
+.gllvmTMB_predict_se_guard <- function(object, newdata, re_form = ~.) {
   if (!is.null(object$tmb_data$tab_delta)) {
     cli::cli_abort(c(
       "Prediction standard errors are currently unavailable for cover fits.",
@@ -740,10 +740,20 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   .gllvmTMB_mspl_assert_inference(object, "predict(se.fit = TRUE)")
   .gllvmTMB_require_unweighted_inference(object, "predict(se.fit = TRUE)")
   if (!is.null(newdata)) {
-    cli::cli_abort(c(
-      "{.code se.fit = TRUE} is not yet supported together with {.arg newdata}.",
-      "i" = "Standard errors are currently only available for the training rows ({.code newdata = NULL})."
-    ), class = "gllvmTMB_predict_se_newdata_unsupported")
+    ## Quiet check: `predict()` itself warns later on an unsupported
+    ## `re_form`. The guard only needs to know whether this call asked
+    ## for the fixed-effects-only predictor.
+    re_zero <- (inherits(re_form, "formula") &&
+      identical(gsub("[[:space:]]", "", paste(deparse(re_form), collapse = "")), "~0")) ||
+      (length(re_form) == 1L && is.na(re_form)) ||
+      (is.numeric(re_form) && length(re_form) == 1L && isTRUE(re_form == 0))
+    if (re_zero || !.gllvmTMB_predict_spde_map_se_supported(object)) {
+      cli::cli_abort(c(
+        "{.code se.fit = TRUE} is not yet supported together with {.arg newdata} for this fit.",
+        "i" = "Training-row {.code se.fit} is fixed-effect-only and is not a map interval. Random-effect-aware {.code se.fit} on {.arg newdata} is available only for ordinary intercept-only spatial SPDE fits with the default {.code re_form}.",
+        ">" = "Use {.code predict(fit, se.fit = TRUE)} on the training rows, or refit with a single intercept-only {.fn spatial_indep} / {.fn spatial_dep} / {.fn spatial_latent} term and call {.code predict(fit, newdata = grid, se.fit = TRUE)}."
+      ), class = "gllvmTMB_predict_se_newdata_unsupported")
+    }
   }
   if (!is.null(object$tmb_data$family_id_vec) &&
         any(object$tmb_data$family_id_vec == 16L)) {
@@ -818,6 +828,187 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   Xf <- X_fix[, free, drop = FALSE]
   var_eta <- rowSums((Xf %*% V) * Xf)
   sqrt(pmax(var_eta, 0))
+}
+
+## Ordinary intercept-only SPDE fits whose linear predictor at a new
+## in-hull coordinate is a linear functional of parameters in the joint
+## precision: eta = x'b + A_new omega (per-trait fields) and/or
+## Lambda_spde * (A_new omega_lv). Other random-effect tiers, slope
+## engines, AGHQ, and rho-attenuated spatial sources stay refused.
+.gllvmTMB_predict_spde_map_se_supported <- function(object) {
+  if (!isTRUE(object$use$spde)) {
+    return(FALSE)
+  }
+  if (isTRUE(object$temporal$active) || isTRUE(object$aghq$used)) {
+    return(FALSE)
+  }
+  if (!is.null(object$source_strength) &&
+        identical(object$source_strength$source, "spatial")) {
+    return(FALSE)
+  }
+  td <- object$tmb_data
+  if (!is.list(td)) {
+    return(FALSE)
+  }
+  ## Active tiers are the template `use_*` switches, not `fit$use` mode
+  ## descriptors. Any switch other than intercept-only `use_spde` is a
+  ## different regime (Design 129 B/C) and stays refused.
+  flags <- setdiff(grep("^use_", names(td), value = TRUE), c("use_aghq", "use_spde"))
+  is_on <- vapply(flags, function(n) {
+    v <- td[[n]]
+    length(v) == 1L && !is.na(v) && isTRUE(as.integer(v) == 1L)
+  }, logical(1))
+  if (any(is_on)) {
+    return(FALSE)
+  }
+  TRUE
+}
+
+## Joint-precision delta-method SE of the SPDE linear predictor at
+## `newdata` rows. kappa, tau, and dispersion enter as plug-ins, matching
+## Design 129 regime A. Coverage of this quantity has not been measured.
+.gllvmTMB_predict_se_newdata_spde <- function(object, nd, X_new) {
+  n <- nrow(nd)
+  se <- rep(NA_real_, n)
+  if (n < 1L) {
+    return(se)
+  }
+  if (!isTRUE(object$sd_report$pdHess)) {
+    cli::cli_warn(c(
+      "Fit's Hessian is not positive-definite at the optimum.",
+      "i" = "Returning {.code NA} standard errors -- Wald inference is unavailable for this fit."
+    ))
+    return(se)
+  }
+
+  A <- .gllvmTMB_spde_newdata_projector(object, nd)
+  if (is.null(A)) {
+    cli::cli_abort(c(
+      "Random-effect-aware prediction standard errors need mesh coordinates in {.arg newdata}.",
+      ">" = "Supply the fitted coordinate columns used by {.fn make_mesh}."
+    ), class = "gllvmTMB_predict_se_newdata_coords_missing")
+  }
+
+  sdr_joint <- .gllvmTMB_sdreport_loading_ridge(
+    object$tmb_obj, object$opt$par,
+    object$aghq$ridge_tau %||% Inf, getJointPrecision = TRUE
+  )
+  Q <- sdr_joint$jointPrecision
+  if (is.null(Q)) {
+    cli::cli_abort(c(
+      "Random-effect-aware {.code se.fit} requires a joint precision from {.fn sdreport}.",
+      "i" = "{.fn TMB::sdreport} did not return a {.field jointPrecision} block for this fit.",
+      ">" = "Refit with {.code control = gllvmTMBcontrol(se = TRUE)} and retry."
+    ), class = "gllvmTMB_predict_se_joint_precision_unavailable")
+  }
+  par_names <- rownames(Q)
+  if (is.null(par_names)) {
+    par_names <- names(object$tmb_obj$env$last.par.best)
+  }
+
+  status <- .gllvmTMB_xcoef_status(object)
+  free <- status != "fixed"
+  train_cols <- object$X_fix_names %||% character(0)
+  bfix_pos <- which(par_names == "b_fix")
+  if (length(bfix_pos) != sum(free)) {
+    cli::cli_abort(c(
+      "Could not align the {.field b_fix} block in the joint precision with the free fixed-effect columns.",
+      "i" = "Expected {sum(free)} free {.field b_fix} entries; found {length(bfix_pos)}.",
+      ">" = "Refit the model; do not attach an {.field sd_report} from another fit."
+    ), class = "gllvmTMB_predict_se_joint_block_mismatch")
+  }
+
+  trait_col <- object$trait_col %||% "trait"
+  if (!trait_col %in% names(nd)) {
+    cli::cli_abort(c(
+      "Random-effect-aware prediction standard errors need the fitted trait column in {.arg newdata}.",
+      ">" = "Add {.field {trait_col}} to {.arg newdata} with the training levels."
+    ), class = "gllvmTMB_predict_se_newdata_trait_missing")
+  }
+  tr_id <- as.integer(nd[[trait_col]])
+  n_mesh <- ncol(A)
+  n_traits <- object$n_traits
+  lv_k <- as.integer(object$tmb_data$spde_lv_k %||% 0L)
+  lv_unique <- as.integer(object$tmb_data$spde_lv_unique %||% 0L)
+
+  W <- Matrix::Matrix(0, nrow = length(par_names), ncol = n, sparse = TRUE)
+  if (length(bfix_pos) && length(train_cols)) {
+    Xf <- as.matrix(X_new[, train_cols, drop = FALSE][, free, drop = FALSE])
+    W[bfix_pos, ] <- t(Xf)
+  }
+
+  par <- object$tmb_obj$env$last.par.best
+  if (lv_k == 0L || lv_unique == 1L) {
+    omega_pos <- which(par_names == "omega_spde")
+    if (length(omega_pos) != n_mesh * n_traits) {
+      cli::cli_abort(c(
+        "Could not align the {.field omega_spde} block in the joint precision.",
+        "i" = "Expected {n_mesh * n_traits} mesh-by-trait field entries; found {length(omega_pos)}.",
+        ">" = "Refit the spatial model and retry {.code se.fit = TRUE}."
+      ), class = "gllvmTMB_predict_se_joint_block_mismatch")
+    }
+    omega_mat <- matrix(omega_pos, nrow = n_mesh, ncol = n_traits)
+    A_dense <- as.matrix(A)
+    for (i in seq_len(n)) {
+      t1 <- tr_id[i]
+      if (is.na(t1) || t1 < 1L || t1 > n_traits) next
+      W[omega_mat[, t1], i] <- W[omega_mat[, t1], i] + A_dense[i, ]
+    }
+  }
+  if (lv_k > 0L) {
+    omega_lv_pos <- which(par_names == "omega_spde_lv")
+    theta_pos <- which(par_names == "theta_rr_spde_lv")
+    expected_theta <- n_traits * lv_k - (lv_k * (lv_k - 1L)) %/% 2L
+    if (length(omega_lv_pos) != n_mesh * lv_k) {
+      cli::cli_abort(c(
+        "Could not align the {.field omega_spde_lv} block in the joint precision.",
+        "i" = "Expected {n_mesh * lv_k} shared-field entries; found {length(omega_lv_pos)}.",
+        ">" = "Refit the spatial model and retry {.code se.fit = TRUE}."
+      ), class = "gllvmTMB_predict_se_joint_block_mismatch")
+    }
+    if (length(theta_pos) != expected_theta) {
+      cli::cli_abort(c(
+        "Could not align the {.field theta_rr_spde_lv} block in the joint precision.",
+        "i" = "Expected {expected_theta} free spatial loading entries; found {length(theta_pos)}.",
+        ">" = "Refit the spatial model and retry {.code se.fit = TRUE}."
+      ), class = "gllvmTMB_predict_se_joint_block_mismatch")
+    }
+    Lambda <- as.matrix(object$report$Lambda_spde)
+    theta_map <- .gllvmTMB_rr_loading_theta_positions(n_traits, lv_k)
+    omega_lv <- matrix(
+      par[names(par) == "omega_spde_lv"], nrow = n_mesh, ncol = lv_k
+    )
+    A_lv <- as.matrix(A %*% omega_lv)
+    omega_lv_mat <- matrix(omega_lv_pos, nrow = n_mesh, ncol = lv_k)
+    A_dense <- as.matrix(A)
+    for (i in seq_len(n)) {
+      t1 <- tr_id[i]
+      if (is.na(t1) || t1 < 1L || t1 > n_traits) next
+      for (k in seq_len(lv_k)) {
+        W[omega_lv_mat[, k], i] <- W[omega_lv_mat[, k], i] +
+          Lambda[t1, k] * A_dense[i, ]
+        packed <- theta_map[t1, k]
+        if (!is.na(packed)) {
+          W[theta_pos[packed], i] <- W[theta_pos[packed], i] + A_lv[i, k]
+        }
+      }
+    }
+  }
+
+  solved <- tryCatch(
+    Matrix::solve(Q, W),
+    error = function(e) {
+      cli::cli_abort(c(
+        "The joint-precision solve for map standard errors failed.",
+        "x" = conditionMessage(e),
+        ">" = "Refit with {.code control = gllvmTMBcontrol(se = TRUE)} and retry, or use {.code se.fit = FALSE}."
+      ), class = "gllvmTMB_predict_se_joint_precision_unavailable")
+    }
+  )
+  var_eta <- as.numeric(Matrix::colSums(W * solved))
+  ok <- is.finite(var_eta) & !is.na(tr_id)
+  se[ok] <- sqrt(pmax(var_eta[ok], 0))
+  se
 }
 
 ## Map internal flag names to user-facing printed labels.
@@ -4028,10 +4219,17 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #'   linear predictor directly; `type = "response"` multiplies it by the
 #'   local derivative of the per-row inverse link (the standard
 #'   delta-method transform), so it approximates the SE of the
-#'   inverse-link fitted value, not an exact one. Currently only
-#'   supported for `newdata = NULL` (training rows), non-`multinomial()`
-#'   fits, fits without an active `mi()` missing-covariate model, and fits with
-#'   unit likelihood weights. A non-unit weighted objective has no certified
+#'   inverse-link fitted value, not an exact one.
+#'   Training-row `se.fit` (`newdata = NULL`) is the fixed-effect-only
+#'   quantity above. On `newdata`, `se.fit = TRUE` is available only for an
+#'   ordinary intercept-only spatial SPDE fit (one `spatial_*()` field, no
+#'   other random-effect tier) with the default `re_form`. That route
+#'   rebuilds `A_proj` at the new coordinates and propagates joint
+#'   fixed-plus-field uncertainty; it is **not** a calibrated map interval,
+#'   and `kappa` / `tau` enter as plug-ins. Other `newdata` fits still
+#'   refuse `se.fit`. Also unsupported: `multinomial()` fits, fits with an
+#'   active `mi()` missing-covariate model, and fits with non-unit
+#'   likelihood weights. A non-unit weighted objective has no certified
 #'   prediction-standard-error route.
 #' @param ... Additional arguments are ignored with a warning, except
 #'   `re.form` which is accepted as an alias of `re_form` (lme4 / glmmTMB
@@ -4082,7 +4280,7 @@ predict.gllvmTMB_multi <- function(
     ), class = "gllvmTMB_temporal_predict_newdata")
   }
   if (isTRUE(se.fit)) {
-    .gllvmTMB_predict_se_guard(object, newdata)
+    .gllvmTMB_predict_se_guard(object, newdata, re_form = re_form)
   }
   ## Tier-1 fence (Design 83): a multinomial() fit stores K-1 category-contrast
   ## pseudo-trait rows; the response scale is a per-observation softmax over
@@ -4105,6 +4303,8 @@ predict.gllvmTMB_multi <- function(
   ## the package's DEFAULT calling convention `predict(fit, re_form = ~0)`
   ## silently returned the full conditional predictor.
   re_zero <- .gllvmTMB_re_form_is_zero(re_form)
+  nd_for_se <- NULL
+  X_for_se <- NULL
   if (!is.null(newdata) && !re_zero &&
       isTRUE((object$tmb_data$n_kernel_tiers %||% 0L) > 0L)) {
     cli::cli_abort(c(
@@ -4244,6 +4444,8 @@ predict.gllvmTMB_multi <- function(
     ## rows is re-evaluated separately against `nd`.
     eta <- .gllvmTMB_predict_fixed_eta(object, X_new) +
       .gllvmTMB_offset_newdata(object, nd)
+    nd_for_se <- nd
+    X_for_se <- X_new
 
     ## Random-effect contributions for KNOWN sites / species ----------------
     if (!re_zero) {
@@ -4875,44 +5077,127 @@ predict.gllvmTMB_multi <- function(
     }
   }
   if (isTRUE(se.fit)) {
-    ## `.gllvmTMB_predict_se_guard()` already required `newdata = NULL`, so
-    ## `eta` here is the training-row link-scale predictor built above --
-    ## untouched by the `type == "response"` block, which only overwrites
-    ## `out$est`, not the local `eta`.
-    se_link <- .gllvmTMB_predict_se_link(object)
+    ## Training rows keep the historical fixed-effect-only SE. Newdata
+    ## rows that passed the guard use the joint-precision SPDE route.
+    if (!is.null(newdata)) {
+      se_link <- .gllvmTMB_predict_se_newdata_spde(object, nd_for_se, X_for_se)
+    } else {
+      se_link <- .gllvmTMB_predict_se_link(object)
+    }
     if (type == "response") {
-      fid_vec <- object$tmb_data$family_id_vec
-      lid_vec <- object$tmb_data$link_id_vec
-      if (!is.null(fid_vec) && length(fid_vec) == length(eta)) {
-        tids_se <- object$tmb_data$trait_id
-        zi_row_se <- if (!is.null(object$report$zi) && !is.null(tids_se) &&
-                         length(tids_se) == length(fid_vec)) {
-          object$report$zi[tids_se + 1L]
+      if (!is.null(newdata)) {
+        per_row <- .gllvmTMB_newdata_family_ids(object, nd_for_se)
+        if (!is.null(per_row)) {
+          zi_row_se <- if (!is.null(object$report$zi) &&
+                           !is.null(object$trait_col) &&
+                           object$trait_col %in% names(out)) {
+            tr_nd <- as.integer(out[[object$trait_col]])
+            out_zi <- rep(NA_real_, length(tr_nd))
+            in_range <- !is.na(tr_nd) & tr_nd >= 1L &
+              tr_nd <= length(object$report$zi)
+            out_zi[in_range] <- object$report$zi[tr_nd[in_range]]
+            out_zi
+          } else {
+            NULL
+          }
+          tr_tab <- match(
+            as.character(out[[object$trait_col]]),
+            levels(object$data[[object$trait_col]])
+          )
+          deriv <- .dlinkinv_per_row(
+            eta, per_row$fid, per_row$lid,
+            sigma_eps = object$report$sigma_eps,
+            zi = zi_row_se
+          )
+          deriv <- .gllvmTMB_ordinal_expected_category(
+            object, deriv, eta, per_row$fid, tr_tab, deriv = TRUE
+          )
+          out$se.fit <- se_link * abs(deriv)
+        } else if (!is.null(object$tmb_data$family_id_vec) &&
+                     !is.null(object$tmb_data$trait_id) &&
+                     !is.null(object$trait_col) &&
+                     object$trait_col %in% names(out)) {
+          fid_vec <- object$tmb_data$family_id_vec
+          lid_vec <- object$tmb_data$link_id_vec
+          tids_train <- object$tmb_data$trait_id
+          n_tr <- nlevels(object$data[[object$trait_col]])
+          fid_by_trait <- integer(n_tr)
+          lid_by_trait <- integer(n_tr)
+          for (t in seq_len(n_tr)) {
+            rows_t <- which((tids_train + 1L) == t)
+            if (length(rows_t) == 0L) {
+              fid_by_trait[t] <- fid_vec[1L]
+              lid_by_trait[t] <- lid_vec[1L]
+            } else {
+              fid_by_trait[t] <- .modal_integer_id(
+                fid_vec[rows_t], fallback = fid_vec[1L]
+              )
+              lid_by_trait[t] <- .modal_integer_id(
+                lid_vec[rows_t], fallback = lid_vec[1L]
+              )
+            }
+          }
+          tr_out <- as.integer(out[[object$trait_col]])
+          tr_out[is.na(tr_out)] <- 1L
+          zi_by_trait <- if (!is.null(object$report$zi) &&
+                             length(object$report$zi) == n_tr) {
+            object$report$zi
+          } else {
+            rep(NA_real_, n_tr)
+          }
+          deriv <- .dlinkinv_per_row(
+            eta, fid_by_trait[tr_out], lid_by_trait[tr_out],
+            sigma_eps = object$report$sigma_eps,
+            zi = zi_by_trait[tr_out]
+          )
+          deriv <- .gllvmTMB_ordinal_expected_category(
+            object, deriv, eta, fid_by_trait[tr_out], tr_out, deriv = TRUE
+          )
+          out$se.fit <- se_link * abs(deriv)
         } else {
-          NULL
+          cli::cli_warn(c(
+            "Could not determine the per-row inverse-link derivative for {.code type = \"response\"}.",
+            "i" = "Returning {.code NA} for {.field se.fit}."
+          ))
+          out$se.fit <- rep(NA_real_, length(eta))
         }
-        deriv <- .dlinkinv_per_row(
-          eta, fid_vec, lid_vec,
-          sigma_eps = object$report$sigma_eps,
-          zi = zi_row_se
-        )
-        ## ordinal rows: derivative of the expected category, to match `est`.
-        deriv <- .gllvmTMB_ordinal_expected_category(
-          object, deriv, eta, fid_vec, tids_se + 1L, deriv = TRUE
-        )
-        out$se.fit <- se_link * abs(deriv)
       } else {
-        cli::cli_warn(c(
-          "Could not determine the per-row inverse-link derivative for {.code type = \"response\"}.",
-          "i" = "Returning {.code NA} for {.field se.fit}."
-        ))
-        out$se.fit <- rep(NA_real_, length(eta))
+        fid_vec <- object$tmb_data$family_id_vec
+        lid_vec <- object$tmb_data$link_id_vec
+        if (!is.null(fid_vec) && length(fid_vec) == length(eta)) {
+          tids_se <- object$tmb_data$trait_id
+          zi_row_se <- if (!is.null(object$report$zi) && !is.null(tids_se) &&
+                           length(tids_se) == length(fid_vec)) {
+            object$report$zi[tids_se + 1L]
+          } else {
+            NULL
+          }
+          deriv <- .dlinkinv_per_row(
+            eta, fid_vec, lid_vec,
+            sigma_eps = object$report$sigma_eps,
+            zi = zi_row_se
+          )
+          ## ordinal rows: derivative of the expected category, to match `est`.
+          deriv <- .gllvmTMB_ordinal_expected_category(
+            object, deriv, eta, fid_vec, tids_se + 1L, deriv = TRUE
+          )
+          out$se.fit <- se_link * abs(deriv)
+        } else {
+          cli::cli_warn(c(
+            "Could not determine the per-row inverse-link derivative for {.code type = \"response\"}.",
+            "i" = "Returning {.code NA} for {.field se.fit}."
+          ))
+          out$se.fit <- rep(NA_real_, length(eta))
+        }
       }
     } else {
       out$se.fit <- se_link
     }
     attr(out, "se.fit.scale") <- type
-    attr(out, "se.fit.conditional") <- TRUE
+    attr(out, "se.fit.conditional") <- is.null(newdata)
+    if (!is.null(newdata)) {
+      attr(out, "se.fit.re_aware") <- TRUE
+    }
   }
   out
 }

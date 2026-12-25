@@ -99,10 +99,17 @@ covariance has not been validated for interval coverage.
 linear predictor directly; \code{type = "response"} multiplies it by the
 local derivative of the per-row inverse link (the standard
 delta-method transform), so it approximates the SE of the
-inverse-link fitted value, not an exact one. Currently only
-supported for \code{newdata = NULL} (training rows), non-\code{multinomial()}
-fits, fits without an active \code{mi()} missing-covariate model, and fits with
-unit likelihood weights. A non-unit weighted objective has no certified
+inverse-link fitted value, not an exact one.
+Training-row \code{se.fit} (\code{newdata = NULL}) is the fixed-effect-only
+quantity above. On \code{newdata}, \code{se.fit = TRUE} is available only for an
+ordinary intercept-only spatial SPDE fit (one \verb{spatial_*()} field, no
+other random-effect tier) with the default \code{re_form}. That route
+rebuilds \code{A_proj} at the new coordinates and propagates joint
+fixed-plus-field uncertainty; it is \strong{not} a calibrated map interval,
+and \code{kappa} / \code{tau} enter as plug-ins. Other \code{newdata} fits still
+refuse \code{se.fit}. Also unsupported: \code{multinomial()} fits, fits with an
+active \code{mi()} missing-covariate model, and fits with non-unit
+likelihood weights. A non-unit weighted objective has no certified
 prediction-standard-error route.}
 
 \item{...}{Additional arguments are ignored with a warning, except

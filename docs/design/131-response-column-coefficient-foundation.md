@@ -362,4 +362,5 @@ non-Gaussian multi-predictor recovery, latent predictor covariance, and a
 broader `column_data` tutorial. The general `rho` extension for the existing
 5 x 3 grid remains a separate model-family decision, not a side effect of
 this coefficient programme. Current `*_slope()` helpers remain warning-free
-and are not deprecated.
+and are not deprecated; new code uses the `*_coef()` helpers (#1277, Design 130
+section 5.1).

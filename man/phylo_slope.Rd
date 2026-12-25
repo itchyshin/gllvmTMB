@@ -52,6 +52,16 @@ A historical non-trait RHS route remains accepted to preserve existing
 fits. It is compatibility behaviour, not the teaching API; new code puts
 the resolved response-column factor on the RHS.
 }
+
+\subsection{In new code}{
+
+For one coefficient per response column, new code should use
+\code{\link[=phylo_coef]{phylo_coef()}}, which also fits random intercepts and accepts wide data. It
+gives the same model as this helper when written as
+\code{phylo_coef(0 + x | trait, tree = tree, rho = 1)}. There is no
+such form for a right side other than the response-column factor.
+Extract that fit with \code{level = "column_coef"}.
+}
 }
 \examples{
 if (requireNamespace("ape", quietly = TRUE)) {
@@ -77,6 +87,6 @@ if (requireNamespace("ape", quietly = TRUE)) {
 }
 }
 \seealso{
-\code{\link[=slope]{slope()}}, \code{\link[=animal_slope]{animal_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}}, \code{\link[=spatial_slope]{spatial_slope()}},
-\code{\link[=phylo_dep]{phylo_dep()}}, \code{\link[=phylo_indep]{phylo_indep()}}, \code{\link[=extract_Sigma]{extract_Sigma()}}.
+\code{\link[=phylo_coef]{phylo_coef()}}, \code{\link[=slope]{slope()}}, \code{\link[=animal_slope]{animal_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}},
+\code{\link[=spatial_slope]{spatial_slope()}}, \code{\link[=phylo_dep]{phylo_dep()}}, \code{\link[=phylo_indep]{phylo_indep()}}, \code{\link[=extract_Sigma]{extract_Sigma()}}.
 }

@@ -383,6 +383,15 @@ animal_dep <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL, rho = 1)
 #' They are compatibility behaviour, not the teaching API; new code uses the
 #' resolved response-column factor on the RHS.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column, new code should use
+#' [animal_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `animal_coef(0 + x | trait, A = A, rho = 1)`. There is no
+#' such form for a right side other than the response-column factor.
+#' Extract that fit with `level = "column_coef"`.
+#'
 #' @param formula An lme4-bar formula. With one or more bare predictors and
 #'   the resolved response-column factor on the RHS, `x1 + x2 | trait` is the
 #'   full column-slope covariance alias and `x1 + x2 || trait` is its diagonal
@@ -390,8 +399,8 @@ animal_dep <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL, rho = 1)
 #' @param pedigree,A,Ainv One relatedness input for the column-slope aliases:
 #'   a pedigree, additive-genetic covariance matrix, or its precision.
 #' @return A formula marker; never evaluated.
-#' @seealso [slope()], [phylo_slope()], [kernel_slope()], [spatial_slope()],
-#'   [animal_dep()], [animal_indep()], [extract_Sigma()].
+#' @seealso [animal_coef()], [slope()], [phylo_slope()], [kernel_slope()],
+#'   [spatial_slope()], [animal_dep()], [animal_indep()], [extract_Sigma()].
 #' @examples
 #' set.seed(1)
 #' ## Six response columns (e.g. six related lines) whose relatedness is a

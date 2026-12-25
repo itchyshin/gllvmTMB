@@ -573,13 +573,10 @@ variance, no cross-trait covariance.
 is free with \eqn{T(T+1)/2} parameters via a Cholesky factor.
 }
 
-The five Gaussian long-format response-column slope helpers are \code{\link[=slope]{slope()}},
-\code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}}.
-Their RHS is the resolved response-column factor, so they are not extra
-grid modes. Plus \code{\link[=meta_V]{meta_V()}} (known-V meta-analytic; \code{\link[=meta_known_V]{meta_known_V()}} is a
-deprecated alias), and the engine-internal \code{propto()} /
-\code{equalto()} covstructs (used by the canonical keywords above; not
-typically called directly). See the
+\code{\link[=meta_V]{meta_V()}} (known-V meta-analytic; \code{\link[=meta_known_V]{meta_known_V()}} is a deprecated alias)
+and the engine-internal \code{propto()} / \code{equalto()} covstructs (used by the
+canonical keywords above; not typically called directly) are not grid modes.
+See the
 \href{https://itchyshin.github.io/gllvmTMB/articles/api-keyword-grid.html}{formula keyword grid article}
 for a one-paragraph tour of each cell.
 
@@ -593,6 +590,11 @@ estimated strength; and \code{\link[=spatial_coef]{spatial_coef()}} uses one lab
 mesh with \code{rho = 1}. All five support Gaussian point models in long and
 \code{traits(...)} wide form. Non-Gaussian coefficient models, spatial IID
 mixtures, and interval inference remain unavailable.
+
+The older helpers \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}},
+\code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}} fit slopes only, to Gaussian
+long-format data. They still work; for one coefficient per response column,
+new code uses the coefficient helpers.
 
 With a single ordinary \code{\link[=latent]{latent()}} term, \code{d = "auto"} calls \code{\link[=select_lv]{select_lv()}}
 to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses

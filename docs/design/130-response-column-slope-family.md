@@ -167,6 +167,39 @@ the RHS-equals-trait form for response-column questions. Historical calls are
 documented only in a compatibility note or in material specifically about the
 old group-indexed model.
 
+### 5.1 Replacement map (#1277, 2026-12-25)
+
+The owner's decision in #1277 makes the `*_coef()` helpers (Designs 131 to 133)
+the primary response-column API in teaching. The slope helpers keep their
+behaviour. This map says what replaces what:
+
+| Slope helper | Same model | Remark |
+|---|---|---|
+| `slope(x | trait)` | `column_coef(0 + x | trait)` | |
+| `phylo_slope(x | trait, tree = tree)` | `phylo_coef(0 + x | trait, tree = tree, rho = 1)` | default `rho = NULL` estimates `rho` |
+| `phylo_slope(x | trait, vcv = V)` | `phylo_coef(0 + x | trait, vcv = V, rho = 1)` | `A =` and `Ainv =` are not arguments of `phylo_coef()`; pass a labelled covariance or sparse precision as `vcv` |
+| `animal_slope(x | trait, A = A)` | `animal_coef(0 + x | trait, A = A, rho = 1)` | also `pedigree =` and `Ainv =` |
+| `kernel_slope(x | trait, K = K)` | `kernel_coef(0 + x | trait, K = K, rho = 1)` | default `rho = NULL` estimates `rho` |
+| `spatial_slope(x | trait, mesh = M)` | `spatial_coef(0 + x | trait, mesh = M)` | `rho = 1` is the only value |
+
+`||` maps to `||`. Differences that are intended:
+
+- the extractor level is `"column_coef"`, not `"column_slope"`;
+- `*_coef()` also accepts `traits(...)` wide data and a random intercept;
+- `*_coef()` stops when the fixed part already has a separate slope for each
+  response column (`gllvmTMB_column_coef_fixed_overlap`); the slope helpers do
+  not check this;
+- `phylo_slope(x | group)` and `animal_slope(x | group)`, with a right-hand
+  side other than the declared trait column, have no `*_coef()` form.
+
+`tests/testthat/test-issue-1277-coef-primary.R` fits every pair in the article's
+version of this table and checks the first and third differences.
+
+Not done: no helper warns and no lifecycle status has changed. #1277 asks for
+formula, likelihood and applied-user review first, and for a stated
+compatibility period. It must also be decided whether the group-indexed calls,
+which have no replacement, are left out of the warning.
+
 ## 6. Spatial response-column coordinates and normalization
 
 The existing observation-spatial contract builds `make_mesh()` from coordinate

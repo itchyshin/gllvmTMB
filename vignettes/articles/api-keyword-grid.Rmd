@@ -407,50 +407,128 @@ biological stories.
 
 ## What sits outside the grid
 
-### Slope variation by response column
+### Intercepts and slopes by response column
 
 <div class="slope-chooser">
 
-The 6 × 3 grid describes **trait covariance for random effects**. The slope
-helpers answer a separate question: *how do fixed-predictor coefficients vary
-across the response columns?* They are not a new grid row, column, or mode.
+The 6 × 3 grid describes **trait covariance for random effects**. The
+coefficient helpers answer a separate question: *how do an intercept, a slope,
+or both vary across the response columns?* Their covariance is across
+coefficient-basis columns, so they are not a new grid row, column, or mode.
 
 <div class="table-responsive">
 
 | Column relationship | Use |
 |---|---|
-| no supplied relationship | `slope(x | trait)` |
-| a phylogenetic tree | `phylo_slope(x | trait, tree = tree)` |
-| a pedigree or relationship matrix | `animal_slope(x | trait, A = A)` |
-| a labelled covariance matrix | `kernel_slope(x | trait, K = K)` |
-| one coordinate pair per column | `spatial_slope(x | trait, mesh = column_mesh)` |
+| no supplied relationship | `column_coef(1 + x | trait)` |
+| a phylogenetic tree | `phylo_coef(1 + x | trait, tree = tree)` |
+| a pedigree or relationship matrix | `animal_coef(1 + x | trait, A = A)` |
+| a labelled covariance matrix | `kernel_coef(1 + x | trait, K = K)` |
+| one coordinate pair per column | `spatial_coef(1 + x | trait, mesh = column_mesh)` |
 
 </div>
 
-For this helper family, the right side must be the variable that labels the
-response columns, supplied through `trait =` and usually named `trait`. The
-helper adds no random intercept. With
-two or more predictors, `|` estimates their full covariance and `||` keeps
-their predictor variances but fixes their covariance to zero.
-Retrieve that predictor-by-predictor matrix with
-`extract_Sigma(fit, level = "column_slope")`.
+The right side must be the variable that labels the response columns, supplied
+through `trait =` and usually named `trait`. Write `1 + x` for an intercept and
+a slope, or `0 + x` for a slope alone. A random intercept needs a common fixed
+mean, such as `1` or `0 + pathway` in long form and `0 + shared(1)` in wide
+form. With a separate fixed mean for each response column, `0 + trait`, use
+`0 + x`.
+
+</div>
 
 ```r
-value ~ 0 + trait + moisture + canopy +
-  phylo_slope(moisture + canopy | trait, tree = tree)
+# IID response-column intercepts and slopes
+value ~ 1 + column_coef(1 + moisture | trait)
+
+# Tree-correlated response-column intercepts and slopes; estimate rho
+value ~ 1 + phylo_coef(1 + moisture | trait, tree = tree, rho = NULL)
+
+# Pedigree-correlated response-column intercepts and slopes; fix rho
+value ~ 1 + animal_coef(1 + moisture | trait, pedigree = pedigree, rho = 1)
+
+# C3/C4 grand intercepts and slopes, plus kernel-correlated
+# response-column intercept and slope deviations; estimate rho
+value ~ 0 + pathway + moisture:pathway +
+  kernel_coef(1 + moisture | trait, K = K, name = "environment", rho = NULL)
+
+# The same hierarchical model from a wide response data frame;
+# pass the keyed pathway table through column_data
+traits(sp1, sp2, sp3, sp4) ~ 0 + pathway + moisture:pathway +
+  kernel_coef(1 + moisture | trait, K = K, name = "environment", rho = NULL)
+
+# Species locations as the response-column relationship; rho is fixed at 1
+value ~ 0 + pathway + moisture:pathway +
+  spatial_coef(1 + moisture | trait, mesh = column_mesh)
 ```
 
-This is Gaussian long-format point estimation only. Wide column-slope grammar,
-non-Gaussian responses, latent predictor covariance, several helpers in one
-model, and intervals are deliberately deferred. Group-indexed
-`phylo_slope(x | species)` and `animal_slope(x | id)` remain current and
-warning-free for models whose coefficients vary across sampled units. They
-answer a different grouping-axis question from the response-column slope
-helpers described here. In short: use `phylo_slope(x | trait, tree = tree)`
-when the slope of `x` should vary **across response columns** (e.g. across
-traits or species treated as responses) and use `phylo_slope(x | species)`
-when the slope of `x` should vary **across the sampled grouping units**
-(e.g. across individuals or sites) that the tree relates.
+Use `|` for a full coefficient covariance and `||` for a diagonal one. Retrieve
+the ordered basis covariance and source metadata with
+`extract_Sigma(fit, level = "column_coef")`. All five helpers support Gaussian
+point models through long or `traits(...)` wide input. Numeric `rho` fixes the
+phylogenetic, animal, or dense-kernel mixture; `phylo_coef(rho = NULL)` and
+`kernel_coef(rho = NULL)` estimate one interior value. `animal_coef()` accepts
+exactly one pedigree, relationship covariance `A`, or precision `Ainv`;
+`kernel_coef()` accepts one labelled dense positive-definite covariance `K` and
+reports its name and supplied scale. `spatial_coef()` accepts one mesh built
+with exactly one labelled coordinate pair per response column and currently
+requires `rho = 1`; its extractor reports the aligned coordinates, fitted
+range, and projected unit-diagonal source covariance. Estimated animal `rho`,
+spatial IID mixtures, non-Gaussian responses, and intervals remain unavailable.
+
+For a worked comparison of a tree among sampled species and a tree among
+response columns, read [Where does the phylogeny belong?](where-does-the-tree-go.html).
+
+### Existing code that uses the slope helpers
+
+`slope()`, `phylo_slope()`, `animal_slope()`, `kernel_slope()`, and
+`spatial_slope()` came first and fit slopes only. They still work, without a
+warning, so existing code needs no change. For new models with one coefficient
+per response column, use the `*_coef()` helpers. Each call below fits the same
+model as the one beside it:
+
+<div class="table-responsive">
+
+| Existing call | The same model in new code |
+|---|---|
+| `slope(x | trait)` | `column_coef(0 + x | trait)` |
+| `phylo_slope(x | trait, tree = tree)` | `phylo_coef(0 + x | trait, tree = tree, rho = 1)` |
+| `animal_slope(x | trait, A = A)` | `animal_coef(0 + x | trait, A = A, rho = 1)` |
+| `kernel_slope(x | trait, K = K)` | `kernel_coef(0 + x | trait, K = K, rho = 1)` |
+| `spatial_slope(x | trait, mesh = column_mesh)` | `spatial_coef(0 + x | trait, mesh = column_mesh)` |
+
+</div>
+
+Five differences matter when you change old code:
+
+- **Keep `rho = 1` for a tree or a kernel.** Without it, `phylo_coef()` and
+  `kernel_coef()` estimate `rho`, which is a different model with one more
+  parameter.
+- **Write `0 + x`, not `1 + x`.** The slope helpers never add a random
+  intercept.
+- **Change the extractor level.** Use
+  `extract_Sigma(fit, level = "column_coef")` in place of
+  `level = "column_slope"`.
+- **Drop a fixed slope for every response column.** The `*_coef()` helpers stop
+  when the fixed part already has a separate slope for each response column,
+  such as `(0 + trait):x`; the slope helpers do not check this.
+- **`phylo_slope(x | species)` and `animal_slope(x | id)` have no `*_coef()`
+  form** when the right side is a grouping column other than the one named by
+  `trait =`. They give each species or individual one slope that all traits
+  share. Keep using them; the next section shows one use.
+
+The match is exact. A no-intercept `phylo_coef(..., rho = 1)` call with a dense
+`vcv` uses the released `phylo_slope()` conditioning `K + 1e-8 I`. Other
+fixed/estimated coefficient routes use the raw covariance-scale mixture.
+At the corresponding no-intercept `rho = 1` endpoint, `animal_coef()` uses the
+released `animal_slope()` route exactly. Its dense-`A` route therefore inherits
+the released `A + 1e-8 I` conditioning seam; pedigree and sparse-`Ainv`
+endpoints retain their released precision.
+At the no-intercept `rho = 1` kernel endpoint, `kernel_coef()` uses
+`kernel_slope()` exactly and therefore retains raw `K` without a ridge.
+At the no-intercept spatial endpoint, `spatial_coef()` uses
+`spatial_slope()` exactly and retains its projected-SPDE normalization and
+range parameter.
 
 ### Slope variation by species
 
@@ -506,73 +584,6 @@ contrast under the pooled and the fixed-interaction models. A single fit
 cannot show whether the fixed interaction understates uncertainty, so this
 repository has not verified that claim; a multi-seed coverage study against
 known truth would be needed.
-
-### Intercepts and slopes by response column
-
-`column_coef()`, `phylo_coef()`, `animal_coef()`, `kernel_coef()`, and
-`spatial_coef()` extend the coefficient
-basis to an explicit random intercept, a slope, or both. They are also outside
-the 6 × 3 grid: their covariance is across coefficient-basis columns, not a new
-trait-covariance mode.
-
-```r
-# IID response-column intercepts and slopes
-value ~ 1 + column_coef(1 + moisture | trait)
-
-# Tree-correlated response-column intercepts and slopes; estimate rho
-value ~ 1 + phylo_coef(1 + moisture | trait, tree = tree, rho = NULL)
-
-# Pedigree-correlated response-column intercepts and slopes; fix rho
-value ~ 1 + animal_coef(1 + moisture | trait, pedigree = pedigree, rho = 1)
-
-# C3/C4 grand intercepts and slopes, plus kernel-correlated
-# response-column intercept and slope deviations; estimate rho
-value ~ 0 + pathway + moisture:pathway +
-  kernel_coef(1 + moisture | trait, K = K, name = "environment", rho = NULL)
-
-# The same hierarchical model from a wide response data frame;
-# pass the keyed pathway table through column_data
-traits(sp1, sp2, sp3, sp4) ~ 0 + pathway + moisture:pathway +
-  kernel_coef(1 + moisture | trait, K = K, name = "environment", rho = NULL)
-
-# Species locations as the response-column relationship; rho is fixed at 1
-value ~ 0 + pathway + moisture:pathway +
-  spatial_coef(1 + moisture | trait, mesh = column_mesh)
-```
-
-Use `|` for a full coefficient covariance and `||` for a diagonal one. Retrieve
-the ordered basis covariance and source metadata with
-`extract_Sigma(fit, level = "column_coef")`. All five helpers support Gaussian
-point models through long or `traits(...)` wide input. Numeric `rho` fixes the
-phylogenetic, animal, or dense-kernel mixture; `phylo_coef(rho = NULL)` and
-`kernel_coef(rho = NULL)` estimate one interior value. `animal_coef()` accepts
-exactly one pedigree, relationship covariance `A`, or precision `Ainv`;
-`kernel_coef()` accepts one labelled dense positive-definite covariance `K` and
-reports its name and supplied scale. `spatial_coef()` accepts one mesh built
-with exactly one labelled coordinate pair per response column and currently
-requires `rho = 1`; its extractor reports the aligned coordinates, fitted
-range, and projected unit-diagonal source covariance. Estimated animal `rho`,
-spatial IID mixtures, non-Gaussian responses, and intervals remain unavailable.
-The existing slope-only helpers above remain current, warning-free, and
-non-deprecated.
-
-For exact compatibility, a no-intercept dense-`vcv` `phylo_coef(..., rho = 1)`
-call uses the released `phylo_slope()` conditioning `K + 1e-8 I`. Other
-fixed/estimated coefficient routes use the raw covariance-scale mixture.
-At the corresponding no-intercept `rho = 1` endpoint, `animal_coef()` uses the
-released `animal_slope()` route exactly. Its dense-`A` route therefore inherits
-the released `A + 1e-8 I` conditioning seam; pedigree and sparse-`Ainv`
-endpoints retain their released precision.
-At the no-intercept `rho = 1` kernel endpoint, `kernel_coef()` uses
-`kernel_slope()` exactly and therefore retains raw `K` without a ridge.
-At the no-intercept spatial endpoint, `spatial_coef()` uses
-`spatial_slope()` exactly and retains its projected-SPDE normalization and
-range parameter.
-
-For a worked comparison of a tree among sampled species and a tree among
-response columns, read [Where does the phylogeny belong?](where-does-the-tree-go.html).
-
-</div>
 
 ### Known sampling covariance
 

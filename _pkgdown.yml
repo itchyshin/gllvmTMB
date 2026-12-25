@@ -513,15 +513,6 @@ reference:
     - spatial_unique
     - kernel_unique
 
-  - title: Response-column slope helpers
-    desc: Gaussian long-format predictor-only slope covariance; the response-column factor on the right of | is the relationship axis.
-    contents:
-    - slope
-    - phylo_slope
-    - animal_slope
-    - kernel_slope
-    - spatial_slope
-
   - title: Response-column coefficient helpers
     desc: Gaussian long- and wide-format random intercept/slope bases across response columns; IID, phylogenetic, animal, dense-kernel, or spatial sources.
     contents:
@@ -530,6 +521,15 @@ reference:
     - animal_coef
     - kernel_coef
     - spatial_coef
+
+  - title: Response-column slope helpers (older, slope only)
+    desc: Gaussian long-format slopes only. They still work; for one coefficient per response column, new code uses the coefficient helpers above.
+    contents:
+    - slope
+    - phylo_slope
+    - animal_slope
+    - kernel_slope
+    - spatial_slope
 
   - title: Deprecated and compatibility aliases
     desc: Soft-deprecated spellings and gllvm-style accessors retained for migration; new code should prefer the canonical keywords and extract_*() functions

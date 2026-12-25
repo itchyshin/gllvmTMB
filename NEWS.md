@@ -1,5 +1,14 @@
 # gllvmTMB (development version)
 
+* `column_coef()`, `phylo_coef()`, `animal_coef()`, `kernel_coef()` and
+  `spatial_coef()` are now the recommended way to give each response column its
+  own intercept or slope. The older `slope()`, `phylo_slope()`,
+  `animal_slope()`, `kernel_slope()` and `spatial_slope()` still work, without a
+  warning. The formula keyword grid article and the help pages show the matching
+  new call for each. Keep `rho = 1` when you replace `phylo_slope()` or
+  `kernel_slope()`, because the new helpers estimate `rho` otherwise
+  (refs #1277).
+
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
   and holds the fixed effects only: no offset, weights or latent variables.

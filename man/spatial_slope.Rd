@@ -42,6 +42,15 @@ transformed/factor bases, and latent predictor covariance are not supported
 in this release. Coordinate units are used as supplied; use an
 equal-distance projection and document the unit.
 }
+
+\subsection{In new code}{
+
+For one coefficient per response column, new code should use
+\code{\link[=spatial_coef]{spatial_coef()}}, which also fits random intercepts and accepts wide data. It
+gives the same model as this helper when written as
+\code{spatial_coef(0 + x | trait, mesh = mesh)}.
+Extract that fit with \code{level = "column_coef"}.
+}
 }
 \examples{
 if (requireNamespace("fmesher", quietly = TRUE)) {
@@ -78,6 +87,6 @@ extract_Sigma(fit, level = "column_slope")
 }
 }
 \seealso{
-\code{\link[=make_mesh]{make_mesh()}}, \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}},
-\code{\link[=extract_Sigma]{extract_Sigma()}}.
+\code{\link[=spatial_coef]{spatial_coef()}}, \code{\link[=make_mesh]{make_mesh()}}, \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}},
+\code{\link[=kernel_slope]{kernel_slope()}}, \code{\link[=extract_Sigma]{extract_Sigma()}}.
 }

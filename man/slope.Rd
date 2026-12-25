@@ -34,6 +34,15 @@ finite numeric predictors. Wide-format column slopes, non-Gaussian
 responses, transformed/factor bases, and a random intercept inside this
 term are not supported in this release.
 }
+
+\subsection{In new code}{
+
+For one coefficient per response column, new code should use
+\code{\link[=column_coef]{column_coef()}}, which also fits random intercepts and accepts wide data. It
+gives the same model as this helper when written as
+\code{column_coef(0 + x | trait)}.
+Extract that fit with \code{level = "column_coef"}.
+}
 }
 \examples{
 set.seed(1)
@@ -51,6 +60,6 @@ extract_Sigma(fit, level = "column_slope")
 }
 }
 \seealso{
-\code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}}, \code{\link[=spatial_slope]{spatial_slope()}},
-\code{\link[=extract_Sigma]{extract_Sigma()}}.
+\code{\link[=column_coef]{column_coef()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}},
+\code{\link[=kernel_slope]{kernel_slope()}}, \code{\link[=spatial_slope]{spatial_slope()}}, \code{\link[=extract_Sigma]{extract_Sigma()}}.
 }

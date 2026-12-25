@@ -43,13 +43,10 @@
 #' * `dep` — the **full unstructured** mode: \eqn{\boldsymbol\Sigma}
 #'   is free with \eqn{T(T+1)/2} parameters via a Cholesky factor.
 #'
-#' The five Gaussian long-format response-column slope helpers are [slope()],
-#' [phylo_slope()], [animal_slope()], [kernel_slope()], and [spatial_slope()].
-#' Their RHS is the resolved response-column factor, so they are not extra
-#' grid modes. Plus [meta_V()] (known-V meta-analytic; [meta_known_V()] is a
-#' deprecated alias), and the engine-internal `propto()` /
-#' `equalto()` covstructs (used by the canonical keywords above; not
-#' typically called directly). See the
+#' [meta_V()] (known-V meta-analytic; [meta_known_V()] is a deprecated alias)
+#' and the engine-internal `propto()` / `equalto()` covstructs (used by the
+#' canonical keywords above; not typically called directly) are not grid modes.
+#' See the
 #' [formula keyword grid article](https://itchyshin.github.io/gllvmTMB/articles/api-keyword-grid.html)
 #' for a one-paragraph tour of each cell.
 #'
@@ -63,6 +60,11 @@
 #' mesh with `rho = 1`. All five support Gaussian point models in long and
 #' `traits(...)` wide form. Non-Gaussian coefficient models, spatial IID
 #' mixtures, and interval inference remain unavailable.
+#'
+#' The older helpers [slope()], [phylo_slope()], [animal_slope()],
+#' [kernel_slope()], and [spatial_slope()] fit slopes only, to Gaussian
+#' long-format data. They still work; for one coefficient per response column,
+#' new code uses the coefficient helpers.
 #'
 #' @param formula A glmmTMB-style formula, e.g.
 #'   `value ~ 0 + trait + (0 + trait):env_temp + (0 + trait):env_precip`.
@@ -1328,7 +1330,7 @@ gllvmTMB <- function(
       cli::cli_abort(c(
         "Response-column slope helpers currently require long-format data.",
         "i" = "The slope term is indexed by the explicit response-column factor in the long data.",
-        ">" = "Pivot to one row per (unit, trait) observation, then use {.code value ~ 0 + trait + slope(x | trait)} or the corresponding fixed-source helper."
+        ">" = "Use a coefficient helper, which accepts wide data: {.code column_coef(0 + x | trait)} is the same model as {.code slope(x | trait)}. Or pivot to one row per (unit, trait) observation."
       ), class = "gllvmTMB_column_slope_wide_unsupported")
     }
     .call_wide <- match.call()
@@ -2046,7 +2048,7 @@ gllvmTMB <- function(
       cli::cli_abort(c(
         "A random-effect grouping column is identical to {.arg trait = {.val {trait}}}.",
         "i" = "{.field {colliding_group_cols}} takes exactly the same values as {.var {trait}}, so its random effect collides with the fixed per-trait intercepts.",
-        ">" = "Use the response-column slope grammar instead (e.g. {.code slope(x | trait)}, {.code phylo_slope(x | trait, tree = tree)}), or group by a different column."
+        ">" = "Use a response-column coefficient helper instead (e.g. {.code column_coef(0 + x | trait)}, {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}), or group by a different column."
       ))
     }
   }

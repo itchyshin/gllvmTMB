@@ -924,6 +924,15 @@ phylo_latent <- function(
 #' fits. It is compatibility behaviour, not the teaching API; new code puts
 #' the resolved response-column factor on the RHS.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column, new code should use
+#' [phylo_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `phylo_coef(0 + x | trait, tree = tree, rho = 1)`. There is no
+#' such form for a right side other than the response-column factor.
+#' Extract that fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only `x1 + ... + xP | trait` or `|| trait` formula.
 #' @param tree An `ape::phylo` object whose tip labels match the resolved
 #'   response-column levels. **Canonical.**
@@ -933,8 +942,8 @@ phylo_latent <- function(
 #' @param Ainv A labelled response-column precision matrix (inverse of `A`).
 #'   Sparse inputs are preserved.
 #' @return A formula marker; never evaluated.
-#' @seealso [slope()], [animal_slope()], [kernel_slope()], [spatial_slope()],
-#'   [phylo_dep()], [phylo_indep()], [extract_Sigma()].
+#' @seealso [phylo_coef()], [slope()], [animal_slope()], [kernel_slope()],
+#'   [spatial_slope()], [phylo_dep()], [phylo_indep()], [extract_Sigma()].
 #' @examples
 #' if (requireNamespace("ape", quietly = TRUE)) {
 #'   set.seed(1); tree <- ape::rcoal(6); tree$tip.label <- paste0("sp", 1:6)
@@ -988,12 +997,20 @@ phylo_slope <- function(
 #' responses, transformed/factor bases, and a random intercept inside this
 #' term are not supported in this release.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column, new code should use
+#' [column_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `column_coef(0 + x | trait)`.
+#' Extract that fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right, for
 #'   example `x | trait` or `x1 + x2 || trait`.
 #' @return A formula marker; never evaluated.
-#' @seealso [phylo_slope()], [animal_slope()], [kernel_slope()], [spatial_slope()],
-#'   [extract_Sigma()].
+#' @seealso [column_coef()], [phylo_slope()], [animal_slope()],
+#'   [kernel_slope()], [spatial_slope()], [extract_Sigma()].
 #' @examples
 #' set.seed(1)
 #' dat <- expand.grid(unit = factor(1:20), trait = factor(paste0("sp", 1:8)))
@@ -1033,13 +1050,22 @@ slope <- function(formula) {
 #' non-Gaussian responses, transformed/factor bases, and a random intercept
 #' inside this term are not supported in this release.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column, new code should use
+#' [kernel_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `kernel_coef(0 + x | trait, K = K, rho = 1)`.
+#' Extract that fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right.
 #' @param K A labelled positive-definite covariance matrix for the response
 #'   columns.
 #' @param name A non-empty label retained in extractor source metadata.
 #' @return A formula marker; never evaluated.
-#' @seealso [slope()], [phylo_slope()], [animal_slope()], [extract_Sigma()].
+#' @seealso [kernel_coef()], [slope()], [phylo_slope()], [animal_slope()],
+#'   [extract_Sigma()].
 #' @examples
 #' set.seed(1)
 #' dat <- expand.grid(unit = factor(1:20), trait = factor(paste0("sp", 1:8)))
@@ -1092,14 +1118,22 @@ kernel_slope <- function(formula, K, name = "kernel") {
 #' in this release. Coordinate units are used as supplied; use an
 #' equal-distance projection and document the unit.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column, new code should use
+#' [spatial_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `spatial_coef(0 + x | trait, mesh = mesh)`.
+#' Extract that fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right.
 #' @param mesh A labelled `gllvmTMBmesh` built with [make_mesh()] and a
 #'   non-`NULL` `id_col` matching the resolved `trait =` column name. Its
 #'   retained row labels must match the response-column levels exactly.
 #' @return A formula marker; never evaluated.
-#' @seealso [make_mesh()], [slope()], [phylo_slope()], [kernel_slope()],
-#'   [extract_Sigma()].
+#' @seealso [spatial_coef()], [make_mesh()], [slope()], [phylo_slope()],
+#'   [kernel_slope()], [extract_Sigma()].
 #' @examples
 #' if (requireNamespace("fmesher", quietly = TRUE)) {
 #' column_locations <- data.frame(
@@ -2809,7 +2843,7 @@ spatial_dep <- function(formula, coords = NULL, mesh = NULL, rho = 1) {
   is_single_slope <- .gllvmTMB_lhs_form(lhs, trait_col = trait_col)$lhs_form %in%
     c("wide_intercept_slope", "long_intercept_slope")
   next_step <- if (rhs_is_trait) {
-    "Use the response-column slope grammar instead: {.fn slope}, {.fn phylo_slope}, or {.fn animal_slope}, e.g. {.code phylo_slope(x | trait, tree = tree)}."
+    "Use a response-column coefficient helper instead: {.fn column_coef}, {.fn phylo_coef}, or {.fn animal_coef}, e.g. {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}."
   } else if (is_spatial) {
     "There is no supported route for more than one slope covariate here; fit separate models, one covariate per {.fn {fn}} term."
   } else if (is_single_slope) {
@@ -5132,7 +5166,7 @@ rewrite_canonical_aliases <- function(
           species_is_trait <- is.symbol(species_arg) &&
             as.character(species_arg) %in% c(trait_col, "trait")
           phylo_indep_next_step <- if (species_is_trait) {
-            "Use the response-column slope grammar instead: {.fn slope}, {.fn phylo_slope}, or {.fn animal_slope}, e.g. {.code phylo_slope(x | trait, tree = tree)}."
+            "Use a response-column coefficient helper instead: {.fn column_coef}, {.fn phylo_coef}, or {.fn animal_coef}, e.g. {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}."
           } else {
             "Use the group-axis slope grammar instead, e.g. {.code phylo_slope(x | {deparse(species_arg)}, tree = tree)}; {.code phylo_indep(0 + trait | species)} remains the per-trait phylogenetic variance fit."
           }

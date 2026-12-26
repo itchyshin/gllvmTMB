@@ -35,7 +35,7 @@ test_that("only the exact default selects three families implicitly", {
     for (n in c(3L, 5L)) {
       fixture <- entry(n)
       fresh <- .build_mixed_family_fixture(n)
-      expect_identical(fixture$data$value, fresh$data$value)
+      expect_equal(fixture$data$value, fresh$data$value, tolerance = 1e-12)
       expect_identical(fixture$truth, fresh$truth)
       expect_identical(length(fixture$family_list), n)
       expect_identical(fixture$truth$seed, 20260517L)

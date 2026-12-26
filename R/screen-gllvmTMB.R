@@ -36,8 +36,12 @@ screen_control <- function(
   separation = c("none", "fixed"),
   separation_tolerance = 1e-4
 ) {
-  module <- match.arg(module, "binomial")
-  separation <- match.arg(separation)
+  module <- .screen_choice(module, "module", "binomial")
+  separation <- if (missing(separation)) {
+    separation[[1L]]
+  } else {
+    .screen_choice(separation, "separation", c("none", "fixed"))
+  }
   .screen_assert_count(rare_warn_n, "rare_warn_n")
   .screen_assert_count(rare_strong_n, "rare_strong_n")
   .screen_assert_count(discordant_warn_n, "discordant_warn_n")
@@ -49,7 +53,10 @@ screen_control <- function(
   .screen_assert_probability(hamming_rate_warn, "hamming_rate_warn")
   if (!is.numeric(separation_tolerance) || length(separation_tolerance) != 1L ||
       !is.finite(separation_tolerance) || separation_tolerance <= 0) {
-    cli::cli_abort("{.arg separation_tolerance} must be one positive finite number.")
+    cli::cli_abort(c(
+      "{.arg separation_tolerance} must be one positive finite number.",
+      ">" = "Set {.arg separation_tolerance} to a positive value such as {.val 1e-4}."
+    ))
   }
 
   out <- list(
@@ -247,13 +254,22 @@ screen_gllvmTMB <- function(
   known_groups = NULL
 ) {
   if (!inherits(formula, "formula")) {
-    cli::cli_abort("{.arg formula} must be a formula.")
+    cli::cli_abort(c(
+      "{.arg formula} must be a formula.",
+      ">" = "Pass a formula such as {.code value ~ 0 + trait}."
+    ))
   }
   if (!is.data.frame(data)) {
-    cli::cli_abort("{.arg data} must be a data frame.")
+    cli::cli_abort(c(
+      "{.arg data} must be a data frame.",
+      ">" = "Pass a data frame containing the variables in {.arg formula}."
+    ))
   }
   if (!inherits(control, "gllvmTMB_screen_control")) {
-    cli::cli_abort("{.arg control} must come from {.fn screen_control}.")
+    cli::cli_abort(c(
+      "{.arg control} must come from {.fn screen_control}.",
+      ">" = "Use {.code control = screen_control()} or omit {.arg control}."
+    ))
   }
   if (!is.null(known_groups)) {
     if (
@@ -262,9 +278,10 @@ screen_gllvmTMB <- function(
         is.null(names(known_groups)) ||
         any(!nzchar(names(known_groups)))
     ) {
-      cli::cli_abort(
-        "{.arg known_groups} must be a non-empty named list of character vectors of trait names."
-      )
+      cli::cli_abort(c(
+        "{.arg known_groups} must be a non-empty named list of character vectors of trait names.",
+        ">" = "Supply a named list such as {.code list(group = c('a', 'b'))}."
+      ))
     }
   }
 
@@ -411,9 +428,16 @@ screen_table <- function(
   )
 ) {
   if (!inherits(x, "gllvmTMB_screen")) {
-    cli::cli_abort("{.arg x} must be a {.cls gllvmTMB_screen} object.")
+    cli::cli_abort(c(
+      "{.arg x} must be a {.cls gllvmTMB_screen} object.",
+      ">" = "Pass the result of {.fn screen_gllvmTMB} as {.arg x}."
+    ))
   }
-  table <- match.arg(table)
+  table <- if (missing(table)) {
+    table[[1L]]
+  } else {
+    .screen_choice(table, "table", eval(formals(screen_table)$table))
+  }
   out <- x[[table]]
   rownames(out) <- NULL
   out
@@ -462,15 +486,36 @@ print.gllvmTMB_screen <- function(x, ...) {
   invisible(x)
 }
 
+# Keep match.arg-style abbreviations, but reject explicit vectors and NULL.
+.screen_choice <- function(x, arg, choices) {
+  if (is.character(x) && length(x) == 1L && !is.na(x)) {
+    index <- pmatch(x, choices)
+    if (!is.na(index)) {
+      return(choices[[index]])
+    }
+  }
+  cli::cli_abort(c(
+    "{.arg {arg}} should be one of {.val {choices}}.",
+    ">" = "Pass a single string, for example {.val {choices[[1L]]}}."
+  ))
+}
+
 .screen_assert_count <- function(x, arg) {
-  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x < 0) {
-    cli::cli_abort("{.arg {arg}} must be a non-negative finite number.")
+  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) ||
+      x < 0 || x > .Machine$integer.max || x != floor(x)) {
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a non-negative finite whole number.",
+      ">" = "Use a whole number from 0 to {.val {(.Machine$integer.max)}}."
+    ))
   }
 }
 
 .screen_assert_probability <- function(x, arg) {
   if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x < 0 || x > 1) {
-    cli::cli_abort("{.arg {arg}} must be between 0 and 1.")
+    cli::cli_abort(c(
+      "{.arg {arg}} must be between 0 and 1.",
+      ">" = "Pass one finite probability such as {.val 0.5}."
+    ))
   }
 }
 
@@ -483,9 +528,10 @@ print.gllvmTMB_screen <- function(x, ...) {
       any(x > 1) ||
       x[[1L]] >= x[[2L]]
   ) {
-    cli::cli_abort(
-      "{.arg {arg}} must be a length-two increasing vector between 0 and 1."
-    )
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a length-two increasing vector between 0 and 1.",
+      ">" = "Pass two probabilities in increasing order, such as {.code c(0.05, 0.95)}."
+    ))
   }
 }
 
@@ -575,7 +621,7 @@ print.gllvmTMB_screen <- function(x, ...) {
   if (!trait %in% names(data)) {
     cli::cli_abort(c(
       "{.arg trait} column {.val {trait}} was not found in the screened data.",
-      "i" = "For wide data use {.fn traits} on the formula left-hand side; for long data pass {.arg trait}."
+      ">" = "For wide data use {.fn traits} on the formula left-hand side. For long data pass {.arg trait}."
     ))
   }
   if (!is.factor(data[[trait]])) {
@@ -583,9 +629,10 @@ print.gllvmTMB_screen <- function(x, ...) {
   }
   unit_col <- unit %||% .screen_infer_unit(parsed, data)
   if (!is.null(unit_col) && !unit_col %in% names(data)) {
-    cli::cli_abort(
-      "{.arg unit} column {.val {unit_col}} was not found in {.arg data}."
-    )
+    cli::cli_abort(c(
+      "{.arg unit} column {.val {unit_col}} was not found in {.arg data}.",
+      ">" = "Set {.arg unit} to the name of a column in {.arg data}."
+    ))
   }
   if (!is.null(unit_col) && !is.factor(data[[unit_col]])) {
     data[[unit_col]] <- factor(data[[unit_col]])
@@ -1651,20 +1698,23 @@ print.gllvmTMB_screen <- function(x, ...) {
   for (gname in names(known_groups)) {
     group <- known_groups[[gname]]
     if (!is.character(group) || length(group) < 2L) {
-      cli::cli_abort(
-        "{.arg known_groups[[{gname}]]} must be a character vector of at least two trait names."
-      )
+      cli::cli_abort(c(
+        "{.arg known_groups[[{gname}]]} must be a character vector of at least two trait names.",
+        ">" = "Supply at least two distinct trait names as strings."
+      ))
     }
     if (anyDuplicated(group) > 0L) {
-      cli::cli_abort(
-        "{.arg known_groups[[{gname}]]} names the same trait more than once."
-      )
+      cli::cli_abort(c(
+        "{.arg known_groups[[{gname}]]} names the same trait more than once.",
+        ">" = "Remove duplicate trait names from this group."
+      ))
     }
     missing_traits <- setdiff(group, all_traits)
     if (length(missing_traits) > 0L) {
       cli::cli_abort(c(
         "{.arg known_groups[[{gname}]]} names trait(s) that were not screened.",
-        "x" = "Not found: {.val {missing_traits}}."
+        "x" = "Not found: {.val {missing_traits}}.",
+        ">" = "Use only trait names present in the screened data."
       ))
     }
     if (!isTRUE(info$ok)) {

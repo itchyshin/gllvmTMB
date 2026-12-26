@@ -1,5 +1,19 @@
 # gllvmTMB (development version)
 
+* **Changed predictions:** `predict()` with `newdata` now includes the random slopes of `phylo_latent(1 + x | species)` and `animal_latent(1 + x | id)`. Before, it left them out, with a warning, so those predictions should be recomputed. Species not in the fit get no phylogenetic contribution. With `unique = TRUE` the separate companion slope part is still left out, and `predict()` still warns (refs #1138).
+
+* **Changed results:** a `phylo_vcv` or `phylo_tree` supplied to `compare_dep_vs_two_psi()` or `compare_indep_vs_two_psi()` now replaces the phylogeny stored on the fit, as the help says. A matrix supplied for a fit made with a tree used to be ignored. Older fits without a stored phylogeny used to stop even when one was supplied, and now work.
+
+* A random-effect or covariance-structure term with a minus sign, such as `- (1 | batch)` or `- latent(...)`, now stops with an error (class `gllvmTMB_subtracted_covstruct`). It used to be added to the model as if written with `+`.
+
+* A prior table row that names a `trait` or `kernel` for anything other than `unique_variance` now stops with an error. On loading rows the choice used to be ignored, and the prior was applied to all of them.
+
+* `pedigree_to_A()` now stops when an individual ID is missing or empty. A missing ID used to give a relatedness matrix that was wrong, for example with founders related to each other.
+
+* `rotate_loadings()` now works when a trait has all its loadings fixed at zero; it used to stop with an error about infinite or missing values. The rotation, loading-uncertainty and ordination-ellipse helpers also check their inputs and say what is wrong.
+
+* When adaptive quadrature (`aghq`) for binary and Poisson models meets bad input or numbers that overflow, the error now says what went wrong and what to try.
+
 * `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
   gllvm was not available while gllvmTMB was being installed. `R CMD check
   --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method

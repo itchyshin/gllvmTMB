@@ -2651,15 +2651,16 @@ spatial_dep <- function(formula, coords = NULL, mesh = NULL, rho = 1) {
 ## The signpost shared by `.assert_no_augmented_lhs()` and
 ## `parse_re_int_call()` for a slope-only LHS (#1161).
 .slope_only_next_step <- function(covariate) {
-  paste0(
-    "To let the slope of {.code ", covariate, "} vary across species, copy the trait column ",
+  ## Format here, where `covariate` is a value, and return finished text.
+  .gllvmTMB_cli_escape(cli::format_inline(
+    "To let the slope of {.code {covariate}} vary across species, copy the trait column ",
     "into a grouping column (e.g. {.code dat$species <- dat$trait}) and use ",
-    "{.code animal_slope(", covariate, " | species, A = A)} or ",
-    "{.code phylo_slope(", covariate, " | species, tree = tree)}. ",
+    "{.code animal_slope({covariate} | species, A = A)} or ",
+    "{.code phylo_slope({covariate} | species, tree = tree)}. ",
     "The levels of that column must match the labels of {.code A} or the tree tips; ",
     "an identity {.code A} gives plain partial pooling. ",
     "See the keyword grid article, section {.emph Slope variation by species}."
-  )
+  ))
 }
 
 ## Design 07 Stage 2.5 (May 2026): fail-loud guard against augmented LHS

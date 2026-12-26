@@ -637,7 +637,7 @@
     error = function(e) {
       cli::cli_abort(c(
         "The variational engine rejected this model.",
-        "x" = conditionMessage(e),
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
         ">" = "Use {.code integration = \"laplace\"} (the default) for this fit."
       ), call = NULL)
     }
@@ -652,7 +652,7 @@
     cli::cli_abort(c(
       "The variational fit did not pass its own health gate.",
       "x" = "Engine status: {.val {fit$status}}.",
-      if (!is.null(reason)) c("i" = reason) else NULL,
+      if (!is.null(reason)) c("i" = .gllvmTMB_cli_escape(reason)) else NULL,
       "i" = "Status, not the optimiser's convergence code, is the health signal
              for this engine.",
       ">" = "Use {.code integration = \"laplace\"} (the default) for this fit."

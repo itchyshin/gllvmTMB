@@ -408,7 +408,7 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
       ),
       error = function(e) .column_coef_abort(c(
         "Invalid argument list for {.fn {helper}}.",
-        "x" = conditionMessage(e)
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e))
       ))
     )
   }
@@ -460,7 +460,7 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
         eval(marker[[name_pos]], envir = environment(formula)),
         error = function(e) .column_coef_abort(c(
           "{.arg name} could not be evaluated in the formula environment.",
-          "x" = conditionMessage(e)
+          "x" = .gllvmTMB_cli_escape(conditionMessage(e))
         ), class = "gllvmTMB_column_coef_source_invalid")
       )
       if (!is.character(name_value) || length(name_value) != 1L ||
@@ -509,7 +509,7 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
         eval(rho_expr, envir = environment(formula)),
         error = function(e) .column_coef_abort(c(
           "{.arg rho} could not be evaluated in the formula environment.",
-          "x" = conditionMessage(e)
+          "x" = .gllvmTMB_cli_escape(conditionMessage(e))
         ))
       )
       if (is.null(rho_value)) {

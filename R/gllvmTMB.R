@@ -2657,7 +2657,7 @@ gllvmTMB <- function(
     called <- tryCatch(f(), error = function(e) e)
     if (inherits(called, "error") || !inherits(called, "family")) {
       detail <- if (inherits(called, "error")) {
-        conditionMessage(called)
+        .gllvmTMB_cli_escape(conditionMessage(called))
       } else {
         "the constructor did not return a family object"
       }

@@ -8,7 +8,72 @@
   transform(rhs)
 }
 
+.lv_valid_ranks <- function(x, upper = .Machine$integer.max) {
+  is.numeric(x) && is.null(dim(x)) && length(x) > 0L &&
+    all(is.finite(x)) && all(x >= 0 & x <= upper & x == floor(x))
+}
+
+.lv_check_ntraits <- function(ntraits) {
+  if (length(ntraits) != 1L || !.lv_valid_ranks(ntraits)) {
+    cli::cli_abort(c(
+      "ntraits must be a nonnegative integer.",
+      ">" = "Supply the number of traits as one whole number within R's integer range."
+    ))
+  }
+}
+
+.lv_check_rank_limit <- function(max_candidates) {
+  if (!is.numeric(max_candidates) || !is.null(dim(max_candidates)) ||
+      length(max_candidates) != 1L || is.na(max_candidates) ||
+      max_candidates < 1 || max_candidates != floor(max_candidates)) {
+    cli::cli_abort(c(
+      "max_candidates must be a positive integer or Inf.",
+      ">" = "Set max_candidates to the largest grid size you can fit, or use Inf for no limit."
+    ))
+  }
+}
+
+.lv_check_rank_selection <- function(criterion, tie_atol, allow_blocked = FALSE) {
+  choices <- c("aic", "bic", "bic_sites", if (allow_blocked) "blocked_cv")
+  if (!is.character(criterion) || !is.null(dim(criterion)) ||
+      length(criterion) != 1L || !criterion %in% choices) {
+    cli::cli_abort(c(
+      "Invalid rank selection criterion.",
+      ">" = "Choose one of {.val {choices}}."
+    ))
+  }
+  if (!is.numeric(tie_atol) || !is.null(dim(tie_atol)) || length(tie_atol) != 1L ||
+      !is.finite(tie_atol) || tie_atol < 0) {
+    cli::cli_abort(c(
+      "tie_atol must be finite and nonnegative.",
+      ">" = "Supply one absolute tolerance, such as 0 for exact ties."
+    ))
+  }
+}
+
+.lv_rank_result_fields <- c("status", "message", "loglik", "npar", "nobs",
+                            "aic", "bic", "bic_sites", "blocked_cv")
+
+.lv_check_rank_grid <- function(grid) {
+  nm <- names(grid)
+  if (!is.data.frame(grid) || !nrow(grid) || !ncol(grid) || anyNA(nm) ||
+      any(!nzchar(trimws(nm))) || anyDuplicated(nm) || any(nm %in% .lv_rank_result_fields) ||
+      !all(vapply(grid, .lv_valid_ranks, logical(1L))) || anyDuplicated(grid)) {
+    cli::cli_abort(c(
+      "Invalid rank grid.",
+      ">" = "Supply a nonempty data frame with distinct source names and distinct rows of nonnegative integer ranks."
+    ))
+  }
+}
+
 .lv_rank_terms <- function(formula, ntraits, fixed_kernel_diagonals = FALSE) {
+  .lv_check_ntraits(ntraits)
+  if (!inherits(formula, "formula") || length(formula) != 3L) {
+    cli::cli_abort(c(
+      "Rank selection requires a two-sided formula.",
+      ">" = "Include the response on the left and the latent terms on the right."
+    ))
+  }
   terms <- list()
   env <- environment(formula)
   signatures <- list(latent = latent, phylo_latent = phylo_latent,
@@ -28,10 +93,13 @@
                    kernel_latent = value("name"), kernel_indep = value("name"))
     unique <- if (head == "kernel_indep") TRUE else value("unique")
     common <- if (head %in% c("latent", "kernel_indep")) value("common") else FALSE
-    if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name) ||
+    if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(trimws(name)) ||
         !is.logical(unique) || length(unique) != 1L || is.na(unique) ||
         !is.logical(common) || length(common) != 1L || is.na(common)) {
-      stop("Latent source names and diagonal settings must be scalar.", call. = FALSE)
+      cli::cli_abort(c(
+        "Latent source names and diagonal settings must be scalar.",
+        ">" = "Give each source a nonempty name and use TRUE or FALSE for unique and common."
+      ))
     }
     generated_name <- identical(head, "kernel_latent") && !"name" %in% names(matched) &&
       name %in% names(terms)
@@ -39,14 +107,22 @@
       name <- paste0("kernel_", length(terms) + 1L)
       matched$name <- name
     }
-    if (name %in% names(terms)) stop("Latent source names must be unique.", call. = FALSE)
+    if (name %in% names(terms)) {
+      cli::cli_abort(c(
+        "Latent source names must be unique.",
+        ">" = "Give each kernel a distinct name and include each other source only once."
+      ))
+    }
     if (any(vapply(terms, function(other) identical(other$original, term), logical(1L)))) {
-      stop("Rank-bearing terms must be distinguishable in the model formula.", call. = FALSE)
+      cli::cli_abort(c(
+        "Rank-bearing terms must be distinguishable in the model formula.",
+        ">" = "Remove repeated terms or give the kernels distinct names."
+      ))
     }
     terms[[name]] <<- list(
       original = term, matched = matched, generated_name = generated_name,
       unique = unique, common = common,
-      max_coordinates = ntraits * (ntraits + 1) / 2
+      ntraits = ntraits, max_coordinates = ntraits * (ntraits + 1) / 2
     )
     term
   })
@@ -68,6 +144,7 @@
 }
 
 .lv_auto_rank_candidates <- function(terms, formula, ntraits) {
+  .lv_check_ntraits(ntraits)
   automatic <- vapply(terms, function(term) {
     identical(eval(term$matched$d, environment(formula)), "auto")
   }, logical(1L))
@@ -76,67 +153,106 @@
     upper <- min(5L, ntraits - 1L)
     if (upper < lower) return(integer())
     values <- seq.int(lower, upper)
-    coordinates <- ntraits * values - values * (values - 1) / 2 +
+    coordinates <- as.double(ntraits) * values - values * (values - 1) / 2 +
       if (term$unique) if (term$common) 1L else ntraits else 0L
     values[values <= ntraits & coordinates <= term$max_coordinates]
   })
 }
 
 .lv_rank_grid <- function(ranks, terms, ntraits, max_candidates = Inf) {
-  if (is.list(ranks) && is.null(names(ranks))) {
+  .lv_check_ntraits(ntraits)
+  .lv_check_rank_limit(max_candidates)
+  if (is.list(ranks) && length(ranks) && is.null(names(ranks))) {
     selectable <- vapply(terms, function(term) {
       !identical(term$matched[[1L]], quote(kernel_indep))
     }, logical(1L))
     if (length(ranks) != sum(selectable)) {
-      stop("Supply one positional rank vector per rank-bearing term in formula order.",
-           call. = FALSE)
+      cli::cli_abort(c(
+        "Supply one positional rank vector per rank-bearing term in formula order.",
+        ">" = "Use a named list to vary only a subset of sources."
+      ))
     }
     names(ranks) <- names(terms)[selectable]
   }
   nm <- names(ranks)
-  if (!is.list(ranks) || !length(ranks) || is.null(nm) || anyNA(nm) ||
-      any(!nzchar(nm)) || anyDuplicated(nm) || !all(nm %in% names(terms))) {
-    stop("Supply a named list of rank vectors for distinct latent sources.", call. = FALSE)
+  if (!is.list(ranks) || !is.null(dim(ranks)) || !length(ranks) || is.null(nm) ||
+      anyNA(nm) || any(!nzchar(trimws(nm))) || anyDuplicated(nm) || !all(nm %in% names(terms))) {
+    cli::cli_abort(c(
+      "Supply a named list of rank vectors for distinct latent sources.",
+      ">" = "Match each name to a source in the formula, for example {.code list(tip = 1:2)}."
+    ))
   }
-  reserved <- c("status", "message", "loglik", "npar", "nobs", "aic", "bic", "bic_sites", "blocked_cv")
-  if (any(nm %in% reserved)) stop("Latent source names cannot duplicate result columns.", call. = FALSE)
+  if (any(nm %in% .lv_rank_result_fields)) {
+    cli::cli_abort(c(
+      "Latent source names cannot duplicate result columns.",
+      ">" = "Rename the source in both the formula and the rank list."
+    ))
+  }
   ranks <- ranks[intersect(names(terms), nm)]
   for (name in names(ranks)) {
     values <- ranks[[name]]
     term <- terms[[name]]
     if (identical(term$matched[[1L]], quote(kernel_indep))) {
-      stop("A supplied kernel_indep() term is fixed at rank zero. Use kernel_latent(unique = TRUE) to compare ranks for ",
-           name, ".", call. = FALSE)
+      cli::cli_abort(c(
+        "A supplied kernel_indep() term is fixed at rank zero.",
+        ">" = "Use kernel_latent(unique = TRUE) to compare ranks for {name}."
+      ))
     }
-    if (!is.numeric(values) || !is.null(dim(values)) || !length(values) ||
-        anyNA(values) || any(!is.finite(values)) ||
-        any(values != floor(values) | values < 0 | values > ntraits) ||
-        anyDuplicated(values)) {
-      stop("Invalid candidate rank vector for ", name, ".", call. = FALSE)
+    if (!.lv_valid_ranks(values, ntraits) || anyDuplicated(values)) {
+      cli::cli_abort(c(
+        "Invalid candidate rank vector for {name}.",
+        ">" = "Supply distinct integer ranks from 0 to {ntraits}, with at least one rank and no missing values."
+      ))
     }
     if (0 %in% values && !term$unique) {
-      stop("Rank zero requires trait-specific variances for ", name, ".", call. = FALSE)
+      cli::cli_abort(c(
+        "Rank zero requires trait-specific variances for {name}.",
+        ">" = "Set unique = TRUE or remove zero from the candidates."
+      ))
     }
     if (0 %in% values && "lv" %in% names(term$matched)) {
-      stop("Rank zero cannot retain predictor-informed latent scores for ", name, ".", call. = FALSE)
+      cli::cli_abort(c(
+        "Rank zero cannot retain predictor-informed latent scores for {name}.",
+        ">" = "Use positive ranks or remove the lv argument."
+      ))
     }
-    coordinates <- ntraits * values - values * (values - 1) / 2
+    coordinates <- as.double(ntraits) * values - values * (values - 1) / 2
     diagonals <- if (term$unique) if (term$common) 1 else ntraits else 0
     if (any(coordinates + diagonals > term$max_coordinates)) {
-      stop("A candidate rank has more free coordinates than covariance entries for ", name, ".", call. = FALSE)
+      cli::cli_abort(c(
+        "A candidate rank has more free coordinates than covariance entries for {name}.",
+        ">" = "Reduce the largest rank for {name}."
+      ))
     }
     ranks[[name]] <- sort(as.integer(values))
   }
   count <- prod(lengths(ranks))
-  if (count > max_candidates) {
-    stop("Rank grid has ", count, " candidates and exceeds max_candidates = ",
-         max_candidates, ".", call. = FALSE)
+  if (count > max_candidates || count > .Machine$integer.max) {
+    cli::cli_abort(c(
+      if (count > max_candidates) {
+        "Rank grid has {count} candidates and exceeds max_candidates = {max_candidates}."
+      } else {
+        "Rank grid has too many candidates for R's integer indexing."
+      },
+      ">" = "Reduce the number of ranks per source before expanding the grid."
+    ))
   }
   grid <- expand.grid(ranks, KEEP.OUT.ATTRS = FALSE)
   grid[do.call(order, unname(as.list(grid))), , drop = FALSE]
 }
 
 .lv_rank_formula <- function(formula, terms, configuration, phy_kernel = NULL, censored_cv = FALSE) {
+  nm <- names(configuration)
+  if (!length(configuration) || is.null(nm) || anyNA(nm) || anyDuplicated(nm) ||
+      !all(nm %in% names(terms)) || !all(vapply(nm, function(name) {
+        rank <- configuration[[name]]
+        length(rank) == 1L && .lv_valid_ranks(rank, terms[[name]]$ntraits)
+      }, logical(1L)))) {
+    cli::cli_abort(c(
+      "Invalid rank configuration.",
+      ">" = "Use one row of the rank grid with one integer rank per selected source."
+    ))
+  }
   if (!is.null(phy_kernel)) terms$phy$matched[["vcv"]] <- phy_kernel
   formula[[3L]] <- .lv_map_terms(formula[[3L]], function(term) {
     for (name in names(configuration)) {
@@ -192,7 +308,7 @@
   if (!length(left_out)) return(invisible(NULL))
   shorten <- function(x, width) ifelse(nchar(x) > width, paste0(substr(x, 1L, width - 3L), "..."), x)
   escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE), fixed = TRUE)
-  label <- do.call(paste, c(Map(paste, names(grid), "=", grid), sep = ", "))
+  label <- do.call(paste, c(unname(Map(paste, names(grid), "=", grid)), sep = ", "))
   detail <- gsub("\\s+", " ", cli::ansi_strip(table$message))
   prefix <- c(error = "could not be fitted or checked", nonconverged = "the optimizer did not converge",
               diagnostic_failure = "failed a model check",
@@ -262,7 +378,23 @@
   }
 }
 
+# Break equal totals in source declaration order, even for unsorted grids.
+.lv_rank_winner <- function(grid, ties) {
+  tied <- grid[ties, , drop = FALSE]
+  indices <- do.call(order, c(list(rowSums(tied)), unname(as.list(tied))))
+  ties[indices[1L]]
+}
+
 .lv_select_rank_grid <- function(grid, fit_candidate, cells, sites, criterion, tie_atol) {
+  .lv_check_rank_selection(criterion, tie_atol)
+  .lv_check_rank_grid(grid)
+  if (criterion == "bic_sites" &&
+      (length(sites) != 1L || !.lv_valid_ranks(sites, Inf) || sites < 1)) {
+    cli::cli_abort(c(
+      "bic_sites requires a positive site count.",
+      ">" = "Supply the number of observed sites or choose bic or aic."
+    ))
+  }
   attempts <- lapply(seq_len(nrow(grid)), function(i) {
     candidate <- as.list(grid[i, , drop = FALSE])
     tryCatch({
@@ -306,8 +438,7 @@
   if (length(eligible)) {
     scores <- table[[criterion]]
     ties <- eligible[scores[eligible] - min(scores[eligible]) <= tie_atol]
-    # Grid rows already follow lexicographic order in source declaration order.
-    winner <- ties[which.min(rowSums(grid[ties, , drop = FALSE]))]
+    winner <- .lv_rank_winner(grid, ties)
   }
   refitted <- vapply(attempts, function(row) isTRUE(row$refitted), logical(1L))
   .lv_warn_incomplete_grid(grid, table, refitted, winner)
@@ -1271,7 +1402,8 @@
                                   max_candidates = Inf, gaussian_restarts = FALSE,
                                   nb1_restarts = FALSE, count_restarts = FALSE, site_groups = NULL,
                                   delta_restarts = FALSE) {
-  criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
+  .lv_check_rank_selection(criterion, tie_atol, allow_blocked = TRUE)
+  .lv_check_rank_limit(max_candidates)
   if (!is.null(site_groups) && criterion != "bic_sites") {
     stop("site_groups requires crossed kernels with criterion = 'bic_sites'.", call. = FALSE)
   }
@@ -1451,9 +1583,6 @@
                "grouped beta-binomial or zero-inflated binomial logit,",
                "or a supported mixture of Gaussian identity, Poisson log, Exponential log and Bernoulli logit."),
          call. = FALSE)
-  }
-  if (length(tie_atol) != 1L || !is.numeric(tie_atol) || !is.finite(tie_atol) || tie_atol < 0) {
-    stop("tie_atol must be finite and nonnegative.", call. = FALSE)
   }
   wide <- inherits(formula, "formula") && length(formula) == 3L &&
     is.call(formula[[2L]]) && identical(formula[[2L]][[1L]], quote(traits))
@@ -5002,6 +5131,7 @@
 
 .lv_select_blocked_grid <- function(grid, folds, measured, score, refit, tie_atol, groups = NULL,
                                    audit_support = FALSE, cell_counts = NULL) {
+  .lv_check_rank_selection("blocked_cv", tie_atol, allow_blocked = TRUE)
   fold_fields <- c("fold", "log_score", "message")
   if (audit_support) {
     fold_fields <- c(fold_fields, "n_train", "n_held", "groups_train", "groups_held",
@@ -5012,6 +5142,7 @@
     stop("Latent source name conflicts with a blocked CV fold field: ",
          paste(conflicts, collapse = ", "), ".", call. = FALSE)
   }
+  .lv_check_rank_grid(grid)
   if (length(folds) != nrow(measured) || anyNA(folds) || length(unique(folds)) < 2L) {
     label_for <- if (is.null(groups)) "unit" else "data row"
     stop("Supply one nonmissing fold label per ", label_for, " and at least two folds.", call. = FALSE)
@@ -5067,7 +5198,7 @@
                  selected_fit = NULL, selected_ranks = NULL, refit_message = NULL)
   if (!complete) return(result)
   ties <- which(loss - min(loss) <= tie_atol)
-  winner <- ties[which.min(rowSums(grid[ties, , drop = FALSE]))]
+  winner <- .lv_rank_winner(grid, ties)
   result$ties <- ties
   result$winner <- winner
   result$selected_ranks <- as.list(grid[winner, , drop = FALSE])

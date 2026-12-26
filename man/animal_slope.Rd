@@ -40,6 +40,18 @@ supported in this release. Use
 Historical non-trait RHS forms remain accepted to preserve existing fits.
 They are compatibility behaviour, not the teaching API; new code uses the
 resolved response-column factor on the RHS.
+\subsection{In new code}{
+
+For one coefficient per response column in Gaussian data, new code should use
+\code{\link[=animal_coef]{animal_coef()}}, which also fits random intercepts and accepts wide data. It
+gives the same model as this helper when written as
+\code{animal_coef(0 + x | trait, A = A, rho = 1)}.
+The same call also replaces this helper when the right side is a grouping
+column that copies the response-column labels. There is no such form for other
+grouping columns, or for non-Gaussian data, which this helper fits only with a
+grouping column on the right side.
+Extract the new fit with \code{level = "column_coef"}.
+}
 }
 \examples{
 set.seed(1)
@@ -67,6 +79,6 @@ fit <- gllvmTMB(
 extract_Sigma(fit, level = "column_slope")$Sigma
 }
 \seealso{
-\code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}}, \code{\link[=spatial_slope]{spatial_slope()}},
-\code{\link[=animal_dep]{animal_dep()}}, \code{\link[=animal_indep]{animal_indep()}}, \code{\link[=extract_Sigma]{extract_Sigma()}}.
+\code{\link[=animal_coef]{animal_coef()}}, \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}},
+\code{\link[=spatial_slope]{spatial_slope()}}, \code{\link[=animal_dep]{animal_dep()}}, \code{\link[=animal_indep]{animal_indep()}}, \code{\link[=extract_Sigma]{extract_Sigma()}}.
 }

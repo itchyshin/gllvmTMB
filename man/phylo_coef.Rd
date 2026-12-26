@@ -37,7 +37,10 @@ source and bare numeric row predictors. Numeric \code{rho} and one estimated
 interior \code{rho} are supported. Interval inference and non-Gaussian coefficient
 models remain unavailable; \code{\link[=animal_coef]{animal_coef()}}, \code{\link[=kernel_coef]{kernel_coef()}}, and
 \code{\link[=spatial_coef]{spatial_coef()}} cover their bounded public source regimes.
-Existing \code{phylo_slope()} remains current and warning-free.
+
+New code should use this helper for one coefficient per response column.
+\code{\link[=phylo_slope]{phylo_slope()}} still works without a warning: \code{phylo_slope(x | trait, tree = tree)} is the same model as
+\code{phylo_coef(0 + x | trait, tree = tree, rho = 1)}.
 
 For exact compatibility with the released slope engine, a no-intercept
 dense-\code{vcv} fit with \code{rho = 1} uses the existing \code{\link[=phylo_slope]{phylo_slope()}}

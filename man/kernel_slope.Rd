@@ -38,6 +38,15 @@ supplied matrix is used on its original scale. Wide-format column slopes,
 non-Gaussian responses, transformed/factor bases, and a random intercept
 inside this term are not supported in this release.
 }
+
+\subsection{In new code}{
+
+For one coefficient per response column in Gaussian data, new code should use
+\code{\link[=kernel_coef]{kernel_coef()}}, which also fits random intercepts and accepts wide data. It
+gives the same model as this helper when written as
+\code{kernel_coef(0 + x | trait, K = K, rho = 1)}.
+Extract the new fit with \code{level = "column_coef"}.
+}
 }
 \examples{
 set.seed(1)
@@ -62,5 +71,6 @@ extract_Sigma(fit, level = "column_slope")
 }
 }
 \seealso{
-\code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}}, \code{\link[=extract_Sigma]{extract_Sigma()}}.
+\code{\link[=kernel_coef]{kernel_coef()}}, \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}},
+\code{\link[=extract_Sigma]{extract_Sigma()}}.
 }

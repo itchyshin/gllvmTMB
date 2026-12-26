@@ -31,8 +31,12 @@ This point-model route is covered for Gaussian multivariate data in long or
 numeric row predictors. The first public version fixes the spatial source
 strength at \code{rho = 1}; IID mixtures, estimated source strength, interval
 inference, non-Gaussian coefficient models, and simultaneous spatial axes
-are not available. Existing \code{\link[=spatial_slope]{spatial_slope()}} remains current and
-warning-free.
+are not available.
+
+New code should use this helper for one coefficient per response column.
+\code{\link[=spatial_slope]{spatial_slope()}} still works without a warning:
+\code{spatial_slope(x | trait, mesh = mesh)} is the same model as
+\code{spatial_coef(0 + x | trait, mesh = mesh)}.
 
 A no-intercept \code{rho = 1} fit uses the released \code{\link[=spatial_slope]{spatial_slope()}} route
 exactly. Intercept-bearing fits use the same projected-SPDE likelihood with

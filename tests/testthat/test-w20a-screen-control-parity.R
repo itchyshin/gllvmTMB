@@ -1,13 +1,16 @@
-test_that("screen counts fit in an R integer without truncation", {
+test_that("screen counts truncate non-negative fractions as in Julia", {
   for (arg in c("rare_warn_n", "rare_strong_n", "discordant_warn_n",
                 "discordant_strong_n")) {
     control <- function(x) do.call(screen_control, setNames(list(x), arg))
     for (x in list(0, 2L, 10, .Machine$integer.max)) {
       expect_identical(control(x)[[arg]], as.integer(x))
     }
-    for (x in list(2.5, 2.9, 0.01, -1, Inf, NaN, NA_real_, .Machine$integer.max + 1,
+    expect_identical(control(2.9)[[arg]], 2L)
+    expect_identical(control(2.5)[[arg]], 2L)
+    expect_identical(control(0.01)[[arg]], 0L)
+    for (x in list(-1, -0.1, Inf, NaN, NA_real_, .Machine$integer.max + 1,
                    NULL, numeric(), c(1, 2), "2", TRUE)) {
-      expect_error(control(x), "Use a whole number", class = "rlang_error")
+      expect_error(control(x), "Pass one finite count", class = "rlang_error")
     }
   }
 })

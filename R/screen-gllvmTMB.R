@@ -502,10 +502,10 @@ print.gllvmTMB_screen <- function(x, ...) {
 
 .screen_assert_count <- function(x, arg) {
   if (!is.numeric(x) || length(x) != 1L || !is.finite(x) ||
-      x < 0 || x > .Machine$integer.max || x != floor(x)) {
+      x < 0 || trunc(x) > .Machine$integer.max) {
     cli::cli_abort(c(
-      "{.arg {arg}} must be a non-negative finite whole number.",
-      ">" = "Use a whole number from 0 to {.val {(.Machine$integer.max)}}."
+      "{.arg {arg}} must be a non-negative finite number.",
+      ">" = "Pass one finite count from 0 to {.val {(.Machine$integer.max)}}."
     ))
   }
 }

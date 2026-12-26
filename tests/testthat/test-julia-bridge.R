@@ -28,13 +28,6 @@ skip_if_no_julia <- function() {
       "GLLVModels.jl path not configured (set GLLVMODELS_JL_PATH / options(gllvmTMB.GLLVModels.jl.path=); legacy aliases also work)."
     )
   }
-  ## The live grouped-dispersion / mask / CI cases exercise the bridge's
-  ## shared-shape multi-trait Gamma payload on purpose. Since #1334 that model
-  ## is refused unless the caller opts in, so opt in for the calling test only.
-  withr::local_options(
-    gllvmTMB.julia_gamma_shared_shape = TRUE,
-    .local_envir = parent.frame()
-  )
 }
 
 test_that("Julia bridge path resolution prefers GLLVModels names and retains legacy aliases", {
@@ -392,8 +385,7 @@ julia_grouped_dispersion_cases <- function() {
       phi = NULL,
       native_report = "sigma_eps",
       native_loglik_tolerance = 1e-3,
-      native_report_length = 1L,
-      expected_group_id = c(1L, 1L)
+      native_report_length = 1L
     )
   )
 }
@@ -742,7 +734,10 @@ test_that("Julia bridge capability ledger marks admitted CI rows explicitly", {
   expect_false(any(caps$ci_no_x_wald[
     caps$family %in% .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
   ]))
-  expect_true(any(grepl("shared Gamma grouped dispersion", caps$notes)))
+  expect_true(grepl(
+    "per-trait grouped dispersion",
+    caps$notes[caps$family == "gamma"]
+  ))
   expect_true(any(grepl("per-trait ordinal cutpoints", caps$notes)))
   expect_true(all(caps$status == "partial"))
   expect_equal(caps$family[caps$missing_response], .GLLVM_JULIA_MASK_FAMILIES)
@@ -3609,48 +3604,26 @@ test_that("NB1 grouped likelihood matches the native linear-variance kernel at f
   expect_equal(as.numeric(julia_loglik), expected, tolerance = 1e-10)
 })
 
-test_that("engine = 'julia' NB1 no-latent fitted object matches native TMB objective", {
-  skip_if_no_julia()
+test_that("engine = 'julia' NB1 no-latent fit is refused by [GJL-GATE-NO-LATENT] (#1562)", {
   case <- julia_grouped_dispersion_cases()$nb1
   df <- julia_bridge_matrix_to_long(case$Y)
   f <- value ~ 0 + trait
 
-  fit_jl <- gllvmTMB(
-    f,
-    data = df,
-    trait = "trait",
-    unit = "unit",
-    family = case$family,
-    engine = "julia"
-  )
-  fit_tmb <- gllvmTMB(
-    f,
-    data = df,
-    trait = "trait",
-    unit = "unit",
-    family = case$family,
-    engine = "tmb"
+  err <- tryCatch(
+    gllvmTMB(
+      f,
+      data = df,
+      trait = "trait",
+      unit = "unit",
+      family = case$family,
+      engine = "julia"
+    ),
+    error = function(e) e
   )
 
-  expect_s3_class(fit_jl, "gllvmTMB_julia")
-  expect_equal(fit_jl$family, "nb1")
-  expect_equal(fit_jl$trait_levels, rownames(case$Y))
-  expect_equal(fit_jl$unit_levels, colnames(case$Y))
-  expect_equal(dim(fit_jl$loadings), c(nrow(case$Y), 0L))
-  expect_equal(unname(fit_jl$dispersion_group_id), seq_len(nrow(case$Y)))
-  expect_named(fit_jl$dispersion, rownames(case$Y))
-  expect_equal(fit_tmb$opt$convergence, 0L)
-  expect_equal(attr(logLik(fit_jl), "df"), attr(logLik(fit_tmb), "df"))
-  expect_equal(
-    as.numeric(logLik(fit_jl)),
-    as.numeric(logLik(fit_tmb)),
-    tolerance = 1e-5
-  )
-  expect_equal(
-    unname(fit_jl$dispersion),
-    unname(fit_tmb$report[[case$native_report]]),
-    tolerance = 1e-3
-  )
+  expect_s3_class(err, "gllvmTMB_julia_no_latent")
+  expect_s3_class(err, "gllvmTMB_julia_gate")
+  expect_match(conditionMessage(err), "GJL-GATE-NO-LATENT", fixed = TRUE)
 })
 
 test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and keeps native parity scoped", {
@@ -3746,17 +3719,18 @@ test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and kee
       rep(0, nrow(case$Y) * (nrow(case$Y) - 1L)),
       tolerance = 1e-8
     )
-    expect_equal(
-      unname(diag(auto_delta)),
-      rep(0, nrow(case$Y)),
-      tolerance = 1e-8
-    )
+    ## GLLVModels.jl may include non-negative per-trait link residuals on the
+    ## diagonal of fit_jl$Sigma (e.g. trigamma(r) for NB2 or trigamma(alpha)
+    ## for Gamma); off-diagonals stay zero.
+    expect_true(all(is.finite(diag(auto_delta))))
+    expect_true(all(unname(diag(auto_delta)) >= -1e-10))
     expect_true(isSymmetric(unname(sigma_unit$Sigma)))
     expect_true(all(is.finite(sigma_unit$Sigma)))
     expect_true(all(is.finite(sigma_unit$R)))
     expect_equal(unname(diag(sigma_unit$R)), rep(1, nrow(case$Y)))
-    expect_equal(suppressMessages(getResidualCov(fit_jl)), sigma_unit$Sigma)
-    expect_equal(suppressMessages(getResidualCor(fit_jl)), sigma_unit$R)
+    ## getResidualCov()/getResidualCor() follow link_residual = "auto" (#1980).
+    expect_equal(suppressMessages(getResidualCov(fit_jl)), sigma_auto$Sigma)
+    expect_equal(suppressMessages(getResidualCor(fit_jl)), sigma_auto$R)
     ord <- extract_ordination(fit_jl, level = "unit")
     expect_equal(dim(ord$loadings), c(nrow(case$Y), 1L))
     expect_equal(rownames(ord$loadings), rownames(case$Y))

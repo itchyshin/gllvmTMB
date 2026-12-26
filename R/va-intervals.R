@@ -83,6 +83,33 @@
 ## different mechanism entirely (e.g. a delta-method or simulation-based
 ## functional interval), which is out of scope here.
 
+.va_check_level <- function(level) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
+      level <= 0 || level >= 1) {
+    cli::cli_abort(c(
+      "{.arg level} must be a single number in (0, 1).",
+      ">" = "Use {.code level = 0.95} for a nominal 95% interval."
+    ))
+  }
+  invisible(level)
+}
+
+.va_check_sandwich_controls <- function(step, grad_tol) {
+  if (!is.numeric(step) || length(step) != 1L || !is.finite(step) || step <= 0) {
+    cli::cli_abort(c(
+      "{.arg step} must be a single finite positive number.",
+      ">" = "Try the default finite-difference step, {.code step = 1e-5}."
+    ))
+  }
+  if (!is.numeric(grad_tol) || length(grad_tol) != 1L ||
+      !is.finite(grad_tol) || grad_tol <= 0) {
+    cli::cli_abort(c(
+      "{.arg grad_tol} must be a single finite positive number.",
+      ">" = "Try the default gradient tolerance, {.code grad_tol = 1e-2}."
+    ))
+  }
+}
+
 ## Shared entry-point normaliser AND fail-closed health gate for every route
 ## in this file (profile, Wald/Schur, sandwich, and -- via
 ## .va_bootstrap_replicates()'s own call to this function -- the ORIGINAL fit
@@ -106,11 +133,12 @@
              !is.null(fit[["engine_result"]][["best"]])) {
     fit[["engine_result"]]
   } else {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Not a recognised VA fit: need {.code $objective}/{.code $best} (raw
        .va_r3_fit() output) or {.code $engine_result$objective}/
-       {.code $engine_result$best} (a public gllvmTMB_va fit)."
-    )
+       {.code $engine_result$best} (a public gllvmTMB_va fit).",
+      ">" = "Pass the complete VA fit returned by {.fn gllvmTMB} or {.fn .va_r3_fit}."
+    ))
   }
   if (!is.null(raw[["status"]]) && !identical(raw[["status"]], "healthy")) {
     cli::cli_abort(c(
@@ -119,7 +147,7 @@
       "x" = "Refusing to build an interval instrument around a fit that is
              not itself admitted -- the interval would look exactly like one
              built on a healthy fit, with nothing to flag the difference.",
-      "i" = "Re-fit with a wider {.arg n_starts} (or diagnose the
+      ">" = "Re-fit with a wider {.arg n_starts} (or diagnose the
              non-convergence) before requesting an interval."
     ))
   }
@@ -182,29 +210,43 @@
   parm.range = c(-Inf, Inf),
   transform = identity
 ) {
+  .va_check_level(level)
   raw <- .va_profile_normalize_fit(fit)
   obj <- raw$objective
   best_par <- raw$best$par
   best_val <- raw$best$objective
 
   if (is.null(obj) || is.null(obj$fn) || is.null(obj$gr)) {
-    cli::cli_abort("{.arg fit} has no usable ELBO objective ({.code $objective}).")
+    cli::cli_abort(c(
+      "{.arg fit} has no usable ELBO objective ({.code $objective}).",
+      ">" = "Refit the model and keep the objective with both {.code fn} and {.code gr}."
+    ))
   }
   if (is.null(best_par) || is.null(names(best_par))) {
-    cli::cli_abort("{.arg fit} has no named {.code $best$par}.")
+    cli::cli_abort(c(
+      "{.arg fit} has no named {.code $best$par}.",
+      ">" = "Pass the original fit with its parameter names intact."
+    ))
   }
   if (!is.numeric(best_val) || length(best_val) != 1L || !is.finite(best_val)) {
-    cli::cli_abort("{.arg fit} has no finite {.code $best$objective}.")
+    cli::cli_abort(c(
+      "{.arg fit} has no finite {.code $best$objective}.",
+      ">" = "Check convergence and refit before profiling."
+    ))
   }
   if (!is.character(name) || length(name) != 1L) {
-    cli::cli_abort("{.arg name} must be a single character string.")
+    cli::cli_abort(c(
+      "{.arg name} must be a single character string.",
+      ">" = "Set {.code name = \"beta\"} to profile a fixed effect."
+    ))
   }
   if (.va_r3_multi_tier(obj)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "{.fn .va_profile_ci} refuses on a multi-tier objective (unverified
        for that layout); matches the Wald/Schur route's fail-closed
-       convention ({.fn .va_r3_multi_tier}, R/va-r3-proto.R)."
-    )
+       convention ({.fn .va_r3_multi_tier}, R/va-r3-proto.R).",
+      ">" = "Use a single-tier VA fit for profiling."
+    ))
   }
 
   nm <- names(best_par)
@@ -212,14 +254,16 @@
   if (length(hits) == 0L) {
     cli::cli_abort(c(
       "Parameter {.val {name}} not found in {.code fit$best$par}.",
-      "i" = "Available names: {.val {unique(nm)}}."
+      "i" = "Available names: {.val {unique(nm)}}.",
+      ">" = "Set {.code name = \"beta\"} and select a coefficient with {.arg which}."
     ))
   }
   which <- as.integer(which)
   if (which < 1L || which > length(hits)) {
     cli::cli_abort(c(
       "{.arg which} = {which} out of range for {.val {name}}.",
-      "i" = "There are {length(hits)} entries named {.val {name}}."
+      "i" = "There are {length(hits)} entries named {.val {name}}.",
+      ">" = "Start with {.code which = 1} for the first matching entry."
     ))
   }
   idx <- hits[which]
@@ -230,7 +274,8 @@
       "i" = "Raw loadings ({.val theta_rr}) are identified only up to
              rotation and sign; a per-loading profile interval has no
              stable referent. See the file-level comment in
-             R/va-intervals.R."
+             R/va-intervals.R.",
+      ">" = "Set {.code name = \"beta\"} or use {.fn .va_wald_loadings_ci} for covariance entries."
     ))
   }
 
@@ -422,39 +467,43 @@
 #' @keywords internal
 #' @noRd
 .va_wald_beta_ci <- function(fit, level = 0.95) {
+  .va_check_level(level)
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  }
   par <- raw$best$par
   nm <- names(par)
   if (is.null(nm)) {
-    cli::cli_abort("{.code fit$best$par} must carry TMB parameter names.")
+    cli::cli_abort(c(
+      "{.code fit$best$par} must carry TMB parameter names.",
+      ">" = "Pass the original fit with its parameter names intact."
+    ))
   }
   dims <- .va_r3_infer_dims(nm)
   if (is.null(dims)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Could not infer N, q from {.code fit$best$par}'s layout
-       (single-tier fits only)."
-    )
+       (single-tier fits only).",
+      ">" = "Use a single-tier VA fit with the original parameter vector."
+    ))
   }
 
   info <- .va_r3_fixed_information_blocked(raw$objective, par,
                                            N = dims$N, q = dims$q)
   if (is.null(info$se_profile)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Schur-complement information is not usable (status:
-       {.val {info$status}}); no Wald interval can be formed."
-    )
+       {.val {info$status}}); no Wald interval can be formed.",
+      ">" = "Check convergence and the reported status before retrying the Wald interval."
+    ))
   }
 
   beta_names <- nm[nm == "beta"]
   se <- unname(info$se_profile[names(info$se_profile) == "beta"])
   if (length(se) != length(beta_names)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Recovered beta SEs do not match the beta block length; refusing to
-       guess an alignment."
-    )
+       guess an alignment.",
+      ">" = "Check the names and order of the fitted beta coefficients against their SEs."
+    ))
   }
   est <- unname(par[nm == "beta"])
   z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
@@ -487,7 +536,10 @@
   T_int <- as.integer(round(T_raw))
   if (abs(T_int - T_raw) > 1e-8 ||
       .va_r3_theta_length(T_int, q) != theta_rr_length) {
-    cli::cli_abort("Could not recover an integer T from theta_rr's length and q.")
+    cli::cli_abort(c(
+      "Could not recover an integer T from theta_rr's length and q.",
+      ">" = "Check that the latent rank {.arg q} matches the fitted loading block."
+    ))
   }
   T_int
 }
@@ -528,26 +580,31 @@
 #' @keywords internal
 #' @noRd
 .va_wald_loadings_ci <- function(fit, T = NULL, level = 0.95) {
+  .va_check_level(level)
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  }
   par <- raw$best$par
   nm <- names(par)
   if (is.null(nm)) {
-    cli::cli_abort("{.code fit$best$par} must carry TMB parameter names.")
+    cli::cli_abort(c(
+      "{.code fit$best$par} must carry TMB parameter names.",
+      ">" = "Pass the original fit with its parameter names intact."
+    ))
   }
   dims <- .va_r3_infer_dims(nm)
   if (is.null(dims)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Could not infer N, q from {.code fit$best$par}'s layout
-       (single-tier fits only)."
-    )
+       (single-tier fits only).",
+      ">" = "Use a single-tier VA fit with the original parameter vector."
+    ))
   }
   q <- dims$q
   theta_rr <- unname(par[nm == "theta_rr"])
   if (!length(theta_rr)) {
-    cli::cli_abort("{.code fit$best$par} has no {.val theta_rr} block.")
+    cli::cli_abort(c(
+      "{.code fit$best$par} has no {.val theta_rr} block.",
+      ">" = "Use a VA fit with latent loadings to estimate their covariance."
+    ))
   }
 
   if (is.null(T)) {
@@ -555,7 +612,10 @@
   } else {
     T <- as.integer(T)
     if (.va_r3_theta_length(T, q) != length(theta_rr)) {
-      cli::cli_abort("Supplied {.arg T} is inconsistent with theta_rr's length and q.")
+      cli::cli_abort(c(
+        "Supplied {.arg T} is inconsistent with theta_rr's length and q.",
+        ">" = "Omit {.arg T} to infer the trait count from the fitted loadings."
+      ))
     }
   }
 
@@ -567,17 +627,19 @@
   cov_full <- .va_r3_schur_fixed_covariance(raw$objective, par,
                                             N = dims$N, q = q)
   if (is.null(cov_full$covariance)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Schur-complement covariance is not usable (status:
-       {.val {cov_full$status}}); no delta-method interval can be formed."
-    )
+       {.val {cov_full$status}}); no delta-method interval can be formed.",
+      ">" = "Check convergence and the reported status before retrying the delta method."
+    ))
   }
   theta_idx <- which(cov_full$names == "theta_rr")
   if (length(theta_idx) != length(theta_rr)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "theta_rr covariance sub-block does not match theta_rr's length;
-       refusing to guess an alignment."
-    )
+       refusing to guess an alignment.",
+      ">" = "Check the order and number of fitted loadings against the covariance rows."
+    ))
   }
   cov_theta <- cov_full$covariance[theta_idx, theta_idx, drop = FALSE]
 
@@ -743,7 +805,8 @@
     cli::cli_abort(c(
       "No bootstrap simulator is implemented for family {.val {family}} /
        link {.val {link}}.",
-      "i" = "Implemented: binomial-logit, binomial_probit-probit, poisson-log."
+      "i" = "Implemented: binomial-logit, binomial_probit-probit, poisson-log.",
+      ">" = "Check the fitted family and link against the supported pairs before bootstrapping."
     ))
   }
 }
@@ -811,25 +874,37 @@
   par0 <- raw$best$par
   nm <- names(par0)
   if (is.null(nm)) {
-    cli::cli_abort("{.code fit$best$par} must carry TMB parameter names.")
+    cli::cli_abort(c(
+      "{.code fit$best$par} must carry TMB parameter names.",
+      ">" = "Pass the original fit with its parameter names intact."
+    ))
   }
   q <- as.integer(raw$q %||% .va_r3_infer_dims(nm)$q)
   if (!length(q) || is.na(q)) {
-    cli::cli_abort("Could not determine {.arg q} (latent rank) from {.arg fit}.")
+    cli::cli_abort(c(
+      "Could not determine {.arg q} (latent rank) from {.arg fit}.",
+      ">" = "Pass the original fit with its latent rank {.code q} intact."
+    ))
   }
   family <- raw$family
   link <- raw$link
   eval_method <- raw$eval_method
   if (is.null(family) || is.null(link) || is.null(eval_method)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "{.arg fit} is missing {.code family}/{.code link}/{.code eval_method};
-       pass the raw {.fn .va_r3_fit} output or a public {.cls gllvmTMB_va} fit."
-    )
+       pass the raw {.fn .va_r3_fit} output or a public {.cls gllvmTMB_va} fit.",
+      ">" = "Refit the model if the original fit metadata is unavailable."
+    ))
   }
   Hq <- H %||% (raw$quadrature$order %||% 15L)
 
   n_boot <- as.integer(n_boot)
-  if (n_boot < 1L) cli::cli_abort("{.arg n_boot} must be a positive integer.")
+  if (n_boot < 1L) {
+    cli::cli_abort(c(
+      "{.arg n_boot} must be a positive integer.",
+      ">" = "Set {.code n_boot = 49L} or another positive integer."
+    ))
+  }
 
   theta_rr_hat <- unname(par0[nm == "theta_rr"])
   T_n <- .va_r3_infer_T_from_theta_rr(length(theta_rr_hat), q)
@@ -895,7 +970,8 @@
         "First replicate's error: {first_error}"
       } else {
         "No replicate raised an R error; check convergence/finiteness instead."
-      }
+      },
+      ">" = "Inspect the refit diagnostics and try increasing {.arg n_starts}."
     ))
   }
 
@@ -959,9 +1035,7 @@
 #' @keywords internal
 #' @noRd
 .va_bootstrap_beta_ci <- function(fit, ..., level = 0.95) {
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  }
+  .va_check_level(level)
   boot <- if (inherits(fit, "va_bootstrap_replicates")) {
     fit
   } else {
@@ -1009,9 +1083,7 @@
 #' @keywords internal
 #' @noRd
 .va_bootstrap_loadings_ci <- function(fit, ..., level = 0.95) {
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  }
+  .va_check_level(level)
   boot <- if (inherits(fit, "va_bootstrap_replicates")) {
     fit
   } else {
@@ -1253,6 +1325,7 @@
 ## @noRd
 .va_r3_sandwich_information <- function(objective, par, N, q, step = 1e-5,
                                         grad_tol = 1e-2) {
+  .va_check_sandwich_controls(step, grad_tol)
   fail <- function(status) {
     list(se_sandwich = NULL, fixed_idx = NULL, vcov_sandwich = NULL,
          bread = NULL, meat = NULL, max_abs_gradient = NA_real_,
@@ -1414,41 +1487,46 @@
 #' @noRd
 .va_sandwich_beta_ci <- function(fit, level = 0.95, step = 1e-5,
                                  grad_tol = 1e-2) {
+  .va_check_level(level)
+  .va_check_sandwich_controls(step, grad_tol)
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  }
   par <- raw$best$par
   nm <- names(par)
   if (is.null(nm)) {
-    cli::cli_abort("{.code fit$best$par} must carry TMB parameter names.")
+    cli::cli_abort(c(
+      "{.code fit$best$par} must carry TMB parameter names.",
+      ">" = "Pass the original fit with its parameter names intact."
+    ))
   }
   dims <- .va_r3_infer_dims(nm)
   if (is.null(dims)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Could not infer N, q from {.code fit$best$par}'s layout
-       (single-tier fits only)."
-    )
+       (single-tier fits only).",
+      ">" = "Use a single-tier VA fit with the original parameter vector."
+    ))
   }
 
   info <- .va_r3_sandwich_information(raw$objective, par,
                                       N = dims$N, q = dims$q, step = step,
                                       grad_tol = grad_tol)
   if (!identical(info$status, "ok")) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Sandwich information is not usable (status: {.val {info$status}});
-       no sandwich interval can be formed."
-    )
+       no sandwich interval can be formed.",
+      ">" = "Check the reported status and verify convergence before retrying."
+    ))
   }
 
   beta_mask <- names(info$se_sandwich) == "beta"
   beta_names <- nm[nm == "beta"]
   se <- unname(info$se_sandwich[beta_mask])
   if (length(se) != length(beta_names)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Recovered beta SEs do not match the beta block length; refusing to
-       guess an alignment."
-    )
+       guess an alignment.",
+      ">" = "Check the names and order of the fitted beta coefficients against their SEs."
+    ))
   }
   est <- unname(par[nm == "beta"])
   z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
@@ -1501,26 +1579,32 @@
 #' @noRd
 .va_sandwich_loadings_ci <- function(fit, T = NULL, level = 0.95, step = 1e-5,
                                      grad_tol = 1e-2) {
+  .va_check_level(level)
+  .va_check_sandwich_controls(step, grad_tol)
   raw <- .va_profile_normalize_fit(fit)
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  }
   par <- raw$best$par
   nm <- names(par)
   if (is.null(nm)) {
-    cli::cli_abort("{.code fit$best$par} must carry TMB parameter names.")
+    cli::cli_abort(c(
+      "{.code fit$best$par} must carry TMB parameter names.",
+      ">" = "Pass the original fit with its parameter names intact."
+    ))
   }
   dims <- .va_r3_infer_dims(nm)
   if (is.null(dims)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Could not infer N, q from {.code fit$best$par}'s layout
-       (single-tier fits only)."
-    )
+       (single-tier fits only).",
+      ">" = "Use a single-tier VA fit with the original parameter vector."
+    ))
   }
   q <- dims$q
   theta_rr <- unname(par[nm == "theta_rr"])
   if (!length(theta_rr)) {
-    cli::cli_abort("{.code fit$best$par} has no {.val theta_rr} block.")
+    cli::cli_abort(c(
+      "{.code fit$best$par} has no {.val theta_rr} block.",
+      ">" = "Use a VA fit with latent loadings to estimate their covariance."
+    ))
   }
 
   if (is.null(T)) {
@@ -1528,7 +1612,10 @@
   } else {
     T <- as.integer(T)
     if (.va_r3_theta_length(T, q) != length(theta_rr)) {
-      cli::cli_abort("Supplied {.arg T} is inconsistent with theta_rr's length and q.")
+      cli::cli_abort(c(
+        "Supplied {.arg T} is inconsistent with theta_rr's length and q.",
+        ">" = "Omit {.arg T} to infer the trait count from the fitted loadings."
+      ))
     }
   }
 
@@ -1541,17 +1628,19 @@
                                       N = dims$N, q = q, step = step,
                                       grad_tol = grad_tol)
   if (!identical(info$status, "ok")) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "Sandwich covariance is not usable (status: {.val {info$status}}); no
-       delta-method interval can be formed."
-    )
+       delta-method interval can be formed.",
+      ">" = "Check the reported status and verify convergence before retrying."
+    ))
   }
   theta_idx <- which(names(info$se_sandwich) == "theta_rr")
   if (length(theta_idx) != length(theta_rr)) {
-    cli::cli_abort(
+    cli::cli_abort(c(
       "theta_rr covariance sub-block does not match theta_rr's length;
-       refusing to guess an alignment."
-    )
+       refusing to guess an alignment.",
+      ">" = "Check the order and number of fitted loadings against the covariance rows."
+    ))
   }
   cov_theta <- info$vcov_sandwich[theta_idx, theta_idx, drop = FALSE]
 

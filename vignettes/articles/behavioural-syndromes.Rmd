@@ -386,6 +386,50 @@ interpretation of their exact split. In real data, interpret total
 between/within covariance first and treat loading or communality stories as
 rank- and rotation-dependent.
 
+## Combine the levels: phenotypic correlation
+
+If you ignored who was measured and when, and correlated two behaviours across
+all measurements, you would be looking at the **phenotypic** correlation. It
+mixes both levels, because the phenotypic covariance is their sum:
+
+$$
+\Sigma_P = \Sigma_B + \Sigma_W.
+$$
+
+`extract_Omega()` adds the two matrices and returns the total as `Omega` and
+its correlation matrix as `R_Omega`:
+
+```{r phenotypic-correlation}
+phenotypic <- extract_Omega(fit_long, tiers = c("B", "W"))
+
+R_between <- cov2cor(Sigma_B_hat)
+R_within <- cov2cor(Sigma_W_hat)
+R_phenotypic <- phenotypic$R_Omega
+
+pairs <- rbind(
+  c("boldness", "exploration"),
+  c("boldness", "latency_emerge"),
+  c("boldness", "aggression")
+)
+data.frame(
+  trait_1 = pairs[, 1],
+  trait_2 = pairs[, 2],
+  between = round(R_between[pairs], 2),
+  within = round(R_within[pairs], 2),
+  phenotypic = round(R_phenotypic[pairs], 2)
+)
+
+# The total is the between and within covariance matrices added together.
+stopifnot(all.equal(phenotypic$Omega, Sigma_B_hat + Sigma_W_hat))
+```
+
+Read each row across. The phenotypic correlation blends the other two, giving
+more weight to the level where the two behaviours vary more. It is therefore
+not a behavioural syndrome on its own: a phenotypic correlation can come from
+stable differences between individuals, from shared changes within individuals,
+or from both. Report the between-individual correlation when the question is
+about syndromes.
+
 ## Recover repeatability
 
 `extract_repeatability()` uses the Wald route by default. We display only its

@@ -855,6 +855,41 @@ test_that("Julia bridge capability drift is explicit and gate-labelled", {
   ))
 })
 
+test_that("the recorded Julia-only bridge gaps are gaps in R and are recognised (#488)", {
+  recorded <- .gllvm_julia_expected_capability_drifts()
+  key <- c("family", "capability", "direction")
+  expect_equal(anyDuplicated(recorded[key]), 0L)
+  expect_true(all(recorded$direction == "julia_broader_than_r"))
+  expect_true(all(
+    is.na(recorded$gate_id) |
+      recorded$gate_id %in% .gllvm_julia_gate_registry()$gate_id
+  ))
+
+  ## An engine that has exactly these extras gives these rows and no others, so
+  ## a gap that R has since closed must be taken off the record.
+  engine <- gllvm_julia_capabilities()
+  for (i in which(recorded$capability != "family")) {
+    engine[[recorded$capability[i]]][engine$family == recorded$family[i]] <- TRUE
+  }
+  extra <- recorded$family[recorded$capability == "family"]
+  new_rows <- engine[rep(1L, length(extra)), ]
+  new_rows$family <- extra
+  drift <- .gllvm_julia_capability_drift(julia_caps = rbind(engine, new_rows))
+  expect_setequal(
+    do.call(paste, drift[key]),
+    do.call(paste, recorded[key])
+  )
+  expect_true(all(drift$status == "gated"))
+
+  ## With the opt-in the nb1 and ordinal point fits are no longer gaps.
+  opt_in <- .gllvm_julia_capability_drift(
+    r_caps = gllvm_julia_capabilities(julia_bridge = TRUE),
+    julia_caps = rbind(engine, new_rows)
+  )
+  expect_equal(nrow(recorded) - nrow(opt_in), 3L)
+  expect_false("fixed_effect_X" %in% opt_in$capability)
+})
+
 test_that("grouped-dispersion bridge payload is trait-labelled and public-scale mapped", {
   nb2 <- .gllvm_julia_normalise_result(
     fake_grouped_dispersion_julia_fit("negbinomial", c(4, 9), "r")
@@ -3231,11 +3266,14 @@ test_that("live GLLVModels.jl bridge capabilities drift only through registered 
   gllvm_julia_setup()
   engine_caps <- JuliaCall::julia_eval("GLLVModels.bridge_capabilities()")
   drift <- .gllvm_julia_capability_drift(julia_caps = engine_caps)
-  ## The cbind(successes, failures) binomial route is now marshalled and
-  ## parity-tested on both sides, so the R and engine capability surfaces
-  ## agree: no registered drifts remain, and crucially nothing is unregistered.
-  expect_false(any(drift$status == "unregistered"))
-  expect_equal(nrow(drift), 0L)
+  ## Nothing is unregistered, and every recorded gap is still a gap.
+  recorded <- .gllvm_julia_expected_capability_drifts()
+  key <- c("family", "capability", "direction")
+  expect_setequal(
+    do.call(paste, drift[key]),
+    do.call(paste, recorded[key])
+  )
+  expect_true(all(drift$status == "gated"))
   expect_false("cbind_binomial" %in% drift$capability)
 })
 

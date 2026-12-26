@@ -352,10 +352,10 @@
 #'       non-Gaussian fits, add the link-specific implicit residual
 #'       (e.g. \eqn{\pi^2/3} for binomial-logit; \eqn{1} for probit;
 #'       \code{trigamma()} terms for Gamma / NB2 / Beta / etc.) to the
-#'       diagonal before computing correlations. Returned correlations
-#'       are on the latent-liability scale; this is the convention most
-#'       readers expect. Gaussian fits are unaffected (link residual is
-#'       \eqn{0}).}
+#'       diagonal before computing correlations. For binomial and
+#'       ordinal traits the returned correlations are on the liability
+#'       scale; this is the convention most readers expect. Gaussian fits
+#'       are unaffected (link residual is \eqn{0}).}
 #'     \item{\code{"none"}}{Use the fitted model-implied \eqn{\Sigma}
 #'       directly with no link-residual addition. For ordinary `latent()`
 #'       fits this includes the default diagonal Psi companion; correlations
@@ -1120,8 +1120,7 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
     cli::cli_abort("No {.fn multinomial} trait in this fit; use {.fn extract_correlations}.")
   }
   is_mn <- mnK > 0L
-  base  <- sub(":[^:]*$", "", tn)
-  mn_bases <- unique(base[is_mn])
+  mn <- .multinomial_blocks(tn, fit$tmb_data, fit$multinomial_meta$categories)
   partners <- which(!is_mn)
   if (length(partners) == 0L) {
     cli::cli_abort("No non-nominal partner trait to correlate the {.fn multinomial} trait with.")
@@ -1157,8 +1156,9 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
   } else NA_integer_
 
   out <- list()
-  for (b in mn_bases) {
-    blk <- which(is_mn & base == b)
+  for (id in unique(mn$block[is_mn])) {
+    blk <- which(is_mn & mn$block == id)
+    b <- mn$base[blk[1L]]
     Scc <- Sigma[blk, blk, drop = FALSE]
     Scc_inv <- tryCatch(solve(Scc), error = function(e) MASS::ginv(Scc))
     for (p in partners) {

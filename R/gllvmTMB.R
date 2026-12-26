@@ -1373,6 +1373,7 @@ gllvmTMB <- function(
         rewrite, family, family_long
       )
     }
+    rewrite$data_long <- .traits_ordinal_codes(rewrite, data, family)
     attr(
       rewrite$data_long,
       ".gllvmTMB_traits_n_dropped_response"
@@ -1751,6 +1752,9 @@ gllvmTMB <- function(
   if (!is.factor(data[[trait]])) {
     data[[trait]] <- factor(data[[trait]])
   }
+  ## Levels of each wide traits() column (NULL for long data). Read before the
+  ## steps below, which can rebuild `data` and lose the attribute.
+  trait_levels <- attr(data, ".gllvmTMB_trait_levels", exact = TRUE)
   inherited_column_vars <- attr(data, "gllvmTMB_column_vars") %||% character()
   prepared_column_data <- .column_data_prepare(
     column_data = column_data,
@@ -1900,9 +1904,13 @@ gllvmTMB <- function(
   ## Expand a multinomial() response into K-1 category-contrast pseudo-trait
   ## rows BEFORE desugar/parse so the ordinary trait grammar builds the
   ## per-category fixed-effect design. No-op for non-multinomial families.
-  .mn_expand <- expand_multinomial_response(formula, data, family, trait_col = trait)
+  .mn_expand <- expand_multinomial_response(
+    formula, data, family, trait_col = trait, trait_levels = trait_levels
+  )
   data   <- .mn_expand$data
   family <- .mn_expand$family
+  trait_levels <- .mn_expand$trait_levels %||% trait_levels
+  .assert_ordinal_order_known(formula, data, family)
 
   ## ---- Desugar brms-style sugar (phylo / gr / meta) ---------------------
   if (!is.null(column_coef_spec)) {
@@ -2077,6 +2085,8 @@ gllvmTMB <- function(
     trait_col = trait
   )
   data <- observed_response$data
+  ## Kept on the fit's data so that a refit of `fit$data` sees them too.
+  attr(data, ".gllvmTMB_trait_levels") <- trait_levels
   weights <- observed_response$weights
   weights <- normalise_weights(
     weights = weights,
@@ -2248,6 +2258,9 @@ gllvmTMB <- function(
   ## probabilities from the K-1 pseudo-trait rows.
   if (isTRUE(.mn_expand$expanded)) {
     .fit$multinomial_meta <- .mn_expand[c("K", "categories", "baseline")]
+    ## Row before the expansion, for predict_missing(); NULL when the caller
+    ## supplied data that were already expanded.
+    .fit$multinomial_meta$source_row <- .mn_expand$source_row
   }
   ## The variational route is built inside gllvmTMB_multi_fit(), which cannot
   ## see the user's call. Attach it here, where match.call() is the call the
@@ -2674,7 +2687,12 @@ gllvmTMB <- function(
 ## `0 + trait + (0 + trait):x` grammar then builds the (K-1) per-category
 ## baseline-category logits, and the softmax likelihood (fid 16) is evaluated
 ## once per observation-group in the TMB engine. Tier 1: fixed-effects only.
-expand_multinomial_response <- function(formula, data, family, trait_col) {
+##
+## `trait_levels` holds the own levels of each wide traits() factor column, or
+## NULL. The stacked factor has the union of those levels, in an order that
+## need not be the order of any one column.
+expand_multinomial_response <- function(formula, data, family, trait_col,
+                                        trait_levels = NULL) {
   ## A single family object is itself a list, so test the class FIRST; only a
   ## bare list-of-families (mixed-family API) is treated as a list.
   ## Constructors are called first so `family = multinomial` is still expanded
@@ -2774,8 +2792,11 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     ## group-uniform masking under "include", whole-group removal under
     ## "drop". The C++ anchor gate (is_anchor && is_y_observed) then skips
     ## the grouped softmax density exactly once per masked observation.
-    yf <- droplevels(if (is.factor(data[[resp]])) data[[resp]][mn_rows]
-                     else factor(data[[resp]][mn_rows]))
+    if (!identical(attr(trait_levels, "response"), resp)) trait_levels <- NULL
+    yf <- data[[resp]][mn_rows]
+    yf <- droplevels(if (!is.null(trait_levels[[mn_trait]])) {
+      factor(as.character(yf), levels = trait_levels[[mn_trait]])
+    } else if (is.factor(yf)) yf else factor(yf))
     if (!is.null(requested_baseline)) {
       requested_baseline <- as.character(requested_baseline)
       if (!(requested_baseline %in% levels(yf))) {
@@ -2796,6 +2817,27 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     L <- K - 1L
     yint <- as.integer(yf)
     other <- data[-mn_rows, , drop = FALSE]
+    ## The indicator rows are numeric, so a factor response must be coded here.
+    ## rbind() would otherwise put 0 and 1 into the factor as unknown levels.
+    if (is.factor(data[[resp]])) {
+      if (!all(.gllvmTMB_family_names(fams[-mn_pos]) %in% .gllvmTMB_ordinal_families)) {
+        cli::cli_abort(c(
+          "The response {.field {resp}} is a factor column, which would be fitted as its integer level codes.",
+          "x" = "Only {.fn ordinal_probit}, {.fn ordinal_logit} and {.fn multinomial} traits take a factor response.",
+          ">" = "Use a numeric response column, with integer codes for the categorical traits."
+        ), class = "gllvmTMB_factor_response_unsupported")
+      }
+      other[[resp]] <- .ordinal_codes_by_trait(
+        other[[resp]], other[[trait_col]], trait_levels
+      )
+      if (is.null(trait_levels)) {
+        other_traits <- unique(as.character(other[[trait_col]]))
+        trait_levels <- stats::setNames(
+          rep(list(levels(data[[resp]])), length(other_traits)), other_traits
+        )
+        attr(trait_levels, "response") <- resp
+      }
+    }
     ## Tag off-family rows (rep() keeps the columns present even if nrow == 0, so
     ## the later rbind never column-mismatches).
     other[[trait_col]] <- as.character(other[[trait_col]])
@@ -2811,10 +2853,15 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     mn_new[[".multinom_L_"]]     <- as.integer(L)
     other_lvls <- setdiff(unique(as.character(data[[trait_col]])), mn_trait)
     ps_levels  <- paste0(mn_trait, ":", cats[-1L])
+    .multinomial_check_contrast_names(
+      c(other_lvls, ps_levels), c(other_lvls, rep(mn_trait, L))
+    )
     combined <- rbind(other, mn_new)
     combined[[trait_col]] <- factor(as.character(combined[[trait_col]]),
                                     levels = c(other_lvls, ps_levels))
     rownames(combined) <- NULL
+    ## Row of `data` that each expanded row comes from.
+    source_row <- c(setdiff(seq_len(nrow(data)), mn_rows), mn_rows[rep_idx])
     ## Family list keyed by the trait column: carry the multinomial entry
     ## through to each of its K-1 contrast pseudo-traits so the list matches
     ## the expanded trait levels one-to-one.
@@ -2833,8 +2880,8 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
       attr(new_fam, "family_var") <- trait_col
       family <- new_fam
     }
-    return(list(data = combined,
-                family = family, expanded = TRUE,
+    return(list(data = combined, trait_levels = trait_levels,
+                family = family, expanded = TRUE, source_row = source_row,
                 K = K, categories = cats, baseline = cats[1L]))
   }
   ## The user-requested reference category, if any (multinomial(baseline=)).
@@ -2855,6 +2902,24 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   ## src/gllvmTMB.cpp). A category observed ONLY in NA cells drops out of
   ## levels() the same way under both policies, so include == drop holds.
   yf   <- droplevels(if (is.factor(y_raw)) y_raw else factor(y_raw))
+  ## Every trait gets the same K - 1 contrasts. Wide columns with different
+  ## categories would get contrasts, or a baseline, that they never show.
+  if (identical(resp, ".y_wide_") &&
+      (is.character(y_raw) || identical(attr(trait_levels, "response"), resp))) {
+    seen <- lapply(split(as.character(yf), as.character(data[[trait_col]])),
+                   function(y) sort(unique(y)))
+    differs <- which(!vapply(seen, setequal, logical(1L), seen[[1L]]))
+    if (length(differs)) {
+      cli::cli_abort(c(
+        "{.fn multinomial}: the {.fn traits} columns do not have the same categories.",
+        "x" = "{.field {names(seen)[[1L]]}} has {.val {seen[[1L]]}}.",
+        "x" = "{.field {names(seen)[[differs[[1L]]]]}} has {.val {seen[[differs[[1L]]]]}}.",
+        ">" = "If the columns share one set of categories and one was only not observed, make each column a factor with the same {.fn levels} in the same order.",
+        "i" = "The contrast for the unobserved category is then not estimable, so choose a {.arg baseline} that every column has observed.",
+        "i" = "If the sets of categories truly differ, fit the columns in separate models; the models then share no latent term."
+      ), class = "gllvmTMB_multinomial_trait_categories")
+    }
+  }
   cats <- levels(yf)
   K    <- length(cats)
   if (K < 3L) {
@@ -2886,6 +2951,7 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   orig_trait  <- as.character(data[[trait_col]])[idx]
   orig_levels <- unique(as.character(data[[trait_col]]))
   ps_levels   <- unlist(lapply(orig_levels, function(ol) paste0(ol, ":", cats[-1L])))
+  .multinomial_check_contrast_names(ps_levels, rep(orig_levels, each = L))
   new[[trait_col]] <- factor(paste0(orig_trait, ":", cats[contrast + 1L]),
                              levels = ps_levels)
   new[[resp]] <- as.numeric(yint[idx] == (contrast + 1L))   # 0/1 one-hot indicator
@@ -2893,7 +2959,24 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   new[[".multinom_L_"]]     <- as.integer(L)                # K-1, per multinomial row
   rownames(new) <- NULL
   list(data = new, family = multinomial(baseline = requested_baseline),
-       expanded = TRUE, K = K, categories = cats, baseline = cats[1L])
+       expanded = TRUE, source_row = idx,
+       K = K, categories = cats, baseline = cats[1L])
+}
+
+## Two traits must not get the same "<trait>:<category>" name. `traits` is the
+## user's trait behind each of `names`.
+.multinomial_check_contrast_names <- function(names, traits) {
+  clash <- names[duplicated(names)]
+  if (length(clash) > 0L) {
+    clash <- clash[[1L]]
+    from <- unique(traits[names == clash])
+    cli::cli_abort(c(
+      "Two traits would get the same name {.val {clash}}.",
+      "x" = "{.fn multinomial} names its contrasts {.val <trait>:<category>}, and that name fits the traits {.val {from}}.",
+      ">" = "Rename one of these traits or the category, for example without the colon."
+    ), class = "gllvmTMB_multinomial_name_clash", call = NULL)
+  }
+  invisible(NULL)
 }
 
 ## Guess a response-column name for long-format formula hints, never the trait

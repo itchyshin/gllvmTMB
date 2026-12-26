@@ -48,7 +48,7 @@
 #'     1D fits (`d = 1`) get a horizontal score strip with trait loading
 #'     lollipops; 2D fits get a standard biplot; 3D fits get a static
 #'     pair-grid biplot for the three axis pairs. For `d > 3`, pick two
-#'     axes via `axes`.}
+#'     or three axes via `axes`.}
 #' }
 #'
 #' @param x A fit returned by [gllvmTMB()].
@@ -77,9 +77,11 @@
 #'   correlation intervals to `"correlation"` / `"correlation_ellipse"`,
 #'   whiskers to `"integration"`, and `c^2` boundary intervals to
 #'   `"communality"`. Default `NULL` skips interval overlays.
-#' @param axes Two distinct positive whole numbers selecting the axes for
-#'   an ordination biplot. For `d = 3`, `c(1, 2)` displays all three axis
-#'   pairs in a static grid. A one-dimensional fit always uses its only axis.
+#' @param axes Length-2 or length-3 integer vector for `"ordination"` when
+#'   `d >= 2`. Length 2 draws a single biplot. Length 3 draws a static
+#'   pair-grid of the three axis pairs. For `d = 3`, the default
+#'   `c(1, 2)` is promoted to `c(1, 2, 3)` so all three axes are visible.
+#'   Ignored when `d = 1`.
 #' @param rotation One of `"varimax"`, `"none"`, or `"promax"` for
 #'   `"ordination"` plots. The default `"varimax"` uses rotated,
 #'   shared-variance-ordered, sign-anchored axes for interpretation.
@@ -154,12 +156,12 @@ plot.gllvmTMB_multi <- function(
   check_flag(order_axes, "order_axes")
   check_flag(standardize_loadings, "standardize_loadings")
   if (type == "ordination" || !missing(axes)) {
-    if (!is.numeric(axes) || !is.null(dim(axes)) || length(axes) != 2L ||
+    if (!is.numeric(axes) || !is.null(dim(axes)) || !(length(axes) %in% c(2L, 3L)) ||
         any(!is.finite(axes)) || any(axes < 1 | axes != floor(axes)) ||
         anyDuplicated(axes)) {
       cli::cli_abort(c(
-        "{.arg axes} must contain two distinct positive whole numbers.",
-        ">" = "Pass {.code axes = c(1, 2)} or choose another pair of fitted axes."
+        "{.arg axes} must contain two or three distinct positive whole numbers.",
+        ">" = "Pass {.code axes = c(1, 2)}, {.code axes = c(1, 2, 3)}, or choose another set of fitted axes."
       ))
     }
   }
@@ -1776,7 +1778,7 @@ plot.gllvmTMB_multi <- function(
   if (max(axes) > d) {
     cli::cli_abort(c(
       "Requested {.arg axes = c({paste(axes, collapse = ', ')})} exceed d_{level_label} = {d}.",
-      ">" = "Choose two distinct axes between 1 and {d}."
+      ">" = "Choose two or three distinct axes between 1 and {d}."
     ))
   }
 

@@ -272,33 +272,30 @@ test_that("#1332 gllvmTMB(family = ordinal_logit(), engine = 'julia') reaches th
 
 # --- #1334 -----------------------------------------------------------------
 
-test_that("#1334 multi-trait no-X Gamma is refused before Julia is touched", {
+test_that("#1334 multi-trait no-X Gamma is no longer refused by the retired shared-shape gate", {
   withr::local_options(gllvmTMB.julia_gamma_shared_shape = NULL)
   y <- matrix(stats::rgamma(3 * 20, shape = 2, rate = 1), 3, 20)
   err <- tryCatch(
     gllvm_julia_fit(y, family = Gamma(link = "log"), num.lv = 1L),
     error = function(e) e
   )
-  expect_s3_class(err, "gllvmTMB_julia_gamma_shape_refused")
-  msg <- conditionMessage(err)
-  expect_match(msg, "GJL-GATE-GAMMA-SHAPE", fixed = TRUE)
-  expect_match(msg, "engine = \"tmb\"", fixed = TRUE)
-  expect_match(msg, "gllvmTMB.julia_gamma_shared_shape", fixed = TRUE)
+  expect_false(inherits(err, "gllvmTMB_julia_gamma_shape_refused"))
 
   ## also through the main entry point
   df <- j1329_long(n_unit = 12L)
   df$value <- stats::rgamma(nrow(df), shape = 2, rate = 1)
-  expect_error(
+  err_main <- tryCatch(
     gllvmTMB(
       value ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE),
       data = df, trait = "trait", unit = "unit",
       family = Gamma(link = "log"), engine = "julia"
     ),
-    class = "gllvmTMB_julia_gamma_shape_refused"
+    error = function(e) e
   )
+  expect_false(inherits(err_main, "gllvmTMB_julia_gamma_shape_refused"))
 })
 
-test_that("#1334 the refusal is scoped: one Gamma trait, X rows, and the opt-in pass the gate", {
+test_that("#1334 the retired Gamma shape gate is a no-op across inputs", {
   gate <- function(...) {
     tryCatch(
       gllvmTMB:::.gllvm_julia_check_gamma_shape(...),
@@ -306,24 +303,20 @@ test_that("#1334 the refusal is scoped: one Gamma trait, X rows, and the opt-in 
     )
   }
   withr::local_options(gllvmTMB.julia_gamma_shared_shape = NULL)
-  expect_identical(gate("gamma", 3L), "refused")
-  expect_identical(gate(c("gamma", "poisson", "gamma"), 3L), "refused")
+  expect_false(gate("gamma", 3L))
+  expect_false(gate(c("gamma", "poisson", "gamma"), 3L))
   expect_false(gate("gamma", 1L))
   expect_false(gate("poisson", 5L))
-  ## GLLVModels.jl's fixed-effect-X Gamma route fits per-trait shape
   expect_false(gate("gamma", 3L, has_x = TRUE))
 
   withr::local_options(gllvmTMB.julia_gamma_shared_shape = TRUE)
-  expect_warning(
-    res <- gate("gamma", 3L),
-    class = "gllvmTMB_julia_gamma_shared_shape"
-  )
-  expect_true(res)
+  expect_no_warning(res <- gate("gamma", 3L))
+  expect_false(res)
 })
 
 # --- live Julia (skips cleanly without JuliaCall + GLLVModels.jl) -----------
 
-test_that("live: Julia fits support tidy(), simulation-rank residuals, ordinal_logit, and refuse shared Gamma", {
+test_that("live: Julia fits support tidy(), simulation-rank residuals, ordinal_logit, and per-trait Gamma", {
   skip_on_cran()
   skip_if_not_installed("JuliaCall")
   if (!nzchar(.gllvm_julia_project_path())) {
@@ -357,14 +350,14 @@ test_that("live: Julia fits support tidy(), simulation-rank residuals, ordinal_l
   expect_s3_class(fo, "gllvmTMB_julia")
   expect_true(is.finite(as.numeric(logLik(fo))))
 
-  ## #1334: multi-trait Gamma is refused
+  ## #1334 / GLLVModels.jl PR #2004: multi-trait no-X Gamma fits per-trait shape
   df$pos <- exp(df$value)
-  expect_error(
-    gllvmTMB(pos ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE),
-             data = df, trait = "trait", unit = "unit",
-             family = Gamma(link = "log"), engine = "julia"),
-    class = "gllvmTMB_julia_gamma_shape_refused"
-  )
+  fg <- gllvmTMB(pos ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE),
+                 data = df, trait = "trait", unit = "unit",
+                 family = Gamma(link = "log"), engine = "julia")
+  expect_s3_class(fg, "gllvmTMB_julia")
+  expect_length(fg$dispersion_group, 4L)
+  expect_true(is.finite(as.numeric(logLik(fg))))
 })
 
 # --- review follow-ups on PR #1474 -----------------------------------------
@@ -627,7 +620,7 @@ test_that("#1475 a family link the bridge does not fit is refused before any map
   expect_identical(.gllvm_julia_family("gamma"), "gamma")
 })
 
-test_that("#1475 the link refusal fires before the shared-shape Gamma gate", {
+test_that("#1475 the link refusal fires for unsupported Gamma link", {
   withr::local_options(gllvmTMB.julia_gamma_shared_shape = NULL)
   y <- matrix(stats::rgamma(3 * 10, shape = 2, rate = 1), 3, 10)
   expect_error(

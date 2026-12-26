@@ -140,6 +140,9 @@ coverage_study <- function(
   }
   methods <- match.arg(methods, c("wald", "profile"), several.ok = TRUE)
 
+  ## Reject unsupported refits before resolving targets or simulating.
+  refit_args <- .bootstrap_refit_args(fit, "coverage_study")
+
   ## ---- Resolve parm vocabulary --------------------------------------
   targets_all <- profile_targets(fit, ready_only = TRUE)
   if (is.null(parm)) {
@@ -177,6 +180,7 @@ coverage_study <- function(
   names(truth) <- parm
 
   ## ---- Simulate response paths once -------------------------------
+  response <- .bootstrap_response_setup(fit)
   .gllvmTMB_local_seed(seed)
   if (isTRUE(progress)) {
     cli::cli_inform("Simulating {n_reps} response datasets ...")
@@ -189,41 +193,13 @@ coverage_study <- function(
   ## ---- Build the per-rep intervals data ---------------------------
   intervals <- list()
   n_failed <- 0L
-  response <- .bootstrap_response_setup(fit)
-  full_formula <- response$formula
-  aux <- list(
-    weights = response$weights,
-    known_sigma_eps = fit$known_sigma_eps,
-    missing = response$missing,
-    phylo_vcv = fit$phylo_vcv,
-    phylo_tree = fit$phylo_tree,
-    mesh = fit$mesh,
-    lambda_constraint = fit$lambda_constraint
-  )
-  aux <- aux[!vapply(aux, is.null, logical(1L))]
   progress_step <- max(1L, n_reps %/% 10L)
 
   for (i in seq_len(n_reps)) {
     if (isTRUE(progress) && (i %% progress_step == 0L || i == n_reps)) {
       cli::cli_inform("  rep {i}/{n_reps}")
     }
-    df_i <- .bootstrap_response_data(response, sim_y[, i])
-    call_args <- c(
-      list(
-        formula = full_formula,
-        data = df_i,
-        ## Use the preserved original family input (a list with a
-        ## `family_var` attribute for mixed-family fits); `fit$family`
-        ## is the reduced form and drops the mixed-family specification.
-        family = fit$family_input %||% fit$family,
-        trait = fit$trait_col,
-        unit = fit$unit_col,
-        unit_obs = fit$unit_obs_col,
-        cluster = fit$cluster_col,
-        silent = TRUE
-      ),
-      aux
-    )
+    call_args <- .ci_refit_call_args(refit_args, response, sim_y[, i])
     refit <- tryCatch(
       suppressMessages(suppressWarnings(do.call(gllvmTMB, call_args))),
       error = function(e) NULL

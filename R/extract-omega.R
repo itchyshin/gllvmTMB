@@ -371,7 +371,8 @@ extract_Omega <- function(
     ## so the full added residual is (pi^2/6)(I + J). Without this, Omega would
     ## silently disagree with extract_Sigma(level, part = "total").
     mn_off <- .multinomial_link_residual_offdiag(
-      trait_names, fit$tmb_data$multinom_K_per_trait
+      trait_names, fit$tmb_data$multinom_K_per_trait,
+      .multinomial_blocks(trait_names, fit$tmb_data)$block
     )
     if (any(mn_off != 0)) {
       Omega <- Omega + mn_off
@@ -415,7 +416,9 @@ extract_Omega <- function(
 #'     variation ("evolutionary conservatism"). When the model uses the folded
 #'     `phylo_latent(..., unique = TRUE)` decomposition, \eqn{\boldsymbol\Sigma_\text{phy}}
 #'     is the sum \eqn{\boldsymbol\Lambda_\text{phy} \boldsymbol\Lambda_\text{phy}^{\!\top} + \boldsymbol\Psi_\text{phy}}
-#'     and \eqn{H_t^2} reflects the *total* phylogenetic variance.}
+#'     and \eqn{H_t^2} reflects both parts. The variance of a
+#'     `phylo_scalar()`, `(1 | species)` or random-slope term is not included in
+#'     any of the three proportions, and a warning says so.}
 #'   \item{\eqn{C^2_{\text{non},t}}}{non-phylogenetic communality —
 #'     proportion of variance attributable to shared non-phylogenetic
 #'     axes ("coordinated tip-level lability" across traits).}
@@ -500,12 +503,14 @@ extract_Omega <- function(
 #'   compatibility.
 #' @param conf_level Confidence level when `ci = TRUE`. Default 0.95.
 #' @param method One of `"profile"` (default), `"wald"`, `"bootstrap"`.
-#'   Only used when `ci = TRUE`. For 2-component decompositions
-#'   (a phylo diagonal vs species-level diagonal component only) profile uses a linear
-#'   contrast; for 3-component decompositions (PGLLVM with
-#'   phylo_latent plus a species-level latent decomposition with Psi) the full
-#'   profile path is not yet implemented and falls back to numerical
-#'   delta-method Wald bounds labelled `"wald(numeric)"`.
+#'   Only used when `ci = TRUE`. Every method gives an interval for the
+#'   reported `H2`. A profile-likelihood interval is computed when
+#'   `phylo_indep(0 + trait | species)` and `indep(0 + trait | species)` are
+#'   the only species-level terms. For any other model, including
+#'   `phylo_latent(species, d, unique = TRUE)` with
+#'   `indep(0 + trait | species)`, `"profile"` says so and returns the
+#'   delta-method Wald interval; read the `H2_method` column, which is then
+#'   `"wald(numeric)"`.
 #' @param nsim Number of bootstrap replicates when
 #'   `method = "bootstrap"`. Default 500.
 #' @param seed Optional RNG seed for the bootstrap.
@@ -593,6 +598,10 @@ extract_phylo_signal <- function(
       ),
       class = "gllvmTMB_phylo_signal_no_phylo_tier"
     )
+  }
+  ## With `ci = TRUE` the interval route gives this warning.
+  if (!isTRUE(ci)) {
+    .phylo_signal_warn_omitted_terms(fit)
   }
   ## Liability-family advisory: for the fixed-latent-residual categorical
   ## families the conventional (Mizuno et al. 2025) H^2 denominator includes
@@ -833,10 +842,11 @@ extract_phylo_signal <- function(
 #'   For a Gaussian or lognormal trait with such a per-row term (including the
 #'   default `latent()` Psi when each unit has one observation per trait), the
 #'   package does not estimate \eqn{\sigma_\varepsilon}: it fixes it at 1/1000
-#'   of the standard deviation of all responses pooled on the raw scale, or at
-#'   1e-6 when that is larger. That fixed value is still part of the fitted
-#'   variance and appears as `residual`. It is negligible when the traits share a scale, but not when
-#'   trait scales differ widely or when lognormal responses are large.
+#'   of the standard deviation of all responses pooled on the raw scale, and for
+#'   lognormal traits at no less than 1e-6. That fixed value is still part of
+#'   the fitted variance and appears as `residual`. It is negligible when the
+#'   traits share a scale, but not when trait scales differ widely or when
+#'   lognormal responses are large.
 #' @seealso [extract_phylo_signal()] — the PGLLVM-specific shortcut;
 #'   [extract_communality()]; [extract_ICC_site()];
 #'   [extract_residual_split()] — explicit \eqn{\sigma^2_d / \sigma^2_e}

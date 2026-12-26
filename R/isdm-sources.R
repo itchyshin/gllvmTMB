@@ -390,7 +390,7 @@ isdm_sources <- function(...) {
       error = function(e) {
         cli::cli_abort(c(
           "Cannot evaluate the fitted source-observation basis for source {.val {src}}.",
-          "x" = conditionMessage(e),
+          "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
           "i" = "Use observation-covariate values and factor levels admitted by the fitted source."
         ), class = "gllvmTMB_predict_isdm_observation_level", parent = e)
       }

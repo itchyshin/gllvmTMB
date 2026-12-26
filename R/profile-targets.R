@@ -5,8 +5,8 @@
 ## a single TMB-parameter element and can be profiled via
 ## `TMB::tmbprofile()` (wrapped by `tmbprofile_wrapper()`). Derived
 ## Nonlinear derived targets are intentionally absent because their former
-## penalty-profile routes are withheld. The simple two-component phylogenetic
-## signal route is documented separately.
+## penalty-profile routes are withheld. The phylogenetic-signal profile for
+## phylo_indep() + indep() is documented separately.
 ##
 ## The controlled vocabularies on `target_type`, `profile_note`, and
 ## `transformation` are mirrored from drmTMB so the broader TMB-
@@ -246,8 +246,9 @@
 ## Nonlinear derived-target penalty profiles and the diagonal-only ratio once
 ## labelled repeatability are withheld from the public release. Keep this
 ## registry empty so profile_targets() is an honest inventory of direct TMB
-## parameter targets only. The separate two-component phylogenetic-signal helper
-## remains documented at its own entry point rather than being generalized here.
+## parameter targets only. The separate phylogenetic-signal helper for
+## phylo_indep() + indep() remains documented at its own entry point rather than
+## being generalized here.
 .derived_target_registry <- list()
 
 ## ---- Internal helpers ---------------------------------------------------

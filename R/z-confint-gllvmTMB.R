@@ -31,7 +31,33 @@
 ##                                                   method = "bootstrap"
 ##                                                   aborts (#2073).
 
-.confint_warn_unbounded <- function(out) {
+## Why a profile limit is `NA`, one bullet per reason. `status` has one row per
+## interval and columns `lower` and `upper` holding the `.profile_bounds()`
+## status of each side; `missing_low` / `missing_high` mark the `NA` limits.
+.confint_profile_na_reasons <- function(terms, status, missing_low, missing_high) {
+  reason_of <- function(x) {
+    x[is.na(x) | !x %in% c("asymptotic", "below_fit", "truncated")] <- "failed"
+    x
+  }
+  reason <- c(reason_of(status$lower)[missing_low], reason_of(status$upper)[missing_high])
+  term <- c(terms[missing_low], terms[missing_high])
+  text <- c(
+    asymptotic = "the profile likelihood is flat on that side. The data do not bound the parameter in that direction, so there is no limit to report.",
+    below_fit = "the profile reached a lower objective than the fitted model, so the cutoff measured from the fit has no meaning. Usually the parameter is not identified separately from another one (the likelihood is flat along a ridge), or the fit stopped at a local optimum.",
+    truncated = "the search stopped while the profile was still below the cutoff.",
+    failed = "the profile could not be computed."
+  )
+  out <- character(0)
+  for (r in intersect(names(text), reason)) {
+    who <- unique(term[reason == r])
+    ## Braces in a term name must not be read as cli markup later on.
+    who <- gsub("}", "}}", gsub("{", "{{", who, fixed = TRUE), fixed = TRUE)
+    out <- c(out, paste0(paste0("\"", who, "\"", collapse = ", "), ": ", text[[r]]))
+  }
+  stats::setNames(out, rep("i", length(out)))
+}
+
+.confint_warn_unbounded <- function(out, profile_status = NULL) {
   if (is.null(out) || (!is.matrix(out) && !is.data.frame(out))) {
     return(out)
   }
@@ -53,6 +79,22 @@
     } else {
       seq_along(low)[unbounded]
     }
+    ## A profile interval knows why each limit is missing: say it, and say
+    ## what a Wald interval does and does not show (refs #1924).
+    if (is.data.frame(profile_status) && nrow(profile_status) == nrow(mat)) {
+      n_missing <- sum(is.na(low)) + sum(is.na(high))
+      reasons <- .confint_profile_na_reasons(
+        if (length(terms) == nrow(mat)) terms else as.character(seq_along(low)),
+        profile_status, is.na(low), is.na(high)
+      )
+      cli::cli_warn(c(
+        "{.fn confint} could not find {n_missing} profile limit{?s} for {cli::qty(length(bad))}term{?s} {.val {bad}}; {cli::qty(n_missing)}{?it is/they are} {.code NA}.",
+        reasons,
+        "!" = "{.code confint(fit, method = \"wald\")} gives limits from the curvature at the estimate only. They stay finite on a flat or irregular likelihood, so they do not show that the parameter is well determined.",
+        ">" = "Inspect {.fn check_gllvmTMB}. If the model can be simplified, refit and profile again."
+      ), class = "gllvmTMB_confint_unbounded")
+      return(mat)
+    }
     cli::cli_warn(c(
       "{.fn confint} returned unbounded or missing interval limits for {?term/ terms} {.val {bad}}.",
       "i" = "This often reflects an unidentified or boundary parameter, or a profile likelihood that did not bracket the cutoff within the search range.",
@@ -62,14 +104,14 @@
   mat
 }
 
-.confint_finalize_matrix <- function(out, level) {
+.confint_finalize_matrix <- function(out, level, profile_status = NULL) {
   mat <- as.matrix(out)
   rownames(mat) <- rownames(out)
   colnames(mat) <- c(
     sprintf("%.1f %%", 100 * (1 - level) / 2),
     sprintf("%.1f %%", 100 * (1 + level) / 2)
   )
-  .confint_warn_unbounded(mat)
+  .confint_warn_unbounded(mat, profile_status)
 }
 
 ## Internal helper: accepted sigma-type parm tokens.
@@ -1446,6 +1488,11 @@
   .profile_warn_nonpd_hessian(object)
   lower <- numeric(nrow(chosen))
   upper <- numeric(nrow(chosen))
+  status <- data.frame(
+    lower = rep(NA_character_, nrow(chosen)),
+    upper = rep(NA_character_, nrow(chosen)),
+    stringsAsFactors = FALSE
+  )
   for (i in seq_len(nrow(chosen))) {
     row <- chosen[i, ]
     tf <- row$transformation
@@ -1469,13 +1516,15 @@
     )
     extra <- list(...)
     args <- utils::modifyList(args, extra[!names(extra) %in% names(args)])
-    res <- do.call(tmbprofile_wrapper, args)
+    prof <- .profile_with_bound_status(do.call(tmbprofile_wrapper, args))
+    res <- prof$value
     lower[i] <- unname(res["lower"])
     upper[i] <- unname(res["upper"])
+    status[i, ] <- prof$status
   }
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
-  .confint_finalize_matrix(out, level)
+  .confint_finalize_matrix(out, level, profile_status = status)
 }
 
 ## Internal helper (P1a 2026-05-15 follow-up; for coverage_study()
@@ -1724,9 +1773,13 @@
 #'       -- same grammar as \code{"icc"}. Routes to
 #'       [profile_ci_phylo_signal()] for \code{"profile"} and the companion
 #'       Wald/bootstrap helpers for \code{"wald"} / \code{"bootstrap"}.
-#'       For multi-component fits, \code{"profile"} falls back to numerical
-#'       Wald bounds with an explicit method label until the full
-#'       fix-and-refit profile is implemented.
+#'       The interval is always for the phylogenetic signal that
+#'       [extract_phylo_signal()] reports. \code{"profile"} computes a
+#'       profile-likelihood interval when
+#'       \code{phylo_indep(0 + trait | species)} and
+#'       \code{indep(0 + trait | species)} are the only species-level terms.
+#'       For any other model it says so and returns the delta-method Wald
+#'       interval.
 #'     \item \code{"communality:<tier>"} (one tier, all traits) or
 #'       \code{"communality:<tier>:<trait>"} (one tier, one trait).
 #'       Tier is one of \code{"unit"} / \code{"unit_obs"} / \code{"phy"}
@@ -2231,7 +2284,14 @@ confint.gllvmTMB_multi <- function(
   }
   out <- as.matrix(td[, c("conf.low", "conf.high")])
   rownames(out) <- td$term
-  .confint_finalize_matrix(out, level)
+  profile_status <- if (!is.null(td$profile_lower_status)) {
+    data.frame(
+      lower = td$profile_lower_status,
+      upper = td$profile_upper_status,
+      stringsAsFactors = FALSE
+    )
+  }
+  .confint_finalize_matrix(out, level, profile_status = profile_status)
 }
 
 ## ---- Sigma path: dispatch on method ---------------------------------------
@@ -3469,15 +3529,21 @@ confint.gllvmTMB_multi <- function(
   .profile_warn_nonpd_hessian(object)
   td$conf.low <- NA_real_
   td$conf.high <- NA_real_
+  ## How each bound ended, for the warning `confint()` gives on `NA` limits.
+  td$profile_lower_status <- NA_character_
+  td$profile_upper_status <- NA_character_
   for (r in want) {
-    res <- tmbprofile_wrapper(
+    prof <- .profile_with_bound_status(tmbprofile_wrapper(
       object,
       name = "b_fix",
       which = k_of_row[[r]],
       level = level
-    )
+    ))
+    res <- prof$value
     td$conf.low[r] <- unname(res["lower"])
     td$conf.high[r] <- unname(res["upper"])
+    td$profile_lower_status[r] <- prof$status[["lower"]]
+    td$profile_upper_status[r] <- prof$status[["upper"]]
   }
   td
 }

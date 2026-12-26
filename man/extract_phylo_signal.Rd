@@ -24,12 +24,14 @@ compatibility.}
 \item{conf_level}{Confidence level when \code{ci = TRUE}. Default 0.95.}
 
 \item{method}{One of \code{"profile"} (default), \code{"wald"}, \code{"bootstrap"}.
-Only used when \code{ci = TRUE}. For 2-component decompositions
-(a phylo diagonal vs species-level diagonal component only) profile uses a linear
-contrast; for 3-component decompositions (PGLLVM with
-phylo_latent plus a species-level latent decomposition with Psi) the full
-profile path is not yet implemented and falls back to numerical
-delta-method Wald bounds labelled \code{"wald(numeric)"}.}
+Only used when \code{ci = TRUE}. Every method gives an interval for the
+reported \code{H2}. A profile-likelihood interval is computed when
+\code{phylo_indep(0 + trait | species)} and \code{indep(0 + trait | species)} are
+the only species-level terms. For any other model, including
+\code{phylo_latent(species, d, unique = TRUE)} with
+\code{indep(0 + trait | species)}, \code{"profile"} says so and returns the
+delta-method Wald interval; read the \code{H2_method} column, which is then
+\code{"wald(numeric)"}.}
 
 \item{nsim}{Number of bootstrap replicates when
 \code{method = "bootstrap"}. Default 500.}
@@ -70,7 +72,9 @@ species latent variance attributable to phylogenetically structured
 variation ("evolutionary conservatism"). When the model uses the folded
 \code{phylo_latent(..., unique = TRUE)} decomposition, \eqn{\boldsymbol\Sigma_\text{phy}}
 is the sum \eqn{\boldsymbol\Lambda_\text{phy} \boldsymbol\Lambda_\text{phy}^{\!\top} + \boldsymbol\Psi_\text{phy}}
-and \eqn{H_t^2} reflects the \emph{total} phylogenetic variance.}
+and \eqn{H_t^2} reflects both parts. The variance of a
+\code{phylo_scalar()}, \code{(1 | species)} or random-slope term is not included in
+any of the three proportions, and a warning says so.}
 \item{\eqn{C^2_{\text{non},t}}}{non-phylogenetic communality —
 proportion of variance attributable to shared non-phylogenetic
 axes ("coordinated tip-level lability" across traits).}

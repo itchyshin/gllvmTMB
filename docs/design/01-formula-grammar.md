@@ -284,10 +284,14 @@ the two must not drift.
 
 The source rows go from finest-grained (individual pedigree) to
 broadest (geographic distance), with the Design 65 generic dense kernel
-as the fifth row; temporal is the sixth, ordered and gap-aware row. The paired response-column slope helpers sit outside the
-grid: `slope()`, `phylo_slope()`, `animal_slope()`, `kernel_slope()`, and the
-designed-but-not-yet-implemented `spatial_slope()`. With the declared trait
-column on the right, `||` is public sugar for the matching
+as the fifth row; temporal is the sixth, ordered and gap-aware row. The
+response-column coefficient helpers sit outside the grid and are the primary
+route for one coefficient per response column (#1277): `column_coef()`,
+`phylo_coef()`, `animal_coef()`, `kernel_coef()`, and `spatial_coef()`. The
+older slope-only helpers `slope()`, `phylo_slope()`, `animal_slope()`,
+`kernel_slope()`, and `spatial_slope()` still work without a warning; Design
+130 section 5.1 maps each one to its replacement. In a slope helper with the
+declared trait column on the right, `||` is public sugar for the matching
 `source_indep(0 + predictors | trait)` cell and `|` is sugar for
 `source_dep(0 + predictors | trait)`. They add no random intercept, and the
 two bars are identical when there is one predictor. See
@@ -901,10 +905,6 @@ target shape.
 - `weights = w` argument on `gllvmTMB()` — glmmTMB-style row-
   weights; post-CRAN. Must coexist cleanly with `meta_V(type =
   "exact")` per the drmTMB Phase 2b discipline.
-- `spatial_slope()` implementation — its public response-column grammar,
-  trait-level coordinate alignment, projected-SPDE normalization, and
-  permutation tests are locked by Design 130, but the dedicated engine and
-  evidence slice has not landed.
 - `latent_interact(0 + trait | unit, d = K, by = x)` — galamm-style
   loadings that vary as a function of a covariate; post-CRAN
   (see vision doc).

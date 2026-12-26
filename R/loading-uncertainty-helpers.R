@@ -86,7 +86,7 @@
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport"))
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
-      i = "Refit so {.code fit$sd_report} is populated."
+      ">" = "Refit so {.code fit$sd_report} is populated."
     ), call = rlang::caller_env())
   ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
   .confint_require_sdreport(fit, "wald", caller = "loading_ci")
@@ -94,13 +94,24 @@
 
   lam_name <- paste0("Lambda_", internal_level)
   if (is.null(fit$report[[lam_name]]))
-    cli::cli_abort("Fit has no {.code {lam_name}} reported.")
+    cli::cli_abort(c(
+      "Fit has no {.code {lam_name}} reported.",
+      ">" = "Choose a level with a fitted latent loading matrix."
+    ))
   Lambda_raw <- as.matrix(fit$report[[lam_name]])
-  if (!is.null(T_mat) && !identical(dim(T_mat), rep(ncol(Lambda_raw), 2L)))
-    cli::cli_abort("Rotation matrix dimension mismatch.")
+  if (inherits(T_mat, "Matrix")) T_mat <- as.matrix(T_mat)
+  .check_loading_delta_inputs(Lambda_raw, T_mat)
 
   evaluate_loading <- function(report, from_tape = FALSE) {
-    Lambda <- as.matrix(report[[lam_name]])
+    value <- report[[lam_name]]
+    Lambda <- if (!is.null(value)) as.matrix(value)
+    if (!is.numeric(Lambda) || !identical(dim(Lambda), dim(Lambda_raw)) ||
+        any(!is.finite(Lambda))) {
+      cli::cli_abort(c(
+        "The numerical loading report for {.code {lam_name}} is missing, non-finite or has changed dimensions.",
+        ">" = "Check the TMB report and refit before computing loading uncertainty."
+      ))
+    }
     if (!is.null(T_mat)) Lambda <- Lambda %*% T_mat
     if (identical(loading_scale, "raw")) return(Lambda)
 
@@ -125,6 +136,19 @@
 
   Lambda_vec <- as.numeric(Lambda)
   n_par <- length(fixed_idx)
+  if (is.null(random_idx)) random_idx <- integer()
+  if (!is.numeric(par_best) || !is.null(dim(par_best)) || any(!is.finite(par_best)) ||
+      !is.function(obj$report) || !is.numeric(random_idx) || !is.null(dim(random_idx)) ||
+      any(!is.finite(random_idx)) || any(random_idx != floor(random_idx)) ||
+      any(random_idx < 1L | random_idx > length(par_best)) || anyDuplicated(random_idx)) {
+    cli::cli_abort(c(
+      "Loading uncertainty requires a valid TMB parameter vector and random-effect indices.",
+      ">" = "Refit with the native TMB engine and retain the fitted TMB object."
+    ))
+  }
+  V_fixed <- fit$sd_report$cov.fixed
+  if (inherits(V_fixed, "Matrix")) V_fixed <- as.matrix(V_fixed)
+  .check_loading_covariance(V_fixed, n_par)
   J <- matrix(0, length(Lambda_vec), n_par)
   eps <- 1e-6
   for (p in seq_len(n_par)) {
@@ -134,7 +158,13 @@
     J[, p] <- (as.numeric(evaluate_loading(rep_plus, from_tape = TRUE)) - Lambda_vec) / eps
   }
 
-  cov_lambda <- J %*% fit$sd_report$cov.fixed %*% t(J)
+  cov_lambda <- J %*% V_fixed %*% t(J)
+  if (any(!is.finite(cov_lambda))) {
+    cli::cli_abort(c(
+      "The delta-method loading covariance is non-finite.",
+      ">" = "Check parameter scaling and the fitted Hessian before computing intervals."
+    ))
+  }
   list(
     Lambda = Lambda,
     cov_vec = cov_lambda,
@@ -147,6 +177,33 @@
   )
 }
 
+
+.check_loading_delta_inputs <- function(Lambda, T_mat) {
+  if (!is.matrix(Lambda) || !is.numeric(Lambda) || any(dim(Lambda) == 0L) ||
+      any(!is.finite(Lambda))) {
+    cli::cli_abort(c(
+      "The loading matrix must be a non-empty finite numeric matrix.",
+      ">" = "Supply a fitted trait-by-axis loading matrix."
+    ))
+  }
+  if (!is.null(T_mat) && (!is.matrix(T_mat) || !is.numeric(T_mat) ||
+      !identical(dim(T_mat), rep(ncol(Lambda), 2L)) || any(!is.finite(T_mat)))) {
+    cli::cli_abort(c(
+      "Rotation matrix dimension mismatch or non-finite entries.",
+      ">" = "Pass a finite numeric square transform with one row and column per latent axis."
+    ))
+  }
+}
+
+.check_loading_covariance <- function(V, size) {
+  if (!is.matrix(V) || !is.numeric(V) || !identical(dim(V), rep(size, 2L)) ||
+      any(!is.finite(V))) {
+    cli::cli_abort(c(
+      "Loading uncertainty requires a finite numeric covariance matrix of dimension {size} by {size}.",
+      ">" = "Check the covariance dimensions and refit if the Hessian is unavailable."
+    ))
+  }
+}
 
 #' Propagate cov(vec(Λ̂)) through a fixed rotation matrix
 #'
@@ -161,10 +218,19 @@
 #' @keywords internal
 #' @noRd
 .lambda_se_after_rotation <- function(Lambda, cov_vec_lambda, T_mat) {
+  if (inherits(Lambda, "Matrix")) Lambda <- as.matrix(Lambda)
+  if (inherits(T_mat, "Matrix")) T_mat <- as.matrix(T_mat)
+  if (inherits(cov_vec_lambda, "Matrix")) cov_vec_lambda <- as.matrix(cov_vec_lambda)
+  .check_loading_delta_inputs(Lambda, T_mat)
+  if (is.null(T_mat)) {
+    cli::cli_abort(c(
+      "Rotation matrix dimension mismatch.",
+      ">" = "Pass a square rotation matrix or an identity matrix for unrotated loadings."
+    ))
+  }
   n  <- nrow(Lambda)
   d  <- ncol(Lambda)
-  if (!identical(dim(T_mat), c(d, d)))
-    cli::cli_abort("Rotation matrix dimension mismatch.")
+  .check_loading_covariance(cov_vec_lambda, length(Lambda))
   Lambda_rot <- Lambda %*% T_mat
   J_rot <- t(T_mat) %x% diag(n)            # (n·d) × (n·d)
   cov_rot <- J_rot %*% cov_vec_lambda %*% t(J_rot)
@@ -175,6 +241,28 @@
   )
 }
 
+
+.check_loading_rho_se <- function(rho, se_rho) {
+  if (!is.numeric(rho) || !is.numeric(se_rho) || length(rho) != length(se_rho) ||
+      (!is.null(dim(rho)) && !is.null(dim(se_rho)) && !identical(dim(rho), dim(se_rho)))) {
+    cli::cli_abort(c(
+      "Standardised loading estimates and SEs must be numeric with matching lengths and compatible dimensions.",
+      ">" = "Pass one standard error per loading in the same order."
+    ))
+  }
+  if (any(!is.finite(rho)) || any(!is.finite(se_rho))) {
+    cli::cli_abort(c(
+      "Standardised loading estimates and SEs must be finite.",
+      ">" = "Check the fitted loading estimates and their delta-method covariance."
+    ))
+  }
+  if (any(se_rho < 0) || any(abs(rho) > 1 + sqrt(.Machine$double.eps))) {
+    cli::cli_abort(c(
+      "Standardised loadings must be in [-1, 1] and SEs must be non-negative.",
+      ">" = "Check the standardization denominator and supply non-negative standard errors."
+    ))
+  }
+}
 
 #' Asymmetric Wald CI on a standardised loading via Fisher-z
 #'
@@ -194,12 +282,18 @@
 #' @noRd
 .lambda_ci_asym <- function(rho, se_rho, conf_level = 0.95) {
 
-  if (any(!is.finite(rho)) || any(!is.finite(se_rho)))
-    cli::cli_abort("Standardised loading estimates and SEs must be finite.")
+  .check_loading_rho_se(rho, se_rho)
+  if (!is.numeric(conf_level) || length(conf_level) != 1L || !is.null(dim(conf_level)) ||
+      !is.finite(conf_level) || conf_level <= 0 || conf_level >= 1) {
+    cli::cli_abort(c(
+      "{.arg conf_level} must be a finite scalar strictly between 0 and 1.",
+      ">" = "Set {.code conf_level = 0.95} for a 95% interval."
+    ))
+  }
   if (any(abs(rho[se_rho > 0]) >= 1 - sqrt(.Machine$double.eps)))
     cli::cli_abort(c(
       "Fisher-z loading intervals are unavailable at the boundary {.code |rho| = 1}.",
-      i = "Use {.code method = \"wald\"} with {.code loading_scale = \"standardized\"} instead."
+      ">" = "Use {.code method = \"wald\"} with {.code loading_scale = \"standardized\"} instead."
     ))
 
   fixed <- se_rho == 0
@@ -207,7 +301,7 @@
                   1 - .Machine$double.eps)
   z_hat   <- atanh(rho_hat)
   se_z    <- se_rho / pmax(1 - rho_hat^2, .Machine$double.eps)
-  zcrit   <- stats::qnorm(0.5 + conf_level / 2)
+  zcrit   <- stats::qnorm((1 - conf_level) / 2, lower.tail = FALSE)
 
   z_lo <- z_hat - zcrit * se_z
   z_hi <- z_hat + zcrit * se_z
@@ -260,10 +354,33 @@
 #' @noRd
 .eye_polygon_df <- function(df, x_pos, width_max = 0.7, n = 60L) {
   needed <- c("estimate", "se", "lower", "upper")
-  if (!all(needed %in% names(df)))
-    cli::cli_abort("{.code df} must have columns {.code {needed}}.")
-  if (length(x_pos) != nrow(df))
-    cli::cli_abort("{.code x_pos} must have length {.code nrow(df)}.")
+  if (!is.data.frame(df) || !all(needed %in% names(df)))
+    cli::cli_abort(c(
+      "{.code df} must have columns {.code {needed}}.",
+      ">" = "Pass a data frame of loading estimates, SEs and interval bounds."
+    ))
+  if (!all(vapply(df[needed], function(x) {
+    is.null(dim(x)) && (is.numeric(x) || (is.logical(x) && all(is.na(x))))
+  }, logical(1)))) {
+    cli::cli_abort(c(
+      "Confidence-eye estimates, SEs and bounds must be numeric.",
+      ">" = "Pass numeric columns and use {.code NA_real_} for missing values."
+    ))
+  }
+  if (!is.numeric(x_pos) || !is.null(dim(x_pos)) || length(x_pos) != nrow(df) ||
+      any(!is.finite(x_pos)))
+    cli::cli_abort(c(
+      "{.code x_pos} must have length {.code nrow(df)} and contain finite numeric positions.",
+      ">" = "Pass one finite horizontal position per row."
+    ))
+  if (!is.numeric(width_max) || length(width_max) != 1L || !is.null(dim(width_max)) ||
+      !is.finite(width_max) || width_max < 0 || !is.numeric(n) || length(n) != 1L ||
+      !is.null(dim(n)) || !is.finite(n) || n < 2 || n != floor(n) || n > .Machine$integer.max) {
+    cli::cli_abort(c(
+      "Confidence-eye width must be finite and non-negative, and n must be an integer of at least two.",
+      ">" = "Set {.code width_max = 0.7} and {.code n = 60L}."
+    ))
+  }
 
   out_list <- vector("list", nrow(df))
   for (i in seq_len(nrow(df))) {
@@ -275,14 +392,15 @@
     ## path doesn't compute a delta-method SE but still produces a usable
     ## CI -- so we derive an effective SE from the CI width when `se` is
     ## missing (Gaussian back-of-the-envelope: 95% half-width / 1.96).
-    if (is.na(lo) || is.na(hi) ||
+    if (!is.finite(est) || !is.finite(lo) || !is.finite(hi) ||
+        !is.finite(hi - lo) || is.infinite(se) ||
         (hi - lo) < .Machine$double.eps * 10)
       next
     se_eff <- if (is.na(se) || se <= 0) (hi - lo) / (2 * 1.96) else se
     y_seq <- seq(lo, hi, length.out = n)
     ## Gaussian density width (truncated to the CI). Peak = width_max at
     ## y = est; ~14.6% of peak at the 95% CI bound; sharp lens taper.
-    w_at <- width_max * exp(-((y_seq - est)^2) / (2 * se_eff^2))
+    w_at <- width_max * exp(-0.5 * ((y_seq - est) / se_eff)^2)
     out_list[[i]] <- data.frame(
       .id = i,
       x   = c(xp - w_at / 2, xp + rev(w_at) / 2),
@@ -313,6 +431,15 @@
 #' @keywords internal
 #' @noRd
 .salience_prob_asym <- function(rho, se_rho, threshold_rho) {
+  .check_loading_rho_se(rho, se_rho)
+  if (!is.numeric(threshold_rho) || length(threshold_rho) != 1L ||
+      !is.null(dim(threshold_rho)) || !is.finite(threshold_rho) ||
+      threshold_rho < 0 || threshold_rho > 1) {
+    cli::cli_abort(c(
+      "{.arg threshold_rho} must be a finite scalar in [0, 1].",
+      ">" = "Supply a standardized loading threshold such as {.code 0.30}."
+    ))
+  }
   rho_hat <- pmin(pmax(rho, -1 + .Machine$double.eps),
                   1 - .Machine$double.eps)
   z_hat   <- atanh(rho_hat)
@@ -322,7 +449,7 @@
   fixed <- se_rho == 0
   prob <- numeric(length(rho))
   prob[!fixed] <-
-    1 - stats::pnorm((z_c - z_hat[!fixed]) / se_z[!fixed]) +
+    stats::pnorm((z_c - z_hat[!fixed]) / se_z[!fixed], lower.tail = FALSE) +
         stats::pnorm((-z_c - z_hat[!fixed]) / se_z[!fixed])
   prob[fixed] <- as.numeric(abs(rho[fixed]) > threshold_rho)
   prob

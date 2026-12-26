@@ -351,6 +351,32 @@
   )
 }
 
+## nbinom1 has Var(Y) = mu * (1 + disp), hence size = mu / disp.
+## At mu = 0 the distribution is a point mass at zero; do not pass a
+## zero size to dnbinom(). Invalid parameters leave the density missing.
+.cv_nbinom1_density <- function(y, mu, disp, log = FALSE) {
+  out <- rep(NA_real_, length(mu))
+  valid <- is.finite(disp) & disp > 0 & is.finite(mu) & mu >= 0
+  zero <- valid & mu == 0
+  positive <- valid & mu > 0
+  if (any(zero)) {
+    out[zero] <- if (log) {
+      ifelse(y[zero] == 0, 0, -Inf)
+    } else {
+      as.numeric(y[zero] == 0)
+    }
+  }
+  if (any(positive)) {
+    out[positive] <- stats::dnbinom(
+      y[positive],
+      size = mu[positive] / disp[positive],
+      mu = mu[positive],
+      log = log
+    )
+  }
+  out
+}
+
 ## One metrics row for a (trait or pooled-family) subset of `joined`. Metrics
 ## outside the subset's family branch stay NA rather than being guessed.
 .cv_score_one <- function(sub, label, has_logscore) {
@@ -407,13 +433,15 @@
           (sum(y) * sum(failures))
       }
     }
-  } else if (fid %in% c(2L, 5L)) {
-    ## poisson (2) / nbinom2 (5)
+  } else if (fid %in% c(2L, 5L, 15L)) {
+    ## poisson (2) / nbinom2 (5) / nbinom1 (15)
     row$RMSE <- .cv_rmse(y, mu)
     row$SpearmanR2 <- .cv_signed_r2(y, mu, "spearman")
 
     p0 <- if (identical(fid, 2L)) {
       stats::dpois(0, lambda = mu)
+    } else if (fid == 15L) {
+      .cv_nbinom1_density(rep(0, length(mu)), mu, sub$disp)
     } else {
       disp <- sub$disp
       out <- rep(NA_real_, length(mu))
@@ -452,7 +480,8 @@
 #' and failures, and AUC gives half credit to tied success/failure pairs. These
 #' three metrics equal explicit trial expansion and reduce to the Bernoulli
 #' formulas when `N = 1`. Zero-total rows do not contribute to probability
-#' metrics (the fitting interface still refuses such rows). Poisson (2) and nbinom2 (5) get RMSE, a signed Spearman R2,
+#' metrics (the fitting interface still refuses such rows). Poisson (2),
+#' nbinom2 (5) and nbinom1 (15) get RMSE, a signed Spearman R2,
 #' and an occurrence/conditional split (`O.AUC`, `O.TjurR2` on `1*(y>0)`
 #' using the closed-form `P(Y>0)`, and `C.RMSE` on observed presences using
 #' `E[Y|Y>0] = mu / (1 - P(Y=0))`). Any other `family_id` reports `NA` for
@@ -535,11 +564,14 @@
 #' latent-variable uncertainty.
 #'
 #' Supports the same family set as `.cv_score()` -- gaussian (0), binomial
-#' (1), poisson (2), nbinom2 (5) -- via the same per-row parameterisation
-#' used by `.gllvmTMB_exact_rq_residuals()` (`R/predictive-diagnostics.R`):
-#' `sigma_eps` from `.gllvmTMB_sigma_eps()` for gaussian, and per-trait
-#' `phi_nbinom2` (as the `disp` column attached by `.cv_join_truth()`) for
-#' nbinom2. Binomial is not covered by that residual helper, so its
+#' (1), poisson (2), nbinom2 (5), nbinom1 (15) -- via the same per-row
+#' parameterisation used by `.gllvmTMB_exact_rq_residuals()`
+#' (`R/predictive-diagnostics.R`): `sigma_eps` from `.gllvmTMB_sigma_eps()`
+#' for gaussian, and per-trait dispersion in the `disp` column attached by
+#' `.cv_join_truth()` for negative binomial families. The negative binomial
+#' size is `disp` for nbinom2 and `mu / disp` for nbinom1, with a point
+#' mass at zero for nbinom1 when `mu = 0` and dispersion is valid.
+#' Binomial is not covered by that residual helper, so its
 #' Bernoulli/binomial density is evaluated directly from `est` (`p`) and
 #' `n_trials`. When `joined` carries the linear predictor (`eta`) and
 #' `link_id` (0 logit, 1 probit, 2 cloglog; both set by `.cv_join_truth()`),
@@ -627,6 +659,13 @@
       size = size[valid],
       mu = mu[idx5[valid]],
       log = TRUE
+    )
+  }
+
+  idx15 <- which(fid == 15L)
+  if (length(idx15) > 0L) {
+    out[idx15] <- .cv_nbinom1_density(
+      y[idx15], mu[idx15], joined$disp[idx15], log = TRUE
     )
   }
 

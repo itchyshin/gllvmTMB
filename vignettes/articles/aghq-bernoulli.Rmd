@@ -91,9 +91,9 @@ binomial trials, the default can retain the extra variance.
 If the model retains it, this AGHQ route falls back to Laplace.
 
 The logit link still gives a fixed logistic variance of
-$\pi^2/3$ on the underlying latent response scale.
+$\pi^2/3$ on the underlying liability scale.
 `extract_Sigma(link_residual = "auto")` includes this variance
-when reporting marginal latent-scale covariance. See
+when reporting marginal liability-scale covariance. See
 [the link's implicit residual](covariance-correlation.html#binomial-responses-the-links-implicit-residual).
 
 ## What the data show

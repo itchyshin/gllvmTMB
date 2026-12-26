@@ -246,6 +246,19 @@ ordination_uncertainty <- function(fit, level = "unit") {
   d <- if (level == "B") fit$d_B else fit$d_W
   n <- if (level == "B") fit$n_sites else fit$n_site_species
   z_name <- if (level == "B") "z_B" else "z_W"
+  valid_size <- function(x) {
+    is.numeric(x) && length(x) == 1L && is.null(dim(x)) && is.finite(x) &&
+      x >= 1 && x <= .Machine$integer.max && x == floor(x)
+  }
+  if (inherits(ord$scores, "Matrix")) ord$scores <- as.matrix(ord$scores)
+  if (!valid_size(d) || !valid_size(n) || !is.matrix(ord$scores) ||
+      !is.numeric(ord$scores) || !all(dim(ord$scores) == c(n, d)) ||
+      any(!is.finite(ord$scores))) {
+    cli::cli_abort(c(
+      "The ordination scores do not match the fitted unit and latent-axis dimensions or contain non-finite values.",
+      ">" = "Check {.fn extract_ordination} at the requested level and refit if necessary."
+    ), class = "gllvmTMB_ordination_uncertainty_score_mismatch")
+  }
 
   if (!isTRUE(sd_rep$pdHess)) {
     cli::cli_warn(c(
@@ -281,6 +294,12 @@ ordination_uncertainty <- function(fit, level = "unit") {
     ), class = "gllvmTMB_ordination_uncertainty_joint_precision_unavailable")
   }
 
+  if (length(dim(Q)) != 2L || nrow(Q) == 0L || nrow(Q) != ncol(Q)) {
+    cli::cli_abort(c(
+      "The joint precision matrix must be non-empty and square.",
+      ">" = "Refit with the native TMB engine and check the joint precision report."
+    ), class = "gllvmTMB_ordination_uncertainty_joint_precision_unavailable")
+  }
   par_names <- rownames(Q)
   zpos <- which(par_names == z_name)
   if (length(zpos) != d * n) {
@@ -303,8 +322,19 @@ ordination_uncertainty <- function(fit, level = "unit") {
   W <- Matrix::sparseMatrix(
     i = zpos, j = seq_along(zpos), x = 1, dims = c(n_par, length(zpos))
   )
-  V <- Matrix::solve(Q, W)
+  V <- tryCatch(Matrix::solve(Q, W), error = function(e) {
+    cli::cli_abort(c(
+      "Could not solve the joint precision system for score covariance.",
+      ">" = "Check convergence and model identifiability before retrying score uncertainty."
+    ), class = "gllvmTMB_ordination_uncertainty_solve_failed", parent = e)
+  })
   cov_block <- as.matrix(V[zpos, , drop = FALSE])
+  if (any(!is.finite(cov_block))) {
+    cli::cli_abort(c(
+      "The joint precision solve returned non-finite score covariance.",
+      ">" = "Check the fitted Hessian and refit before computing score uncertainty."
+    ), class = "gllvmTMB_ordination_uncertainty_solve_failed")
+  }
 
   se_mat <- matrix(NA_real_, nrow = n, ncol = d)
   cov_arr <- array(NA_real_, dim = c(d, d, n))
@@ -352,8 +382,51 @@ print.gllvmTMB_ordination_uncertainty <- function(x, ...) {
 ## eigendecomposition parametrisation. Used only by
 ## `ordiplot(..., ellipse = TRUE)`.
 .gllvmTMB_ellipse_xy <- function(mu, Sigma2, conf = 0.95, n_points = 72L) {
-  ev <- eigen(Sigma2, symmetric = TRUE)
-  radius <- sqrt(pmax(ev$values, 0) * stats::qchisq(conf, df = 2))
+  if (!is.numeric(mu) || !is.null(dim(mu)) || length(mu) != 2L || any(!is.finite(mu))) {
+    cli::cli_abort(c(
+      "Ellipse center {.arg mu} must contain two finite numeric coordinates.",
+      ">" = "Pass the two selected ordination scores as a numeric vector."
+    ))
+  }
+  if (inherits(Sigma2, "Matrix")) Sigma2 <- as.matrix(Sigma2)
+  if (!is.matrix(Sigma2) || !is.numeric(Sigma2) ||
+      !identical(dim(Sigma2), c(2L, 2L)) || any(!is.finite(Sigma2))) {
+    cli::cli_abort(c(
+      "Ellipse covariance {.arg Sigma2} must be a finite numeric 2 by 2 matrix.",
+      ">" = "Pass the covariance block for the two selected score axes."
+    ))
+  }
+  if (!is.numeric(conf) || length(conf) != 1L || !is.null(dim(conf)) ||
+      !is.finite(conf) || conf <= 0 || conf >= 1) {
+    cli::cli_abort(c(
+      "Ellipse confidence {.arg conf} must be a finite scalar strictly between 0 and 1.",
+      ">" = "Set {.code conf = 0.95} for a 95% ellipse."
+    ))
+  }
+  if (!is.numeric(n_points) || length(n_points) != 1L || !is.null(dim(n_points)) ||
+      !is.finite(n_points) || n_points < 4 || n_points != floor(n_points) ||
+      n_points > .Machine$integer.max) {
+    cli::cli_abort(c(
+      "{.arg n_points} must be an integer of at least four for a closed ellipse.",
+      ">" = "Set {.code n_points = 72L} for a smooth outline."
+    ))
+  }
+  storage.mode(Sigma2) <- "double"
+  tol <- sqrt(.Machine$double.eps) * max(abs(Sigma2))
+  if (abs(Sigma2[1L, 2L] - Sigma2[2L, 1L]) > tol) {
+    cli::cli_abort(c(
+      "Ellipse covariance {.arg Sigma2} must be symmetric.",
+      ">" = "Select the same two axes in the same order on both covariance margins."
+    ))
+  }
+  ev <- eigen(Sigma2 / 2 + t(Sigma2) / 2, symmetric = TRUE)
+  if (any(ev$values < -tol)) {
+    cli::cli_abort(c(
+      "Ellipse covariance {.arg Sigma2} must be positive semidefinite.",
+      ">" = "Check the fitted Hessian and supply a valid score covariance block."
+    ))
+  }
+  radius <- sqrt(pmax(ev$values, 0)) * sqrt(stats::qchisq(conf, df = 2))
   theta <- seq(0, 2 * pi, length.out = n_points)
   circle <- rbind(cos(theta), sin(theta))
   pts <- ev$vectors %*% (radius * circle)

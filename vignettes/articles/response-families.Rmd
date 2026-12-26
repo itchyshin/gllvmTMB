@@ -534,7 +534,10 @@ extract_cutpoints(fit_ord, quiet = TRUE)[, c("trait", "cutpoint_label",
 `vigor` was simulated the same way but its top category never appears after
 recoding; the fitted model has only three categories and `cutpoint_3` does
 not exist for it. `K` is a property of the observed data, not a declared
-setting.
+setting. These responses are integer codes, which do not say how many
+categories were intended, so the fit gives no warning. If the response is a
+factor whose top levels are unused, the fit warns and `check_gllvmTMB()` shows
+an `ordinal_unused_top_level_<trait>` row.
 
 ## Truncated counts condition on Y >= 1
 
@@ -783,7 +786,9 @@ Common input failures have direct remedies:
   use the [percentage-cover tutorial](percentage-cover.html). For
   successes out of a known number of trials, use a binomial-type family.
 - **Ordinal categories are not consecutive integers starting at 1:** recode an
-  ordered factor with `as.integer()` and verify the level order.
+  ordered factor with `as.integer()` and verify the level order. A factor
+  response is coded by its `levels()`; in wide `traits()` data each column uses
+  its own.
 - **A link is rejected:** use the accepted link shown above; the constructor may
   allow a base-R link that the multivariate engine does not.
 - **Mixed-family names do not match selector levels:** name every family-list

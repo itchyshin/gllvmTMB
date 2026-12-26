@@ -22,7 +22,8 @@ element per training row in data order. When \code{se.fit = TRUE}, a
 \code{predict()}, with \code{se.fit.scale} and \code{se.fit.conditional} copied from
 that call. \strong{For a \code{multinomial()} fit} the vector follows
 \code{.predict_multinomial()}'s row order (K values per observation on
-\code{type = "response"}, K-1 on \code{type = "link"}).
+\code{type = "response"}, K-1 on \code{type = "link"}). In a family list with a
+\code{multinomial()} trait it follows the rows of \code{predict()}.
 }
 \description{
 A thin wrapper over \code{\link[=predict.gllvmTMB_multi]{predict.gllvmTMB_multi()}} at the training rows

@@ -191,7 +191,6 @@
   left_out <- which(table$status != "ok")
   if (!length(left_out)) return(invisible(NULL))
   shorten <- function(x, width) ifelse(nchar(x) > width, paste0(substr(x, 1L, width - 3L), "..."), x)
-  escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE), fixed = TRUE)
   label <- do.call(paste, c(Map(paste, names(grid), "=", grid), sep = ", "))
   detail <- gsub("\\s+", " ", cli::ansi_strip(table$message))
   prefix <- c(error = "could not be fitted or checked", nonconverged = "the optimizer did not converge",
@@ -212,11 +211,11 @@
   reasons <- vapply(utils::head(groups, 3L), function(rows) {
     shown <- utils::head(rows, 4L)
     paste0(
-      escape(shorten(paste(label[shown], collapse = "; "), 120L)),
+      .gllvmTMB_cli_escape(shorten(paste(label[shown], collapse = "; "), 120L)),
       if (length(rows) > 4L) paste(" and", length(rows) - 4L, "more"), ": ", prefix[rows[1L]],
       if (is.na(detail[rows[1L]])) "." else {
         paste0(if (length(unique(detail[rows])) > 1L) ", for example", ": ",
-               escape(shorten(detail[rows[1L]], 160L)))
+               .gllvmTMB_cli_escape(shorten(detail[rows[1L]], 160L)))
       }
     )
   }, character(1L))

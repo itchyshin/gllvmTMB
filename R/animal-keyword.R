@@ -383,6 +383,18 @@ animal_dep <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL, rho = 1)
 #' They are compatibility behaviour, not the teaching API; new code uses the
 #' resolved response-column factor on the RHS.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column in Gaussian data, new code should use
+#' [animal_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `animal_coef(0 + x | trait, A = A, rho = 1)`.
+#' The same call also replaces this helper when the right side is a grouping
+#' column that copies the response-column labels. There is no such form for other
+#' grouping columns, or for non-Gaussian data, which this helper fits only with a
+#' grouping column on the right side.
+#' Extract the new fit with `level = "column_coef"`.
+#'
 #' @param formula An lme4-bar formula. With one or more bare predictors and
 #'   the resolved response-column factor on the RHS, `x1 + x2 | trait` is the
 #'   full column-slope covariance alias and `x1 + x2 || trait` is its diagonal
@@ -390,8 +402,8 @@ animal_dep <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL, rho = 1)
 #' @param pedigree,A,Ainv One relatedness input for the column-slope aliases:
 #'   a pedigree, additive-genetic covariance matrix, or its precision.
 #' @return A formula marker; never evaluated.
-#' @seealso [slope()], [phylo_slope()], [kernel_slope()], [spatial_slope()],
-#'   [animal_dep()], [animal_indep()], [extract_Sigma()].
+#' @seealso [animal_coef()], [slope()], [phylo_slope()], [kernel_slope()],
+#'   [spatial_slope()], [animal_dep()], [animal_indep()], [extract_Sigma()].
 #' @examples
 #' set.seed(1)
 #' ## Six response columns (e.g. six related lines) whose relatedness is a
@@ -422,6 +434,17 @@ animal_slope <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL) {
 }
 
 # ---- Internal helper: pedigree -> A via Henderson (1976) ----------
+
+.gllvm_pedigree_ids <- function(x) {
+  ids <- as.character(x)
+  if (anyNA(ids) || any(ids == "")) {
+    cli::cli_abort(c(
+      "Found missing or empty individual IDs in {.arg pedigree}.",
+      ">" = "Replace {.code NA} and empty strings in the ID column with unique individual IDs."
+    ))
+  }
+  ids
+}
 
 #' Pedigree to additive-genetic relatedness matrix `A`
 #'
@@ -498,7 +521,7 @@ pedigree_to_A <- function(pedigree) {
     sire_col <- 2L
     dam_col <- 3L
   }
-  ids <- as.character(pedigree[[id_col]])
+  ids <- .gllvm_pedigree_ids(pedigree[[id_col]])
   sires <- as.character(pedigree[[sire_col]])
   dams <- as.character(pedigree[[dam_col]])
   ## Normalise missing-parent encodings: NA or "0" or "" -> NA.
@@ -518,7 +541,11 @@ pedigree_to_A <- function(pedigree) {
   ## (Assumes the user-supplied order is already valid OR can be made
   ## valid by a single founder-first pass; complex pedigrees may need
   ## external pre-sorting via e.g. nadiv::prepPed().)
-  parent_idx <- function(x) match(x, ids)
+  parent_idx <- function(x) {
+    idx <- match(x, ids)
+    idx[is.na(x)] <- NA_integer_
+    idx
+  }
   s_idx <- parent_idx(sires)
   d_idx <- parent_idx(dams)
   ## Detect forward-references (parent appearing AFTER offspring in
@@ -676,7 +703,7 @@ pedigree_to_Ainv_sparse <- function(pedigree) {
   }
   ## Build standardised data frame in MCMCglmm's (animal, sire, dam) order.
   ped_std <- data.frame(
-    animal = as.character(pedigree[[id_col]]),
+    animal = .gllvm_pedigree_ids(pedigree[[id_col]]),
     sire = as.character(pedigree[[sire_col]]),
     dam = as.character(pedigree[[dam_col]]),
     stringsAsFactors = FALSE

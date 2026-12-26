@@ -110,6 +110,9 @@
 .auto_psi_skip_message <- function(binomial_labs = character(),
                                    multinomial_labs = character(),
                                    ordinal_labs = character()) {
+  binomial_labs <- .gllvmTMB_cli_escape(binomial_labs)
+  multinomial_labs <- .gllvmTMB_cli_escape(multinomial_labs)
+  ordinal_labs <- .gllvmTMB_cli_escape(ordinal_labs)
   affected <- c(binomial_labs, multinomial_labs, ordinal_labs)
   n_affected <- length(affected)
   noun <- if (n_affected == 1L) "trait" else "traits"
@@ -924,6 +927,10 @@
   observed <- unique(as.character(data[[species]]))
   unused_missing   <- intersect(missing_levs, setdiff(levs, observed))
   observed_missing <- intersect(missing_levs, observed)
+  ## From here on these are only pasted into the message. `what` is markup.
+  species <- .gllvmTMB_cli_escape(species)
+  unused_missing <- .gllvmTMB_cli_escape(unused_missing)
+  observed_missing <- .gllvmTMB_cli_escape(observed_missing)
   bullets <- c(sprintf("%s do not cover all %s levels.", what, level_word))
   if (length(unused_missing)) {
     bullets <- c(
@@ -959,7 +966,7 @@
         if (length(observed_missing) > 1L) "s" else "",
         species,
         paste(observed_missing, collapse = ", "),
-        mismatch_tail
+        .gllvmTMB_cli_escape(mismatch_tail)
       )
     }
     bullets <- c(bullets, "i" = observed_line)
@@ -973,8 +980,7 @@
     if (length(covered) > 3L) {
       shown <- paste0(shown, ", ...")
     }
-    ## cli reads braces as code; a label may contain them.
-    shown <- gsub("([{}])", "\\1\\1", shown)
+    shown <- .gllvmTMB_cli_escape(shown)
     bullets <- c(
       bullets,
       "i" = sprintf(
@@ -1227,7 +1233,7 @@
     }
     .gllvm_abort_uncovered_species_levels(
       levs, phylo_tree$tip.label, data, group,
-      "{.arg tree} tip labels for {.fn {helper}}"
+      sprintf("{.arg tree} tip labels for {.fn %s}", helper)
     )
     tree_precision <- .gllvm_phylo_tree_precision(
       phylo_tree, correlation = TRUE
@@ -4681,7 +4687,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             "Offending design column",
             if (length(bad_cols) > 1L) "s" else "",
             ": ",
-            paste(shown, collapse = ", "),
+            .gllvmTMB_cli_escape(paste(shown, collapse = ", ")),
             ellipsis,
             "."
           ),
@@ -5039,6 +5045,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   n_ordinal_cuts_per_trait  <- integer(n_traits)
   ordinal_offset_per_trait  <- integer(n_traits)
   ordinal_K_per_trait       <- integer(n_traits)
+  ## Ordinal traits whose factor response has unused top levels (refs #1397).
+  ordinal_unused_top        <- NULL
+  ## Declared levels by trait, for a factor response that was turned into
+  ## integer codes before the fit; not for another response in the same data.
+  coded_trait_levels <- attr(data, ".gllvmTMB_trait_levels", exact = TRUE)
+  if (!identical(attr(coded_trait_levels, "response"),
+                 paste(deparse(parsed$fixed[[2L]], backtick = FALSE), collapse = " "))) {
+    coded_trait_levels <- NULL
+  }
   ordinal_init_log_incs     <- numeric(0)
 
   ## multinomial (fid 16) metadata. C1a wires the TMB data with safe defaults so
@@ -5047,12 +5062,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## is K_t - 1 for a multinomial (pseudo-)trait, 0 otherwise; multinom_group_id
   ## is the per-row observation-group index (-1 off-family). The `.multinom_group_`
   ## data column, when present, is produced by the expansion pre-pass.
+  .multinomial_check_contrast_rows(
+    data, y, is_y_observed, trait_id, family_id_vec, site_id, weights_i
+  )
   multinom_K_per_trait <- integer(n_traits)
   multinom_group_id    <- if (".multinom_group_" %in% names(data)) {
     as.integer(data[[".multinom_group_"]])
   } else {
     rep(-1L, n_obs)
   }
+  ## The template finds the first row of an observation by a change of id.
+  multinom_group_id[family_id_vec != 16L] <- -1L
   ## multinom_K_per_trait(t) = K-1 for each multinomial (pseudo-)trait, read
   ## from the `.multinom_L_` carrier the expansion writes on every fid-16 row.
   if (".multinom_L_" %in% names(data) && any(family_id_vec == 16L)) {
@@ -5139,6 +5159,32 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
+      ## An unused TOP level is the same data problem, but it leaves no trace
+      ## in the fit: K is the largest observed code, so the model silently has
+      ## fewer categories than the response declares and every check passes.
+      ## A factor response carries its declared levels, so the case is
+      ## detectable there. Integer codes do not say how many categories were
+      ## intended, so it stays undetectable for them (refs #1397).
+      ## The declared levels are those of the response factor, or of the
+      ## trait's own column when the columns were coded separately.
+      trait_label_t <- levels(data[[trait]])[t]
+      declared <- if (is.factor(y_raw)) levels(y_raw) else
+        coded_trait_levels[[trait_label_t]]
+      if (length(declared) > Kt) {
+        top_levels <- declared[-seq_len(Kt)]
+        cli::cli_warn(c(
+          "{fam_label_t}: trait {t} ({trait_label_t}) has no observations in the top {cli::qty(length(top_levels))}level{?s} {.val {top_levels}} of the response factor.",
+          "x" = "The fit uses K = {Kt} categories for this trait. Nothing is estimated for the unused {cli::qty(length(top_levels))}level{?s}: no cutpoint, no probability and no prediction.",
+          "i" = "If several traits share one factor column and this trait has fewer categories by design, the fit is as intended.",
+          ">" = "In long data, {.fn droplevels} removes {cli::qty(length(top_levels))}{?it/them} only if no other trait uses the {cli::qty(length(top_levels))}level{?s}; otherwise supply integer codes 1 to K, or read this as information. In wide {.fn traits} data, use {.fn droplevels} on the trait's own column. Either way, report that the top {cli::qty(length(top_levels))}categor{?y was/ies were} not observed."
+        ), class = "gllvmTMB_ordinal_unused_top_level")
+        ordinal_unused_top <- rbind(ordinal_unused_top, data.frame(
+          trait = trait_label_t,
+          K = Kt,
+          unused = paste(top_levels, collapse = ", "),
+          stringsAsFactors = FALSE
+        ))
+      }
       ordinal_K_per_trait[t]      <- Kt
       n_ordinal_cuts_per_trait[t] <- Kt - 2L
       ordinal_offset_per_trait[t] <- cum_offset
@@ -7481,7 +7527,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       if (inherits(auto_start, "error")) {
         cli::cli_warn(c(
           "{.arg start_method = list(method = \"indep\")} failed while fitting the simpler independent model; continuing with the default starts.",
-          "i" = conditionMessage(auto_start)
+          "i" = .gllvmTMB_cli_escape(conditionMessage(auto_start))
         ))
       } else if (is.null(start_from_fit)) {
         start_from_fit <- auto_start
@@ -8243,6 +8289,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   per_row_diag_W <- use_diag_W && length(unique(cell_W)) == n_obs
   cell_B <- paste(trait_id, site_id, sep = "_")
   per_row_diag_B <- use_diag_B && length(unique(cell_B)) == n_obs
+  sigma_eps_autosuppressed <- FALSE
   if (!is.null(known_sigma_eps)) {
     tmb_params$log_sigma_eps[] <- if (exact_pair_marginal) 0 else log(known_sigma_eps)
     tmb_map$log_sigma_eps <- factor(rep(NA_integer_, length(tmb_params$log_sigma_eps)))
@@ -8263,12 +8310,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         !(temporal_active && identical(temporal$workflow, "unreplicated"))) {
       level_lab <- if (per_row_diag_W) ss_name else site
       data_sd  <- stats::sd(y)
-      small_eps <- max(1e-3 * data_sd, 1e-6)
+      small_eps <- .sigma_eps_autosuppress_pin(
+        data_sd,
+        lognormal = if (has_gaussian_rows && has_lognormal_rows) {
+          c(FALSE, TRUE)
+        } else {
+          has_lognormal_rows
+        }
+      )
       tmb_params$log_sigma_eps[] <- log(small_eps)
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
       .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd)
+      sigma_eps_autosuppressed <- TRUE
     }
   }
 
@@ -9442,6 +9497,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     !weighted_objective && !use_mi_predictor && !isTRUE(isdm_internal) &&
     all(family_id_vec == 0L & link_id_vec == 0L)
   spatial_start <- NULL
+  objective_bound <- -Inf
+  if (sigma_eps_autosuppressed && identical(estimator, "ml") &&
+      !isTRUE(REML) && !use_mi_predictor &&
+      is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
+      all(family_id_vec == 0L & link_id_vec == 0L)) {
+    objective_bound <- .gllvmTMB_gaussian_objective_bound(
+      tmb_params$log_sigma_eps[1L], weights_i * is_y_observed
+    )
+  }
   for (i in seq_len(n_restarts)) {
     ## Under a mapped theta_rr_B the svd start is an extra start: the later
     ## jittered starts see the inner-optimiser state the default start left,
@@ -9533,6 +9597,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       opt_i$objective <- reevaluated_i
       success_i <- is.finite(objective_i)
     }
+    ## #2050: a restart that ran away can report an objective that no parameter
+    ## values can give, and being the lowest it would be selected.
+    impossible_i <- success_i && objective_i < objective_bound
+    if (impossible_i) success_i <- FALSE
     if (isTRUE(control$verbose))
       cat(sprintf("  restart %d: -logLik = %.3f, conv = %s\n",
                   i, objective_i,
@@ -9546,7 +9614,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       objective = objective_i,
       convergence = opt_i$convergence %||% NA_integer_,
       message = paste(c(if (nzchar(opt_i$message %||% "")) opt_i$message,
-                        if (nzchar(reeval_note)) reeval_note),
+                        if (nzchar(reeval_note)) reeval_note,
+                        if (impossible_i) sprintf(
+                          "rejected: the objective %.4g is impossible (it cannot be below %.4g)",
+                          objective_i, objective_bound
+                        )),
                       collapse = "; "),
       elapsed_s = elapsed_s,
       iterations = opt_i$iterations %||% NA_integer_,
@@ -9605,8 +9677,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   }
   restart_history <- do.call(rbind, restart_history)
   if (is.null(best_opt))
-    .gllvmTMB_abort_all_restarts_failed(restart_history)
+    .gllvmTMB_abort_all_restarts_failed(
+      restart_history,
+      data_sd = if (has_gaussian_rows) stats::sd(y) else NA_real_
+    )
   opt <- best_opt
+  if (sigma_eps_autosuppressed && has_gaussian_rows) {
+    .gllvmTMB_check_tiny_response_fit(opt, stats::sd(y))
+  }
   restart_history <- .gllvmTMB_select_restart_history(restart_history)
   restart_history$selected <- restart_history$restart == best_i
   start_provenance$selected_restart <- restart_history$restart[
@@ -11640,7 +11718,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       cli::cli_warn(c(
         "The missing-predictor report could not be evaluated.",
         "i" = "Conditional probabilities / scores for the missing units are {.val NA}.",
-        "x" = conditionMessage(e)
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e))
       ))
       NULL
     })
@@ -11714,6 +11792,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   }
   if (isTRUE(warn_tweedie_boundary)) .gllvmTMB_warn_tweedie_p_boundary(fit)
   fit <- .aghq_sync_report_training_eta(fit)
+  ## Read by check_gllvmTMB(): the fitted parameters cannot show this.
+  fit$ordinal_unused_top <- ordinal_unused_top
   fit
 }
 
@@ -13242,10 +13322,44 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ), class = "gllvmTMB_rank_deficient_design")
 }
 
+## Advice for a Gaussian response in tiny units, or NULL. Some starting values
+## assume an SD near 1, so such a response can fail from every start (#2050).
+.gllvmTMB_tiny_response_advice <- function(data_sd) {
+  if (!is.finite(data_sd) || data_sd <= 0 || data_sd >= 1e-3) return(NULL)
+  c(">" = paste0(
+    "The response is very small (SD ", format(signif(data_sd, 2)),
+    "). Divide it by its standard deviation and refit."
+  ))
+}
+
+## Lowest objective that an all-Gaussian maximum-likelihood fit with a fixed
+## residual SD can have. Given the random effects each row's density is at most
+## 1 / (sqrt(2 * pi) * sd), and averaging over them cannot raise it. A weight
+## multiplies the row's log density; a masked row has weight 0. The margin is
+## for rounding.
+.gllvmTMB_gaussian_objective_bound <- function(log_sd, weights) {
+  bound <- sum(weights) * (0.5 * log(2 * pi) + log_sd)
+  bound - 1e-6 * max(1, abs(bound))
+}
+
+## With the residual SD fixed at 1/1000 of a tiny SD, an optimiser that does not
+## converge from starting values near 1 returns SDs that are thousands of times
+## too large. Stop instead of returning them (#2050).
+.gllvmTMB_check_tiny_response_fit <- function(opt, data_sd) {
+  advice <- .gllvmTMB_tiny_response_advice(data_sd)
+  code <- as.integer(opt$convergence %||% NA_integer_)
+  if (is.null(advice) || !isTRUE(code != 0L)) return(invisible())
+  cli::cli_abort(c(
+    "The fit did not converge, so its estimates cannot be used.",
+    "x" = "The optimiser stopped with convergence code {code}.",
+    advice
+  ), class = "gllvmTMB_tiny_response_not_converged")
+}
+
 ## #1333: say why each restart failed instead of only that they all did.
-.gllvmTMB_abort_all_restarts_failed <- function(restart_history) {
-  escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE),
-                             fixed = TRUE)
+## `data_sd` is the SD of a response with Gaussian rows.
+.gllvmTMB_abort_all_restarts_failed <- function(restart_history,
+                                                data_sd = NA_real_) {
   reasons <- vapply(seq_len(nrow(restart_history)), function(k) {
     row <- restart_history[k, , drop = FALSE]
     parts <- character()
@@ -13264,8 +13378,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   n <- nrow(restart_history)
   cli::cli_abort(c(
     "All {n} restart{?s} failed.",
-    stats::setNames(escape(reasons), rep("x", length(reasons))),
+    stats::setNames(.gllvmTMB_cli_escape(reasons), rep("x", length(reasons))),
     "i" = "A non-finite objective usually means the start sits where the likelihood cannot be evaluated (for example near-separation in binary data, or too many latent dimensions for the data).",
+    .gllvmTMB_tiny_response_advice(data_sd),
     ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = 5)}), a different {.arg start_method}, or a smaller {.arg d}."
   ), class = "gllvmTMB_all_restarts_failed")
 }
@@ -13762,29 +13877,51 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
      .frequency_id = "gllvmTMB-phylo-q-decomposition-inform")
 }
 
+## Fixed value for Q7 sigma_eps auto-suppress: a tiny fraction of the response
+## sd, so the Gaussian density stays defined while diag(Psi) owns the residual.
+## For Gaussian rows there is no lower limit, so the value follows the units of
+## the response; sqrt(machine epsilon) is used only when sd(y) is zero or not
+## finite (#2050). For lognormal rows sigma_eps is on the log scale, which does
+## not shrink with the units of the response, so the value stays at 1e-6 or
+## more: without that, fits of a response in tiny units stopped converging.
+## `lognormal` has one element per `log_sigma_eps` slot.
+.sigma_eps_autosuppress_pin <- function(data_sd, lognormal = FALSE) {
+  pin <- if (is.finite(data_sd) && data_sd > 0) {
+    1e-3 * data_sd
+  } else {
+    sqrt(.Machine$double.eps)
+  }
+  ifelse(lognormal, max(pin, 1e-6), pin)
+}
+
 ## Auto-suppress note when a per-row diagonal already absorbs the
 ## Gaussian / lognormal observation residual. Do not name `indep()`:
 ## the same pin fires for the folded Psi of `latent(..., unique = TRUE)`
 ## and for a legacy `unique()` term (#1580).
 .inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
                                            data_sd = NA_real_) {
-  ## The pin is max(1e-3 * sd(y), 1e-6). Say which side of the max applied, so
-  ## a tiny-scale response is not told "1/1000 of sd(y)" when the absolute
-  ## 1e-6 floor is what fixed sigma_eps (#2050).
-  pin_note <- if (is.finite(data_sd) && small_eps > 1e-3 * data_sd) {
-    paste0("the absolute floor 1e-6; 1/1000 of sd(y) would be ",
-           format(signif(1e-3 * data_sd, 3)))
-  } else if (is.finite(data_sd)) {
+  usable_sd <- is.finite(data_sd) && data_sd > 0
+  pin_note <- if (missing(data_sd) || usable_sd) {
     "1/1000 of sd(y)"
   } else {
-    "1/1000 of sd(y), floored at 1e-6"
+    "a tiny number, because sd(y) is zero or cannot be computed"
   }
+  small_eps <- unique(small_eps)
+  pin_note <- ifelse(
+    usable_sd & small_eps > 1e-3 * data_sd,
+    "the lower limit for lognormal traits, whose residual is on the log scale",
+    pin_note
+  )
+  fixed_at <- paste0(
+    vapply(signif(small_eps, 3), format, character(1)), " (", pin_note, ")",
+    collapse = " and "
+  )
   cli::cli_inform(c(
     "i" = paste0(
       "Auto-suppressing {.code sigma_eps}: ",
       "the per-row diagonal at {.val {level_lab}} already absorbs the observation residual."
     ),
-    "*" = "Fixed at {.val {signif(small_eps, 3)}} ({pin_note}) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
+    "*" = "Fixed at {fixed_at} to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
 }
 

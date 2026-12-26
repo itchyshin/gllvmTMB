@@ -321,45 +321,85 @@
   response
 }
 
-## Refit `fit`'s formula (or a caller-supplied `formula`, for the null
-## models) on `data`, forwarding the grouping / auxiliary arguments the way
-## `refit_one()` does (R/bootstrap-sigma.R:293-322): `trait`/`unit`/
-## `unit_obs`/`cluster`/`cluster2` always, and `phylo_vcv`/`phylo_tree`/
-## `mesh`/`lambda_constraint` only when `use_covstructs = TRUE` (the null
-## models reference none of them, so they are omitted rather than forwarded
-## unused). `missing = miss_control(response = "include")` keeps the masked
-## rows in the model, gated out of the likelihood, so `predict_missing()`
-## has something to predict.
+## Find an additive offset without asking terms() to interpret the model's
+## latent and covariance-structure terms.
+.cv_offset_term <- function(rhs) {
+  if (!is.call(rhs)) return(NULL)
+  if (identical(rhs[[1L]], quote(offset))) return(rhs)
+  if (is.symbol(rhs[[1L]]) &&
+      as.character(rhs[[1L]]) %in% c("+", "-", "(")) {
+    for (i in seq_along(rhs)[-1L]) {
+      term <- .cv_offset_term(rhs[[i]])
+      if (!is.null(term)) return(term)
+    }
+  }
+  NULL
+}
+
+## Offsets describe exposure, not a fitted covariance structure. In
+## particular, a null formula still needs the original model's offset.
+.cv_refit_offset <- function(args, fit) {
+  if (!is.null(.cv_offset_term(args$formula[[3L]]))) return(args)
+
+  term <- .cv_offset_term(fit$formula[[3L]])
+  if (is.null(term)) {
+    off <- fit[["offset"]] %||% fit[["offset_col"]]
+    if (!is.numeric(off) && !is.character(off)) {
+      if (is.null(fit$tmb_data$X_fix)) return(args)
+      off <- .gllvmTMB_offset_vec(fit)
+      ## Only omit a definitively zero offset. Preserve missing values
+      ## for the fitting interface rather than branching on NA.
+      if (isTRUE(all(off == 0))) return(args)
+    }
+    if (is.character(off) && length(off) != 1L) return(args)
+    if (any(c("offset", "...") %in% names(formals(gllvmTMB)))) {
+      args$offset <- off
+      return(args)
+    }
+    ## The formula-only interface accepts offset(column). Keep a stored
+    ## vector aligned with the masked rows without overwriting user data.
+    if (is.numeric(off)) {
+      cols <- make.unique(c(names(args$data), ".cv_offset"))
+      column <- cols[length(cols)]
+      args$data[[column]] <- off
+    } else {
+      column <- off
+    }
+    term <- call("offset", as.name(column))
+  }
+  args$formula[[3L]] <- call("+", args$formula[[3L]], term)
+  args
+}
+
+## Share the bootstrap argument recovery rules, including the normalised
+## loading constraints, fixed coefficients and mixed-family specification.
+## Null formulas have their own fixed design and no fitted covstructs.
 .cv_do_refit <- function(fit, formula, data, use_covstructs = TRUE) {
   .gllvmTMB_fixed_prior_inference(fit, "cross-validation refit")
-  aux <- if (isTRUE(use_covstructs)) {
-    a <- list(
-      phylo_vcv = fit$phylo_vcv,
-      phylo_tree = fit$phylo_tree,
-      mesh = fit$mesh,
-      lambda_constraint = fit$lambda_constraint
-    )
-    a[!vapply(a, is.null, logical(1))]
+  call_args <- .bootstrap_refit_arg_table(fit)
+  if (isTRUE(use_covstructs)) {
+    for (nm in c("pedigree", "phylo_prec", "kernel_vcv", "kernel_prec")) {
+      call_args[[nm]] <- fit[[nm]]
+    }
   } else {
-    list()
+    omit <- c(
+      "phylo_vcv", "phylo_tree", "phylo_prec", "pedigree",
+      "kernel_vcv", "kernel_prec", "mesh", "lambda_constraint",
+      "Xcoef_fixed"
+    )
+    call_args <- call_args[!names(call_args) %in% omit]
   }
-  call_args <- c(
-    list(
-      formula = formula,
-      data = data,
-      trait = fit$trait_col,
-      unit = fit$unit_col,
-      unit_obs = fit$unit_obs_col,
-      cluster = fit$cluster_col,
-      cluster2 = fit$cluster2_col,
-      family = fit$family_input %||% fit$family,
-      known_sigma_eps = fit$known_sigma_eps,
-      weights = .bootstrap_response_setup(fit)$weights,
-      missing = miss_control(response = "include"),
-      silent = TRUE
-    ),
-    aux
-  )
+  call_args$formula <- formula
+  call_args$data <- data
+  call_args$weights <- .bootstrap_response_setup(fit)$weights
+  ## Masked observations must remain available to predict_missing().
+  call_args$missing <- miss_control(response = "include")
+  ## Unlike bootstrap replicates, CV refits need an sdreport for the
+  ## pdHess and fixed-effect SE checks in .cv_is_degenerate().
+  call_args$control <- fit$control %||% call_args$control
+  call_args$control$se <- TRUE
+  call_args <- .cv_refit_offset(call_args, fit)
+  call_args <- call_args[!vapply(call_args, is.null, logical(1))]
   ## The fit being cross-validated has already warned about exact copies of
   ## rows; the fold refits do not repeat it.
   .gllvmTMB_no_copy_warning(do.call(gllvmTMB, call_args))

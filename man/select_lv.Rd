@@ -60,7 +60,9 @@ rejected before any fitting is attempted, naming \code{p}.}
 \code{"aicc"}, or \code{"bic_sites"}. The last option uses the number of units
 with observed responses in the BIC penalty. The sweep minimizes the
 criterion among converged fits with an available score and no
-confirmed non-positive-definite Hessian.
+confirmed non-positive-definite Hessian. A Hessian that is
+indefinite only within numerical precision is not confirmed
+non-positive-definite.
 With \code{ranks}, explicitly choose \code{"aic"}, \code{"bic"} (observed response
 cells), \code{"bic_sites"} (observed units or supplied site groups for crossed kernels), or \code{"blocked_cv"} (joint
 held-out log score for Gaussian, one-part lognormal, Poisson,
@@ -137,7 +139,10 @@ With \code{d_max}, an object of class \code{"gllvmTMB_select_lv"} with:
 \item{table}{A \code{data.frame} with one row per attempted \code{d}: \code{d},
 \code{npar}, \code{logLik}, \code{aic}, \code{bic}, \code{aicc}, \code{converged} (optimizer
 convergence flag), \code{pd_hessian}, \code{seconds}, and \code{error} (the error
-message when a fit failed, else \code{NA}). The legacy rank sweep also reports
+message when a fit failed, else \code{NA}). \code{pd_hessian} is \code{TRUE} when
+the Hessian is positive-definite within numerical precision, even if
+the fit's own \code{pdHess} flag is \code{FALSE} because a near-zero eigenvalue
+changed sign. The legacy rank sweep also reports
 \code{logLik_gain} (increase in \code{logLik} over the best smaller \code{d} that
 fitted, \code{Inf} for the smallest \code{d} that fitted; a negative value means
 the higher rank fitted worse) and \code{rank_saturated} (\code{TRUE} only when
@@ -214,7 +219,10 @@ The \code{d_max} sweep uses ordinary maximum likelihood and rejects
 failed fits and retains their rows. Criteria appear as \code{NA} where the
 fit or likelihood is unavailable. A nonconverged fit or one with a
 confirmed non-positive-definite Hessian can retain computed scores
-but is ineligible. If standard errors were disabled, Hessian status
+but is ineligible. A Hessian whose smallest eigenvalue is negative
+only within numerical precision is not treated as confirmed
+non-positive-definite, so the chosen rank does not depend on row
+order. If standard errors were disabled, Hessian status
 is \code{NA} and eligibility depends on the other checks. The sweep errors
 when no fit is eligible or all eligible scores are unavailable.
 

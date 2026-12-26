@@ -82,6 +82,16 @@ test_that("ordiplot.gllvmTMB_multi is registered against the gllvm generic too",
   )
 })
 
+test_that("ordiplot is registered with gllvm even if gllvm was hidden at install", {
+  ## R CMD check --as-cran hides suggested packages, so the NAMESPACE directive
+  ## registers nothing. Drop its entry and let the load hook restore it.
+  skip_if_not_installed("gllvm")
+  s3_table <- asNamespace("gllvm")$.__S3MethodsTable__.
+  suppressWarnings(rm("ordiplot.gllvmTMB_multi", envir = s3_table))
+  gllvmTMB:::.gllvm_mask_on_gllvm_load()
+  expect_true("ordiplot.gllvmTMB_multi" %in% names(s3_table))
+})
+
 test_that("ordiplot.gllvmTMB_multi returns scores + loadings list", {
   fit <- make_multi_rrB(seed = 7, d = 2)
   pdf(NULL); on.exit(dev.off(), add = TRUE)

@@ -1,11 +1,9 @@
 # gllvmTMB (development version)
 
-* Parametric bootstrap and other response-refit helpers now re-decide the
-  right-censoring indicator of a `censored_poisson()` fit from each simulated
-  count. A previously censored row whose new count is below its stored limit,
-  including a zero, is refitted as an ordinary uncensored count. Previously
-  the original indicator was reused, so those refits failed or treated
-  uncensored draws as right-censored (refs #2177).
+* `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
+  gllvm was not available while gllvmTMB was being installed. `R CMD check
+  --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method
+  in that case.
 
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
@@ -265,6 +263,13 @@
   the build could otherwise fail to unpack the package registry. If the build
   fails, the error shows the output from the first Julia error and the path of
   a log file with all of it (refs #2159).
+
+* `gllvm_julia_fit()` now refuses a Gaussian fit when `mask` has any `FALSE`
+  cell, as `gllvmTMB(engine = "julia")` already did. The Julia bridge fixes
+  each trait intercept at its observed mean instead of estimating it jointly,
+  so the result was not the maximum-likelihood fit. Use `engine = "tmb"` for
+  Gaussian data with missing responses. All-`TRUE` masks and masks for other
+  families work as before (#488).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.

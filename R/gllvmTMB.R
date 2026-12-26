@@ -1598,11 +1598,18 @@ gllvmTMB <- function(
     return(fit)
   }
 
-  ## Rows that are exact copies of another row are fitted, with one warning for
-  ## the whole fit (in place of the refusals of #1907 and #1951).
+  ## Preserve the warning for explicitly grouped designs.
+  ## Identical binomial trials can be genuine replicates even when
+  ## every trial in a cell has the same outcome (#1951).
   .gllvmTMB_warn_exact_copy_rows(
     formula, data, trait, unit, unit_obs, cluster,
-    weights = weights, known_V = known_V, mesh = mesh
+    weights = weights, known_V = known_V, mesh = mesh,
+    reject_duplicate_cells = identical(engine, "tmb") &&
+      !unit_obs_supplied && !cluster_supplied && !species_alias_supplied &&
+      is.null(cluster2) &&
+      !any(vapply(family_objects, function(f) {
+        is.list(f) && any(f$family %in% c("binomial", "betabinomial", "zi_binomial"))
+      }, logical(1L)))
   )
 
   ## #1752: a documented one-grouping kernel call names its own grouping
@@ -4197,7 +4204,8 @@ gllvmTMBcontrol <- function(
 .gllvmTMB_warn_exact_copy_rows <- function(formula, data, trait, unit,
                                            unit_obs = NULL, cluster = NULL,
                                            weights = NULL, known_V = NULL,
-                                           response = NULL, mesh = NULL) {
+                                           response = NULL, mesh = NULL,
+                                           reject_duplicate_cells = FALSE) {
   ## One warning for each call the user makes: once a fit of a sweep has
   ## warned, the later fits of the same data skip the check, as do refits of a
   ## fit that has already been checked.
@@ -4222,6 +4230,17 @@ gllvmTMBcontrol <- function(
     paste(shown, collapse = ", "),
     if (n > length(shown)) paste0(" and ", n - length(shown), " more") else ""
   )
+  ## A visit, species or other observation within a unit can legitimately
+  ## repeat a cell. Only refuse copies in an otherwise unique stack.
+  if (reject_duplicate_cells && all(c(unit, trait) %in% names(data)) &&
+      !anyDuplicated(data.frame(unit = data[[unit]][-rows],
+                                trait = data[[trait]][-rows]))) {
+    cli::cli_abort(c(
+      "Duplicate (unit, trait) cells in long-format data.",
+      "i" = paste0(where, ". Each listed row exactly copies an earlier observation."),
+      ">" = "Remove accidental copies or add a visit identifier column for repeated measurements."
+    ), class = "gllvmTMB_duplicate_unit_trait")
+  }
   cli::cli_warn(c(
     paste0(
       what, " of another row: the same value in every column",

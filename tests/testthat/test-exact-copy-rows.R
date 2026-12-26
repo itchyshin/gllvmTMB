@@ -1,8 +1,5 @@
-## Rows of the supplied data that are exact copies of another row (the same
-## value in every column, and the same weights) are fitted with one warning
-## for each call the user makes. Ordinary
-## replicated data must not warn. This replaces the refusals proposed for
-## #1907 and #1951.
+## Exact copies in replicated or wide data still warn once per call.
+## See test-w19a-duplicate-unit-trait.R for an otherwise unique long stack.
 
 .copy_rows <- function(formula, data, unit = "unit") {
   .gllvmTMB_exact_copy_rows(
@@ -113,9 +110,10 @@ test_that("ordinary replicated data hold no exact copies", {
   list(value = value, warnings = seen)
 }
 
-test_that("gllvmTMB() warns once for exact copies and still fits (#1907, #1951)", {
+test_that("gllvmTMB() warns once for copies in a replicated design (#1907)", {
   skip_on_cran()
-  dat <- .copy_data()
+  dat <- rbind(transform(.copy_data(), species = "one"),
+               transform(.copy_data(seed = 8L), species = "two"))
   clean <- .copy_warnings(.copy_fit(dat))
   expect_length(clean$warnings, 0L)
 

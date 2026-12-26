@@ -29,6 +29,14 @@
 ## Ferrari–Cribari-Neto logit GLM-outer weight: I(β) diagonal.
 ## Matches src/gllvmTMB.cpp family_id 7 (φ² form, not FCN's inner W).
 .gllvmTMB_mspl_beta_jeffreys_weight <- function(eta, phi) {
+  if (!is.numeric(eta) || !length(eta) || any(!is.finite(eta)) ||
+      !is.numeric(phi) || !length(phi) || any(!is.finite(phi)) ||
+      any(phi <= 0) || !(length(phi) %in% c(1L, length(eta)))) {
+    cli::cli_abort(c(
+      "Beta Jeffreys weights require finite {.arg eta} and positive finite {.arg phi}.",
+      ">" = "Supply one precision or one per linear predictor."
+    ), class = "gllvmTMB_mspl_unsupported")
+  }
   eta <- as.numeric(eta)
   phi <- as.numeric(phi)
   if (length(phi) == 1L) {
@@ -37,7 +45,18 @@
   mu <- stats::plogis(eta)
   a <- mu * phi
   b <- (1 - mu) * phi
-  (phi^2) * (mu * (1 - mu))^2 * (trigamma(a) + trigamma(b))
+  weight <- if (any(a == 0 | b == 0)) {
+    NA_real_
+  } else {
+    (phi^2) * (mu * (1 - mu))^2 * (trigamma(a) + trigamma(b))
+  }
+  if (any(!is.finite(weight))) {
+    cli::cli_abort(c(
+      "The beta Jeffreys weight is non-finite at the supplied mean and precision.",
+      ">" = "Check for extreme linear predictors and precision values."
+    ), class = "gllvmTMB_mspl_unsupported")
+  }
+  weight
 }
 
 .gllvmTMB_mspl_inference_abort <- function(what) {
@@ -144,68 +163,50 @@
 ##   3. `centre_status = "matched"` is true by construction on this tape.
 ## ---------------------------------------------------------------------------
 .gllvmTMB_mspl_resolve_profile_selector <- function(
-  objective,
-  tape,
-  objective_supplied = FALSE
+  objective = "penalised",
+  tape = NULL,
+  objective_supplied = !missing(objective)
 ) {
-  map_objective <- function(value) {
-    if (identical(value, "unpenalized")) "Q_0" else "Q_P"
+  objectives <- c("penalised", "unpenalized")
+  tapes <- c("Q_P", "Q_0")
+  if (!is.null(tape) && (!is.character(tape) || length(tape) != 1L ||
+                        !is.null(dim(tape)) || !(tape %in% tapes))) {
+    cli::cli_abort(c(
+      "The MSPL profile requires a single valid {.arg tape}.",
+      ">" = "Choose {.val Q_P} or {.val Q_0}."
+    ), class = "gllvmTMB_mspl_profile_tape")
   }
-  map_tape <- function(value) {
-    if (identical(value, "Q_0")) "unpenalized" else "penalised"
+  if (!isTRUE(objective_supplied) && !isFALSE(objective_supplied)) {
+    cli::cli_abort(c(
+      "The {.arg objective_supplied} flag must be TRUE or FALSE.",
+      ">" = "Omit the flag to detect whether an objective was supplied."
+    ), class = "gllvmTMB_mspl_profile_objective")
   }
-  if (!is.null(tape)) {
-    if (!is.character(tape) || !length(tape)) {
-      .gllvmTMB_mspl_abort(
-        "The internal MSPL profile probe requires {.arg tape} to be {.val Q_P} or {.val Q_0}.",
-        class = "gllvmTMB_mspl_profile_tape"
-      )
-    }
-    tape <- tape[[1L]]
-    if (!(tape %in% c("Q_P", "Q_0"))) {
-      .gllvmTMB_mspl_abort(
-        "The internal MSPL profile probe requires {.arg tape} to be {.val Q_P} or {.val Q_0}.",
-        "x" = "Received {.val {tape}}.",
-        "i" = "{.val Q_P} is the penalised profile (Design 125 fork A); {.val Q_0} is the unpenalized Laplace tape at fixed MSPL nuisance (fork B). Fork C is not implemented.",
-        class = "gllvmTMB_mspl_profile_tape"
-      )
-    }
-    mapped <- map_tape(tape)
-    if (isTRUE(objective_supplied)) {
-      if (!is.character(objective) || !length(objective)) {
-        .gllvmTMB_mspl_abort(
-          "The internal MSPL profile probe requires {.arg objective} to be {.val penalised} or {.val unpenalized}.",
-          class = "gllvmTMB_mspl_profile_objective"
-        )
-      }
-      explicit <- objective[[1L]]
-      if (explicit %in% c("penalised", "unpenalized") &&
-          !identical(explicit, mapped)) {
-        .gllvmTMB_mspl_abort(
-          "The internal MSPL profile probe received disagreeing {.arg objective} and {.arg tape} selectors.",
-          "x" = "{.arg objective} = {.val {explicit}}; {.arg tape} = {.val {tape}}.",
-          class = "gllvmTMB_mspl_profile_objective"
-        )
-      }
-    }
-    return(list(objective = mapped, tape = tape))
+  if (!objective_supplied && identical(objective, objectives)) {
+    objective <- objectives[[1L]]
   }
-  if (!is.character(objective) || !length(objective)) {
-    .gllvmTMB_mspl_abort(
-      "The internal MSPL profile probe requires {.arg objective} to be {.val penalised} or {.val unpenalized}.",
-      class = "gllvmTMB_mspl_profile_objective"
-    )
+  if (!objective_supplied && !is.null(tape)) {
+    objective <- objectives[match(tape, tapes)]
   }
-  objective <- objective[[1L]]
-  if (!(objective %in% c("penalised", "unpenalized"))) {
-    .gllvmTMB_mspl_abort(
-      "The internal MSPL profile probe requires {.arg objective} to be {.val penalised} or {.val unpenalized}.",
-      "x" = "Received {.val {objective}}.",
-      "i" = "{.val penalised} is Design 125 fork A; {.val unpenalized} is fork B. The {.arg tape} synonyms are {.val Q_P} and {.val Q_0}.",
-      class = "gllvmTMB_mspl_profile_objective"
-    )
+  if (!is.character(objective) || length(objective) != 1L ||
+      !is.null(dim(objective)) || !(objective %in% objectives)) {
+    cli::cli_abort(c(
+      "The MSPL profile requires a single valid {.arg objective}.",
+      ">" = "Choose {.val penalised} or {.val unpenalized}."
+    ), class = "gllvmTMB_mspl_profile_objective")
   }
-  list(objective = objective, tape = map_objective(objective))
+  expected <- tapes[match(objective, objectives)]
+  if (!is.null(tape) && tape != expected) {
+    cli::cli_abort(c(
+      "The MSPL profile received disagreeing {.arg objective} and {.arg tape} selectors.",
+      ">" = "Use {.val {expected}} with {.val {objective}}, or omit {.arg tape}."
+    ), class = "gllvmTMB_mspl_profile_objective")
+  }
+  list(objective = objective[[1L]], tape = expected)
+}
+
+.gllvmTMB_mspl_finite_scalar <- function(x) {
+  is.numeric(x) && is.null(dim(x)) && length(x) == 1L && is.finite(x)
 }
 
 .gllvmTMB_mspl_profile_feasibility <- function(
@@ -222,11 +223,11 @@
   tape = NULL
 ) {
   objective_supplied <- !missing(objective)
-  if (!.gllvmTMB_is_mspl(fit)) {
-    .gllvmTMB_mspl_abort(
+  if (!is.list(fit) || !.gllvmTMB_is_mspl(fit)) {
+    cli::cli_abort(c(
       "The internal MSPL profile probe requires an {.code estimator = \"mspl\"} fit.",
-      class = "gllvmTMB_mspl_profile_input"
-    )
+      ">" = "Fit the model with {.code estimator = \"mspl\"} before running this probe."
+    ), class = "gllvmTMB_mspl_profile_input")
   }
   resolved <- .gllvmTMB_mspl_resolve_profile_selector(
     objective, tape, objective_supplied = objective_supplied
@@ -242,59 +243,57 @@
   fl <- .gllvmTMB_mspl_pin_family_link(fit)
   if (!(identical(fl$family, "binomial") &&
         fl$link %in% c("logit", "probit", "cloglog"))) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(c(
       "The internal MSPL profile computability probe is fenced to binomial logit, probit, or cloglog fits.",
       "x" = "Resolved family {.val {fl$family}}, link {.val {fl$link}}.",
       "i" = "This is a computability probe, not an admission gate and not an interval route.",
-      class = "gllvmTMB_mspl_profile_family"
-    )
+      ">" = "Use a binomial fit with a logit, probit or cloglog link."
+    ), class = "gllvmTMB_mspl_profile_family")
   }
-  if (
-    !is.numeric(which) ||
-      length(which) != 1L ||
-      which %% 1 != 0 ||
-      which < 1L ||
-      which > length(fit$opt$par) ||
-      names(fit$opt$par)[which] != "b_fix"
-  ) {
-    .gllvmTMB_mspl_abort(
-      "The internal MSPL profile probe requires one resolved {.field b_fix} coordinate.",
-      class = "gllvmTMB_mspl_profile_target"
-    )
+  valid_count <- function(x, minimum) {
+    .gllvmTMB_mspl_finite_scalar(x) && x >= minimum &&
+      x <= .Machine$integer.max && x == trunc(x)
   }
-  if (
-    !is.numeric(step) ||
-      length(step) != 1L ||
-      !is.finite(step) ||
-      step <= 0 ||
-      !is.numeric(max_steps) ||
-      length(max_steps) != 1L ||
-      max_steps < 1L ||
-      max_steps %% 1 != 0 ||
-      !is.numeric(level) ||
-      length(level) != 1L ||
-      !is.finite(level) ||
-      level <= 0 ||
-      level >= 1 ||
-      !is.numeric(refinement_steps) ||
-      length(refinement_steps) != 1L ||
-      refinement_steps < 0L ||
-      refinement_steps %% 1 != 0 ||
-      !is.numeric(bracket_tolerance) ||
-      length(bracket_tolerance) != 1L ||
-      !is.finite(bracket_tolerance) ||
-      bracket_tolerance <= 0 ||
-      !is.numeric(max_widen_rounds) ||
-      length(max_widen_rounds) != 1L ||
-      max_widen_rounds < 0L ||
-      max_widen_rounds %% 1 != 0
-  ) {
-    .gllvmTMB_mspl_abort(
-      "The internal MSPL profile grid requires positive finite grid and refinement controls, with {.arg level} in (0, 1).",
-      class = "gllvmTMB_mspl_profile_grid"
-    )
+  par <- if (is.list(fit$opt)) fit$opt$par
+  if (!valid_count(which, 1L) || which > length(par) ||
+      !identical(names(par)[which], "b_fix")) {
+    cli::cli_abort(c(
+      "The MSPL profile requires one resolved {.field b_fix} coordinate.",
+      ">" = "Set {.arg which} to a positive integer indexing a b_fix entry in {.code fit$opt$par}."
+    ), class = "gllvmTMB_mspl_profile_target")
+  }
+  if (!.gllvmTMB_mspl_finite_scalar(level) || level <= 0 || level >= 1) {
+    cli::cli_abort(c(
+      "The MSPL profile requires a finite {.arg level} in (0, 1).",
+      ">" = "Supply a probability such as {.code level = 0.95}."
+    ), class = "gllvmTMB_mspl_profile_grid")
+  }
+  if (!.gllvmTMB_mspl_finite_scalar(step) || step <= 0 ||
+      !.gllvmTMB_mspl_finite_scalar(bracket_tolerance) || bracket_tolerance <= 0) {
+    cli::cli_abort(c(
+      "Both {.arg step} and {.arg bracket_tolerance} must be positive and finite.",
+      ">" = "Try {.code step = 0.5} and {.code bracket_tolerance = 1.25e-4}."
+    ), class = "gllvmTMB_mspl_profile_grid")
+  }
+  if (!valid_count(max_steps, 1L) || !valid_count(refinement_steps, 0L) ||
+      !valid_count(max_widen_rounds, 0L)) {
+    cli::cli_abort(c(
+      "MSPL profile step counts must be single integers within R's integer range.",
+      ">" = "Use at least 1 for {.arg max_steps} and at least 0 for {.arg refinement_steps} and {.arg max_widen_rounds}."
+    ), class = "gllvmTMB_mspl_profile_grid")
+  }
+  if (!is.numeric(par) || any(!is.finite(par)) ||
+      (!nuisance_fixed && !.gllvmTMB_mspl_finite_scalar(fit$opt$objective))) {
+    cli::cli_abort(c(
+      "The MSPL profile requires finite fitted parameters and a finite reference objective.",
+      ">" = "Check convergence and refit before profiling."
+    ), class = "gllvmTMB_mspl_profile_input")
   }
 
+  valid_tape <- function(obj, id) {
+    actual <- tryCatch(obj$env$data$estimator_id, error = function(e) NULL)
+    .gllvmTMB_mspl_finite_scalar(actual) && actual == id && is.function(obj$fn)
+  }
   penalised <- fit$tmb_obj
   penalty_off <- fit$mspl$unpenalized_tmb_obj
   ## The penalised tape is verified in BOTH forks: fork B's centre value and
@@ -303,22 +302,22 @@
   if (
     is.null(penalised) ||
       identical(penalised, penalty_off) ||
-      !identical(as.integer(penalised$env$data$estimator_id), 1L)
+      !valid_tape(penalised, 1L)
   ) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(c(
       "The internal MSPL profile probe could not verify the active penalised TMB objective.",
-      class = "gllvmTMB_mspl_profile_objective"
-    )
+      ">" = "Refit with MSPL to rebuild the penalised tape."
+    ), class = "gllvmTMB_mspl_profile_objective")
   }
   if (nuisance_fixed && (
     is.null(penalty_off) ||
-      !identical(as.integer(penalty_off$env$data$estimator_id), 2L)
+      !valid_tape(penalty_off, 2L)
   )) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(c(
       "The internal MSPL profile probe could not verify the unpenalized Laplace TMB objective.",
       "i" = "{.code objective = \"unpenalized\"} (Design 125 fork B) needs {.field fit$mspl$unpenalized_tmb_obj} with {.code estimator_id = 2}.",
-      class = "gllvmTMB_mspl_profile_objective"
-    )
+      ">" = "Refit with MSPL to rebuild the unpenalized tape."
+    ), class = "gllvmTMB_mspl_profile_objective")
   }
   obj <- if (nuisance_fixed) penalty_off else penalised
   checkpoint <- .gllvmTMB_profile_tmb_checkpoint(obj)
@@ -330,14 +329,14 @@
   ## the same \tilde\theta -- `fit$opt$objective` is the penalised value and
   ## would put the centre off its own curve by the whole penalty.
   mle_objective <- if (nuisance_fixed) {
-    centre_value <- tryCatch(as.numeric(obj$fn(mle_par)), error = identity)
-    if (inherits(centre_value, "error") || !is.finite(centre_value)) {
-      .gllvmTMB_mspl_abort(
+    centre_value <- tryCatch(obj$fn(mle_par), error = identity)
+    if (!.gllvmTMB_mspl_finite_scalar(centre_value)) {
+      cli::cli_abort(c(
         "The internal MSPL profile probe could not evaluate the unpenalized objective at the MSPL estimate.",
-        class = "gllvmTMB_mspl_profile_objective"
-      )
+        ">" = "Check the fitted parameters and rebuild the unpenalized tape."
+      ), class = "gllvmTMB_mspl_profile_objective")
     }
-    centre_value
+    as.numeric(centre_value)
   } else {
     as.numeric(fit$opt$objective)
   }
@@ -470,9 +469,15 @@
     current_step <- step
     widen_round <- 0L
     repeat {
-      values <- origin + direction * current_step * seq_len(as.integer(max_steps))
       round_points <- list()
-      for (target in values) {
+      for (i in seq_len(as.integer(max_steps))) {
+        target <- origin + direction * current_step * i
+        if (!is.finite(target)) {
+          cli::cli_abort(c(
+            "The MSPL profile grid reached a non-finite target.",
+            ">" = "Reduce {.arg step} or {.arg max_widen_rounds}."
+          ), class = "gllvmTMB_mspl_profile_grid")
+        }
         point <- evaluate_point(
           target, start, if (direction < 0) "lower" else "upper", "grid"
         )
@@ -651,13 +656,13 @@
 )
 
 .gllvmTMB_mspl_profile_threshold_diagnostic <- function(probe) {
-  if (!is.list(probe) ||
+  if (!is.list(probe) || !is.character(probe$objective_source) ||
       !isTRUE(probe$objective_source %in% .gllvmTMB_mspl_profile_sources)) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(c(
       "The internal MSPL profile-threshold diagnostic requires an MSPL profile probe.",
       "i" = "Admitted objective sources are the penalised tape (fork A) and the unpenalized Laplace tape at fixed MSPL nuisance (fork B).",
-      class = "gllvmTMB_mspl_profile_threshold_input"
-    )
+      ">" = "Pass the result of {.fn .gllvmTMB_mspl_profile_feasibility}."
+    ), class = "gllvmTMB_mspl_profile_threshold_input")
   }
   required <- c(
     "trace", "mle", "threshold", "centre_status", "lower_status",
@@ -666,10 +671,30 @@
     "reference_is_maximum"
   )
   if (!all(required %in% names(probe)) || !is.data.frame(probe$trace)) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(c(
       "The internal MSPL profile-threshold diagnostic received an incomplete probe.",
-      class = "gllvmTMB_mspl_profile_threshold_input"
-    )
+      ">" = "Rerun the profile and keep all fields of the result."
+    ), class = "gllvmTMB_mspl_profile_threshold_input")
+  }
+
+  fork_a <- probe$objective_source[[1L]] == .gllvmTMB_mspl_profile_sources[[1L]]
+  valid_side <- function(endpoint, bracket, status) {
+    valid <- function(x) is.numeric(x) && all(is.finite(x) | (is.na(x) & !is.nan(x)))
+    valid(endpoint) && length(endpoint) == 1L &&
+      valid(bracket) && length(bracket) == 2L &&
+      (!identical(status, "crossed") || all(is.finite(c(endpoint, bracket))))
+  }
+  if (!.gllvmTMB_mspl_finite_scalar(probe$mle) ||
+      !.gllvmTMB_mspl_finite_scalar(probe$threshold) || probe$threshold <= 0 ||
+      !identical(probe$objective, if (fork_a) "penalised" else "unpenalized") ||
+      !identical(probe$tape, if (fork_a) "Q_P" else "Q_0") ||
+      !identical(probe$reference_is_maximum, fork_a) ||
+      !valid_side(probe$lower_endpoint, probe$lower_bracket, probe$lower_status) ||
+      !valid_side(probe$upper_endpoint, probe$upper_bracket, probe$upper_status)) {
+    cli::cli_abort(c(
+      "The MSPL probe has invalid numeric results or inconsistent objective metadata.",
+      ">" = "Rerun the profile and pass its complete result unchanged."
+    ), class = "gllvmTMB_mspl_profile_threshold_input")
   }
 
   list(
@@ -696,18 +721,33 @@
   )
 }
 
+## NA pins a coordinate. Validate before coercion so NaN and overflow
+## cannot silently pin a parameter, or a fractional code tie two effects.
+.gllvmTMB_mspl_map_codes <- function(map, size) {
+  if (is.factor(map)) map <- as.integer(map)
+  if (is.logical(map) && all(is.na(map))) map <- as.integer(map)
+  if (!is.numeric(map) || length(map) != size || any(is.nan(map)) ||
+      any(!is.na(map) & (!is.finite(map) | map < 1 | map > size | map != trunc(map)))) {
+    cli::cli_abort(c(
+      "Internal LA-MSPL map mismatch or invalid parameter code.",
+      ">" = "Supply one factor or integer code per coordinate, starting at 1. Use NA for pinned coordinates."
+    ), class = "gllvmTMB_mspl_internal_map")
+  }
+  as.integer(map)
+}
+
 ## Resolve b_fix = b_fixed + K gamma and return X_* = X_fix K.  TMB maps use
 ## factor levels to represent shared free parameters and NA to represent pinned
 ## coordinates.  The present public Xcoef_fixed surface only pins zeros, but
 ## handling ties here makes the derivative-design construction agree with TMB's
 ## general map semantics rather than relying on that temporary API restriction.
 .gllvmTMB_mspl_fixed_design <- function(X_fix, b_map = NULL) {
-  X_fix <- as.matrix(X_fix)
-  if (!is.numeric(X_fix) || any(!is.finite(X_fix))) {
-    .gllvmTMB_mspl_abort(
+  X_fix <- tryCatch(as.matrix(X_fix), error = function(e) NULL)
+  if (!is.numeric(X_fix) || !nrow(X_fix) || any(!is.finite(X_fix))) {
+    cli::cli_abort(c(
       "LA-MSPL requires a finite numeric fixed-effect design matrix.",
-      "x" = "The resolved {.field X_fix} contains a non-finite value."
-    )
+      ">" = "Supply at least one row of finite numeric predictors."
+    ), class = "gllvmTMB_mspl_unsupported")
   }
 
   n_beta <- ncol(X_fix)
@@ -715,14 +755,7 @@
     K <- diag(n_beta)
     if (n_beta == 0L) K <- matrix(numeric(0), 0L, 0L)
   } else {
-    map_code <- as.integer(b_map)
-    if (length(map_code) != n_beta) {
-      .gllvmTMB_mspl_abort(
-        "Internal LA-MSPL map mismatch.",
-        "x" = "The {.field b_fix} map has {length(map_code)} entries for {n_beta} design columns.",
-        class = "gllvmTMB_mspl_internal_map"
-      )
-    }
+    map_code <- .gllvmTMB_mspl_map_codes(b_map, n_beta)
     n_free <- if (all(is.na(map_code))) 0L else max(map_code, na.rm = TRUE)
     K <- matrix(0, nrow = n_beta, ncol = n_free)
     keep <- which(!is.na(map_code))
@@ -732,17 +765,24 @@
   X_mspl <- unname(X_fix %*% K)
   p_beta <- ncol(X_mspl)
   if (p_beta < 1L) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(c(
       "LA-MSPL requires at least one free fixed-effect coefficient.",
-      "i" = "An interceptless or fully pinned fixed-effect model is outside the current LA-MSPL contract."
-    )
+      "i" = "An interceptless or fully pinned fixed-effect model is outside the current LA-MSPL contract.",
+      ">" = "Leave at least one fixed coefficient free."
+    ), class = "gllvmTMB_mspl_unsupported")
   }
 
+  if (any(!is.finite(X_mspl))) {
+    cli::cli_abort(c(
+      "The mapped MSPL design contains non-finite values.",
+      ">" = "Rescale the predictors before tying coefficients."
+    ), class = "gllvmTMB_mspl_unsupported")
+  }
   singular_values <- svd(X_mspl, nu = 0L, nv = 0L)$d
   rank_tol <- max(dim(X_mspl)) * max(singular_values) * .Machine$double.eps
   rank_x <- sum(singular_values > rank_tol)
   if (rank_x != p_beta) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(
       c(
         "The resolved LA-MSPL fixed-effect design is rank deficient.",
         "x" = "Numerical rank is {rank_x}; {p_beta} free coefficient{?s} remain after maps and ties.",
@@ -763,29 +803,23 @@
 
 .gllvmTMB_mspl_tau_representatives <- function(log_tau, tau_map = NULL) {
   n_tau <- length(log_tau)
-  if (n_tau < 1L) {
-    .gllvmTMB_mspl_abort(
-      "Spatial-independent LA-MSPL requires at least one free spatial scale.",
-      class = "gllvmTMB_mspl_internal_surface"
-    )
+  if (n_tau < 1L || !is.numeric(log_tau) || any(!is.finite(log_tau))) {
+    cli::cli_abort(c(
+      "Spatial-independent LA-MSPL requires finite log scales for at least one spatial scale.",
+      ">" = "Provide a nonempty numeric vector of finite log scales."
+    ), class = "gllvmTMB_mspl_internal_surface")
   }
   if (is.null(tau_map)) {
     return(as.integer(seq_len(n_tau) - 1L))
   }
 
-  map_code <- as.integer(tau_map)
-  if (length(map_code) != n_tau) {
-    .gllvmTMB_mspl_abort(
-      "Internal LA-MSPL spatial-scale map mismatch.",
-      class = "gllvmTMB_mspl_internal_map"
-    )
-  }
+  map_code <- .gllvmTMB_mspl_map_codes(tau_map, n_tau)
   free_levels <- sort(unique(map_code[!is.na(map_code)]))
   if (!length(free_levels)) {
-    .gllvmTMB_mspl_abort(
+    cli::cli_abort(c(
       "Spatial-independent LA-MSPL requires a free spatial scale.",
-      class = "gllvmTMB_mspl_internal_surface"
-    )
+      ">" = "Leave at least one spatial scale unpinned."
+    ), class = "gllvmTMB_mspl_internal_surface")
   }
   as.integer(vapply(
     free_levels,
@@ -795,29 +829,31 @@
 }
 
 .gllvmTMB_mspl_spde_r0 <- function(mesh) {
-  if (is.null(mesh) || is.null(mesh$loc_xy)) {
-    .gllvmTMB_mspl_abort(
+  if (!is.list(mesh) || is.null(mesh[["loc_xy"]])) {
+    cli::cli_abort(c(
       "Spatial LA-MSPL requires a resolved {.fn make_mesh} object.",
-      class = "gllvmTMB_mspl_internal_surface"
-    )
+      ">" = "Build the mesh with {.fn make_mesh} before fitting."
+    ), class = "gllvmTMB_mspl_internal_surface")
   }
-  locations <- unique(as.matrix(mesh$loc_xy))
+  locations <- tryCatch(unique(as.matrix(mesh$loc_xy)), error = function(e) NULL)
   if (
     !is.numeric(locations) ||
       ncol(locations) != 2L ||
       nrow(locations) < 2L ||
       any(!is.finite(locations))
   ) {
-    .gllvmTMB_mspl_abort(
-      "Spatial LA-MSPL requires at least two distinct finite observed locations."
-    )
+    cli::cli_abort(c(
+      "Spatial LA-MSPL requires at least two distinct finite observed locations.",
+      ">" = "Supply two coordinate columns with distinct finite locations."
+    ), class = "gllvmTMB_mspl_unsupported")
   }
   centred <- sweep(locations, 2L, colMeans(locations), FUN = "-")
   r0 <- sqrt(mean(rowSums(centred^2)))
   if (length(r0) != 1L || !is.finite(r0) || r0 <= 0) {
-    .gllvmTMB_mspl_abort(
-      "The spatial LA-MSPL reference distance is not positive and finite."
-    )
+    cli::cli_abort(c(
+      "The spatial LA-MSPL reference distance is not positive and finite.",
+      ">" = "Rescale the coordinates and rebuild the mesh."
+    ), class = "gllvmTMB_mspl_unsupported")
   }
   unname(r0)
 }

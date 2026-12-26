@@ -832,6 +832,83 @@ test_that("Julia bridge capability drift is explicit and gate-labelled", {
   ## The binomial cbind flag now agrees on both sides -> no longer a drift row.
   expect_false("cbind_binomial" %in% drift$capability)
 
+  ## Every known R-side gate (masked Gaussian refusal, default-bridge opt-in X
+  ## families, NB1 X-CI gates, and unmarshalled GLLVModels.jl families) must
+  ## register cleanly as `status == "gated"` with zero unregistered rows.
+  broader_julia <- julia_caps
+  broader_julia$missing_response[broader_julia$family == "gaussian"] <- TRUE
+  broader_julia$fixed_effect_X[
+    broader_julia$family %in% c("nb1", "ordinal", "ordinal_probit")
+  ] <- TRUE
+  broader_julia$ci_x_wald[broader_julia$family == "nb1"] <- TRUE
+  broader_julia$ci_x_profile[broader_julia$family == "nb1"] <- TRUE
+  broader_julia$ci_x_bootstrap[broader_julia$family == "nb1"] <- TRUE
+  extra_families <- c(
+    "lognormal",
+    "betabinomial",
+    "zip",
+    "zinb",
+    "zib",
+    "truncated_poisson"
+  )
+  extra_rows <- broader_julia[rep(1L, length(extra_families)), , drop = FALSE]
+  extra_rows$family <- extra_families
+  rownames(extra_rows) <- NULL
+  broader_julia <- rbind(broader_julia, extra_rows)
+
+  registered_drift <- .gllvm_julia_capability_drift(julia_caps = broader_julia)
+  expect_equal(nrow(registered_drift), 13L)
+  expect_false(any(registered_drift$status == "unregistered"))
+  expect_true(all(registered_drift$status == "gated"))
+  expect_true(all(registered_drift$direction == "julia_broader_than_r"))
+  expect_false(anyNA(registered_drift$gate_id))
+  expect_false(anyNA(registered_drift$issue))
+  expect_false(anyNA(registered_drift$reason))
+  expect_equal(
+    registered_drift$gate_id[
+      registered_drift$family == "gaussian" &
+        registered_drift$capability == "missing_response"
+    ],
+    "GJL-GATE-GAUSSIAN-MASK"
+  )
+  expect_equal(
+    registered_drift$issue[
+      registered_drift$family == "gaussian" &
+        registered_drift$capability == "missing_response"
+    ],
+    "gllvmTMB#2167"
+  )
+  expect_true(all(
+    registered_drift$gate_id[
+      registered_drift$family %in% c("nb1", "ordinal", "ordinal_probit") &
+        registered_drift$capability == "fixed_effect_X"
+    ] == "GJL-GATE-X-FAMILY"
+  ))
+  expect_true(all(
+    registered_drift$gate_id[
+      registered_drift$family == "nb1" &
+        registered_drift$capability %in%
+          c("ci_x_wald", "ci_x_profile", "ci_x_bootstrap")
+    ] == "GJL-GATE-X-CI"
+  ))
+  expect_true(all(
+    registered_drift$gate_id[
+      registered_drift$family %in% extra_families &
+        registered_drift$capability == "family"
+    ] == "GJL-GATE-FAMILY"
+  ))
+
+  ## With opt-in julia_bridge = TRUE, the three fixed_effect_X gates drop out
+  ## and the remaining ten R-side gates stay explicitly registered.
+  optin_drift <- .gllvm_julia_capability_drift(
+    r_caps = gllvm_julia_capabilities(julia_bridge = TRUE),
+    julia_caps = broader_julia
+  )
+  expect_equal(nrow(optin_drift), 10L)
+  expect_false(any(optin_drift$status == "unregistered"))
+  expect_true(all(optin_drift$status == "gated"))
+  expect_false(any(optin_drift$capability == "fixed_effect_X"))
+
   future_julia <- julia_caps
   future_julia$fixed_effect_X[future_julia$family == "binomial_probit"] <- TRUE
   future_drift <- .gllvm_julia_capability_drift(julia_caps = future_julia)
@@ -3231,11 +3308,15 @@ test_that("live GLLVModels.jl bridge capabilities drift only through registered 
   gllvm_julia_setup()
   engine_caps <- JuliaCall::julia_eval("GLLVModels.bridge_capabilities()")
   drift <- .gllvm_julia_capability_drift(julia_caps = engine_caps)
-  ## The cbind(successes, failures) binomial route is now marshalled and
-  ## parity-tested on both sides, so the R and engine capability surfaces
-  ## agree: no registered drifts remain, and crucially nothing is unregistered.
+  ## Every divergence between the conservative R bridge ledger and
+  ## GLLVModels.bridge_capabilities() must be an explicitly registered
+  ## julia_broader_than_r gate (no unregistered drift, and R never overclaims).
   expect_false(any(drift$status == "unregistered"))
-  expect_equal(nrow(drift), 0L)
+  expect_true(all(drift$status == "gated"))
+  expect_true(all(drift$direction == "julia_broader_than_r"))
+  expect_false(anyNA(drift$gate_id))
+  expect_false(anyNA(drift$issue))
+  expect_false(anyNA(drift$reason))
   expect_false("cbind_binomial" %in% drift$capability)
 })
 

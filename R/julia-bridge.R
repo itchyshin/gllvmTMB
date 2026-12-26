@@ -756,18 +756,87 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
 }
 
 .gllvm_julia_expected_capability_drifts <- function() {
-  ## No registered drifts remain: the cbind(successes, failures) binomial route
-  ## is now marshalled and parity-tested, so the R and engine capability
-  ## surfaces agree. Keep returning the canonical 0-row frame so the drift
-  ## matcher's `allowed$<col>[m]` lookups stay well-typed.
+  ## Explicit R-side gates where GLLVModels.jl exposes a broader low-level
+  ## capability than the default lean R bridge (julia_bridge = FALSE).
+  ## Any divergence not listed here is reported as `status == "unregistered"`.
   data.frame(
-    family = character(0),
-    capability = character(0),
-    direction = character(0),
-    gate_id = character(0),
-    issue = character(0),
-    validation_row = character(0),
-    reason = character(0),
+    family = c(
+      "gaussian",
+      "nb1",
+      "nb1",
+      "nb1",
+      "nb1",
+      "ordinal",
+      "ordinal_probit",
+      "lognormal",
+      "betabinomial",
+      "zip",
+      "zinb",
+      "zib",
+      "truncated_poisson"
+    ),
+    capability = c(
+      "missing_response",
+      "fixed_effect_X",
+      "ci_x_wald",
+      "ci_x_profile",
+      "ci_x_bootstrap",
+      "fixed_effect_X",
+      "fixed_effect_X",
+      "family",
+      "family",
+      "family",
+      "family",
+      "family",
+      "family"
+    ),
+    direction = "julia_broader_than_r",
+    gate_id = c(
+      "GJL-GATE-GAUSSIAN-MASK",
+      "GJL-GATE-X-FAMILY",
+      "GJL-GATE-X-CI",
+      "GJL-GATE-X-CI",
+      "GJL-GATE-X-CI",
+      "GJL-GATE-X-FAMILY",
+      "GJL-GATE-X-FAMILY",
+      "GJL-GATE-FAMILY",
+      "GJL-GATE-FAMILY",
+      "GJL-GATE-FAMILY",
+      "GJL-GATE-FAMILY",
+      "GJL-GATE-FAMILY",
+      "GJL-GATE-FAMILY"
+    ),
+    issue = c(
+      "gllvmTMB#2167",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488",
+      "gllvmTMB#488"
+    ),
+    validation_row = "Julia-bridge point-estimate route (partial evidence)",
+    reason = c(
+      "Masked Gaussian responses are intentionally refused on engine = 'julia' because bridge_fit() centres each trait at its observed mean instead of estimating alpha jointly with the covariance.",
+      "NB1 fixed-effect X point fits remain gated on the default bridge (julia_bridge = FALSE) until twin CI runs Julia; opt in via control = gllvmTMBcontrol(julia_bridge = TRUE).",
+      "NB1 fixed-effect-X Wald confidence intervals remain gated in R until NB1-X CI parity evidence is complete.",
+      "NB1 fixed-effect-X profile confidence intervals remain gated in R until NB1-X CI parity evidence is complete.",
+      "NB1 fixed-effect-X bootstrap confidence intervals remain gated in R until NB1-X CI parity evidence is complete.",
+      "Ordinal logit fixed-effect X point fits remain gated on the default bridge (julia_bridge = FALSE) until twin CI runs Julia; opt in via control = gllvmTMBcontrol(julia_bridge = TRUE).",
+      "Ordinal probit fixed-effect X point fits remain gated on the default bridge (julia_bridge = FALSE) until twin CI runs Julia; opt in via control = gllvmTMBcontrol(julia_bridge = TRUE).",
+      "Lognormal responses are exposed by GLLVModels.jl but are not yet marshalled or parity-tested in the R bridge.",
+      "Beta-binomial responses are exposed by GLLVModels.jl but are not yet marshalled or parity-tested in the R bridge.",
+      "Zero-inflated Poisson (ZIP) responses are exposed by GLLVModels.jl but are not yet marshalled or parity-tested in the R bridge.",
+      "Zero-inflated negative binomial (ZINB) responses are exposed by GLLVModels.jl but are not yet marshalled or parity-tested in the R bridge.",
+      "Zero-inflated binomial (ZIB) responses are exposed by GLLVModels.jl but are not yet marshalled or parity-tested in the R bridge.",
+      "Truncated Poisson responses are exposed by GLLVModels.jl but are not yet marshalled or parity-tested in the R bridge."
+    ),
     stringsAsFactors = FALSE
   )
 }

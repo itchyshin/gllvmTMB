@@ -41,6 +41,10 @@
   as `lmtest::coeftest()` now use a t test instead of a z test, so their
   p-values are larger in small samples (refs #1900, refs #1901).
 
+* The message from `extract_Sigma()` about the link residual added to each trait
+  now lists one trait per line. It used to run the list together in one
+  paragraph. The returned values are unchanged (refs #1580).
+
 * `block_V()` now stops when `sampling_var` contains an infinite value, which
   used to give `Inf` and `NaN` entries in the covariance matrix. Drop such rows
   before calling it (refs #2126).

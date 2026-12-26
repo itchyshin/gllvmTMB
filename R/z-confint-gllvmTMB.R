@@ -72,6 +72,24 @@
   .confint_warn_unbounded(mat)
 }
 
+## Profiles need no SEs. Only refuse an entirely unusable fixed-effect
+## result when Wald intervals are also unavailable (#2047). Keep partial
+## results and their usual warning, including one-sided intervals.
+.confint_check_fixef_profile <- function(object, out) {
+  if (is.null(object$sd_report) && length(out) && !any(is.finite(out))) {
+    cli::cli_abort(c(
+      "No fixed-effect profile limit was finite.",
+      "i" = "Wald intervals are also unavailable because this fit has no {.field sd_report}.",
+      ">" = if (.gllvmTMB_standard_errors_refused(object)) {
+        paste0("Standard errors cannot be computed for this fit.",
+               .gllvmTMB_no_standard_errors_advice(object))
+      } else {
+        "Check the fit with {.fn check_gllvmTMB}. For Wald intervals, run {.code fit <- standard_errors(fit)} then {.code confint(fit, method = \"wald\")}."
+      }
+    ), class = "gllvmTMB_confint_no_sdreport", call = rlang::call2("confint"))
+  }
+}
+
 ## Internal helper: accepted sigma-type parm tokens.
 .sigma_parm_tokens <- function() {
   c(
@@ -1475,6 +1493,9 @@
   }
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
+  if (all(chosen$tmb_parameter == "b_fix")) {
+    .confint_check_fixef_profile(object, out)
+  }
   .confint_finalize_matrix(out, level)
 }
 
@@ -2231,6 +2252,7 @@ confint.gllvmTMB_multi <- function(
   }
   out <- as.matrix(td[, c("conf.low", "conf.high")])
   rownames(out) <- td$term
+  if (method == "profile") .confint_check_fixef_profile(object, out)
   .confint_finalize_matrix(out, level)
 }
 

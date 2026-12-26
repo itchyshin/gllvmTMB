@@ -190,9 +190,9 @@ health[
 ```
 
 These six displayed rows are the headline fit-health checks for this example;
-read each `status` column literally (`pd_hessian` warns here). The full table
-contains more checks, so always inspect every warning rather than treating a
-selected subset as the whole verdict. Here are all non-passing rows, including
+read each `status` column literally (`pd_hessian` passes here). The full table
+contains more checks, so always inspect every non-PASS row rather than treating
+a selected subset as the whole verdict. Here are all non-passing rows, including
 their thresholds, meaning, and suggested action.
 
 ```{r fit-health-warnings}
@@ -202,13 +202,15 @@ health[
 ]
 ```
 
-In this fit, the two warnings describe the same feature: the fitted
-trait-specific diagonal standard deviation is almost zero. The simulation
-planted a shared latent component without an additional trait-specific
-between-individual component, so a boundary estimate is plausible here. It
-still matters for interpretation: this example supports a shared axis, but it
-does not demonstrate recovery of a separate diagonal variance. “Mapped off”
-means a parameter was deliberately fixed or excluded from the fitted model,
+In this fit, all three non-PASS rows (`convergence_status`, `boundary_flags`,
+and `near_zero_psi_unit`) reflect the same feature: the fitted trait-specific
+diagonal standard deviation is almost zero, which also sets
+`convergence_status` to a boundary state rather than `"converged"`. The
+simulation planted a shared latent component without an additional
+trait-specific between-individual component, so a boundary estimate is plausible
+here. It still matters for interpretation: this example supports a shared axis,
+but it does not demonstrate recovery of a separate diagonal variance. “Mapped
+off” means a parameter was deliberately fixed or excluded from the fitted model,
 rather than estimated near zero.
 
 Read the rows literally. Optimizer and gradient rows speak to the

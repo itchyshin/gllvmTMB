@@ -51,9 +51,17 @@ always on this recorded scale.}
 \value{
 A data frame (one row per Lambda entry) with columns
 \code{trait}, \code{axis}, \code{estimate}, \code{se}, \code{lower}, \code{upper}, \code{method},
-\code{loading_scale}, and \code{pinned}. \code{pinned = TRUE} records that the raw
-loading was fixed by \code{lambda_constraint}. Its raw SE is zero, but its
-standardised SE can be nonzero because total variance can still vary.
+\code{loading_scale}, \code{pinned}, \code{pd_hessian}, and \code{ci_status}.
+\code{pinned = TRUE} records that the raw loading was fixed by
+\code{lambda_constraint}. Its raw SE is zero, but its standardised SE can be
+nonzero because total variance can still vary. \code{pd_hessian} is a logical
+flag recording whether \code{fit$sd_report$pdHess} is \code{TRUE} (when \code{FALSE} on
+Wald paths, \code{se}, \code{lower}, and \code{upper} are \code{NA}). \code{ci_status} is a
+character status string: \code{"ok"} for Wald intervals with a positive-definite
+Hessian, \code{"not_available_non_positive_definite_hessian"} when Wald
+inference is blocked by a non-positive-definite Hessian, or \code{"pinned"},
+\code{"profile"}, \code{"interval_unavailable"}, or
+\code{"interval_unavailable_no_minimum"} on the profile path.
 }
 \description{
 Return per-entry CIs on either the raw reduced-rank loading matrix

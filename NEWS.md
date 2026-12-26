@@ -12,7 +12,7 @@
 
 * `rotate_loadings()` now works when a trait has all its loadings fixed at zero; it used to stop with an error about infinite or missing values. The rotation, loading-uncertainty and ordination-ellipse helpers also check their inputs and say what is wrong.
 
-* When adaptive quadrature (`aghq`) for binary and Poisson models meets bad input or numbers that overflow, the error now says what went wrong and what to try.
+* `aghq_psi_profile()` (Poisson only) now stops with a clear message, and says what to try, when a fit has non-finite parameters.
 
 * `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
   gllvm was not available while gllvmTMB was being installed. `R CMD check

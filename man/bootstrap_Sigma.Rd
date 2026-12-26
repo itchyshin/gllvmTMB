@@ -109,6 +109,15 @@ coverage certifier.}
 \item{\code{link_residual}}{Character; the link-residual convention used
 in point estimates and bootstrap refit summaries.}
 \item{\code{conf}, \code{n_boot}, \code{n_failed}}{Configuration metadata.}
+\item{\code{coverage_ceiling}}{Numeric scalar \code{(n_boot - 1) / (n_boot + 1)}:
+the hard arithmetic ceiling on coverage of a percentile interval from
+\code{n_boot} draws (\verb{[min, max]}). If this is below \code{conf}, the reported
+interval cannot reach the requested confidence level regardless of the
+data.}
+\item{\code{level}}{Character vector of the normalised tiers kept from the fit
+(e.g. \code{"B"}, \code{"W"}, \code{"phy"}), after dropping levels absent from the fit.}
+\item{\code{what}}{Character vector of the summaries actually computed (with
+\code{"ICC"} dropped if both \code{"B"} and \code{"W"} tiers are not present).}
 \item{\code{draws}}{\code{NULL} unless \code{keep_draws = TRUE}; otherwise a
 named list of bootstrap draw arrays.}
 }

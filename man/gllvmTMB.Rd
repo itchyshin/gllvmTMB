@@ -317,9 +317,12 @@ non-zeros for an \code{n}-tip tree, vs \code{n^2} for the dense path. \strong{Th
 the recommended path} at any \code{n_species}; the speedup grows to ~24× at
 \code{n_species = 1000}.}
 
-\item{known_V}{Optional list of block-diagonal sampling-error matrices
-\code{V_t}. Used by the \code{equalto()} two-stage workflow when sampling-error
-matrices are available from a prior stage of estimation. Not supported by
+\item{known_V}{Optional square sampling-error covariance matrix, one row and
+column per stacked observation. Usually omitted when \code{meta_V(V = V)} appears
+in the formula (the matrix is taken from the formula environment). May be
+passed explicitly; it must match \code{V} in \code{meta_V()}. Used by the \code{equalto()}
+engine path when sampling-error matrices are available from a prior stage.
+Not supported by
 \code{engine = "julia"}, which aborts (class \code{gllvmTMB_julia_unsupported_arg}).}
 
 \item{lambda_constraint}{Optional list with elements \code{unit} and / or

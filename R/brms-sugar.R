@@ -1723,16 +1723,16 @@ meta_known_V <- function(V, type = "exact") {
 #' covariance). [meta_known_V()] is retained as a soft-deprecated alias; both
 #' names desugar identically in the formula parser.
 #'
-#' Pass the matrix `V` via the top-level `known_V = V` argument to
-#' [gllvmTMB()] when using the exact-additive (default) form. For
-#' block-diagonal within-study correlation, build `V` via [block_V()].
+#' Pass the sampling-covariance matrix as `V = V` in the formula. The
+#' matrix is taken from the formula environment and wired automatically as
+#' [gllvmTMB()]'s `known_V`. You may still pass `known_V = V` explicitly
+#' (it must match). For block-diagonal within-study correlation, build `V`
+#' via [block_V()].
 #' `type = "proportional"` is not implemented and is deliberately rejected
 #' rather than silently treated as exact.
 #'
-#' @param V Known sampling variance or covariance marker. In current
-#'   exact-additive fits, pass the actual matrix via the top-level
-#'   `known_V =` argument to [gllvmTMB()]. Formula-level `V = V` names
-#'   the marker and keeps the syntax aligned with `drmTMB::meta_V()`.
+#' @param V Square sampling-error covariance matrix (`n_obs` by `n_obs`),
+#'   aligned to the stacked data rows. Evaluated in the formula environment.
 #' @param type Sampling-covariance mode. `"exact"` is implemented.
 #'   `"proportional"` is not implemented and fails clearly in the formula
 #'   parser rather than being treated as exact.
@@ -1753,7 +1753,7 @@ meta_known_V <- function(V, type = "exact") {
 #' fit <- gllvmTMB(
 #'   value ~ 0 + trait + latent(0 + trait | site, d = 1) +
 #'     meta_V(V = V, type = "exact"),
-#'   data = df, trait = "trait", unit = "site", known_V = V
+#'   data = df, trait = "trait", unit = "site"
 #' )
 #' }
 #' @export
@@ -3114,6 +3114,131 @@ normalise_spatial_orientation <- function(e) {
   invisible(d_int)
 }
 
+## Extract the unevaluated `V` expression from `meta_V()` / `meta_known_V()`.
+.gllvmTMB_meta_V_V_expr <- function(e, fn) {
+  nm <- names(e)
+  if (is.null(nm)) {
+    nm <- rep("", length(e))
+  }
+  nm[is.na(nm)] <- ""
+  V_idx <- which(nm == "V")
+  if (length(V_idx) > 0L) {
+    return(e[[V_idx[[1L]]]])
+  }
+  unnamed_idx <- which(nm == "")
+  unnamed_idx <- unnamed_idx[unnamed_idx != 1L]
+  if (length(unnamed_idx) >= 2L) {
+    return(e[[unnamed_idx[[2L]]]])
+  }
+  if (length(unnamed_idx) == 1L) {
+    return(e[[unnamed_idx[[1L]]]])
+  }
+  cli::cli_abort(c(
+    "{.fn {fn}} requires a known sampling variance/covariance marker.",
+    ">" = "Use {.code {fn}(V = V)} with a square sampling-covariance matrix."
+  ))
+}
+
+## Validate literal `type =` on `meta_V()` / `meta_known_V()` (exact only).
+.gllvmTMB_meta_V_type_literal <- function(e, fn) {
+  nm <- names(e)
+  type_idx <- if (is.null(nm)) integer(0L) else which(nm == "type")
+  if (length(type_idx) == 0L) {
+    return("exact")
+  }
+  type_expr <- e[[type_idx[[1L]]]]
+  if (!is.character(type_expr) || length(type_expr) != 1L) {
+    cli::cli_abort(c(
+      "{.fn {fn}} requires {.arg type} to be a literal string.",
+      ">" = "Use {.code {fn}(V = V, type = \"exact\")}.",
+      "i" = "{.code type = \"proportional\"} is not implemented; the supported route is exact additive known sampling covariance."
+    ))
+  }
+  if (!type_expr %in% c("exact", "proportional")) {
+    cli::cli_abort(c(
+      "{.fn {fn}} does not recognise {.val {type_expr}} as a {.arg type}.",
+      "i" = "{.arg type} must be one of {.val exact} or {.val proportional}.",
+      ">" = "Use {.code {fn}(V = V, type = \"exact\")}."
+    ))
+  }
+  type <- type_expr
+  if (identical(type, "proportional")) {
+    cli::cli_abort(c(
+      "{.code {fn}(type = \"proportional\")} is not implemented.",
+      "i" = "The supported route is exact additive known sampling covariance.",
+      ">" = "Use {.code {fn}(V = V, type = \"exact\")}."
+    ))
+  }
+  type
+}
+
+.gllvmTMB_collect_formula_calls <- function(expr, heads) {
+  acc <- list()
+  walk <- function(e) {
+    if (!is.call(e)) {
+      return(invisible(NULL))
+    }
+    fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
+    if (fn %in% heads) {
+      acc <<- c(acc, list(e))
+    }
+    for (i in seq_along(e)[-1L]) {
+      walk(e[[i]])
+    }
+    invisible(NULL)
+  }
+  walk(expr)
+  acc
+}
+
+## When `meta_V(V = V)` appears in the formula, evaluate `V` in the formula
+## environment and use it as `known_V` unless the caller already supplied one.
+.gllvmTMB_resolve_known_V <- function(
+  formula,
+  known_V = NULL,
+  envir = parent.frame()
+) {
+  if (!inherits(formula, "formula") || length(formula) < 3L) {
+    return(known_V)
+  }
+  calls <- .gllvmTMB_collect_formula_calls(
+    formula[[length(formula)]],
+    c("meta_V", "meta_known_V")
+  )
+  if (length(calls) == 0L) {
+    return(known_V)
+  }
+  V_from_formula <- NULL
+  for (e in calls) {
+    fn <- as.character(e[[1L]])
+    invisible(.gllvmTMB_meta_V_type_literal(e, fn))
+    V_expr <- .gllvmTMB_meta_V_V_expr(e, fn)
+    V_eval <- eval(V_expr, envir = envir)
+    if (is.null(V_from_formula)) {
+      V_from_formula <- V_eval
+    } else if (
+      !isTRUE(all.equal(V_from_formula, V_eval, check.attributes = FALSE))
+    ) {
+      cli::cli_abort(c(
+        "Multiple {.fn meta_V} terms with different sampling-covariance matrices are not supported.",
+        ">" = "Use a single {.fn meta_V}(V = V) term."
+      ))
+    }
+  }
+  V_from_formula <- as.matrix(V_from_formula)
+  if (is.null(known_V)) {
+    return(V_from_formula)
+  }
+  known_mat <- as.matrix(known_V)
+  if (!isTRUE(all.equal(known_mat, V_from_formula, check.attributes = FALSE))) {
+    cli::cli_abort(c(
+      "{.arg known_V} does not match the matrix in {.fn meta_V}.",
+      ">" = "Pass the matrix only in {.fn meta_V}(V = V), or ensure both match exactly."
+    ))
+  }
+  known_V
+}
+
 rewrite_canonical_aliases <- function(
   formula,
   trait_col = "trait",
@@ -3217,63 +3342,6 @@ rewrite_canonical_aliases <- function(
       "x" = "{.fn {fn}} does not support predictor-informed latent-score means.",
       "i" = "Predictor-informed latent-score means are limited to one ordinary unit-tier {.code latent(..., lv = ~ x)} block. Registered response families compose through that block under the complete-response family-wide contract.",
       ">" = "Remove {.arg lv} from {.fn {fn}}; predictor-informed latent scores are not implemented for this covariance source."
-    ))
-  }
-  .meta_type <- function(e, fn) {
-    nm <- names(e)
-    type_idx <- if (is.null(nm)) integer(0L) else which(nm == "type")
-    if (length(type_idx) == 0L) {
-      return("exact")
-    }
-    type_expr <- e[[type_idx[[1L]]]]
-    if (!is.character(type_expr) || length(type_expr) != 1L) {
-      cli::cli_abort(c(
-        "{.fn {fn}} requires {.arg type} to be a literal string.",
-        ">" = "Use {.code {fn}(V = V, type = \"exact\")}.",
-        "i" = "{.code type = \"proportional\"} is not implemented; the supported route is exact additive known sampling covariance."
-      ))
-    }
-    if (!type_expr %in% c("exact", "proportional")) {
-      cli::cli_abort(c(
-        "{.fn {fn}} does not recognise {.val {type_expr}} as a {.arg type}.",
-        "i" = "{.arg type} must be one of {.val exact} or {.val proportional}.",
-        ">" = "Use {.code {fn}(V = V, type = \"exact\")}."
-      ))
-    }
-    type <- type_expr
-    if (identical(type, "proportional")) {
-      cli::cli_abort(c(
-        "{.code {fn}(type = \"proportional\")} is not implemented.",
-        "i" = "The supported route is exact additive known sampling covariance.",
-        ">" = "Use {.code {fn}(V = V, type = \"exact\")} with {.arg known_V = V}."
-      ))
-    }
-    type
-  }
-  .meta_V_expr <- function(e, fn) {
-    nm <- names(e)
-    if (is.null(nm)) {
-      nm <- rep("", length(e))
-    }
-    nm[is.na(nm)] <- ""
-    V_idx <- which(nm == "V")
-    if (length(V_idx) > 0L) {
-      return(e[[V_idx[[1L]]]])
-    }
-    unnamed_idx <- which(nm == "")
-    unnamed_idx <- unnamed_idx[unnamed_idx != 1L]
-    if (length(unnamed_idx) >= 2L) {
-      ## Back-compat for the old positional spelling
-      ## `meta_V(value, V)` / `meta_known_V(value, V)`.
-      return(e[[unnamed_idx[[2L]]]])
-    }
-    if (length(unnamed_idx) == 1L) {
-      ## Canonical short spelling: `meta_V(V)`.
-      return(e[[unnamed_idx[[1L]]]])
-    }
-    cli::cli_abort(c(
-      "{.fn {fn}} requires a known sampling variance/covariance marker.",
-      ">" = "Use {.code {fn}(V = V)} and pass the matrix itself as {.code known_V = V} to {.fn gllvmTMB}."
     ))
   }
   ## Animal-keyword input normaliser. Resolves any of `pedigree = ped`,
@@ -5404,8 +5472,8 @@ rewrite_canonical_aliases <- function(
       ## Both names desugar identically; see vision item 4 (2026-05-16
       ## rename) and validation-debt register MET-01.
       if (fn == "meta_V" || fn == "meta_known_V") {
-        invisible(.meta_type(e, fn))
-        V_expr <- .meta_V_expr(e, fn)
+        invisible(.gllvmTMB_meta_V_type_literal(e, fn))
+        V_expr <- .gllvmTMB_meta_V_V_expr(e, fn)
         return(as.call(c(list(as.name("meta")), list(sampling_var = V_expr))))
       }
       ## Recurse into subexpressions

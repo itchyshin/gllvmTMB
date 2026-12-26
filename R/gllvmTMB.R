@@ -333,9 +333,12 @@
 #'   giving the same MLE as the sparse path but at `O(n^2)` memory and
 #'   `O(n^3)` Cholesky cost. Use only when you have a Cphy in hand and
 #'   no Newick tree (e.g. comparing against `nlme::corPagel`).
-#' @param known_V Optional list of block-diagonal sampling-error matrices
-#'   `V_t`. Used by the `equalto()` two-stage workflow when sampling-error
-#'   matrices are available from a prior stage of estimation. Not supported by
+#' @param known_V Optional square sampling-error covariance matrix, one row and
+#'   column per stacked observation. Usually omitted when `meta_V(V = V)` appears
+#'   in the formula (the matrix is taken from the formula environment). May be
+#'   passed explicitly; it must match `V` in `meta_V()`. Used by the `equalto()`
+#'   engine path when sampling-error matrices are available from a prior stage.
+#'   Not supported by
 #'   `engine = "julia"`, which aborts (class `gllvmTMB_julia_unsupported_arg`).
 #' @param known_sigma_eps Optional known observation-error standard deviation.
 #'   Supply one finite nonnegative number when the same error standard deviation
@@ -1373,6 +1376,11 @@ gllvmTMB <- function(
         rewrite, family, family_long
       )
     }
+    known_V <- .gllvmTMB_resolve_known_V(
+      rewrite$formula_long,
+      known_V = known_V,
+      envir = environment(formula)
+    )
     attr(
       rewrite$data_long,
       ".gllvmTMB_traits_n_dropped_response"
@@ -1839,6 +1847,12 @@ gllvmTMB <- function(
       .column_coef_engine_fence(column_coef_spec)
     }
   }
+
+  known_V <- .gllvmTMB_resolve_known_V(
+    formula,
+    known_V = known_V,
+    envir = environment(formula)
+  )
 
   ## Capture temporal syntax after the wide/data pre-passes, immediately
   ## before generic desugaring. This keeps model-frame construction from ever

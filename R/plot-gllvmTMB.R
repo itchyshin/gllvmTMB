@@ -48,7 +48,7 @@
 #'     1D fits (`d = 1`) get a horizontal score strip with trait loading
 #'     lollipops; 2D fits get a standard biplot; 3D fits get a static
 #'     pair-grid biplot for the three axis pairs. For `d > 3`, pick two
-#'     or three axes via `axes`.}
+#'     axes via `axes`.}
 #' }
 #'
 #' @param x A fit returned by [gllvmTMB()].
@@ -77,11 +77,9 @@
 #'   correlation intervals to `"correlation"` / `"correlation_ellipse"`,
 #'   whiskers to `"integration"`, and `c^2` boundary intervals to
 #'   `"communality"`. Default `NULL` skips interval overlays.
-#' @param axes Length-2 or length-3 integer vector for `"ordination"` when
-#'   `d >= 2`. Length 2 draws a single biplot. Length 3 draws a static
-#'   pair-grid of the three axis pairs. For `d = 3`, the default
-#'   `c(1, 2)` is promoted to `c(1, 2, 3)` so all three axes are visible.
-#'   Ignored when `d = 1`.
+#' @param axes Two distinct positive whole numbers selecting the axes for
+#'   an ordination biplot. For `d = 3`, `c(1, 2)` displays all three axis
+#'   pairs in a static grid. A one-dimensional fit always uses its only axis.
 #' @param rotation One of `"varimax"`, `"none"`, or `"promax"` for
 #'   `"ordination"` plots. The default `"varimax"` uses rotated,
 #'   shared-variance-ordered, sign-anchored axes for interpretation.
@@ -137,11 +135,42 @@ plot.gllvmTMB_multi <- function(
     .gllvmTMB_mspl_assert_inference(x, "plot(boot = ...)")
   }
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    cli::cli_abort("Install ggplot2: {.code install.packages(\"ggplot2\")}.")
+    cli::cli_abort(c(
+      "Install ggplot2 to draw this plot.",
+      ">" = "Run {.code install.packages(\"ggplot2\")} and retry the plot."
+    ))
   }
   type <- match.arg(type)
   rotation <- match.arg(rotation)
   sign_anchor <- match.arg(sign_anchor)
+  check_flag <- function(flag, arg) {
+    if (!is.logical(flag) || !is.null(dim(flag)) || length(flag) != 1L || is.na(flag)) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must be a single non-missing logical value.",
+        ">" = "Set {.arg {arg}} to {.code TRUE} or {.code FALSE}."
+      ))
+    }
+  }
+  check_flag(order_axes, "order_axes")
+  check_flag(standardize_loadings, "standardize_loadings")
+  if (type == "ordination" || !missing(axes)) {
+    if (!is.numeric(axes) || !is.null(dim(axes)) || length(axes) != 2L ||
+        any(!is.finite(axes)) || any(axes < 1 | axes != floor(axes)) ||
+        anyDuplicated(axes)) {
+      cli::cli_abort(c(
+        "{.arg axes} must contain two distinct positive whole numbers.",
+        ">" = "Pass {.code axes = c(1, 2)} or choose another pair of fitted axes."
+      ))
+    }
+  }
+  if (!is.null(anchor_traits) &&
+      (!is.character(anchor_traits) || !is.null(dim(anchor_traits)) ||
+       !length(anchor_traits) || anyNA(anchor_traits) || any(!nzchar(anchor_traits)))) {
+    cli::cli_abort(c(
+      "{.arg anchor_traits} must be a non-empty character vector of trait names.",
+      ">" = "Supply names from the fitted traits or omit {.arg anchor_traits}."
+    ))
+  }
   level_missing <- missing(level)
   ## level intentionally not match.arg'd up-front: each helper decides
   ## whether to require a single value or accept "both/NULL".
@@ -154,7 +183,14 @@ plot.gllvmTMB_multi <- function(
   ## "'arg' must be of length 1" because the prior length-4 default
   ## `c("unit", "unit_obs", "B", "W")` normalised to `c("B","W","B","W")`,
   ## skipped the length-2 guard, then hit match.arg.
-  if (is.character(level) && length(level) > 0L) {
+  if (!is.null(level)) {
+    if (!is.character(level) || !is.null(dim(level)) || !length(level) ||
+        anyNA(level) || any(!nzchar(level))) {
+      cli::cli_abort(c(
+        "{.arg level} must be a non-empty character vector without missing values.",
+        ">" = "Pass {.code level = \"unit\"} or omit {.arg level}."
+      ))
+    }
     level <- vapply(level, .normalise_level, character(1L), arg_name = "level")
     level <- unique(level)
   }
@@ -550,9 +586,10 @@ plot.gllvmTMB_multi <- function(
   ))
 
   if (is.null(tab_B) && is.null(tab_W)) {
-    cli::cli_abort(
-      "No correlation matrix available -- neither B nor W tier has rr/diag."
-    )
+    cli::cli_abort(c(
+      "No correlation matrix available -- neither B nor W tier has rr/diag.",
+      ">" = "Fit a covariance term at the unit or observation level."
+    ))
   }
 
   upper <- if (!is.null(tab_B)) {
@@ -706,9 +743,10 @@ plot.gllvmTMB_multi <- function(
     drop = FALSE
   ]
   if (nrow(cells) == 0L) {
-    cli::cli_abort(
-      "No off-diagonal correlations available for an ellipse plot."
-    )
+    cli::cli_abort(c(
+      "No off-diagonal correlations available for an ellipse plot.",
+      ">" = "Fit a model with at least two traits of positive variance."
+    ))
   }
 
   theta <- seq(0, 2 * pi, length.out = n)
@@ -883,7 +921,10 @@ plot.gllvmTMB_multi <- function(
     levels_to_plot <- level
   }
   if (length(levels_to_plot) == 0L) {
-    cli::cli_abort("No latent() loadings to plot at the requested level(s).")
+    cli::cli_abort(c(
+      "No latent() loadings to plot at the requested level(s).",
+      ">" = "Omit {.arg level} to show all available latent terms, or refit with {.code latent()}."
+    ))
   }
 
   tn <- .gtmb_trait_names(fit)
@@ -918,7 +959,10 @@ plot.gllvmTMB_multi <- function(
     }
   }
   if (length(rows) == 0L) {
-    cli::cli_abort("No loadings to plot.")
+    cli::cli_abort(c(
+      "No loadings to plot.",
+      ">" = "Check the fitted loadings with {.fn getLoadings}."
+    ))
   }
 
   dat <- do.call(rbind, rows)
@@ -1011,7 +1055,10 @@ plot.gllvmTMB_multi <- function(
   com_W <- suppressMessages(extract_communality(fit, level = "unit_obs"))
 
   if (is.null(rep) && is.null(com_B) && is.null(com_W)) {
-    cli::cli_abort("No integration indices computable from this fit.")
+    cli::cli_abort(c(
+      "No integration indices computable from this fit.",
+      ">" = "Check that at least two traits have positive variance at the same level."
+    ))
   }
 
   pull_ci <- function(boot, name, traits) {
@@ -1287,7 +1334,10 @@ plot.gllvmTMB_multi <- function(
     }
   }
   if (length(rows) == 0L) {
-    cli::cli_abort("No communality is available -- fit a latent() term first.")
+    cli::cli_abort(c(
+      "No communality is available -- fit a latent() term first.",
+      ">" = "Add {.code latent(1 | unit, d = 1)} to the model and refit."
+    ))
   }
 
   dat <- do.call(rbind, rows)
@@ -1550,12 +1600,16 @@ plot.gllvmTMB_multi <- function(
   ## The dispatcher supplies "B" when the user omits level; an explicit
   ## ordination request with multiple levels is still ambiguous.
   if (missing(level) || is.null(level) || length(level) != 1L) {
-    cli::cli_abort(
-      "Specify a single {.arg level} for ordination: {.val unit} or {.val unit_obs}."
-    )
+    cli::cli_abort(c(
+      "Specify a single {.arg level} for ordination: {.val unit} or {.val unit_obs}.",
+      ">" = "Pass {.code level = \"unit\"} or {.code level = \"unit_obs\"} separately."
+    ))
   }
   if (!level %in% c("B", "W")) {
-    cli::cli_abort("{.arg level} must be {.val unit} or {.val unit_obs}.")
+    cli::cli_abort(c(
+      "{.arg level} must be {.val unit} or {.val unit_obs}.",
+      ">" = "Omit {.arg level} to plot the between-unit ordination."
+    ))
   }
   level_label <- .canonical_level_name(level)
 
@@ -1568,9 +1622,10 @@ plot.gllvmTMB_multi <- function(
       level = level_label
     ))
     if (is.null(ord)) {
-      cli::cli_abort(
-        "No {.code latent()} term at level {.val {level_label}}; nothing to plot."
-      )
+      cli::cli_abort(c(
+        "No {.code latent()} term at level {.val {level_label}}; nothing to plot.",
+        ">" = "Choose a level with a fitted {.code latent()} term."
+      ))
     }
     L <- ord$loadings
     Sc <- ord$scores
@@ -1718,25 +1773,17 @@ plot.gllvmTMB_multi <- function(
   }
 
   ## d >= 2: 2D biplot or 3-axis pair-grid.
+  if (max(axes) > d) {
+    cli::cli_abort(c(
+      "Requested {.arg axes = c({paste(axes, collapse = ', ')})} exceed d_{level_label} = {d}.",
+      ">" = "Choose two distinct axes between 1 and {d}."
+    ))
+  }
+
   axes <- as.integer(axes)
   if (d == 3L && identical(axes, c(1L, 2L))) {
     axes <- 1:3
   }
-  if (!length(axes) %in% c(2L, 3L)) {
-    cli::cli_abort("{.arg axes} must be length 2 or length 3.")
-  }
-  if (anyDuplicated(axes)) {
-    cli::cli_abort("{.arg axes} must contain unique axis numbers.")
-  }
-  if (min(axes) < 1L) {
-    cli::cli_abort("{.arg axes} must contain positive axis numbers.")
-  }
-  if (max(axes) > d) {
-    cli::cli_abort(
-      "Requested {.arg axes = c({paste(axes, collapse = ', ')})} exceed d_{level_label} = {d}."
-    )
-  }
-
   if (length(axes) == 3L) {
     axis_pairs <- utils::combn(axes, 2L)
     selected_scores <- Sc[, axes, drop = FALSE]

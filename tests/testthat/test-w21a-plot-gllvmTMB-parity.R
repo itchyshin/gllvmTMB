@@ -1,0 +1,83 @@
+# A malformed argument must fail before the plot tries to extract fitted data.
+expect_plot_guard <- function(arg, value, hint, type = "ordination") {
+  fit <- structure(list(), class = "gllvmTMB_multi")
+  args <- c(list(x = fit, type = type), setNames(list(value), arg))
+  err <- tryCatch(do.call(plot, args), error = identity)
+  expect_s3_class(err, "rlang_error")
+  expect_match(conditionMessage(err), arg, fixed = TRUE)
+  expect_match(conditionMessage(err), hint, fixed = TRUE)
+}
+
+test_that("plot flags accept only single non-missing logical values", {
+  skip_if_not_installed("ggplot2")
+  for (arg in c("order_axes", "standardize_loadings")) {
+    for (bad in list(NULL, NA, 1, 0, "TRUE", logical(), c(TRUE, FALSE), matrix(TRUE))) {
+      expect_plot_guard(arg, bad, "Set ")
+    }
+  }
+})
+
+test_that("ordination rejects malformed axes before coercion or extraction", {
+  skip_if_not_installed("ggplot2")
+  for (bad in list(
+    NULL, integer(), 1, 1:3, c(1, 1), c(0, 2), c(-1, 2), c(1.5, 2),
+    c(1, NA), c(1, NaN), c(Inf, 2), c(1, -Inf), c("1", "2"),
+    c(TRUE, FALSE), list(1, 2), matrix(1:2)
+  )) {
+    expect_plot_guard("axes", bad, "choose another pair")
+  }
+  expect_plot_guard("axes", c(1, 1), "choose another pair", "loadings")
+})
+
+test_that("plot levels and anchors require non-missing character vectors", {
+  skip_if_not_installed("ggplot2")
+  for (bad in list(
+    1, TRUE, NA, NA_character_, character(), "", c("unit", NA),
+    factor("unit"), list("unit"), matrix("unit")
+  )) {
+    expect_plot_guard("level", bad, "or omit")
+    expect_plot_guard("anchor_traits", bad, "Supply names")
+  }
+  expect_plot_guard("level", c("unit", "unit_obs"), "separately")
+})
+
+test_that("valid ordination preserves axis order and equivalent levels", {
+  skip_if_not_installed("ggplot2")
+  traits <- paste0("T", 1:3)
+  fit <- structure(list(
+    data = data.frame(trait = factor(rep(traits, each = 3)), unit = factor(rep(1:3, 3))),
+    trait_col = "trait", unit_col = "unit", n_sites = 3L,
+    use = list(rr_B = TRUE, rr_W = FALSE), d_B = 2L, d_W = 0L,
+    report = list(Lambda_B = matrix(1:6 / 10, 3, dimnames = list(traits, NULL))),
+    tmb_obj = list(env = list(last.par.best = setNames(1:6, rep("z_B", 6))))
+  ), class = "gllvmTMB_multi")
+  p <- plot(fit, type = "ordination", rotation = "none")
+  q <- suppressWarnings(plot(
+    fit, type = "ordination", rotation = "none", axes = c(2, 1),
+    order_axes = FALSE, standardize_loadings = FALSE,
+    level = c("unit", "B"), anchor_traits = traits[1:2]
+  ))
+  expect_s3_class(q, "ggplot")
+  expect_equal(attr(q, "gllvmTMB_meta")$level, "unit")
+  original <- attr(p, "gllvmTMB_data")$scores
+  reversed <- attr(q, "gllvmTMB_data")$scores
+  expect_equal(reversed$x, original$y)
+  expect_equal(reversed$y, original$x)
+  expect_error(plot(fit, type = "ordination", rotation = "none", axes = c(1, 3)),
+               "Choose two distinct axes")
+  expect_s3_class(plot(fit, type = "loadings", level = NULL), "ggplot")
+})
+
+test_that("every plot abort includes a next-step bullet", {
+  root <- .gapclose_repo_root()
+  skip_if(is.null(root), "repo files not available (installed copy)")
+  exprs <- parse(file.path(root, "R", "plot-gllvmTMB.R"))
+  check_calls <- function(expr) {
+    if (!is.call(expr)) return()
+    if (identical(expr[[1]], quote(cli::cli_abort)) || identical(expr[[1]], quote(stop))) {
+      expect_true(">" %in% names(expr[[2]]))
+    }
+    for (i in seq_along(expr)[-1L]) check_calls(expr[[i]])
+  }
+  for (expr in exprs) check_calls(expr)
+})

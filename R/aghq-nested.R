@@ -33,7 +33,18 @@
   )
 )
 
+.aghq_nested_vector <- function(x, n = length(x)) {
+  is.numeric(x) && is.null(dim(x)) && length(x) > 0L &&
+    length(x) == n && all(is.finite(x))
+}
+
+.aghq_nested_count <- function(x) {
+  .aghq_nested_vector(x, 1L) && x >= 1 && x <= .Machine$integer.max && x == floor(x)
+}
+
 .aghq_nested_kernel_for <- function(family_id, link_id) {
+  if (!.aghq_nested_vector(family_id) ||
+      !.aghq_nested_vector(link_id, length(family_id))) return(NULL)
   for (name in names(.aghq_nested_kernels)) {
     kernel <- .aghq_nested_kernels[[name]]
     if (all(family_id == kernel$family_id & link_id == kernel$link_id)) {
@@ -51,16 +62,46 @@
 ## named a finite loading ridge, which this engine does not have.
 .aghq_nested_admission <- function(k, explicit, d, data, map, par_names, random,
                                    structure_ok, ridge = FALSE, traits = NULL) {
-  if (!structure_ok || !explicit || !identical(sort(random), c("s_B", "z_B")) || k < 2L) return(NULL)
+  if (!isTRUE(structure_ok) || !isTRUE(explicit) || !is.character(random) ||
+      anyNA(random) || !identical(sort(random), c("s_B", "z_B"))) return(NULL)
+  if (!.aghq_nested_count(k) || !.aghq_nested_count(d)) {
+    cli::cli_abort(c(
+      "Nested AGHQ needs positive integer node and factor counts.",
+      ">" = "Supply one positive integer each for {.arg k} and {.arg d}."
+    ))
+  }
+  if (k == 1L) return(NULL)
+  invalid <- list(reason = "nested quadrature needs consistent site and trait data",
+                  action = "Check the row indices, observation flags and trial counts, or drop {.arg aghq}.")
+  if (!is.list(data) || !(is.null(map) || is.list(map)) ||
+      !is.character(par_names) || anyNA(par_names) ||
+      !(isTRUE(ridge) || isFALSE(ridge))) return(invalid)
   p <- data$n_traits
   n <- data$n_sites
+  observed <- data$is_y_observed
+  nr <- length(observed)
+  if (!.aghq_nested_count(p) || !.aghq_nested_count(n) ||
+      !(is.logical(observed) || is.numeric(observed)) || !is.null(dim(observed)) ||
+      !all(observed %in% 0:1) || !any(observed == 1L) ||
+      !.aghq_nested_vector(data$diag_B_skip, p) ||
+      length(dim(data$X_fix)) != 2L || nrow(data$X_fix) != nr ||
+      length(data$family_id_vec) != nr || length(data$link_id_vec) != nr) return(invalid)
   ## Rows without a response do not enter the likelihood, so only the others count.
-  rows <- which(data$is_y_observed == 1L)
-  cell <- 1L + data$site_id[rows] + n * data$trait_id[rows]
+  rows <- which(observed == 1L)
+  valid_rows <- function(x) {
+    is.numeric(x) && is.null(dim(x)) && length(x) == nr && all(is.finite(x[rows]))
+  }
+  valid_id <- function(x, limit) {
+    valid_rows(x) && all(x[rows] >= 0 & x[rows] < limit & x[rows] == floor(x[rows]))
+  }
+  if (!valid_id(data$site_id, n) || !valid_id(data$trait_id, p) ||
+      !valid_rows(data$weights_i) || !valid_rows(data$n_trials) ||
+      any(data$n_trials[rows] != floor(data$n_trials[rows]))) return(invalid)
+  cell <- 1 + data$site_id[rows] + as.double(n) * data$trait_id[rows]
   single <- all(data$weights_i[rows] == 1) && all(data$diag_B_skip == 0L) &&
     !anyDuplicated(cell)
-  complete <- length(cell) == n * p
-  n_loading <- p * d - d * (d - 1L) / 2L
+  complete <- length(cell) == as.double(n) * p
+  n_loading <- as.double(d) * (p - (d - 1) / 2)
   free <- is.null(map[["b_fix"]]) && is.null(map[["theta_rr_B"]]) &&
     is.null(map[["theta_diag_B"]]) &&
     sum(par_names == "b_fix") == ncol(data$X_fix) &&
@@ -70,7 +111,7 @@
   kernel <- .aghq_nested_kernel_for(data$family_id_vec, data$link_id_vec)
   ## Fewest traits for which p(p + 1)/2 covariances cover the parameters.
   fewest <- c(3L, 5L, 6L)
-  few_trials <- min(data$n_trials[rows]) < kernel$min_size
+  few_trials <- !is.null(kernel) && any(data$n_trials[rows] < kernel$min_size)
   pattern <- NULL
   reason <- if (is.null(kernel)) {
     "nested quadrature with free unique variances covers Poisson (log) and binomial (logit) only"
@@ -446,9 +487,54 @@
   }, numeric(1L))
 }
 
+## Check the packed indices before R can extend a vector or recycle an update.
+.aghq_nested_check_par <- function(problem, par, randomise = FALSE) {
+  if (!is.list(problem) || !.aghq_nested_vector(par)) {
+    cli::cli_abort(c(
+      "Nested AGHQ needs a problem list and a finite parameter vector.",
+      ">" = "Supply a nonempty numeric vector with one value per parameter."
+    ))
+  }
+  valid <- function(i) {
+    .aghq_nested_vector(i) && all(i == floor(i) & i >= 1 & i <= length(par)) &&
+      !anyDuplicated(i)
+  }
+  if (!valid(problem$diagonal) ||
+      (randomise && (!valid(problem$loading) ||
+                     any(problem$loading %in% problem$diagonal)))) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ parameter indices.",
+      ">" = "Use distinct positions within the parameter vector for loadings and unique SDs."
+    ))
+  }
+  if (!randomise && !is.function(problem$evaluate)) {
+    cli::cli_abort(c(
+      "The nested AGHQ problem has no evaluator.",
+      ">" = "Supply a function in {.code problem$evaluate}."
+    ))
+  }
+}
+
+.aghq_nested_check_floor <- function(floor_sd) {
+  if (!.aghq_nested_vector(floor_sd, 1L) || floor_sd < 0) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ standard deviation floor.",
+      ">" = "Set {.arg floor_sd} to one finite nonnegative number."
+    ))
+  }
+}
+
 ## The certificate. A unique SD at zero has zero slope by symmetry whether or
 ## not zero is optimal, so those are judged by moving each one off zero.
 .aghq_nested_certify <- function(problem, par, floor_sd, edge = 1e-4) {
+  .aghq_nested_check_par(problem, par)
+  .aghq_nested_check_floor(floor_sd)
+  if (!.aghq_nested_vector(edge, 1L) || edge <= floor_sd) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ boundary threshold.",
+      ">" = "Set {.arg edge} to one finite number above {.arg floor_sd}."
+    ))
+  }
   gradient <- .aghq_nested_central(problem, par)
   at_zero <- problem$diagonal[par[problem$diagonal] < edge]
   free <- setdiff(seq_along(par), at_zero)
@@ -470,13 +556,28 @@
     }
     drop <- max(drop, gain)
   }
-  list(gradient = gradient, grad_max = max(abs(gradient[free])),
+  grad_max <- if (!.aghq_nested_vector(here$value, 1L)) Inf else max(c(0, abs(gradient[free])))
+  list(gradient = gradient, grad_max = grad_max,
        boundary_drop = drop, better = better, n_boundary = length(at_zero),
        mode_residual = here$mode_residual)
 }
 
 .aghq_nested_optimise <- function(problem, start, floor_sd, shift = 0,
                                   factr = 1e4, maxit = 500L) {
+  .aghq_nested_check_par(problem, start)
+  .aghq_nested_check_floor(floor_sd)
+  if (!.aghq_nested_vector(shift) || !length(shift) %in% c(1L, length(start))) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ gradient shift.",
+      ">" = "Supply one finite number or a finite vector the same length as {.arg start}."
+    ))
+  }
+  if (!.aghq_nested_vector(factr, 1L) || factr <= 0 || !.aghq_nested_count(maxit)) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ optimiser controls.",
+      ">" = "Use a positive finite {.arg factr} and a positive integer {.arg maxit}."
+    ))
+  }
   last <- new.env(parent = emptyenv())
   both <- function(par) {
     if (!identical(par, last$par)) {
@@ -524,6 +625,13 @@
 ## log-likelihood, which most random starts found. The draws are the same in
 ## every call and leave the user's random stream and generator alone.
 .aghq_nested_random_starts <- function(problem, base, count = 3L) {
+  .aghq_nested_check_par(problem, base, randomise = TRUE)
+  if (!.aghq_nested_count(count)) {
+    cli::cli_abort(c(
+      "Invalid number of nested AGHQ random starts.",
+      ">" = "Set {.arg count} to one positive integer."
+    ))
+  }
   .aghq_nested_fixed_draws(lapply(seq_len(count), function(i) {
     base[problem$loading] <- stats::rnorm(length(problem$loading), 0, 0.6)
     base[problem$diagonal] <- stats::runif(length(problem$diagonal), 0.1, 0.8)
@@ -542,7 +650,15 @@
       assign(".Random.seed", seed, envir = .GlobalEnv)
   })
   set.seed(1L, kind = "Mersenne-Twister", normal.kind = "Inversion")
-  force(draws)
+  valid <- function(x) is.numeric(x) && length(x) > 0L && all(is.finite(x))
+  batches <- if (missing(draws)) list() else if (is.list(draws)) draws else list(draws)
+  if (!length(batches) || !all(vapply(batches, valid, logical(1L)))) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ draws.",
+      ">" = "Generate nonempty finite numeric draws, individually or in a list."
+    ))
+  }
+  draws
 }
 
 ## One start. The slope in a unique SD is zero at zero and small just above it,
@@ -566,9 +682,22 @@
 ## start ran or, with no visible disagreement, when some failed: that is no
 ## evidence. TRUE does not show that no other optimum exists.
 .aghq_nested_starts_agree <- function(values, tol = 1e-4) {
+  if (!is.numeric(values) || !is.null(dim(values)) || !length(values) ||
+      anyNA(values) || any(values == -Inf)) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ objective values.",
+      ">" = "Supply one finite number per start, using {.code Inf} for a failed start."
+    ))
+  }
+  if (!.aghq_nested_vector(tol, 1L) || tol < 0) {
+    cli::cli_abort(c(
+      "Invalid nested AGHQ agreement tolerance.",
+      ">" = "Set {.arg tol} to one finite nonnegative number."
+    ))
+  }
   done <- values[is.finite(values)]
   if (length(done) < 2L) return(list(agree = NA, spread = NA_real_))
-  spread <- max(done) - min(done)
+  spread <- as.double(max(done)) - min(done)
   agree <- if (spread > tol) FALSE else if (length(done) < length(values)) NA else TRUE
   list(agree = agree, spread = spread)
 }
@@ -603,8 +732,11 @@
     ## larger lift can fall back to zero past an optimum close to it.
     init <- if (check$boundary_drop > 1e-6) check$better else par
     slope <- if (identical(init, par)) check$gradient else .aghq_nested_central(problem, init)
-    shift <- slope - problem$evaluate(init, gradient = TRUE)$gradient
+    moment <- problem$evaluate(init, gradient = TRUE)$gradient
+    if (!.aghq_nested_vector(moment, length(init))) break
+    shift <- slope - moment
     shift[diagonal[init[diagonal] < 1e-4]] <- 0
+    if (any(!is.finite(shift))) break
     again <- .aghq_nested_optimise(problem, init, floor_sd, shift, factr = 10)
     if (is.null(again) || again$value > value + 1e-7) break
     if (max(abs(again$par - par)) == 0) break

@@ -367,25 +367,59 @@
   invisible(NULL)
 }
 
+## Catch holes before list(...) forces a missing argument. Keep names and
+## leave the original promises intact for NextMethod() and its row labels.
+.gllvmTMB_comparison_objects <- function(fn_label, object, ...) {
+  dots <- as.list(substitute(list(...)))[-1L]
+  if (missing(object) || any(vapply(dots, rlang::is_missing, logical(1L)))) {
+    cli::cli_abort(c(
+      "{fn_label}() received an empty model argument.",
+      ">" = "Supply a fitted model in each position and remove any trailing comma."
+    ))
+  }
+  c(list(object), list(...))
+}
+
+.gllvmTMB_check_ic <- function(objs, fn_label) {
+  ## Other fitted model classes can participate via stats::logLik().
+  valid <- vapply(objs, function(x) {
+    if (inherits(x, "gllvmTMB_multi")) return(is.list(x) && length(x) > 0L)
+    any(vapply(class(x), function(cl) {
+      !is.null(utils::getS3method("logLik", cl, optional = TRUE))
+    }, logical(1L)))
+  }, logical(1L))
+  if (!length(objs) || !inherits(objs[[1L]], "gllvmTMB_multi") || !all(valid)) {
+    cli::cli_abort(c(
+      "{fn_label}() needs a {.cls gllvmTMB_multi} fit followed by fitted models with a {.fn logLik} method.",
+      ">" = "Pass fitted models individually and remove any unsupported options."
+    ))
+  }
+  .gllvmTMB_check_weighted_objective(objs, fn_label)
+  .aghq_check_engine_consistency(objs)
+  .aghq_check_penalised(objs, fn_label)
+  .gllvmTMB_check_reml_comparability(objs, fn_label)
+}
+
 #' @rdname gllvmTMB_multi-methods
 #' @param k Penalty per parameter for [AIC()]; default `2` (ordinary AIC).
 #' @export
 AIC.gllvmTMB_multi <- function(object, ..., k = 2) {
-  .gllvmTMB_check_weighted_objective(c(list(object), list(...)), "AIC")
-  .aghq_check_engine_consistency(c(list(object), list(...)))
-  .aghq_check_penalised(c(list(object), list(...)), "AIC")
-  .gllvmTMB_check_reml_comparability(c(list(object), list(...)), "AIC")
+  if (!is.numeric(k) || length(k) != 1L || !is.null(dim(k)) ||
+      !is.finite(k) || k < 0) {
+    cli::cli_abort(c(
+      "{.arg k} must be a single finite non-negative numeric value.",
+      ">" = "Use {.code k = 2} for ordinary AIC."
+    ))
+  }
+  .gllvmTMB_check_ic(.gllvmTMB_comparison_objects("AIC", object, ...), "AIC")
   NextMethod()
 }
 
 #' @rdname gllvmTMB_multi-methods
 #' @export
 BIC.gllvmTMB_multi <- function(object, ...) {
-  objs <- c(list(object), list(...))
-  .gllvmTMB_check_weighted_objective(objs, "BIC")
-  .aghq_check_engine_consistency(objs)
-  .aghq_check_penalised(objs, "BIC")
-  .gllvmTMB_check_reml_comparability(objs, "BIC")
+  objs <- .gllvmTMB_comparison_objects("BIC", object, ...)
+  .gllvmTMB_check_ic(objs, "BIC")
   out <- NextMethod()
   ## `stats::BIC()` takes n from the `nobs` attribute of logLik(), which counts
   ## every observed response. The BIC penalty counts only the rows that enter
@@ -468,11 +502,14 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   ## gllvmTMB_multi fit -- test-mspl-api.R calls `anova(fit)` with a SINGLE
   ## MSPL fit and expects this exact class, so it must fire before the
   ## "needs at least two fits" / "all arguments must be fits" checks below.
-  is_fit <- vapply(objs, inherits, logical(1L), what = "gllvmTMB_multi")
+  is_fit <- vapply(objs, function(f) {
+    inherits(f, "gllvmTMB_multi") && is.list(f) && length(f) > 0L
+  }, logical(1L))
   if (any(is_fit) && any(vapply(objs[is_fit], .gllvmTMB_is_mspl, logical(1L)))) {
     cli::cli_abort(c(
       "{.fn anova} and likelihood-ratio tests are not defined for LA-MSPL fits.",
-      "i" = "LA-MSPL is a softly penalised point estimator, not a maximised ordinary likelihood."
+      "i" = "LA-MSPL is a softly penalised point estimator, not a maximised ordinary likelihood.",
+      ">" = "Refit every model with {.code estimator = \"ml\"} before comparing likelihoods."
     ), class = "gllvmTMB_mspl_model_comparison_unsupported")
   }
   if (length(objs) < 2L) {
@@ -494,7 +531,8 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   .gllvmTMB_check_weighted_objective(objs, "anova")
 
   estimators <- vapply(objs, function(f) toupper(f$estimator %||% NA_character_), character(1L))
-  if (any(estimators != "ML")) {
+  if (anyNA(estimators) || any(estimators != "ML") ||
+      any(vapply(objs, function(f) isTRUE(f$REML), logical(1L)))) {
     cli::cli_abort(c(
       "{.fn anova} likelihood-ratio comparison requires ordinary ML fits.",
       "i" = "REML likelihoods are not comparable across differing fixed-effect or random-effect structures, and {.fn anova} does not attempt to verify that restriction under REML.",
@@ -704,8 +742,17 @@ BIC.gllvmTMB_multi <- function(object, ...) {
 #' @seealso [chibar2_pvalue()], [select_lv()]
 #' @export
 anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none")) {
-  test <- match.arg(test)
-  objs <- c(list(object), list(...))
+  choices <- c("chibar", "chisq", "none")
+  if (missing(test)) test <- choices[[1L]]
+  if (!is.character(test) || length(test) != 1L || !is.null(dim(test)) ||
+      is.na(test) || is.na(pmatch(test, choices))) {
+    cli::cli_abort(c(
+      "{.arg test} must be a single character string identifying a supported test.",
+      ">" = 'Choose {.code test = "chibar"}, {.code "chisq"} or {.code "none"}.'
+    ))
+  }
+  test <- match.arg(test, choices)
+  objs <- .gllvmTMB_comparison_objects("anova", object, ...)
   .gllvmTMB_anova_global_check(objs)
 
   ll_list <- lapply(objs, stats::logLik)
@@ -852,6 +899,14 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
 #' @param digits Number of significant digits printed in the comparison table.
 #' @export
 print.anova.gllvmTMB_multi <- function(x, digits = 4, ...) {
+  ## The data frame printer accepts 1 to 22 significant digits.
+  if (!is.numeric(digits) || length(digits) != 1L || !is.null(dim(digits)) ||
+      !is.finite(digits) || digits < 1 || digits > 22 || digits != floor(digits)) {
+    cli::cli_abort(c(
+      "{.arg digits} must be a single finite positive integer from 1 to 22.",
+      ">" = "Use {.code digits = 4} for the default precision."
+    ))
+  }
   cat("Likelihood-ratio comparison of gllvmTMB fits\n\n")
   full_cols <- c(
     "model", "d", "npar", "logLik", "deviance", "df", "LRT", "test", "p.value"

@@ -1843,7 +1843,7 @@
         anyNA(groups) ||
         !all(names(animal)[-1L] %in% c("id", "d", "A", "unique", "rho")) ||
         !is.numeric(rho) || !isTRUE(rho == 1)) {
-      stop(paste("Animal rank selection requires complete Gaussian BIC or Gaussian–NB2 or Gaussian–Gamma–NB2 BIC or blocked CV,",
+      stop(paste("Animal rank selection requires complete Gaussian BIC or Gaussian\u2013NB2 or Gaussian\u2013Gamma\u2013NB2 BIC or blocked CV,",
                  "trait intercepts, and animal_latent(A = ...) plus latent(common = FALSE) at the same grouping."),
            call. = FALSE)
     }

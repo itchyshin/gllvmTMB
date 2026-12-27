@@ -66,7 +66,7 @@
   units <- rownames(object$kernel_matrices[[1L]])
   traits <- levels(object$data[[object$trait_col]])
   rank <- as.integer(data$kernel_rank)
-  unit_col <- tail(make.unique(c(traits, ".unit")), 1L)
+  unit_col <- utils::tail(make.unique(c(traits, ".unit")), 1L)
   matrices <- object$kernel_matrices
   if (length(rank) != 2L || anyNA(rank) || any(rank < 1L)) {
     cli::cli_abort(c(

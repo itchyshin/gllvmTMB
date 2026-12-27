@@ -1,13 +1,9 @@
 # gllvmTMB (development version)
 
-* On some ordinal latent fits, `tidy(fit, "fixed", conf.int = TRUE)` and
-  `confint(fit, method = "wald")` now return `NA` limits when the profile
-  likelihood falls below the fitted objective. Those fits can still have
-  `convergence = 0` and a positive-definite Hessian, so the old Wald limits
-  were finite while default `confint()` was unbounded or reported a limit far
-  from the estimate. The two Wald surfaces now agree, and `confint()` no
-  longer treats a later climb back through the cutoff as a confidence limit
-  (refs #1924).
+* `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
+  gllvm was not available while gllvmTMB was being installed. `R CMD check
+  --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method
+  in that case.
 
 * `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
   `gllvmTMB()` fits. The frame has one row per response cell the fit used,
@@ -267,6 +263,13 @@
   the build could otherwise fail to unpack the package registry. If the build
   fails, the error shows the output from the first Julia error and the path of
   a log file with all of it (refs #2159).
+
+* `gllvm_julia_fit()` now refuses a Gaussian fit when `mask` has any `FALSE`
+  cell, as `gllvmTMB(engine = "julia")` already did. The Julia bridge fixes
+  each trait intercept at its observed mean instead of estimating it jointly,
+  so the result was not the maximum-likelihood fit. Use `engine = "tmb"` for
+  Gaussian data with missing responses. All-`TRUE` masks and masks for other
+  families work as before (#488).
 
 * `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
   unique variance in a complete unpenalised rank-one Poisson AGHQ fit.

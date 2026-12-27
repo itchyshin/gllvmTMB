@@ -164,21 +164,37 @@ extract_residual_split <- function(fit) {
   )
 }
 
-#' Total trait covariance Omega summed across requested tiers
+#' Total trait covariance and correlation across the levels of a model
 #'
-#' Sum of \eqn{\boldsymbol\Sigma_\text{tier}} matrices across the user-
-#' selected tiers. The canonical PGLLVM use case is the species-level
-#' three-piece decomposition:
-#' \deqn{\boldsymbol\Omega \;=\; \boldsymbol\Sigma_\text{phy} \;+\; \boldsymbol\Sigma_\text{non,shared} \;+\; \boldsymbol\Psi_\text{non}.}
-#' Here `tiers = c("phy", "B")` returns
-#' \eqn{\boldsymbol\Sigma_\text{phy} + \boldsymbol\Sigma_\text{B}} where
-#' \eqn{\boldsymbol\Sigma_B = \boldsymbol\Lambda_B \boldsymbol\Lambda_B^{\!\top} + \boldsymbol\Psi_B}
-#' aggregates the non-phylogenetic shared and unique components.
+#' Adds up the trait covariance matrices from the levels (tiers) of a fitted
+#' model and returns the total, both as a covariance matrix (`Omega`) and as a
+#' correlation matrix (`R_Omega`). Use it when you want one overall
+#' trait-by-trait summary rather than a separate matrix for each level.
 #'
-#' For two-level behavioural-syndrome fits, `tiers = c("B", "W")`
-#' returns the **phenotypic** trait covariance
-#' \eqn{\boldsymbol\Sigma_P = \boldsymbol\Sigma_B + \boldsymbol\Sigma_W}
-#' .
+#' What the total means depends on the tiers you add:
+#'
+#' * **Two-level model, `tiers = c("B", "W")`:** the **phenotypic** trait
+#'   covariance and correlation, between plus within,
+#'   \eqn{\boldsymbol\Sigma_P = \boldsymbol\Sigma_B + \boldsymbol\Sigma_W}.
+#'   For example, `B` can be individuals and `W` the repeated occasions within
+#'   them.
+#' * **Phylogenetic model, `tiers = c("phy", "B")`:** the **species-level**
+#'   total when `B` is the species level, not a phenotypic total. It adds the
+#'   phylogenetic part to the shared and trait-specific non-phylogenetic parts:
+#'   \deqn{\boldsymbol\Omega \;=\; \boldsymbol\Sigma_\text{phy} \;+\; \boldsymbol\Sigma_\text{non,shared} \;+\; \boldsymbol\Psi_\text{non},}
+#'   where
+#'   \eqn{\boldsymbol\Sigma_B = \boldsymbol\Lambda_B \boldsymbol\Lambda_B^{\!\top} + \boldsymbol\Psi_B}
+#'   holds the two non-phylogenetic parts.
+#'
+#' For non-Gaussian traits, the variance implied by the family and link is added
+#' once to the total, not once per tier (see `link_residual`).
+#'
+#' A Gaussian or lognormal residual variance that the model estimates
+#' separately (`sigma_eps`) is not included. The between plus within total is
+#' therefore the full phenotypic covariance only when the within tier already
+#' takes in the residual, as it does with one row per trait and occasion and a
+#' trait-specific term at the occasion level. [extract_proportions()] reports
+#' that residual as its own component.
 #'
 #' @param fit A fit returned by [gllvmTMB()].
 #' @param tiers Character vector. Subset of `c("B", "W", "phy")`. Default

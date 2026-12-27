@@ -358,7 +358,7 @@
   Direct integration checks the likelihood on a small example. Standard
   errors and intervals are unavailable for this experimental point fit.
 
-* Documented a known limitation for `ordinal_probit()` and `ordinal_logit()`: when the highest ordinal category has no observations, K is taken from the largest observed code and no fit-time warning is given (unlike empty intermediate categories). Recode or merge unused top levels before fitting (refs #1397).
+* Documented a known limitation for `ordinal_probit()` and `ordinal_logit()`: with integer-coded responses, when the highest ordinal category has no observations, K is taken from the largest observed code and no fit-time warning is given (unlike empty intermediate categories). Supply a factor with all its levels to get the warning, and merge unused top categories before fitting (refs #1397).
 
 * `check_gllvmTMB()` and `fit$fit_health` now flag an ordinal fit in which two adjacent cutpoints coincide, for example because an intermediate category was never observed. The flag, `boundary_ordinal_cutpoint`, is raised when a cutpoint log-increment falls below `log(sd_thresh)` (about -9.2), and it also covers the `mi()` cumulative-logit cutpoints. Such fits used to pass every check with an increment standard error near 9500. They now have `fit_health$convergence_status = "boundary"` and `converged = FALSE`, and the `boundary_flags` row shows WARN. Flagged fits are no longer eligible for the automatic warm restart, so estimates can differ slightly when the first optimiser run stopped with a gradient of 0.01 or more. An unobserved top category is still not detected (refs #1397).
 

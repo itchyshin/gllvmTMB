@@ -14,6 +14,27 @@ test_that("native long fits reject copied unit-trait cells before fitting (#1951
   expect_true(is.finite(as.numeric(logLik(clean))))
 })
 
+test_that("copied cells preserve the nested AGHQ fallback only when requested", {
+  d <- nested_long(nested_panel(72, 25L, 5L, 1L))
+  doubled <- rbind(d, d[3L, ])
+  fit <- function(...) suppressMessages(gllvmTMB(
+    y ~ 0 + trait + latent(0 + trait | site, d = 2L),
+    data = doubled, unit = "site", family = stats::poisson(),
+    control = gllvmTMBcontrol(se = FALSE, ...)
+  ))
+  expect_error(fit(), class = "gllvmTMB_duplicate_unit_trait")
+  expect_error(fit(aghq = 1L), class = "gllvmTMB_duplicate_unit_trait")
+
+  # The separate AGHQ ineligibility warning may already have fired this session.
+  suppressWarnings(expect_warning(
+    fallback <- fit(aghq = 9L), class = "gllvmTMB_exact_copy_rows"
+  ))
+  expect_false(fallback$aghq$used)
+  expect_identical(fallback$aghq$route, "none")
+  expect_match(fallback$aghq$reason, "at most one .* row")
+  expect_equal(nobs(fallback), nrow(doubled))
+})
+
 test_that("within-unit measurements retain every observation", {
   d <- simulate_unit_trait(
     n_units = 20, n_obs_per_unit = 3, n_traits = 3, seed = 42,

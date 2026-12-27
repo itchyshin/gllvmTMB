@@ -1601,10 +1601,14 @@ gllvmTMB <- function(
   ## Preserve the warning for explicitly grouped designs.
   ## Identical binomial trials can be genuine replicates even when
   ## every trial in a cell has the same outcome (#1951).
+  ## AGHQ checks eligibility after fitting Laplace. Warn about copies so
+  ## it can return that fit with a reason. One node is Laplace itself.
+  aghq <- control$aghq %||% FALSE
   .gllvmTMB_warn_exact_copy_rows(
     formula, data, trait, unit, unit_obs, cluster,
     weights = weights, known_V = known_V, mesh = mesh,
     reject_duplicate_cells = identical(engine, "tmb") &&
+      (isFALSE(aghq) || identical(aghq, 1L)) &&
       !unit_obs_supplied && !cluster_supplied && !species_alias_supplied &&
       is.null(cluster2) &&
       !any(vapply(family_objects, function(f) {

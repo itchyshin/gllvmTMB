@@ -24,8 +24,9 @@ Default `confint()` remains the profile method. The #1916 unbounded-limit warnin
 - `R/methods-gllvmTMB.R`
 - `R/z-confint-gllvmTMB.R`
 - `tests/testthat/test-ordinal-tidy-confint-1924.R`
-- `NEWS.md`
 - `docs/dev-log/after-task/2026-12-24-issue-1924-ordinal-tidy-confint.md`
+
+`NEWS.md` is kept identical to `origin/main` after the 2026-12-27 forward merge.
 
 ## 3a. Decisions and Rejected Alternatives
 
@@ -60,6 +61,7 @@ Targeted testthat, expectations:
 
 - Fast run of ordinal, tidy, confint, profile-bound, and #1916 files: PASS 706, FAIL 0, SKIP 72, WARN 3, ERROR 0
 - Heavy rerun (`GLLVMTMB_HEAVY_TESTS=1`) of previously skipped ordinal, confint, and profile files: PASS 552, FAIL 0, SKIP 3, WARN 6, ERROR 0
+- 2026-12-27 after merging `origin/main` (`217a2e6b3`): `tests/testthat/test-ordinal-tidy-confint-1924.R` with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1` and `TMB::openmp(1)`: 4 tests, PASS 34, FAIL 0, SKIP 0, WARN 2, ERROR 0. The two warnings are the existing unbounded-`confint()` warning on the default profile method for logit and probit.
 
 Stale-wording scans:
 
@@ -100,7 +102,7 @@ The issue text says the data have an empty intermediate category. The supplied `
 Fisher: a positive-definite Laplace Hessian is not evidence that an ordinal intercept is identified when each unit contributes one ordinal row.
 Curie: the regression test checks both the synthetic below-fit trace and the issue fit for logit and probit.
 Rose: #1916 still requires the unbounded profile warning, so the fix could not replace every failed profile with the old finite Wald interval.
-Pat: NEWS states that both Wald surfaces now return `NA` on this ridge and that a later profile climb is not a confidence limit.
+Pat: the after-task note records that both Wald surfaces now return `NA` on this ridge and that a later profile climb is not a confidence limit. `NEWS.md` stays equal to `origin/main` on this branch.
 
 ## 10. Known Limitations And Next Actions
 

@@ -522,6 +522,15 @@ main-branch Codecov report exists for a tested commit.
 <!-- shinichi-hub -->
 > Read \`~/shinichi-brain/AGENTS.md\` first; this repository's rules override the personal hub where they differ.
 
+## Graft is optional in this repository
+
+This rule overrides the generated Graft section below, the Graft MCP server's instructions, the
+`graft` skill and `.cursor/rules/graft.mdc`. Use Graft for unfamiliar code and before changing a
+shared function, when this checkout has a current graph. Use grep for exact names and small edits.
+Read the source lines and confirm callers with grep before acting: Graft can miss callers when two
+functions share a name. If Graft or its graph is missing, carry on without it. Never run
+`graft build --deep`.
+
 <!-- graft:start -->
 ## Graft — repo context graph
 

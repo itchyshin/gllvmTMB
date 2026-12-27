@@ -2160,6 +2160,9 @@ gllvmTMB <- function(
   }, logical(1)))
   if (has_unit_tier) .abort_empty_unit_levels(data_original, site)
   attr(data, "gllvmTMB_all_na_units") <- .empty_factor_levels(data[[site]])
+  laplace_restarts <- if (isTRUE(control$laplace_auto_refit) && isFALSE(control$aghq)) {
+    new.env(parent = emptyenv())
+  }
   fit_once <- function(.control) gllvmTMB_multi_fit(
     parsed,
     data,
@@ -2178,6 +2181,7 @@ gllvmTMB <- function(
     lambda_constraint = lambda_constraint,
     Xcoef_fixed = Xcoef_fixed,
     control = .control,
+    laplace_restarts = laplace_restarts,
     silent = silent,
     unit_obs = unit_obs,
     impute = impute,

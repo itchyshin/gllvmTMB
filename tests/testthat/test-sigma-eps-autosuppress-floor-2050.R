@@ -223,9 +223,10 @@ test_that("the lowest possible Gaussian objective is right (#2050)", {
   expect_equal(bound(log(sd), w), best, tolerance = 1e-5)
 })
 
-## Data set `seed` of a grid of spatial fits. In seed 1 (unweighted) and seed 3
-## (weighted) one jittered start of the response times 3e-5 runs away to an
-## impossible objective with convergence code 0.
+## Data set `seed` of a grid of spatial fits. When the optimiser worked in the
+## raw units of the response times 3e-5, the restarts of seed 1 (unweighted) and
+## seed 3 (weighted) stopped at different optima, or ran away to an impossible
+## objective, and which one was returned depended on the BLAS.
 fit_spatial_2050 <- function(seed, unit, weighted = FALSE,
                              control = gllvmTMB::gllvmTMBcontrol(se = FALSE)) {
   set.seed(seed)
@@ -263,7 +264,7 @@ fit_spatial_2050 <- function(seed, unit, weighted = FALSE,
   }))
 }
 
-test_that("a restart with an impossible objective is not selected (#2050)", {
+test_that("a tiny spatial fit does not depend on the units (#2050)", {
   skip_on_cran()
   skip_if_not_installed("fmesher")
   sds <- function(fit) {
@@ -276,11 +277,35 @@ test_that("a restart with an impossible objective is not selected (#2050)", {
     tiny <- fit_spatial_2050(seed, 3e-5, weighted)
     expect_equal(sds(tiny) / 3e-5, sds(fit_spatial_2050(seed, 1, weighted)),
                  tolerance = 0.001)
+    ## Every start reaches the same optimum, as it does at unit scale.
     history <- tiny$restart_history
-    rejected <- grepl("rejected: the objective", history$message, fixed = TRUE)
-    expect_identical(history$success, !rejected)
-    expect_false(any(rejected & history$selected))
+    expect_true(all(history$success))
+    expect_equal(history$objective, rep(tiny$opt$objective, nrow(history)),
+                 tolerance = 1e-6)
   }
+})
+
+test_that("the optimiser changes units only where each block's units are known (#2050)", {
+  units <- gllvmTMB:::.gllvmTMB_response_units
+  blocks <- c("b_fix", "theta_rr_B", "theta_diag_B", "log_tau_spde",
+              "log_kappa_spde")
+  expect_null(units(blocks, 1, rep(1, 10), 1))
+  expect_null(units(blocks, 0, rep(1, 10), 1))
+  expect_null(units(c(blocks, "theta_dep_chol"), 1e-5, rep(1, 10), 1))
+  u <- units(blocks, 1e-5, rep(1, 10), 0.01)
+  expect_equal(u$mult, c(1e-5, 1e-5, 1, 1, 1))
+  expect_equal(u$add, c(0, 0, log(1e-5), -log(1e-5), 0))
+  expect_equal(u$start_mult, c(1, 0.01, 1, 1, 1))
+  expect_equal(u$start_add, c(0, 0, log(0.01), -log(1e-5), 0))
+  expect_equal(u$const, 10 * log(1e-5))
+  args <- gllvmTMB:::.gllvmTMB_to_response_units(
+    list(start = u$add + u$mult * 2, objective = function(p) sum(p),
+         gradient = function(p) rep(1, length(p))),
+    u
+  )
+  expect_equal(args$start, rep(2, 5))
+  expect_equal(args$objective(args$start), sum(u$add + u$mult * 2) - u$const)
+  expect_equal(args$gradient(args$start), u$mult)
 })
 
 test_that("a fit with only impossible restarts is an error (#2050)", {

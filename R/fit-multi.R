@@ -8924,6 +8924,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## The penalty is rotation-invariant: ||Lambda Q||_F = ||Lambda||_F for orthogonal Q,
   ## and sum(lambda^2) = tr(Lambda Lambda') = tr(Sigma), so it does not interact with
   ## the rotational non-identifiability of the loadings.
+  ## #2050: set below, only for a tiny Gaussian response, so that the optimiser
+  ## works in units of sd(y). NULL leaves every other fit as it was.
+  response_units <- NULL
   run_one <- function(par_init, .obj = obj, .iter_cap = NULL, .ridge_tau = NULL) {
     obj <- .obj
     bound_exact_psi <- function(opt_args) {
@@ -8994,7 +8997,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         iter_cap = .iter_cap
       )
       nlminb_args <- bound_exact_psi(nlminb_args)
+      nlminb_args <- .gllvmTMB_to_response_units(nlminb_args, response_units)
       raw <- .gllvmTMB_run_nlminb(nlminb_args)
+      raw <- .gllvmTMB_from_response_units(raw, response_units)
       raw$optimizer_used <- raw$optimizer_used %||% "nlminb"
 
       ## MSPL is released as a finite point estimator, so a finite nlminb stop
@@ -9498,6 +9503,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     all(family_id_vec == 0L & link_id_vec == 0L)
   spatial_start <- NULL
   objective_bound <- -Inf
+  ## The start of restart 1, and the base of the svd and jittered starts.
+  par_default <- obj$par
   if (sigma_eps_autosuppressed && identical(estimator, "ml") &&
       !isTRUE(REML) && !use_mi_predictor &&
       is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
@@ -9505,6 +9512,24 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     objective_bound <- .gllvmTMB_gaussian_objective_bound(
       tmb_params$log_sigma_eps[1L], weights_i * is_y_observed
     )
+    ## User bounds or scaling are in the user's units, so they are left alone.
+    if (identical(control$optimizer %||% "nlminb", "nlminb") &&
+        !any(c("lower", "upper", "scale") %in% names(control$optArgs))) {
+      response_units <- .gllvmTMB_response_units(
+        names(obj$par), stats::sd(y), weights_i * is_y_observed,
+        stats::sd(resid_init) / lam_scale_init
+      )
+    }
+    if (!is.null(response_units) && !isTRUE(start_provenance$start_from) &&
+        is.null(start_method$method)) {
+      par_default <- obj$par * response_units$start_mult +
+        response_units$start_add
+    }
+  }
+  if (!is.null(svd_restart)) {
+    theta_svd <- svd_restart$par[theta_idx]
+    svd_restart$par <- par_default
+    svd_restart$par[theta_idx] <- theta_svd
   }
   for (i in seq_len(n_restarts)) {
     ## Under a mapped theta_rr_B the svd start is an extra start: the later
@@ -9525,7 +9550,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
     par0 <- switch(
       start_labels[i],
-      initial = obj$par,
+      initial = par_default,
       svd = {
         ## Seed TMB's inner (random-effect) start with the matching scores.
         lp <- obj$env$last.par.best
@@ -9539,7 +9564,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       },
       jitter = {
         jitter_i <- jitter_i + 1L
-        .gllvmTMB_reclamp_start_par(obj$par + jitter_offsets[[jitter_i]])
+        offset_i <- jitter_offsets[[jitter_i]]
+        if (!is.null(response_units)) offset_i <- offset_i * response_units$mult
+        .gllvmTMB_reclamp_start_par(par_default + offset_i)
       }
     )
     elapsed_start <- proc.time()[["elapsed"]]
@@ -11934,6 +11961,66 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
 .gllvmTMB_run_nlminb <- function(args) {
   do.call(stats::nlminb, args)
+}
+
+## #2050: for a Gaussian response with SD below 1e-3, the optimiser would take
+## steps of size 1 in coefficients and loadings of size sd(y), and could stop at
+## a different optimum from the same data in other units, depending on the BLAS.
+## `theta = mult * phi` puts the parameters in units of sd(y). Returns NULL,
+## meaning no change, for other responses and for a parameter block whose units
+## are not listed here. `start_mult` and `start_add` move the package's default
+## start into the response's units: `b_fix` comes from least squares and is
+## there already; `theta_rr_B` and `theta_diag_B` start at the residual SD but
+## never below 1e-3, which `lam_ratio` undoes; the rest start at constants.
+.gllvmTMB_response_units <- function(par_names, data_sd, weights, lam_ratio) {
+  if (is.null(.gllvmTMB_tiny_response_advice(data_sd))) return(NULL)
+  linear <- c("b_fix", "theta_rr_B", "theta_rr_W", "theta_rr_B_slope",
+              "theta_rr_phy", "theta_rr_spde_lv", "theta_rr_spde_slope",
+              "theta_rr_phy_slope", "theta_rr_kernel")
+  log_sd <- c("theta_diag_B", "theta_diag_W", "theta_diag_B_slope",
+              "theta_diag_species", "theta_diag_cluster2", "log_sd_phy_diag",
+              "log_sigma_re_int", "log_sd_b", "log_sd_spde_b",
+              "log_sigma_slope", "log_sd_kernel_diag")
+  unitless <- c("log_kappa_spde", "atanh_cor_b", "atanh_cor_spde_b",
+                "eta_structured_rho", "eta_column_coef_rho")
+  if (!all(par_names %in% c(linear, log_sd, "log_tau_spde", unitless))) {
+    return(NULL)
+  }
+  if (!is.finite(lam_ratio) || lam_ratio <= 0) lam_ratio <- 1
+  n <- length(par_names)
+  mult <- start_mult <- rep(1, n)
+  add <- start_add <- rep(0, n)
+  mult[par_names %in% linear] <- data_sd
+  add[par_names %in% log_sd] <- log(data_sd)
+  add[par_names == "log_tau_spde"] <- -log(data_sd)
+  start_mult[par_names %in% linear] <- data_sd
+  start_add[] <- add
+  start_mult[par_names == "b_fix"] <- 1
+  start_mult[par_names == "theta_rr_B"] <- min(1, lam_ratio)
+  start_add[par_names == "theta_diag_B"] <- log(min(1, lam_ratio))
+  list(mult = mult, add = add, const = sum(weights) * log(data_sd),
+       start_mult = start_mult, start_add = start_add)
+}
+
+## Wrap one nlminb call so that it sees the response divided by its SD: the
+## parameters are `phi = (theta - add) / mult` and the objective loses the
+## constant that the change of units adds.
+.gllvmTMB_to_response_units <- function(args, units) {
+  if (is.null(units)) return(args)
+  fn <- args$objective
+  gr <- args$gradient
+  theta <- function(phi) units$add + units$mult * phi
+  args$start <- (args$start - units$add) / units$mult
+  args$objective <- function(phi) fn(theta(phi)) - units$const
+  args$gradient <- function(phi) as.vector(gr(theta(phi))) * units$mult
+  args
+}
+
+.gllvmTMB_from_response_units <- function(raw, units) {
+  if (is.null(units)) return(raw)
+  raw$par <- units$add + units$mult * raw$par
+  raw$objective <- raw$objective + units$const
+  raw
 }
 
 .gllvmTMB_warm_restart_checkpoint <- function(fit, obj) {

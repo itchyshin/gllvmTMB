@@ -7,6 +7,15 @@ test_that("native long fits reject copied unit-trait cells before fitting (#1951
   err <- expect_error(fit(rbind(d, d[1, ])), "Duplicate .*unit, trait")
   expect_match(conditionMessage(err), "Remove")
   expect_match(conditionMessage(err), "17")
+  for (aq in list("auto", TRUE)) {
+    expect_error(
+      suppressMessages(gllvmTMB(
+        value ~ indep(1 | unit), data = rbind(d, d[1, ]), unit = "unit",
+        control = gllvmTMBcontrol(aghq = aq)
+      )),
+      class = "gllvmTMB_duplicate_unit_trait"
+    )
+  }
 
   clean <- fit(d)
   expect_equal(clean$fit$convergence, 0)
@@ -24,6 +33,8 @@ test_that("copied cells preserve the nested AGHQ fallback only when requested", 
   ))
   expect_error(fit(), class = "gllvmTMB_duplicate_unit_trait")
   expect_error(fit(aghq = 1L), class = "gllvmTMB_duplicate_unit_trait")
+  expect_error(fit(aghq = "auto"), class = "gllvmTMB_duplicate_unit_trait")
+  expect_error(fit(aghq = TRUE), class = "gllvmTMB_duplicate_unit_trait")
 
   # The separate AGHQ ineligibility warning may already have fired this session.
   suppressWarnings(expect_warning(

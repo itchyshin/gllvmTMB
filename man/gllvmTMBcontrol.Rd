@@ -71,7 +71,11 @@ local optimum while reporting \code{convergence = 0}, a positive-definite
 Hessian and a small gradient. The jittered restarts
 are drawn under a fixed internal seed, so the same data and model
 give the same restarts, and the fit does not change or depend on the
-session random-number stream (\code{.Random.seed}).}
+session random-number stream (\code{.Random.seed}).
+For some maximum-likelihood Gaussian fits to a response with an SD below
+1e-3 every restart is run a second time in units of that SD
+(\code{restart_history} adds \code{"(sd units)"} to its label), also with
+\code{n_init = 1L}.}
 
 \item{optimizer}{Optimiser for the native Laplace and AGHQ routes. For the
 experimental VA route, omission keeps the family registry's automatic

@@ -3171,6 +3171,10 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   are drawn under a fixed internal seed, so the same data and model
 #'   give the same restarts, and the fit does not change or depend on the
 #'   session random-number stream (`.Random.seed`).
+#'   For some maximum-likelihood Gaussian fits to a response with an SD below
+#'   1e-3 every restart is run a second time in units of that SD
+#'   (`restart_history` adds `"(sd units)"` to its label), also with
+#'   `n_init = 1L`.
 #' @param svd_start Logical. If `TRUE` (default), a fit with an ordinary
 #'   `latent()` block is also optimised from a second, data-informed start
 #'   whose loadings and latent scores come from one singular value

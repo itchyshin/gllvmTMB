@@ -8924,8 +8924,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## The penalty is rotation-invariant: ||Lambda Q||_F = ||Lambda||_F for orthogonal Q,
   ## and sum(lambda^2) = tr(Lambda Lambda') = tr(Sigma), so it does not interact with
   ## the rotational non-identifiability of the loadings.
-  ## #2050: set below, only for a tiny Gaussian response, so that the optimiser
-  ## works in units of sd(y). NULL leaves every other fit as it was.
+  ## #2050: set below for the extra restarts of a tiny Gaussian response, whose
+  ## optimiser works in units of sd(y). NULL means the response's own units.
   response_units <- NULL
   run_one <- function(par_init, .obj = obj, .iter_cap = NULL, .ridge_tau = NULL) {
     obj <- .obj
@@ -9495,7 +9495,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   jitter_offsets <- .gllvmTMB_jitter_offsets(
     n_jitter, length(obj$par), control$init_jitter
   )
-  jitter_i <- 0L
   pre_svd_env <- NULL
   check_spatial_start <- is_spatial_marginal && length(spde_idx) == 1L &&
     identical(random, "omega_spde") && identical(estimator, "ml") &&
@@ -9503,8 +9502,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     all(family_id_vec == 0L & link_id_vec == 0L)
   spatial_start <- NULL
   objective_bound <- -Inf
-  ## The start of restart 1, and the base of the svd and jittered starts.
-  par_default <- obj$par
+  sd_units <- NULL
   if (sigma_eps_autosuppressed && identical(estimator, "ml") &&
       !isTRUE(REML) && !use_mi_predictor &&
       is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
@@ -9515,21 +9513,34 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ## User bounds or scaling are in the user's units, so they are left alone.
     if (identical(control$optimizer %||% "nlminb", "nlminb") &&
         !any(c("lower", "upper", "scale") %in% names(control$optArgs))) {
-      response_units <- .gllvmTMB_response_units(
+      sd_units <- .gllvmTMB_response_units(
         names(obj$par), stats::sd(y), weights_i * is_y_observed,
         stats::sd(resid_init) / lam_scale_init
       )
     }
-    if (!is.null(response_units) && !isTRUE(start_provenance$start_from) &&
-        is.null(start_method$method)) {
-      par_default <- obj$par * response_units$start_mult +
-        response_units$start_add
-    }
   }
-  if (!is.null(svd_restart)) {
-    theta_svd <- svd_restart$par[theta_idx]
-    svd_restart$par <- par_default
-    svd_restart$par[theta_idx] <- theta_svd
+  ## #2050: for a tiny Gaussian response, every restart is run twice: first in
+  ## the response's own units, then in units of sd(y). Neither is always better:
+  ## the first can stop early or run away, but its starts, which are large next
+  ## to such a response, sometimes lead to a better optimum. The first set is
+  ## run exactly as for any other fit, so the fit kept is never worse than it.
+  in_sd_units <- rep(FALSE, n_restarts)
+  jitter_id <- cumsum(start_labels == "jitter")
+  par_sd_units <- obj$par
+  if (!is.null(sd_units)) {
+    if (!isTRUE(start_provenance$start_from) && is.null(start_method$method)) {
+      par_sd_units <- obj$par * sd_units$start_mult + sd_units$start_add
+    }
+    in_sd_units <- rep(c(FALSE, TRUE), each = n_restarts)
+    start_labels <- rep(start_labels, 2L)
+    jitter_id <- rep(jitter_id, 2L)
+    n_restarts <- length(start_labels)
+    restart_history <- vector("list", n_restarts)
+    first_env <- list(
+      last.par = obj$env$last.par,
+      last.par.best = obj$env$last.par.best,
+      value.best = obj$env$value.best
+    )
   }
   for (i in seq_len(n_restarts)) {
     ## Under a mapped theta_rr_B the svd start is an extra start: the later
@@ -9548,6 +9559,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         value.best = obj$env$value.best
       )
     }
+    par_default <- obj$par
+    if (in_sd_units[i]) {
+      par_default <- par_sd_units
+      if (!in_sd_units[i - 1L]) {
+        response_units <- sd_units
+        obj$env$last.par <- first_env$last.par
+        obj$env$last.par.best <- first_env$last.par.best
+        obj$env$value.best <- first_env$value.best
+      }
+    }
     par0 <- switch(
       start_labels[i],
       initial = par_default,
@@ -9560,12 +9581,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ## Reset TMB's best-value tracker so restart 1's value cannot keep
         ## the inner start pinned away from these scores.
         obj$env$value.best <- Inf
-        svd_restart$par
+        par_svd <- par_default
+        par_svd[theta_idx] <- svd_restart$par[theta_idx]
+        par_svd
       },
       jitter = {
-        jitter_i <- jitter_i + 1L
-        offset_i <- jitter_offsets[[jitter_i]]
-        if (!is.null(response_units)) offset_i <- offset_i * response_units$mult
+        offset_i <- jitter_offsets[[jitter_id[i]]]
+        if (in_sd_units[i]) offset_i <- offset_i * sd_units$mult
         .gllvmTMB_reclamp_start_par(par_default + offset_i)
       }
     )
@@ -9691,8 +9713,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           collapse = "; ")
       }
     }
+    ## #2050: a tiny response with a non-converged fit is an error after the
+    ## loop, so there any converged restart is better than a non-converged one.
+    converged_first <- !is.null(sd_units) && !is.null(best_opt) &&
+      !identical(as.integer(best_opt$convergence %||% NA_integer_), 0L) &&
+      identical(as.integer(opt_i$convergence %||% NA_integer_), 0L)
     if (success_i && !converged_blocked && !runaway_blocked &&
-        objective_i < best_obj - improve_tol) {
+        (converged_first || objective_i < best_obj - improve_tol)) {
       best_obj <- objective_i
       best_opt <- opt_i
       best_state <- state_i
@@ -9702,7 +9729,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       best_i <- i
     }
   }
+  ## Later passes over the selected fit work in the response's own units.
+  response_units <- NULL
   restart_history <- do.call(rbind, restart_history)
+  if (!is.null(sd_units)) {
+    restart_history$start_label[in_sd_units] <- paste(
+      restart_history$start_label[in_sd_units], "(sd units)"
+    )
+  }
   if (is.null(best_opt))
     .gllvmTMB_abort_all_restarts_failed(
       restart_history,
@@ -11963,9 +11997,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   do.call(stats::nlminb, args)
 }
 
-## #2050: for a Gaussian response with SD below 1e-3, the optimiser would take
-## steps of size 1 in coefficients and loadings of size sd(y), and could stop at
-## a different optimum from the same data in other units, depending on the BLAS.
+## #2050: for a Gaussian response with SD below 1e-3, the optimiser takes steps
+## of size 1 in coefficients and loadings of size sd(y), and can stop at a
+## different optimum from the same data in other units, depending on the BLAS.
+## So extra restarts are run in units of sd(y).
 ## `theta = mult * phi` puts the parameters in units of sd(y). Returns NULL,
 ## meaning no change, for other responses and for a parameter block whose units
 ## are not listed here. `start_mult` and `start_add` move the package's default

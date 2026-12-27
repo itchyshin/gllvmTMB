@@ -223,10 +223,10 @@ test_that("the lowest possible Gaussian objective is right (#2050)", {
   expect_equal(bound(log(sd), w), best, tolerance = 1e-5)
 })
 
-## Data set `seed` of a grid of spatial fits. When the optimiser worked in the
-## raw units of the response times 3e-5, the restarts of seed 1 (unweighted) and
-## seed 3 (weighted) stopped at different optima, or ran away to an impossible
-## objective, and which one was returned depended on the BLAS.
+## Data set `seed` of a grid of spatial fits. With only restarts in the raw units
+## of the response times 3e-5, those of seed 1 (unweighted) and seed 3 (weighted)
+## stopped at different optima, or ran away to an impossible objective, and which
+## one was returned depended on the BLAS.
 fit_spatial_2050 <- function(seed, unit, weighted = FALSE,
                              control = gllvmTMB::gllvmTMBcontrol(se = FALSE)) {
   set.seed(seed)
@@ -277,11 +277,83 @@ test_that("a tiny spatial fit does not depend on the units (#2050)", {
     tiny <- fit_spatial_2050(seed, 3e-5, weighted)
     expect_equal(sds(tiny) / 3e-5, sds(fit_spatial_2050(seed, 1, weighted)),
                  tolerance = 0.001)
-    ## Every start reaches the same optimum, as it does at unit scale.
+    ## Every start in units of sd(y) reaches the same optimum, as at unit scale.
     history <- tiny$restart_history
-    expect_true(all(history$success))
-    expect_equal(history$objective, rep(tiny$opt$objective, nrow(history)),
+    scaled <- history[grepl("(sd units)", history$start_label, fixed = TRUE), ]
+    expect_identical(nrow(scaled), nrow(history) %/% 2L)
+    expect_true(all(scaled$success))
+    expect_equal(scaled$objective, rep(tiny$opt$objective, nrow(scaled)),
                  tolerance = 1e-6)
+    ## A runaway restart in the raw units is not the one returned.
+    expect_true(history$success[history$selected])
+  }
+})
+
+## Four traits on 30 species with a tree and a second kernel, five observations
+## per species, response SD near `unit`.
+species_data_2050 <- function(seed) {
+  set.seed(seed)
+  n1 <- 30L
+  n2 <- 5L
+  N <- n1 * n2
+  A <- ape::vcv(ape::rcoal(n1), corr = TRUE)
+  K <- exp(-3 * as.matrix(stats::dist(cbind(stats::runif(n1), stats::runif(n1)))))
+  dimnames(K) <- dimnames(A)
+  C <- t(chol(A))
+  dd <- expand.grid(trait = 1:4, rep = seq_len(n2), sp = seq_len(n1))
+  obs <- (dd$sp - 1L) * n2 + dd$rep
+  x <- stats::rnorm(N)
+  lon <- stats::runif(N)
+  invisible(stats::runif(N))
+  P <- C %*% stats::rnorm(n1) %*% t(c(.8, .5, -.4, .6)) +
+    C %*% matrix(stats::rnorm(n1 * 4L, sd = .4), n1)
+  P2 <- t(chol(K)) %*% stats::rnorm(n1) %*% t(c(.4, -.5, .4, .6))
+  S <- C %*% matrix(stats::rnorm(n1 * 4L, sd = .5), n1)
+  W <- stats::rnorm(N) %*% t(c(.5, .3, -.4, .5)) +
+    matrix(stats::rnorm(N * 4L, sd = .5), N)
+  ix <- cbind(dd$sp, dd$trait)
+  dd$value <- P[ix] + P2[ix] + S[ix] * x[obs] + W[cbind(obs, dd$trait)] +
+    sin(5 * lon[obs]) * c(.6, -.4, .5, .3)[dd$trait]
+  dd$species <- factor(rownames(A)[dd$sp], levels = rownames(A))
+  dd$trait <- factor(paste0("t", dd$trait))
+  dd$obs <- factor(obs)
+  list(data = dd, A = A, K = K)
+}
+
+test_that("a tiny phylo or kernel fit is no worse than its raw-unit restarts (#2050)", {
+  skip_on_cran()
+  m <- species_data_2050(1L)
+  A <- m$A
+  K <- m$K
+  unit <- 1e-4
+  dd <- m$data
+  dd$value <- unit * dd$value
+  models <- list(
+    phylo = value ~ 0 + trait + phylo_indep(0 + trait | species, vcv = A) +
+      latent(0 + trait | obs, d = 1),
+    kernel = value ~ 0 + trait +
+      kernel_latent(species, K = A, d = 1, name = "k1") +
+      kernel_latent(species, K = K, d = 1, name = "k2") +
+      latent(0 + trait | obs, d = 1)
+  )
+  for (model in models) {
+    fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
+      model, data = dd, trait = "trait", unit = "obs", cluster = "species",
+      silent = TRUE, control = gllvmTMB::gllvmTMBcontrol(se = FALSE)
+    )))
+    history <- fit$restart_history
+    scaled <- grepl("(sd units)", history$start_label, fixed = TRUE)
+    expect_identical(history$start_label[scaled],
+                     paste(history$start_label[!scaled], "(sd units)"))
+    usable <- history$success & history$convergence == 0L
+    ## In this data set the raw-unit restarts reach the better optimum: with
+    ## restarts in units of sd(y) alone the fit is several units worse.
+    expect_gt(min(history$objective[scaled & usable]),
+              min(history$objective[!scaled & usable]) + 2)
+    expect_equal(fit$opt$objective, min(history$objective[usable]),
+                 tolerance = 1e-8)
+    expect_equal(as.numeric(fit$tmb_obj$fn(fit$opt$par)), fit$opt$objective,
+                 tolerance = 1e-8)
   }
 })
 
@@ -344,6 +416,32 @@ fit_scale_issue_2050 <- function(Y, seed = 1150L) {
     )
   ))
 }
+
+test_that("an impossible restart is passed over for a valid one (#2050)", {
+  skip_on_cran()
+  set.seed(1150L)
+  Y <- outer(stats::rnorm(30L), c(0.9, -0.4, 0.6)) +
+    matrix(stats::rnorm(90L, sd = 0.35), 30L)
+  valid <- fit_scale_issue_2050(1e-4 * Y)
+  expect_true(all(valid$restart_history$success))
+  reevaluate <- gllvmTMB:::.gllvmTMB_restart_reevaluate
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    .gllvmTMB_restart_reevaluate = function(...) {
+      calls <<- calls + 1L
+      if (calls %in% c(1L, 3L)) -1e6 else reevaluate(...)
+    },
+    .package = "gllvmTMB"
+  )
+  mixed <- fit_scale_issue_2050(1e-4 * Y)
+  history <- mixed$restart_history
+  rejected <- grepl("rejected: the objective", history$message, fixed = TRUE)
+  expect_identical(which(rejected), c(1L, 3L))
+  expect_identical(history$success, !rejected)
+  expect_false(any(rejected & history$selected))
+  expect_identical(sum(history$selected), 1L)
+  expect_equal(mixed$opt$objective, valid$opt$objective, tolerance = 1e-6)
+})
 
 test_that("Gaussian latent() fits are scale-equivariant under sigma_eps pin (#2050)", {
   skip_on_cran()

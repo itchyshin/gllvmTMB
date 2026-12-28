@@ -3,7 +3,9 @@
 # arbitrary expressions such as cbind(s, n - s), or changing their RHS inputs.
 .bootstrap_response_setup <- function(
   fit,
-  formula = .reconstruct_multi_formula(fit)
+  formula = .reconstruct_multi_formula(fit),
+  allow_censored = FALSE,
+  call = rlang::caller_env()
 ) {
   data <- fit$data
   lhs <- fit$formula[[2L]]
@@ -24,6 +26,46 @@
   observed <- td$is_y_observed
   if (is.null(observed)) {
     observed <- rep(1L, nrow(data))
+  }
+  # Refs #2177: uncensored rows do not record a censoring limit on the fitted
+  # object, so simulated counts cannot be re-censored and reusing the original
+  # censoring indicator biases refits upward or aborts on zero draws.
+  if (!isTRUE(allow_censored)) {
+    cens_rows <- !is.na(td$family_id_vec) & td$family_id_vec == 21L
+    if (length(cens_rows) == nrow(data) && any(cens_rows)) {
+      obs <- !is.na(observed) & observed != 0L
+      cens_limit <- td$cens_limit
+      has_right_censored <- if (
+        !is.null(cens_limit) && length(cens_limit) == nrow(data)
+      ) {
+        any(cens_rows & obs & is.finite(cens_limit) & cens_limit > 0)
+      } else if (paired) {
+        any(cens_rows & obs & !is.na(raw[, 2L]) & raw[, 2L] != 0)
+      } else {
+        FALSE
+      }
+      if (has_right_censored) {
+        cli::cli_abort(
+          c(
+            "Parametric bootstrap refits are not supported for {.fn censored_poisson} fits with right-censored rows.",
+            "x" = paste0(
+              "Uncensored rows do not record a censoring limit on the fitted object, ",
+              "and reusing the original censoring indicator on simulated counts ",
+              "would misclassify uncensored draws or fail on zero counts."
+            ),
+            ">" = paste0(
+              "Use Wald or profile intervals (e.g. {.fn confint} or {.fn profile_ci_total_variance}), ",
+              "or point estimates from {.fn extract_Sigma}."
+            )
+          ),
+          class = c(
+            "gllvmTMB_bootstrap_censored_poisson_unsupported",
+            "gllvmTMB_bootstrap_refit_unsupported"
+          ),
+          call = call
+        )
+      }
+    }
   }
   weights <- NULL
   trial_weights <- td$family_id_vec %in% c(1L, 8L)

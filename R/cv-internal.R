@@ -313,7 +313,7 @@
       "{.arg data} must align with {.arg fit$data} in the same row order and values."
     )
   }
-  response <- .bootstrap_response_setup(fit)
+  response <- .bootstrap_response_setup(fit, allow_censored = TRUE)
   raw <- eval(fit$formula[[2L]], data, environment(fit$formula))
   y <- if (is.matrix(raw)) raw[, 1L] else raw
   response$data <- data
@@ -391,7 +391,7 @@
   }
   call_args$formula <- formula
   call_args$data <- data
-  call_args$weights <- .bootstrap_response_setup(fit)$weights
+  call_args$weights <- .bootstrap_response_setup(fit, allow_censored = TRUE)$weights
   ## Masked observations must remain available to predict_missing().
   call_args$missing <- miss_control(response = "include")
   ## Unlike bootstrap replicates, CV refits need an sdreport for the

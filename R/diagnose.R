@@ -419,7 +419,8 @@
     .gllvmTMB_active_bound_params(active_bounds),
     .gllvmTMB_dispersion_ceiling_params(object),
     .gllvmTMB_single_level_params(object),
-    .gllvmTMB_slope_correlation_params(object)
+    .gllvmTMB_slope_correlation_params(object),
+    .gllvmTMB_heywood_uniqueness_params(object)
   )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
@@ -771,6 +772,154 @@
   }
   if (!length(out)) return(NULL)
   data.frame(name = out, kind = "other", stringsAsFactors = FALSE)
+}
+
+## Gaussian latent Heywood / near-zero uniqueness screen (Refs #2289).
+## Evaluates each eligible rank-deficient latent tier ("unit" / "unit_obs") on
+## Gaussian traits (family_id == 0L). A trait is flagged when its uniqueness
+## u / (s + u) < uniqueness_thresh (equivalently communality > 1 - uniqueness_thresh).
+.gllvmTMB_heywood_uniqueness_tiers <- function(
+  object,
+  uniqueness_thresh = 1e-3
+) {
+  rep <- object$report
+  if (is.null(rep)) return(list())
+  fids <- as.integer(object$tmb_data$family_id_vec %||% integer(0L))
+  tids <- as.integer(object$tmb_data$trait_id %||% integer(0L))
+  if (!length(fids) || length(tids) != length(fids)) return(list())
+  trait_names <- .gllvmTMB_trait_names(object)
+  use <- object$use %||% list()
+
+  tiers <- list(
+    list(
+      code = "B",
+      level = "unit",
+      rr = isTRUE(use$rr_B),
+      dep = isTRUE(use$dep_B),
+      diag = isTRUE(use$diag_B),
+      lam_name = "Lambda_B",
+      sd_name = "sd_B",
+      skip_name = "diag_B_skip"
+    ),
+    list(
+      code = "W",
+      level = "unit_obs",
+      rr = isTRUE(use$rr_W),
+      dep = isTRUE(use$dep_W),
+      diag = isTRUE(use$diag_W),
+      lam_name = "Lambda_W",
+      sd_name = "sd_W",
+      skip_name = "diag_W_skip"
+    )
+  )
+
+  out <- list()
+  for (sp in tiers) {
+    if (!sp$rr || sp$dep) next
+    Lam <- rep[[sp$lam_name]]
+    if (is.null(Lam)) next
+    Lam <- as.matrix(Lam)
+    n_tr <- nrow(Lam)
+    if (n_tr < 2L || ncol(Lam) < 1L || ncol(Lam) >= n_tr) next
+
+    gauss_idx <- integer(0L)
+    for (t in seq_len(n_tr)) {
+      fams_t <- unique(fids[tids == (t - 1L)])
+      if (length(fams_t) == 1L && identical(fams_t, 0L)) {
+        gauss_idx <- c(gauss_idx, t)
+      }
+    }
+    if (!length(gauss_idx)) next
+
+    if (sp$diag) {
+      sd_vec <- as.numeric(rep[[sp$sd_name]] %||% numeric(0L))
+      if (length(sd_vec) < n_tr) next
+      skip <- object$tmb_data[[sp$skip_name]]
+      if (!is.null(skip) && length(skip) == n_tr) {
+        gauss_idx <- gauss_idx[skip[gauss_idx] != 1L]
+      }
+      if (!length(gauss_idx)) next
+      uniq_var <- sd_vec^2
+    } else {
+      if (identical(sp$code, "B") &&
+          (isTRUE(use$rr_W) || isTRUE(use$diag_W))) {
+        next
+      }
+      known_eps <- object$known_sigma_eps
+      has_known_eps <- is.numeric(known_eps) &&
+        length(known_eps) == 1L &&
+        is.finite(known_eps) &&
+        known_eps > 0
+      if (.gllvmTMB_sigma_eps_mapped_off(object) && !has_known_eps) {
+        next
+      }
+      sigma_eps <- as.numeric(rep$sigma_eps %||% numeric(0L))
+      if (!length(sigma_eps)) {
+        par <- object$opt$par %||% numeric(0L)
+        idx <- which(names(par) == "log_sigma_eps")
+        if (length(idx)) sigma_eps <- exp(unname(par[idx]))
+      }
+      if (!length(sigma_eps) && has_known_eps) {
+        sigma_eps <- known_eps
+      }
+      if (!length(sigma_eps) || !is.finite(sigma_eps[[1L]]) ||
+          sigma_eps[[1L]] < 0) {
+        next
+      }
+      uniq_var <- rep(sigma_eps[[1L]]^2, n_tr)
+    }
+
+    shared_var <- rowSums(Lam^2)
+    s <- shared_var[gauss_idx]
+    u <- uniq_var[gauss_idx]
+    tot <- s + u
+    ok <- is.finite(s) & is.finite(u) & s > 0 & tot > 0
+    if (!any(ok)) next
+    gauss_idx <- gauss_idx[ok]
+    s <- s[ok]
+    u <- u[ok]
+    tot <- tot[ok]
+    uniqueness <- u / tot
+    communality <- s / tot
+    labels <- vapply(
+      gauss_idx,
+      function(t) .gllvmTMB_trait_label(trait_names, t),
+      character(1L)
+    )
+    flagged <- uniqueness < uniqueness_thresh
+    out[[length(out) + 1L]] <- list(
+      level = sp$level,
+      diag_used = sp$diag,
+      traits = labels,
+      communality = stats::setNames(communality, labels),
+      uniqueness = stats::setNames(uniqueness, labels),
+      flagged = stats::setNames(flagged, labels)
+    )
+  }
+  out
+}
+
+.gllvmTMB_heywood_uniqueness_params <- function(
+  object,
+  uniqueness_thresh = 1e-3
+) {
+  tiers <- .gllvmTMB_heywood_uniqueness_tiers(
+    object,
+    uniqueness_thresh = uniqueness_thresh
+  )
+  out <- character(0L)
+  for (tr in tiers) {
+    bad <- tr$traits[tr$flagged]
+    if (length(bad) > 0L) {
+      out <- c(out, paste0("uniqueness_", tr$level, "_", bad))
+    }
+  }
+  if (!length(out)) return(NULL)
+  data.frame(
+    name = out,
+    kind = "heywood_uniqueness",
+    stringsAsFactors = FALSE
+  )
 }
 
 .gllvmTMB_gamma_shape_at_ceiling <- function(object, ceiling) {
@@ -2490,6 +2639,13 @@ check_gllvmTMB <- function(
   if (length(slope_cor) > 0L) {
     flags <- c(flags, paste0("boundary_", slope_cor))
   }
+  heywood_tiers <- .gllvmTMB_heywood_uniqueness_tiers(object)
+  for (tr in heywood_tiers) {
+    bad <- tr$traits[tr$flagged]
+    if (length(bad) > 0L) {
+      flags <- c(flags, paste0("heywood_uniqueness_", tr$level, "_", bad))
+    }
+  }
   if (length(flags) == 0L) {
     rows <- c(
       rows,
@@ -2728,6 +2884,52 @@ check_gllvmTMB <- function(
         "check whether the trait-specific component is intentionally mapped off, boundary-pinned, or redundant"
       ))
     )
+  }
+
+  ## Gaussian latent Heywood / near-zero uniqueness rows (Refs #2289).
+  for (tr in heywood_tiers) {
+    bad <- tr$traits[tr$flagged]
+    min_u <- min(tr$uniqueness)
+    max_c2 <- max(tr$communality)
+    if (length(bad) > 0L) {
+      rows <- c(
+        rows,
+        list(.gllvmTMB_check_row(
+          paste0("heywood_uniqueness_", tr$level),
+          "WARN",
+          sprintf("%s (%s)", .gllvmTMB_fmt_num(min_u, digits = 4L),
+                  paste(bad, collapse = ", ")),
+          ">= 0.001 (communality <= 0.999)",
+          sprintf(
+            paste0(
+              "Heywood / near-zero uniqueness at %s level for Gaussian trait(s): %s ",
+              "(min uniqueness = %s, max communality = %.5f); the latent factor ",
+              "absorbs nearly all variance of those trait(s)"
+            ),
+            tr$level,
+            paste(bad, collapse = ", "),
+            .gllvmTMB_fmt_num(min_u, digits = 4L),
+            max_c2
+          ),
+          "standardise or transform mixed-scale traits, refit with latent(..., unique = TRUE) for per-trait uniqueness, or reduce latent rank d"
+        ))
+      )
+    } else {
+      rows <- c(
+        rows,
+        list(.gllvmTMB_check_row(
+          paste0("heywood_uniqueness_", tr$level),
+          "PASS",
+          .gllvmTMB_fmt_num(min_u, digits = 4L),
+          ">= 0.001 (communality <= 0.999)",
+          sprintf(
+            "minimum Gaussian latent uniqueness at %s level (no Heywood boundary detected)",
+            tr$level
+          ),
+          "none"
+        ))
+      )
+    }
   }
 
   sigma_eps <- as.numeric(object$report$sigma_eps %||% numeric(0L))
@@ -3172,12 +3374,10 @@ gllvmTMB_diagnose <- function(
   ## ---- Pillar 3: biological summaries ------------------------------
   ## Same scale as the communalities and the extract_Sigma() defaults: the
   ## per-trait link residual is included on non-Gaussian fits (#1586). The
-  ## advisory message that says so is only shown in the verbose report.
-  quiet <- function(expr) {
-    if (verbose) expr else suppressMessages(expr)
-  }
+  ## advisory message that says so is shown once per call in the verbose report
+  ## (deduplicated like summary(); Refs #2289).
   legacy_payload <- function(level) {
-    out <- quiet(extract_Sigma(object, level = level))
+    out <- extract_Sigma(object, level = level)
     if (is.null(out)) {
       return(NULL)
     }
@@ -3187,20 +3387,30 @@ gllvmTMB_diagnose <- function(
       c(paste0("Sigma_", suffix), paste0("R_", suffix))
     )
   }
-  out_Sigma_B <- tryCatch(legacy_payload("unit"), error = function(e) NULL)
-  out_Sigma_W <- tryCatch(legacy_payload("unit_obs"), error = function(e) NULL)
-  ICC_site <- tryCatch(
-    quiet(extract_ICC_site(object)),
-    error = function(e) NULL
-  )
-  comm_B <- tryCatch(
-    quiet(extract_communality(object, "unit")),
-    error = function(e) NULL
-  )
-  comm_W <- tryCatch(
-    quiet(extract_communality(object, "unit_obs")),
-    error = function(e) NULL
-  )
+  pillar3_eval <- function() {
+    list(
+      out_Sigma_B = tryCatch(legacy_payload("unit"), error = function(e) NULL),
+      out_Sigma_W = tryCatch(legacy_payload("unit_obs"), error = function(e) NULL),
+      ICC_site = tryCatch(extract_ICC_site(object), error = function(e) NULL),
+      comm_B = tryCatch(extract_communality(object, "unit"), error = function(e) NULL),
+      comm_W = tryCatch(extract_communality(object, "unit_obs"), error = function(e) NULL)
+    )
+  }
+  p3 <- NULL
+  if (verbose) {
+    .summary_unique_messages({
+      p3 <- pillar3_eval()
+    })
+  } else {
+    suppressMessages({
+      p3 <- pillar3_eval()
+    })
+  }
+  out_Sigma_B <- p3$out_Sigma_B
+  out_Sigma_W <- p3$out_Sigma_W
+  ICC_site <- p3$ICC_site
+  comm_B <- p3$comm_B
+  comm_W <- p3$comm_W
 
   if (verbose) {
     cli::cli_h2("3. Biological summaries")
@@ -3371,7 +3581,8 @@ gllvmTMB_diagnose <- function(
   chk_warn <- chk[
     chk$status == "WARN" &
       (chk$component == "boundary_flags" |
-        grepl("^near_zero_psi_", chk$component)),
+        grepl("^near_zero_psi_", chk$component) |
+        grepl("^heywood_uniqueness_", chk$component)),
     ,
     drop = FALSE
   ]

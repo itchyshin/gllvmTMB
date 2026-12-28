@@ -44,6 +44,7 @@ gllvmTMBcontrol(
   va_polish = TRUE,
   priors = NULL,
   julia_bridge = FALSE,
+  gaussian_hessian = TRUE,
   ...,
   opt
 )
@@ -546,6 +547,18 @@ existing unnormalized quadratic penalty.}
 per-trait ordinal models with fixed-effect covariates. These are
 experimental point fits without confidence intervals. The default \code{FALSE}
 refuses them. Ignored when \code{engine = "tmb"}.}
+
+\item{gaussian_hessian}{If \code{TRUE} (default), simple Gaussian fits, by
+maximum likelihood or \code{REML = TRUE}, are optimised with exact second
+derivatives, which takes far fewer steps. The model and its likelihood do
+not change. It applies to a complete, unweighted Gaussian response with one
+row per trait and unit, whose only covariance term is an ordinary
+\code{latent()}, fitted with the \code{"nlminb"} optimiser and no prior, penalty,
+fixed loading, bound or scaling. Every other fit ignores it. When a model
+has several local optima, the two searches can stop at different ones;
+\code{FALSE} gives the search of earlier versions. \code{fit$opt$gaussian_hessian} is
+\code{"used"}, or \code{"fallback"} when the ordinary search had to take over, and
+absent when the exact derivatives do not apply.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning,
 except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}

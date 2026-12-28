@@ -8931,10 +8931,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## NULL, the ordinary search, for every other model and for the tiny
   ## responses of #2050, whose restarts have their own rules.
   gaussian_curvature <- if (is.null(.gllvmTMB_tiny_response_advice(stats::sd(y)))) {
-    .gllvmTMB_gaussian_curvature_setup(
+    ## An aid to the search only, so a failure here must not stop the fit.
+    tryCatch(.gllvmTMB_gaussian_curvature_setup(
       obj, data = tmb_data, map = tmb_map, parameters = tmb_params,
       random = random, REML = REML, estimator = estimator, control = control
-    )
+    ), error = function(e) NULL)
   }
   run_one <- function(par_init, .obj = obj, .iter_cap = NULL, .ridge_tau = NULL) {
     ## The curvature is that of the unpenalised fitted objective only.

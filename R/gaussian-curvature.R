@@ -54,8 +54,12 @@
                      !all(data$diag_B_skip == 0L))) ||
       (!has_psi && identical(data$use_diag_B, 1L))) return(NULL)
   n_var <- sum(blocks != "b_fix")
-  ## Past this size the matrices below cost more than they save.
-  if (as.numeric(p) * n * q > 2e7 || as.numeric(q)^2 * n_var > 2e7) return(NULL)
+  ## Past these sizes the matrices below cost more than they save: REML forms
+  ## the cross-product of a q^2 x n_var matrix at every step.
+  if (as.numeric(p) * n * q > 2e7 || length(blocks) > 1000L ||
+      (isTRUE(REML) && as.numeric(q)^2 * as.numeric(n_var)^2 > 4e9)) {
+    return(NULL)
+  }
 
   cell <- order(data$site_id, data$trait_id)
   Y <- matrix((data$y - data$offset_vec)[cell], p)
@@ -63,9 +67,8 @@
   ## Every quantity is a sum over units of quadratic terms, so an orthogonal
   ## rotation of the units changes nothing. Rotate the design into its first
   ## `r` coordinates; the other n - r enter only through one p x p matrix.
-  span <- qr(matrix(aperm(X, c(2L, 1L, 3L)), n))
-  r <- span$rank
-  Q <- qr.Q(span)[, seq_len(r), drop = FALSE]
+  Q <- .gllvmTMB_unit_basis(matrix(aperm(X, c(2L, 1L, 3L)), n))
+  r <- ncol(Q)
   X <- vapply(seq_len(q), function(j) matrix(X[, , j], p) %*% Q, matrix(0, p, r))
   Y_in <- Y %*% Q
   idx <- rbind(
@@ -85,9 +88,22 @@
   if (.gllvmTMB_gaussian_curvature_agrees(obj, spec)) spec else NULL
 }
 
+## Orthonormal basis for the columns of `M`. Terms shared by the traits give one
+## copy of a column per trait; `qr()` can return NaN for those, so copies are
+## dropped and a singular value decomposition is used.
+.gllvmTMB_unit_basis <- function(M) {
+  size <- sqrt(colSums(M^2))
+  M <- M[, size > 0, drop = FALSE] / rep(size[size > 0], each = nrow(M))
+  M <- M[, !duplicated(M, MARGIN = 2L), drop = FALSE]
+  span <- svd(M, nv = 0L)
+  keep <- span$d > max(dim(M)) * .Machine$double.eps * span$d[1L]
+  span$u[, keep, drop = FALSE]
+}
+
 ## Guard against a model that passes the list above but has a different
 ## likelihood: the same formulas must give TMB's gradient at a point near the
-## start. TMB's warm-start state is put back, so a refusal leaves no trace.
+## start. TMB's warm-start state is put back, so a refusal does not change the
+## fit.
 .gllvmTMB_gaussian_curvature_agrees <- function(obj, spec) {
   keep <- c("last.par", "last.par.best", "value.best")
   state <- mget(keep, envir = obj$env, ifnotfound = list(NULL))

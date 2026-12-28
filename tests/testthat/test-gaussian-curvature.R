@@ -82,6 +82,29 @@ test_that("the default search reaches the ordinary optimum in fewer steps", {
   }
 })
 
+test_that("terms shared by many traits do not break the fit", {
+  ## qr() returns NaN for a matrix with this many equal columns.
+  basis <- .gllvmTMB_unit_basis(cbind(matrix(1, 50, 30), 0, seq_len(50)))
+  expect_equal(crossprod(basis), diag(2))
+  data <- curvature_data(p = 30L, n = 50L, K = 1L)
+  for (REML in c(FALSE, TRUE)) {
+    form <- y ~ z + latent(0 + trait | unit, d = 1)
+    new <- curvature_fit(form, data, REML = REML, n_init = 1L)
+    old <- curvature_fit(form, data, REML = REML, n_init = 1L,
+                         gaussian_hessian = FALSE)
+    expect_identical(new$opt$gaussian_hessian, "used")
+    expect_equal(new$opt$objective, old$opt$objective, tolerance = 1e-7)
+  }
+})
+
+test_that("an error while preparing the curvature leaves the ordinary search", {
+  local_mocked_bindings(.gllvmTMB_unit_basis = function(M) stop("no basis"))
+  fit <- curvature_fit(y ~ 0 + trait + latent(0 + trait | unit, d = 1),
+                       curvature_data())
+  expect_null(fit$opt$gaussian_hessian)
+  expect_identical(fit$opt$convergence, 0L)
+})
+
 test_that("models outside the covered set keep the ordinary search", {
   data <- curvature_data()
   form <- y ~ 0 + trait + latent(0 + trait | unit, d = 1)

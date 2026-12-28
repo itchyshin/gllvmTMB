@@ -3619,8 +3619,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   derivatives, which takes far fewer steps. The model and its likelihood do
 #'   not change. It applies to a complete, unweighted Gaussian response with one
 #'   row per trait and unit, whose only covariance term is an ordinary
-#'   `latent()`, fitted with the `"nlminb"` optimiser and no prior, penalty,
-#'   fixed loading, bound or scaling. Every other fit ignores it. When a model
+#'   `latent()` or `dep()`, fitted with the `"nlminb"` optimiser and no prior,
+#'   penalty, fixed loading, bound or scaling. Every other fit, and a very large
+#'   one, ignores it. When a model
 #'   has several local optima, the two searches can stop at different ones;
 #'   `FALSE` gives the search of earlier versions. `fit$opt$gaussian_hessian` is
 #'   `"used"`, or `"fallback"` when the ordinary search had to take over, and

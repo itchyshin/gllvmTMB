@@ -141,7 +141,7 @@
 #' ci[, c("trait", "axis", "estimate", "se", "lower", "upper", "pinned")]
 #'
 #' # Standardized loadings divide each loading by the species' total
-#' # latent-scale standard deviation (shared part plus the probit residual
+#' # liability-scale standard deviation (shared part plus the probit residual
 #' # of 1), so they read as the correlation between the species' liability
 #' # and the axis.
 #' ci_std <- loading_ci(fit, loading_scale = "standardized")

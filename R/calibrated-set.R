@@ -23,8 +23,10 @@
 #' @param target One of `"communality"`, `"variance"`, `"repeatability"`,
 #'   or `"correlation"`.
 #' @param other_trait Second trait column index for correlation.
-#' @return An experimental list with status, estimate, fitted total, numerical
-#'   components, draw decisions, fit status, and grid resolution.
+#' @return The fields `status`, `components`, `estimate`, `fitted_total`,
+#'   `tests`, `fit_status`, `grid_resolution`, `target`, `experimental`,
+#'   and `upper_tail_unresolved`. Each candidate row includes `candidate`,
+#'   `lr`, `status`, `lower`, `upper`, `fit_status`, `failed` and `skipped`.
 #' @export
 calibrated_confset <- function(Y, X, K, noise, trait, ranks,
                                grid = NULL,
@@ -55,15 +57,22 @@ calibrated_confset <- function(Y, X, K, noise, trait, ranks,
   if (!is.null(fit$baseline_problem)) {
     return(list(status="unresolved_fit", estimate=NA_real_, fitted_total=NA_real_,
                 components=.calibrated_empty(), tests=NULL, fit_status=fit$baseline_problem,
-                grid_resolution=max(diff(grid)), experimental=TRUE))
+                grid_resolution=max(diff(grid)), experimental=TRUE, target=target,
+                upper_tail_unresolved=FALSE))
   }
+  tests <- fit$tests
+  tests$status <- ifelse(!is.finite(tests$lr), "invalid",
+                         ifelse(is.na(tests$retain), "unresolved",
+                                ifelse(tests$retain, "retain", "reject")))
+  tests$fit_status <- fit$observed$fit_status
   total <- fit$observed$free_total
   status <- .calibrated_fit_status(total,fit$fraction_status)
-  s <- if (is.null(status)) .calibrated_components(grid,fit$tests$retain) else
+  s <- if (is.null(status)) .calibrated_components(grid,tests$retain) else
     list(status=status,components=.calibrated_empty())
   c(s,list(estimate=if (is.null(status)) fit$estimate else NA_real_,fitted_total=total,
-           tests=fit$tests,fit_status=fit$fraction_status,
-           grid_resolution=max(diff(grid)),experimental=TRUE))
+           tests=tests,fit_status=fit$fraction_status,
+           grid_resolution=max(diff(grid)),experimental=TRUE,target=target,
+           upper_tail_unresolved=FALSE))
 }
 
 .calibrated_check_grid <- function(grid) {

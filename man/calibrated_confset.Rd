@@ -36,8 +36,12 @@ P[j,k] divided by the product of the two structured standard deviations.
 It is undefined if either structured variance is zero.
 }
 \value{
-A list with status, estimate, fitted total, numerical set components,
-pointwise decisions, fit status, and maximum grid spacing. For the new
+A list with \code{status}, \code{estimate}, \code{fitted_total},
+\code{components}, \code{tests}, \code{fit_status}, \code{grid_resolution},
+\code{target}, \code{experimental}, and \code{upper_tail_unresolved}.
+Candidate rows in \code{tests} expose \code{candidate}, \code{lr},
+\code{status}, \code{lower}, \code{upper}, \code{fit_status},
+\code{failed}, and \code{skipped}. For the new
 targets, \code{fitted_total} is the fitted focal structured variance.
 Failed and undefined refits can leave a partial set. The variance output
 flags its upper tail as unresolved because larger candidates were untested.

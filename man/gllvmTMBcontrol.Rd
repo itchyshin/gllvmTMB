@@ -553,9 +553,9 @@ maximum likelihood or \code{REML = TRUE}, are optimised with exact second
 derivatives, which takes far fewer steps. The model and its likelihood do
 not change. It applies to a complete, unweighted Gaussian response with one
 row per trait and unit, whose only covariance term is an ordinary
-\code{latent()} or \code{dep()}, fitted with the \code{"nlminb"} optimiser and no prior, penalty,
-fixed loading, bound or scaling. Every other fit,
-and a very large one, ignores it. When a model
+\code{latent()} or \code{dep()}, fitted with the \code{"nlminb"} optimiser and no prior,
+penalty, fixed loading, bound or scaling. Every other fit, and a very large
+one, ignores it. When a model
 has several local optima, the two searches can stop at different ones;
 \code{FALSE} gives the search of earlier versions. \code{fit$opt$gaussian_hessian} is
 \code{"used"}, or \code{"fallback"} when the ordinary search had to take over, and

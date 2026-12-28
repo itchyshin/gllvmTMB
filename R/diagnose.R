@@ -102,7 +102,7 @@
 }
 
 ## One row per boundary parameter: `name` (the component) and `kind`
-## (sd, loading, runaway_loading, dispersion, single_level or other). The existing
+## (sd, loading, runaway_loading, heywood, dispersion, single_level or other). The existing
 ## `boundary_flags` strings are folded in, so a Heywood case (a unique SD
 ## collapsed to zero, a Gamma shape at its ceiling, a loading run away) is a kind
 ## of boundary and not a separate status. A flag from another source (for
@@ -419,7 +419,8 @@
     .gllvmTMB_active_bound_params(active_bounds),
     .gllvmTMB_dispersion_ceiling_params(object),
     .gllvmTMB_single_level_params(object),
-    .gllvmTMB_slope_correlation_params(object)
+    .gllvmTMB_slope_correlation_params(object),
+    .gllvmTMB_heywood_params(object)
   )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
@@ -673,6 +674,39 @@
     flags <- c(flags, "boundary_ordinal_cutpoint")
   }
   unique(flags)
+}
+
+## Heywood case without a Psi (#2289). With `latent(..., unique = FALSE)` there
+## is no `sd_B` / `sd_W` for the near-zero screens to read: every trait shares
+## `sigma_eps`. On mixed-scale data one large-scale trait can then be absorbed
+## by a latent axis, leaving a uniqueness (1 - communality) near zero while the
+## optimiser converges and the Hessian is positive definite. The cut-off is a
+## uniqueness below 0.001 (communality above 0.999), the same as GLLVModels.jl.
+.gllvmTMB_heywood_uniqueness <- 1e-3
+
+## Uniqueness of each trait whose unique variance is the shared `sigma_eps^2`,
+## as a list with one named vector per tier; empty when that never applies.
+.gllvmTMB_shared_residual_uniqueness <- function(object) {
+  out <- list()
+  for (level in c("B", "W")) {
+    residual <- .shared_residual_per_trait(object, level)
+    keep <- is.finite(residual) & residual > 0
+    if (!any(keep)) next
+    Lambda <- as.matrix(object$report[[paste0("Lambda_", level)]])
+    out[[.canonical_level_name(level)]] <-
+      (residual / (rowSums(Lambda^2) + residual))[keep]
+  }
+  out
+}
+
+.gllvmTMB_heywood_params <- function(object) {
+  traits <- unlist(lapply(
+    unname(.gllvmTMB_shared_residual_uniqueness(object)),
+    function(u) names(u)[which(u < .gllvmTMB_heywood_uniqueness)]
+  ))
+  if (!length(traits)) return(NULL)
+  data.frame(name = paste0("uniqueness_", unique(traits)), kind = "heywood",
+             stringsAsFactors = FALSE)
 }
 
 ## Per-trait Gamma shape (fid 4: shape = phi_gamma; fid 13 positive part:
@@ -2676,6 +2710,32 @@ check_gllvmTMB <- function(
     )
   }
 
+  uniqueness <- .gllvmTMB_shared_residual_uniqueness(object)
+  for (level in names(uniqueness)) {
+    u <- uniqueness[[level]]
+    low <- names(u)[which(u < .gllvmTMB_heywood_uniqueness)]
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      paste0("near_zero_uniqueness_", level),
+      if (length(low) == 0L) "PASS" else "WARN",
+      .gllvmTMB_fmt_num(min(u), digits = 4L),
+      .gllvmTMB_heywood_uniqueness,
+      if (length(low) == 0L) {
+        "smallest trait uniqueness (1 - communality) under the shared residual variance"
+      } else {
+        paste0(
+          "Heywood case: the latent axes absorb nearly all variance of trait(s) ",
+          paste(low, collapse = ", "),
+          " (smallest uniqueness ", .gllvmTMB_fmt_num(min(u), digits = 4L), ")."
+        )
+      },
+      paste(
+        "With `unique = FALSE` all traits share one residual variance, so put",
+        "traits on comparable scales (for example, standardise them) or refit",
+        "with `latent(..., unique = TRUE)`."
+      )
+    )))
+  }
+
   sigma_eps <- as.numeric(object$report$sigma_eps %||% numeric(0L))
   sigma_eps <- sigma_eps[is.finite(sigma_eps)]
   if (length(sigma_eps) > 0L) {
@@ -3124,20 +3184,24 @@ gllvmTMB_diagnose <- function(
       c(paste0("Sigma_", suffix), paste0("R_", suffix))
     )
   }
-  out_Sigma_B <- tryCatch(legacy_payload("unit"), error = function(e) NULL)
-  out_Sigma_W <- tryCatch(legacy_payload("unit_obs"), error = function(e) NULL)
-  ICC_site <- tryCatch(
-    quiet(extract_ICC_site(object)),
-    error = function(e) NULL
-  )
-  comm_B <- tryCatch(
-    quiet(extract_communality(object, "unit")),
-    error = function(e) NULL
-  )
-  comm_W <- tryCatch(
-    quiet(extract_communality(object, "unit_obs")),
-    error = function(e) NULL
-  )
+  ## The extractors read the same tiers, so show each distinct note once, as
+  ## summary() does (#1580, #2289).
+  .summary_unique_messages({
+    out_Sigma_B <- tryCatch(legacy_payload("unit"), error = function(e) NULL)
+    out_Sigma_W <- tryCatch(legacy_payload("unit_obs"), error = function(e) NULL)
+    ICC_site <- tryCatch(
+      quiet(extract_ICC_site(object)),
+      error = function(e) NULL
+    )
+    comm_B <- tryCatch(
+      quiet(extract_communality(object, "unit")),
+      error = function(e) NULL
+    )
+    comm_W <- tryCatch(
+      quiet(extract_communality(object, "unit_obs")),
+      error = function(e) NULL
+    )
+  })
 
   if (verbose) {
     cli::cli_h2("3. Biological summaries")
@@ -3201,6 +3265,11 @@ gllvmTMB_diagnose <- function(
                            binomial_screen$action[[1L]]))
   }
   aghq_rec <- san$aghq_record
+  ## A Heywood case fails the convergence rule although the optimiser finished,
+  ## so advice to try more starts would mislead; its own hint follows below.
+  health <- .gllvmTMB_build_fit_health(object)
+  heywood_only <- identical(health$convergence_status, "boundary") &&
+    all(health$boundary_params$kind == "heywood")
   if (!is.null(aghq_rec) && !isTRUE(san$converged)) {
     hints <- c(
       hints,
@@ -3210,7 +3279,7 @@ gllvmTMB_diagnose <- function(
         "the rank, or refit with `gllvmTMBcontrol(aghq = FALSE)`."
       )
     )
-  } else if (is.null(aghq_rec) && !isTRUE(san$converged)) {
+  } else if (is.null(aghq_rec) && !isTRUE(san$converged) && !heywood_only) {
     hints <- c(
       hints,
       paste(
@@ -3308,7 +3377,7 @@ gllvmTMB_diagnose <- function(
   chk_warn <- chk[
     chk$status == "WARN" &
       (chk$component == "boundary_flags" |
-        grepl("^near_zero_psi_", chk$component)),
+        grepl("^near_zero_(psi|uniqueness)_", chk$component)),
     ,
     drop = FALSE
   ]

@@ -64,15 +64,28 @@ other traits via the latent factors. Bounded between 0 and 1. Calls
 uses the full \eqn{\boldsymbol\Sigma = \boldsymbol\Lambda \boldsymbol\Lambda^{\!\top} + \boldsymbol\Psi}
 decomposition. Ordinary \code{latent()} includes \eqn{\boldsymbol\Psi}
 by default.
-\subsection{Caveat: communality with no-Psi fits}{
+\subsection{Fits without Psi: \code{latent(..., unique = FALSE)}}{
 
-If the fit uses \code{latent(..., unique = FALSE)} at the requested
-level, then \eqn{\boldsymbol\Psi = \mathbf 0} and \code{c_t^2 = 1} for
-every trait. This is mathematically correct for the no-residual
-subset but tells you nothing about trait integration. The
-\code{\link[=extract_Sigma]{extract_Sigma()}} advisory message will fire to flag this. To get
-meaningful communalities, use ordinary \code{latent()} with the default
-\code{unique = TRUE}.
+With \code{unique = FALSE} there is no \eqn{\boldsymbol\Psi} at the requested
+level. What happens next depends on the data.
+\itemize{
+\item \strong{One observation per trait in each unit} (or in each \code{unit_obs} group for
+\code{level = "unit_obs"}). The residual variance \eqn{\sigma_\epsilon^2} of a
+Gaussian or lognormal trait is then its unique variance, with one value
+shared by all such traits, so it is added to the denominator:
+\eqn{c_t^2 = (\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt} /
+[(\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt} + \sigma_\epsilon^2]}.
+A trait measured on a much larger scale than the others can still come out
+very close to 1; \code{\link[=check_gllvmTMB]{check_gllvmTMB()}} flags that case.
+\item \strong{Repeated observations.} \eqn{\sigma_\epsilon^2} is then variance within
+the unit, not between units, and \code{c_t^2 = 1} for every Gaussian trait. This
+says nothing about trait integration. To get meaningful communalities, use
+ordinary \code{latent()} with the default \code{unique = TRUE}.
+}
+
+The matrix from \code{\link[=extract_Sigma]{extract_Sigma()}} is unchanged: without Psi it is
+\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top}}, and its advisory
+message still appears.
 
 For non-Gaussian fits the per-trait link-implicit residual (e.g.
 \eqn{\pi^2/3} for binomial logit, \eqn{\log(1 + 1/\hat\mu)} for Poisson
@@ -98,7 +111,8 @@ sim <- simulate_site_trait(
   sigma2_eps = 0.3
 )
 ## One latent axis between sites. unique = TRUE also estimates each
-## trait's unique variance; without it every communality would be 1.
+## trait's unique variance; without it every communality would be 1,
+## because each species is a repeated measurement of the site.
 fit <- gllvmTMB(
   value ~ 0 + trait +
     latent(0 + trait | site, d = 1, unique = TRUE),

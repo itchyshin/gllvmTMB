@@ -53,7 +53,8 @@ was present. Ordinary \code{latent()} now includes the diagonal
 default instead of a two-keyword spelling.
 
 Set \code{latent(..., unique = FALSE)} only when you deliberately want the
-no-residual subset where communality reaches 1 by construction.
+subset with no trait-specific variances; see \code{\link[=extract_communality]{extract_communality()}} for
+what communality means there.
 }
 
 \subsection{When you do \emph{not} need \code{unique()}}{

@@ -404,17 +404,22 @@ For a reader-facing table, the alignment is:
 |---|---|---|
 | $c_t^2$ | `extract_communality(fit, level = "unit")` | Fraction of trait `t` variance explained by the shared latent variables. |
 | numerator | `extract_Sigma(fit, level = "unit", part = "shared")` diagonal | Shared variance for trait `t`. |
-| denominator | `extract_Sigma(fit, level = "unit", part = "total")` diagonal | Shared variance plus trait-specific diagonal variance. |
+| denominator | `extract_Sigma(fit, level = "unit", part = "total")` diagonal | Shared variance plus trait-specific diagonal variance (for `unique = FALSE`, see below). |
 
-**The catch**: with no-residual latent fits, $\psi_{tt} = 0$ for every trait by
-construction, so $c_t^2 = 1$ for every trait. The communality is
-identically 1 and tells you nothing. Ordinary `latent()` gives the
-denominator a per-trait $\psi_{tt}$ slot by default, so communality need not
-be fixed at one. Its interpretation still depends on the chosen decomposition
-and whether that decomposition is identifiable.
+**The catch**: a latent fit with `unique = FALSE` has no $\psi_{tt}$. These data
+have one observation per trait and individual, so the shared residual variance
+$\sigma_\epsilon^2$ takes its place and
+$c_t^2 = \sum_\ell \Lambda_{t\ell}^2 / (\sum_\ell \Lambda_{t\ell}^2 + \sigma_\epsilon^2)$.
+That forces every trait to have the same unique variance, which is a poor
+assumption when traits are on different scales. With repeated observations per
+individual, $\sigma_\epsilon^2$ is variance within individuals instead, so
+$c_t^2 = 1$ for every trait and the communality tells you nothing. Ordinary
+`latent()` gives the denominator a per-trait $\psi_{tt}$ slot by default. Its
+interpretation still depends on the chosen decomposition and whether that
+decomposition is identifiable.
 
 ```{r communality}
-extract_communality(fit_A, level = "unit")  # no-residual fit: all = 1
+extract_communality(fit_A, level = "unit")  # one shared residual variance
 extract_communality(fit_B, level = "unit")  # ordinary latent with Psi
 ```
 

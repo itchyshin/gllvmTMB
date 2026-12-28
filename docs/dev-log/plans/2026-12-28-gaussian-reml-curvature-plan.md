@@ -1,6 +1,6 @@
 # Plan: faster Gaussian REML fits in gllvmTMB (for Shinichi's approval)
 
-Date: 2026-12-28. Status: **proposal, nothing built**. Companion of GLLVModels.jl issue 2172.
+Date: 2026-12-28. Status: **slices 1 and 2 done, nothing built**. Companion of GLLVModels.jl issue 2172.
 
 ## In one paragraph
 
@@ -58,6 +58,34 @@ About one hour to Stop A, then about two hours plus the check.
 
 Design 43 allows AI-REML language only for exact Gaussian REML. For ML the same idea is average-information or scoring steps, not AI-REML. This plan makes no claim about non-Gaussian families.
 
+## Results of slices 1 and 2 (2026-12-28)
+
+`dev/aireml-timing/trial2.R`, Totoro, one thread, one run per fit, 3 datasets per size. The formula now covers a unique variance per trait and, for ML, the fixed effects. It matches differences of the TMB gradient to 1e-6 or better in all four model types.
+
+Ordinary `latent()` (with Psi), whole fit, median seconds:
+
+| Traits | REML now | REML new | Times faster | ML now | ML new | Times faster |
+|---|---|---|---|---|---|---|
+| 10 | 2.90 | 0.84 | 3.5 | 1.87 | 1.03 | 1.8 |
+| 20 | 11.89 | 2.52 | 5.1 | 4.66 | 2.64 | 1.8 |
+| 40 | 37.31 | 7.38 | 5.3 | 12.68 | 8.54 | 1.5 |
+
+"New" is the exact second derivative (2 AI - E + T). The average information AI + T/2 is about as fast. In these 18 fits every version ended at the same objective within 5e-7. ML at 40 traits only just meets the one-third rule: 33 percent.
+
+In ML the search is no longer the slow part. At 20 traits it fell from 2.17 s to 0.24 s, while `TMB::sdreport()` takes 2.4 s in both. Faster standard errors would be separate work.
+
+Hard cases: 40 datasets with 6 traits and 40 units, half with large loadings, in four model types. Without Psi all versions agree. With Psi, different searches sometimes end at different local maxima, by 0.01 to 0.87 log-likelihood units:
+
+| Search | REML: lower than today / higher than today | ML: lower / higher |
+|---|---|---|
+| Exact second derivative | 0 / 1 | 1 / 2 |
+| AI + T/2 | 2 / 0 | 2 / 1 |
+| Expected information | 3 / 0 | 3 / 1 |
+
+Expected information also ended without convergence in 22 of 40 datasets with Psi, in REML and in ML. The other searches always converged.
+
+**Choice for the build: the exact second derivative.** It is as fast and the most reliable here. It is a Newton step, not AI-REML, and the text will say so. Forty datasets are too few to call it better than today's search at finding the highest maximum, so slice 4 needs a larger comparison.
+
 ## Decision needed
 
-Approve slices 1 and 2. They are trials and change nothing in the package.
+Stop A: build for REML only, for REML and ML, or not at all.

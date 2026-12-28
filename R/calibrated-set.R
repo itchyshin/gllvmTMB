@@ -1,4 +1,4 @@
-#' Experimental calibrated confidence set for Gaussian communality
+#' Experimental calibrated confidence set for a Gaussian covariance target
 #'
 #' Inverts candidate-specific parametric bootstrap likelihood-ratio tests for
 #' a complete Gaussian response with a supplied kernel and two fixed ranks.
@@ -10,23 +10,39 @@
 #' @param X Numeric fixed-effect design, with the same rows as `Y`. When names
 #'   are supplied, align the row names of `Y`, `X` and both dimensions of `K`.
 #' @param K Known unit kernel for the structured variance.
-#' @param noise Known positive observation variances, one per trait.
+#' @param noise Known nonnegative observation variances, one per trait.
 #' @param trait Focal trait column index.
 #' @param ranks Two fixed latent ranks.
-#' @param grid Increasing candidate fractions including 0 and 1.
+#' @param grid Increasing candidate values. Include 0 and 1 for communality
+#'   or repeatability, and -1 and 1 for correlation. For variance supply a
+#'   finite grid starting at 0. Larger variances remain untested.
 #' @param level Nominal test-inversion level.
 #' @param nsim Number of bootstrap draws per candidate.
 #' @param seed Integer simulation seed.
 #' @param draws Optional explicit response panels for reproducibility checks.
+#' @param target One of `"communality"`, `"variance"`, `"repeatability"`,
+#'   or `"correlation"`.
+#' @param other_trait Second trait column index for correlation.
 #' @return An experimental list with status, estimate, fitted total, numerical
 #'   components, draw decisions, fit status, and grid resolution.
 #' @export
 calibrated_confset <- function(Y, X, K, noise, trait, ranks,
-                               grid = seq(0, 1, length.out = 41),
-                               level = .95, nsim = 399L, seed = 1L, draws = NULL) {
-  .calibrated_check_grid(grid)
+                               grid = NULL,
+                               level = .95, nsim = 399L, seed = 1L, draws = NULL,
+                               target = "communality", other_trait = NULL) {
+  target <- match.arg(target, c("communality", "variance", "repeatability", "correlation"))
+  if (is.null(grid)) {
+    if (target == "variance") stop("Supply a finite variance grid beginning at zero.")
+    grid <- seq(if (target == "correlation") -1 else 0, 1, length.out = 41)
+  }
   stopifnot(is.numeric(trait), length(trait)==1L, is.finite(trait), trait==trunc(trait),
             is.numeric(level), length(level)==1L, is.finite(level), level>0, level<1)
+  if (target != "communality") {
+    other <- if (target == "correlation") other_trait else trait
+    return(.calibrated_target(Y, X, K, noise, trait, ranks, target, other, grid,
+                              level, nsim, seed, draws))
+  }
+  .calibrated_check_grid(grid)
   fit <- tryCatch(
     .quartet_inference(Y, X, K, noise, as.integer(trait), grid,
                       level=level, B=nsim, seed=seed, draws=draws, ranks=ranks),
@@ -57,10 +73,10 @@ calibrated_confset <- function(Y, X, K, noise, trait, ranks,
   }
 }
 .calibrated_empty <- function() matrix(numeric(),0,2,dimnames=list(NULL,c("lower","upper")))
-.calibrated_components <- function(grid, keep) {
-  .calibrated_check_grid(grid)
+.calibrated_components <- function(grid, keep, check = TRUE) {
+  if (check) .calibrated_check_grid(grid)
   stopifnot(is.logical(keep),length(grid)==length(keep))
-  boundaries <- c(0,head(grid,-1)+diff(grid)/2,1)
+  boundaries <- c(grid[1L], head(grid, -1L) + diff(grid)/2, tail(grid, 1L))
   retained <- which(keep %in% TRUE)
   if (length(retained)) {
     lower <- retained[c(TRUE,diff(retained)>1)]

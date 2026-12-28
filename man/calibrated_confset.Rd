@@ -1,33 +1,46 @@
 \name{calibrated_confset}
 \alias{calibrated_confset}
-\title{Experimental calibrated Gaussian communality confidence set}
+\title{Experimental calibrated confidence sets for Gaussian covariance targets}
 \usage{
 calibrated_confset(Y, X, K, noise, trait, ranks,
-  grid = seq(0, 1, length.out = 41), level = 0.95,
-  nsim = 399L, seed = 1L, draws = NULL)
+  grid = NULL, level = 0.95, nsim = 399L, seed = 1L, draws = NULL,
+  target = "communality", other_trait = NULL)
 }
 \arguments{
-\item{Y}{Numeric response matrix with units in rows and traits in columns.}
-\item{X}{Numeric fixed-effect design with the same rows as \code{Y}. When names are supplied, align the row names of \code{Y}, \code{X} and both dimensions of \code{K}.}
+\item{Y}{Complete numeric response matrix with units in rows and traits in columns.}
+\item{X}{Numeric fixed-effect design with the same rows as \code{Y}. Align the row names of \code{Y}, \code{X}, and both dimensions of \code{K} when supplied.}
 \item{K}{Known unit kernel for structured variance.}
-\item{noise}{Known positive observation variances, one per trait.}
+\item{noise}{Known nonnegative observation variances, one per trait.}
 \item{trait}{Focal trait column index.}
 \item{ranks}{Two supplied latent ranks.}
-\item{grid}{Increasing candidate fractions including zero and one.}
+\item{grid}{Increasing finite candidates. Include 0 and 1 for communality and repeatability, and -1 and 1 for correlation. The default for these targets is 41 equally spaced candidates. Supply a variance grid explicitly, starting at 0.}
 \item{level}{Nominal test-inversion level.}
 \item{nsim}{Number of parametric bootstrap draws per candidate.}
 \item{seed}{Simulation seed.}
-\item{draws}{Optional array panels of supplied response draws, for reproducibility.}
+\item{draws}{Optional list of supplied numeric response panels. Each column of a panel is one vectorized response in column-major order. The new covariance targets take one panel per candidate, with \code{nsim} columns each. Communality also takes the existing leading unrestricted panel.}
+\item{target}{One of \code{"communality"}, \code{"variance"}, \code{"repeatability"}, or \code{"correlation"}.}
+\item{other_trait}{A distinct second trait column index for correlation.}
 }
 \description{
-Uses candidate-specific fitted-null simulations to approximate a confidence set
-for the fraction of structured variance shared by a trait in a complete
-Gaussian model. This opt-in workflow is experimental. It conditions on the
-supplied ranks. The components describe a numerical approximation at the
-reported grid resolution.
+Uses simulations from each constrained Gaussian fit to invert bootstrap
+likelihood-ratio tests. The option is experimental and conditions on the
+supplied ranks.
+}
+\details{
+Let P be the structured trait covariance multiplying K, and Q the
+independent trait covariance including known observation noise. Variance is
+P[j,j]. Repeatability is P[j,j] divided by P[j,j] + Q[j,j], measured per unit
+of the kernel diagonal. A zero denominator leaves repeatability undefined.
+Repeatability one with positive known noise is infeasible. Correlation is
+P[j,k] divided by the product of the two structured standard deviations.
+It is undefined if either structured variance is zero.
 }
 \value{
-A list with status, fitted fraction and total, numerical set components,
-pointwise decisions, fit status, and the maximum grid spacing. A partial set
-leaves unresolved candidates visible in the decision table.
+A list with status, estimate, fitted total, numerical set components,
+pointwise decisions, fit status, and maximum grid spacing. For the new
+targets, \code{fitted_total} is the fitted focal structured variance.
+Failed and undefined refits can leave a partial set. The variance output
+flags its upper tail as unresolved because larger candidates were untested.
+The components approximate test inversion on the supplied grid. Continuous
+interval coverage and coverage after rank selection require separate validation.
 }

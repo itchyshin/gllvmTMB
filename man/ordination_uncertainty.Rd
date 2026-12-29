@@ -4,65 +4,70 @@
 \alias{ordination_uncertainty}
 \title{Per-unit covariance of ordination (latent) scores}
 \usage{
-ordination_uncertainty(fit, level = "unit")
+ordination_uncertainty(fit, level = "unit", method = "joint")
 }
 \arguments{
-\item{fit}{A fitted multivariate model returned by \code{\link[=gllvmTMB]{gllvmTMB()}}. Must be
-a native TMB fit with \code{gllvmTMBcontrol(se = TRUE)} (the default);
-\code{engine = "julia"} bridge fits, \code{integration = "va"} fits, and
-\code{estimator = "mspl"} fits are refused (see Details).}
+\item{fit}{A native TMB fit returned by \code{\link[=gllvmTMB]{gllvmTMB()}}. The joint method
+requires \code{gllvmTMBcontrol(se = TRUE)}. The conditional method also works
+with \code{se = FALSE}. Julia bridge, variational and MSPL fits are unsupported.}
 
-\item{level}{\code{"unit"} (between-unit, \code{z_B}) or \code{"unit_obs"} (within-unit,
-\code{z_W}). Deprecated aliases \code{"B"} and \code{"W"} are still accepted with a
-warning.}
+\item{level}{\code{"unit"} (between-unit, \code{z_B}) or, for the joint method,
+\code{"unit_obs"} (within-unit, \code{z_W}). Deprecated aliases \code{"B"} and \code{"W"}
+are still accepted with a warning.}
+
+\item{method}{\code{"joint"} for Laplace joint precision (default) or
+\code{"aghq_conditional"} for binomial AGHQ posterior moments at fixed
+parameter estimates.}
 }
 \value{
-\code{NULL} if the fit has no \code{latent()} term at the requested level
-(matching \code{\link[=extract_ordination]{extract_ordination()}}). Otherwise a list of class
-\code{"gllvmTMB_ordination_uncertainty"}:
+\code{NULL} if the fit has no \code{latent()} term at the requested level.
+Otherwise a list of class \code{"gllvmTMB_ordination_uncertainty"} with
+the following elements.
 \itemize{
-\item \code{scores} -- the \verb{n x K} score matrix (identical to
-\code{getLV(fit, level)}, native \code{rotate = "none"} orientation).
-\item \code{se} -- an \verb{n x K} matrix of per-(unit, axis) standard
-deviations; \code{sqrt(diag(cov[, , s]))} for row \code{s}, and numerically
-identical to \code{getLV(fit, level, se = TRUE)$se}.
-\item \code{cov} -- a \verb{K x K x n} array; \code{cov[, , s]} is unit \code{s}'s
-latent-score covariance matrix, dimnamed by axis on the first two
-margins and by unit on the third.
-\item \code{level} -- the canonical level name (\code{"unit"} / \code{"unit_obs"}).
+\item \code{scores} gives the n by K matrix of modes (joint) or posterior
+means (AGHQ conditional) in the native orientation.
+\item \code{se} gives the n by K matrix of score standard deviations.
+\item \code{cov} gives the K by K by n array of score covariances.
+For site \code{s}, \code{se[s, ]} contains the square roots of the diagonal
+entries of \code{cov[, , s]}.
+\item \code{level} gives the canonical level name.
+\item For AGHQ only, \code{method} identifies the conditional calculation
+and \code{nodes} gives the final number of nodes per axis for each site
+(zero for a site with no observations).
 }
-\code{se} and \code{cov} are filled with \code{NA} (with a warning) when the fit's
-Hessian is not positive-definite, matching \code{getLV(se = TRUE)}.
+The joint method returns missing \code{se} and \code{cov} with a warning if the
+fitted Hessian is not positive definite.
 }
 \description{
-\code{getLV(se = TRUE)} reports a standard error for every latent-score cell,
-one axis at a time. \code{ordination_uncertainty()} reports the full covariance
-of a unit's score VECTOR across its axes -- the object needed to draw an
-uncertainty ellipse (rather than an axis-aligned error bar) around a site
-in an ordination biplot.
+How precisely can you place each site on an ordination plot? The diagonal
+of each site's covariance matrix describes uncertainty along each axis.
+The off-diagonal entries tell you how the axes vary together.
 }
-\section{Estimand (read this before using the output)}{
+\section{Choosing the calculation}{
 
-Latent scores are random effects, not fixed parameters. What this
-function returns is the model's best guess at how far each site's score
-could plausibly have landed given (a) the data actually observed at that
-site and (b) the package's uncertainty about the fitted parameters
-(loadings, dispersion, etc.) -- \strong{not} a sampling-distribution standard
-error of a fixed number, the way \code{std.error} on a regression coefficient
-is. Two model fits refit on two different datasets would not be expected
-to recover this quantity "on average" the way a coefficient SE is; it is
-closer to a prediction interval than a confidence interval. Practically:
-it answers "how sure is the model about THIS site's position on the
-ordination plot," not "how much would the whole ordination move if I
-recollected the data."
+The default, \code{method = "joint"}, uses the joint precision of the fixed
+and random effects from a Laplace fit. It propagates uncertainty in the
+estimated loadings and other model parameters into the score covariance.
+The scores and their standard deviations agree with \code{\link[=getLV]{getLV()}} with
+\code{se = TRUE}.
 
-Concretely, it is the covariance of \eqn{\mathbf u_s} (site \eqn{s}'s
-latent score vector) given the data and the fitted model, read off the
-fit's joint (fixed effects + random effects) precision matrix
-(\code{TMB::sdreport(getJointPrecision = TRUE)}), so it propagates the
-package's uncertainty about the loadings and other fixed parameters into
-the score covariance, not just the Laplace curvature at the fixed-effect
-point estimate.
+For adaptive Gauss-Hermite quadrature (AGHQ), use
+\code{method = "aghq_conditional"} to ask how much the site's observations
+tell you about its latent scores \strong{with the fitted parameters held
+fixed}. This returns the posterior mean and covariance of the scores
+given the observed responses at that site. \code{\link[=getLV]{getLV()}} continues to return
+the conditional modes, which can differ from these means. A loading
+penalty affects the estimates held fixed here. Fits with fixed-effect
+priors remain unsupported.
+
+This experimental calculation supports converged binomial logit or probit
+AGHQ fits with unit weights and a single unit-level \code{latent()} intercept
+term with \code{unique = FALSE} and one or two axes. Masked responses contribute
+no information. A retained site with no observations has mean zero and
+identity covariance. The calculation increases the number of nodes per
+axis until successive means and covariance entries differ by less than
+1e-7 in absolute value. It stops with an error if this check fails by
+129 nodes per axis. This checks numerical stability at the fitted parameters only.
 }
 
 \section{Rotation / identifiability}{
@@ -83,16 +88,11 @@ post-hoc rotation is not implemented, matching \code{getLV(se = TRUE)}'s
 existing \code{rotate = "none"}-only restriction.
 }
 
-\section{What this is not}{
+\section{Interpretation}{
 
-A Wald quantity read from asymptotic (delta-method / Laplace) theory, not
-a resampled, profiled, or simulation-based interval. Its repeated
--sampling coverage has not been measured for this function; \code{se} and
-\code{cov} are reported as-is, with no \code{lower}/\code{upper} bound, so that no
-unmeasured coverage claim is implied by the return shape (the same
-choice \code{getLV(se = TRUE)} already makes). A confidence ellipse built from
-\code{cov} at some nominal level (e.g. via \code{stats::qchisq(level, df = 2)}) is
-a standard asymptotic-normal construction, not a certified interval.
+These standard deviations describe uncertainty in latent scores.
+Neither method supplies confidence limits or predicts the variation
+of future responses. Interval coverage remains unmeasured.
 }
 
 \examples{
@@ -123,10 +123,27 @@ all.equal(u$se, getLV(fit, "unit", se = TRUE)$se)
 # Each unit is scored from only six traits, so its position is
 # uncertain: the ellipses are wide and overlap.
 ordiplot(fit, level = "unit", ellipse = TRUE)
+
+# Binomial AGHQ scores conditional on the fitted loadings and coefficients.
+set.seed(9174)
+unit <- factor(rep(seq_len(30), each = 3L))
+trait <- factor(rep(c("a", "b", "c"), 30))
+x <- rep(seq(-1, 1, length.out = 30), each = 3L)
+eta <- c(-.5, .1, .3) + c(.2, -.3, .4) * x +
+  c(.7, -.5, .3) * rep(rnorm(30), each = 3L)
+dat <- data.frame(unit, trait, x, y = rbinom(90, 1, pnorm(eta)))
+dat$y[c(2, 6, 24)] <- NA
+binary <- gllvmTMB(
+  y ~ 0 + trait + trait:x + latent(0 + trait | unit, d = 1, unique = FALSE),
+  data = dat, trait = "trait", unit = "unit", family = binomial("probit"),
+  missing = miss_control(response = "include"),
+  control = gllvmTMBcontrol(aghq = 9L, loading_ridge = .75, se = FALSE,
+    aghq_n_adapt = 30L, aghq_multistart = FALSE, svd_start = FALSE, n_init = 1L)
+)
+site <- ordination_uncertainty(binary, method = "aghq_conditional")
+head(cbind(mode = getLV(binary)[, 1], mean = site$scores[, 1], sd = site$se[, 1]))
 }
 \seealso{
-\code{\link[=getLV]{getLV()}} for the marginal per-cell standard error this
-function generalises to a full per-unit covariance;
-\code{\link[=ordiplot]{ordiplot()}}'s \code{ellipse} argument, which draws the covariance this
-function returns.
+\code{\link[=getLV]{getLV()}} for scores by axis and \code{\link[=ordiplot]{ordiplot()}} for ellipses
+based on the default joint calculation.
 }

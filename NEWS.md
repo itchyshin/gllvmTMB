@@ -19,6 +19,8 @@
 
 * A prior table row that names a `trait` or `kernel` for anything other than `unique_variance` now stops with an error. On loading rows the choice used to be ignored, and the prior was applied to all of them.
 
+* **New error:** a variance term written twice on one grouping now stops with a message. This covers `indep()`, `dep()`, `(1 | group)`, `spatial_indep()` and `spatial_dep()`. Before, only the first `indep()` counted, so `indep(..., common = TRUE) + indep(...)` was fitted with one shared variance. A repeated `(1 | group)` was entered twice, and its two variances could not be told apart. Keep one of the terms and refit.
+
 * `pedigree_to_A()` now stops when an individual ID is missing or empty. A missing ID used to give a relatedness matrix that was wrong, for example with founders related to each other.
 
 * `rotate_loadings()` now works when a trait has all its loadings fixed at zero; it used to stop with an error about infinite or missing values. The rotation, loading-uncertainty and ordination-ellipse helpers also check their inputs and say what is wrong.

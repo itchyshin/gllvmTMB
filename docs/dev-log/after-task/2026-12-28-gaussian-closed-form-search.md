@@ -34,7 +34,7 @@ The estimates, standard errors and report still come from TMB. Replacing TMB alt
 | 20 | 1.60 s | 1.03 s | 0.67 s | 0.35 s |
 | 40 | 3.77 s | 2.07 s | 1.10 s | 0.91 s |
 
-- Full test suite, before the review fix: 1100 files, 49,608 passes, 15 failures in four files. The same four files fail on `main`.
+- Full test suite, before the review fix: 1100 files, 49,608 passes, 15 failures in four files. They failed only because of how the test copy was set up. Rerun from a real git clone, all four pass on `main` and on this branch.
 - After the review fix, on the branch combined with `main` at `76a207bb68`: 1100 files, 49,612 passes, and the same 15 failures in four files.
 - `R CMD check --as-cran` on the combined branch, without tests, vignettes or the manual: no errors, three notes, and one warning about test lines that are already on `main`.
 - The changed article ran and rendered. The full pkgdown site was not built, because the test machine has no pandoc.

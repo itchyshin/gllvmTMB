@@ -32,7 +32,7 @@ On `main`, in a small simulated data set:
 
 With the fix, the estimates equal those of the same model with the column named once.
 
-- The full test suite ran on Linux: 1,101 files, 49,553 checks pass. Two files fail, `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, and both fail the same way on `main`'s code.
+- The full test suite ran on Linux: 1,101 files, 49,553 checks pass. In that run two files failed, `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, because the test copy had no git history. Rerun from a real git clone, both pass on `main` and on this branch.
 - That run also found one failure in `test-mixed-family-olre.R`. The ordinal test there named one column as both `unit` and `unit_obs`, and so relied on the double entry. It now uses a separate `unit_obs` column and passes on `main` and here. Only tests changed after the full run; both changed files were rerun.
 - 939 checks were skipped. A scan of the tests, articles and help pages found no other call that names one column twice in these pairs.
 - `R CMD check --as-cran`, without tests or vignettes: 0 errors, 1 warning (tests use `cluster` and `survival`, which `DESCRIPTION` does not list; also on `main`), 3 notes.

@@ -9393,8 +9393,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }))
     current$pass_history <- pass_history
     current$passes_requested <- requested
-    current$passes_accepted <- sum(pass_history$accepted)
-    current$iterations <- sum(pass_history$iterations, na.rm = TRUE)
+    ## nlminb() gives a function and a gradient count, so each of its passes has
+    ## two rows here. Everything except `evaluations` repeats: count it once.
+    first_row <- !duplicated(pass_history$pass)
+    current$passes_accepted <- sum(pass_history$accepted[first_row])
+    current$iterations <- sum(pass_history$iterations[first_row], na.rm = TRUE)
     current$evaluations <- sum(pass_history$evaluations, na.rm = TRUE)
     if (requested > 1L) {
       current$message <- paste0(

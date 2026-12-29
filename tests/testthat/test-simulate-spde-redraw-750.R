@@ -98,16 +98,18 @@ test_that("simulate() redraws the low-rank SPDE fields of spatial_latent() (#750
   A <- as.matrix(td$A_proj)
   base <- A %*% solve(Q, t(A))
   trait <- td$trait_id + 1L
+  ## The two slope blocks are independent, so their covariances add.
+  cov_y <- 0
   if (as.integer(td$use_spde_latent_slope) == 1L) {
     L <- array(as.numeric(fit$report$Lambda_spde_slope),
       c(td$n_traits, td$d_spde_slope, 2L))
     Z <- td$Z_spde_lat
-    V <- 0
     for (k in 1:2) {
       Lk <- matrix(L[, , k], nrow = td$n_traits)
-      V <- V + tcrossprod(Z[, k]) * tcrossprod(Lk)[trait, trait]
+      cov_y <- cov_y + base * tcrossprod(Z[, k]) * tcrossprod(Lk)[trait, trait]
     }
-  } else {
+  }
+  if (as.integer(td$use_spde_slope) == 1L) {
     S <- if (as.integer(td$use_spde_dep_slope) == 1L) {
       fit$report$Sigma_field
     } else {
@@ -115,13 +117,13 @@ test_that("simulate() redraws the low-rank SPDE fields of spatial_latent() (#750
       r <- as.numeric(fit$report$cor_spde_b)
       tcrossprod(sd) * matrix(c(1, r, r, 1), 2L)
     }
-    V <- td$Z_spde_aug %*% S %*% t(td$Z_spde_aug)
     if (as.integer(td$use_spatial_column_slope) == 1L) {
       inv_sd <- 1 / sqrt(diag(base))
       base <- base * tcrossprod(inv_sd)
     }
+    cov_y <- cov_y + base * (td$Z_spde_aug %*% S %*% t(td$Z_spde_aug))
   }
-  base * V + diag(gllvmTMB:::.gllvmTMB_sigma_eps(fit)^2, length(trait))
+  cov_y + diag(gllvmTMB:::.gllvmTMB_sigma_eps(fit)^2, length(trait))
 }
 
 .spde750_slope_check <- function(fit, nsim = 2000L) {
@@ -148,6 +150,32 @@ for (.term in c("spatial_unique", "spatial_indep", "spatial_dep",
       .spde750_slope_check(.spde750_fit(
         fx, paste0(term, "(1 + x | coords", extra, ")")
       ))
+    })
+  })
+}
+
+for (.term in c(
+  "spatial_latent(1 + x | coords, d = 1, unique = TRUE)",
+  "spatial_latent(1 + x | coords, d = 1) + spatial_unique(1 + x | coords)"
+)) {
+  local({
+    term <- .term
+    test_that(paste0("simulate() adds both slope blocks of ", term,
+                     " (#750)"), {
+      skip_if_not_installed("TMB")
+      skip_if_not_installed("fmesher")
+      fx <- .spde750_fixture()
+      fx$data$x <- stats::rnorm(nrow(fx$data))
+      fit <- .spde750_fit(fx, term)
+      expect_identical(as.integer(fit$tmb_data$use_spde_slope), 1L)
+      expect_identical(as.integer(fit$tmb_data$use_spde_latent_slope), 1L)
+      .spde750_slope_check(fit)
+      ## The fitted unique part is small here. Enlarge it, so that dropping
+      ## either block moves the covariance by more than the tolerance.
+      fit$report$sd_spde_b <- rep(sqrt(mean(diag(
+        .spde750_slope_oracle(fit)
+      )) / 2), 2L)
+      .spde750_slope_check(fit)
     })
   })
 }

@@ -2953,7 +2953,8 @@ simulate.gllvmTMB_multi <- function(
 #' `N(0, Sigma_field (x) Q^-1)` and enter eta through `Z_spde_aug`
 #' (`spatial_slope()` also rescales each response's projection to unit
 #' variance). The `spatial_latent(1 + x)` fields are independent `N(0, Q^-1)`,
-#' mapped through `Lambda_spde_slope` and `Z_spde_lat`.
+#' mapped through `Lambda_spde_slope` and `Z_spde_lat`. When both slope
+#' blocks are on, their contributions add.
 #'
 #' @keywords internal
 #' @noRd
@@ -2984,7 +2985,12 @@ simulate.gllvmTMB_multi <- function(
     as.matrix(td$A_proj %*%
       backsolve(U, matrix(stats::rnorm(n_mesh * n), n_mesh, n)))
   }
-  if (.spde_slope_on(fit, "use_spde_slope")) {
+  ## The two slope engines can be on together (`spatial_latent(1 + x,
+  ## unique = TRUE)`, or the explicit latent + unique pair): the template adds
+  ## both to eta, so accumulate and return only after both.
+  slope_on <- .spde_slope_on(fit, "use_spde_slope")
+  latent_slope_on <- .spde_slope_on(fit, "use_spde_latent_slope")
+  if (slope_on) {
     if (.spde_slope_on(fit, "use_spde_dep_slope")) {
       S <- as.matrix(fit$report$Sigma_field)
     } else {
@@ -3004,9 +3010,9 @@ simulate.gllvmTMB_multi <- function(
       contrib <- contrib /
         sqrt(as.numeric(fit$report$spatial_column_variance_raw)[trait])
     }
-    return(contrib)
+    out <- out + contrib
   }
-  if (.spde_slope_on(fit, "use_spde_latent_slope")) {
+  if (latent_slope_on) {
     d <- as.integer(td$d_spde_slope)
     n_lhs <- as.integer(td$n_lhs_cols_spde_lat)
     Lambda <- array(as.numeric(fit$report$Lambda_spde_slope),
@@ -3017,6 +3023,9 @@ simulate.gllvmTMB_multi <- function(
         out <- out + td$Z_spde_lat[, k] * Lambda[trait, f, k] * fields[, f]
       }
     }
+  }
+  ## A slope block replaces the intercept-only tier.
+  if (slope_on || latent_slope_on) {
     return(out)
   }
   n_lv <- as.integer(td$spde_lv_k %||% 0L)

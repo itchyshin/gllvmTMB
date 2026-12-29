@@ -29,7 +29,7 @@ What each form did on `main`, in a small simulated data set:
 | `latent()` | separate trait variances only |
 | `latent(unique = FALSE)`, `rr()`, `dep()`, `latent(1 + w \| ...)` | nothing; the term was left out |
 
-- The full test suite ran on Linux: 1,101 files, 49,551 checks pass. Two files fail, `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, and both fail the same way on `main`'s code.
+- The full test suite ran on Linux: 1,101 files, 49,551 checks pass. In that run two files failed, `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, because the test copy had no git history. Rerun from a real git clone, both pass on `main` and on this branch.
 - 939 checks were skipped. A scan of all test files and scripts found one call the new error could reach; it already expects the phylogenetic error and passes. The slower tests in `test-tiers-beta.R` also pass.
 - `R CMD check --as-cran`, without tests or vignettes: 0 errors, 1 warning (tests use `cluster` and `survival`, which `DESCRIPTION` does not list; also on `main`), 3 notes.
 

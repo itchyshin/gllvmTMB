@@ -174,16 +174,30 @@ link_residual_per_trait <- function(fit) {
   lids <- fit$tmb_data$link_id_vec
   ## trait_id stored on tmb_data is 0-based.
   tids_obs <- fit$tmb_data$trait_id + 1L
-  ## Only reconstruct modes for a family whose variance actually uses eta.
-  ## Constant-variance families and mixed-family traits do not need them.
-  eta <- fit$report$eta
+  ## Prediction-only rows retain their offsets and covariates. Including
+  ## them in the fitted mean changes Sigma when only a missing row changes.
+  ## Older fits without a response mask contain complete rows.
+  observed <- fit$tmb_data[["is_y_observed"]]
+  if (!is.null(observed) &&
+      (!(is.numeric(observed) || is.logical(observed)) || !is.null(dim(observed)) ||
+       length(observed) != length(tids_obs) || !all(observed %in% c(0L, 1L)))) {
+    cli::cli_abort(c(
+      "The response mask does not match the fitted rows.",
+      ">" = "Refit with the original response data before extracting link-scale variance."
+    ), class = "gllvmTMB_link_residual_bad_mask")
+  }
+  ## Reconstruct modes once and only when the variance depends on eta.
+  all_eta <- fit$report$eta
   eta_ready <- !isTRUE(fit$aghq$used)
-  conditional_eta <- function() {
+  trait_eta <- function(rows) {
+    if (!is.null(observed)) rows <- rows[observed[rows] == 1L]
+    if (!length(rows)) return(NULL)
     if (!eta_ready) {
-      eta <<- .aghq_conditional_training_eta(fit)
+      all_eta <<- .aghq_conditional_training_eta(fit)
       eta_ready <<- TRUE
     }
-    eta
+    if (length(all_eta) < max(rows)) return(NULL)
+    all_eta[rows]
   }
   sigma_eps <- as.numeric(fit$report$sigma_eps %||% 1)
   phi_gamma <- as.numeric(fit$report$phi_gamma %||% rep(1, Tn))
@@ -245,13 +259,13 @@ link_residual_per_trait <- function(fit) {
       # poisson, log link
       .link_residual_assert_log_link(trait_names[t], "Poisson", lids[rows_t])
       ## Lognormal-Poisson approximation: sigma2_d = log(1 + 1 / mu_t).
-      ## Use exp(eta) averaged across the trait's rows as the per-trait
+      ## Use exp(eta) averaged across observed rows as the per-trait
       ## fitted mean. (Nakagawa & Schielzeth 2010, Table 2.)
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(exp(eta[rows_t]))
+        mu_t <- mean(exp(eta))
         out[t] <- if (is.finite(mu_t) && mu_t > 0) log1p(1 / mu_t) else NA_real_
       }
     } else if (fid == 3L) {
@@ -282,11 +296,11 @@ link_residual_per_trait <- function(fit) {
       p_vec <- as.numeric(fit$report$p_tweedie %||% rep(1.5, Tn))
       phi_t <- if (length(phi_vec) >= t) phi_vec[t] else phi_vec[1]
       p_t <- if (length(p_vec) >= t) p_vec[t] else p_vec[1]
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(exp(eta[rows_t]))
+        mu_t <- mean(exp(eta))
         out[t] <- if (is.finite(mu_t) && mu_t > 0) {
           log1p(phi_t * mu_t^(p_t - 2))
         } else {
@@ -301,11 +315,11 @@ link_residual_per_trait <- function(fit) {
       ## trigamma(a) + trigamma(b). Smithson & Verkuilen 2006 Eq. 9.
       phi_vec <- as.numeric(fit$report$phi_beta %||% rep(1, Tn))
       phi_t <- if (length(phi_vec) >= t) phi_vec[t] else phi_vec[1]
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(stats::plogis(eta[rows_t]))
+        mu_t <- mean(stats::plogis(eta))
         ## Clamp mu_t away from 0 and 1 before forming a_t, b_t. Without
         ## this, a saturated Beta fit (eta -> +/-Inf, so plogis(eta) -> 0
         ## or 1) collapses one of (a_t, b_t) to the 1e-12 floor, making
@@ -330,11 +344,11 @@ link_residual_per_trait <- function(fit) {
       ## (Smithson & Verkuilen 2006). Sum gives the total logit-residual.
       phi_vec <- as.numeric(fit$report$phi_betabinom %||% rep(1, Tn))
       phi_t <- if (length(phi_vec) >= t) phi_vec[t] else phi_vec[1]
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(stats::plogis(eta[rows_t]))
+        mu_t <- mean(stats::plogis(eta))
         ## Same mu_t clamp as the Beta branch above; without it a
         ## saturated betabinomial fit yields a meaningless near-zero
         ## correlation via the trigamma(1e-12) blow-up. The pi^2/3
@@ -377,11 +391,11 @@ link_residual_per_trait <- function(fit) {
       ## Untruncated lognormal-Poisson approximation: sigma2_d = log(1 + 1/mu_t).
       ## The truncation correction is small in regimes with mu_t >= 1
       ## (Cameron & Trivedi 2013, Regression Analysis of Count Data, ch. 4).
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(exp(eta[rows_t]))
+        mu_t <- mean(exp(eta))
         out[t] <- if (is.finite(mu_t) && mu_t > 0) log1p(1 / mu_t) else NA_real_
       }
     } else if (fid == 11L) {
@@ -433,15 +447,15 @@ link_residual_per_trait <- function(fit) {
       ## branches above: Var(log Y) ~ Var(Y) / E(Y)^2 = mu*(1+phi)/mu^2 =
       ## (1 + phi) / mu, in the stable log1p form. As phi -> 0 this reduces
       ## to the Poisson branch log1p(1 / mu_t). Per-trait phi via
-      ## log_phi_nbinom1; mu_t = mean(exp(eta)) across the trait's rows.
+      ## log_phi_nbinom1; mu_t = mean(exp(eta)) across observed rows.
       ## (Nakagawa & Schielzeth 2010 delta method; Hilbe 2011 NB1 variance.)
       phi_vec <- as.numeric(fit$report$phi_nbinom1 %||% rep(1, Tn))
       phi_t <- if (length(phi_vec) >= t) phi_vec[t] else phi_vec[1]
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(exp(eta[rows_t]))
+        mu_t <- mean(exp(eta))
         out[t] <- if (is.finite(mu_t) && mu_t > 0) {
           log1p((1 + phi_t) / mu_t)
         } else {
@@ -466,17 +480,17 @@ link_residual_per_trait <- function(fit) {
       ## Rule: the zi mixture's count-scale residual is the CONDITIONAL
       ## count family's rule (Decision 3, dev/gapclose/arcD/alignment-zi.md)
       ## -- i.e. exactly the fid == 2 (plain Poisson) branch above, applied
-      ## to the same mu_t = mean(exp(eta)) across the trait's rows. This is
+      ## to the same mu_t = mean(exp(eta)) across observed rows. This is
       ## deliberately the count-process residual, NOT a residual that also
       ## incorporates the extra between-observation variance the mixture
       ## itself contributes (Var(Y) = (1-zi)*mu*(1 + zi*mu), fitted_response
       ## _rule / variance_rule in alignment-zi.md) -- documented as a scope
       ## boundary, not silently narrowed.
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(exp(eta[rows_t]))
+        mu_t <- mean(exp(eta))
         out[t] <- if (is.finite(mu_t) && mu_t > 0) log1p(1 / mu_t) else NA_real_
       }
     } else if (fid == 18L) {
@@ -507,15 +521,15 @@ link_residual_per_trait <- function(fit) {
       # 20 -- ordinal_logit, PR #1250, holds 20), log link.
       ## Reuses fid == 2's plain-Poisson rule unchanged, applied to the
       ## trait's mean UNDER THE UNDERLYING PROCESS (mean(exp(eta)) across
-      ## all of the trait's rows, censored or not) -- this is the
+      ## observed rows, including censored counts) -- this is the
       ## count-process residual, not one that also incorporates the extra
       ## variance right-censoring itself contributes. Stated scope boundary,
       ## see dev/gapclose/arcE/alignment-censored-poisson.md.
-      eta <- conditional_eta()
-      if (is.null(eta) || length(eta) < max(rows_t)) {
+      eta <- trait_eta(rows_t)
+      if (is.null(eta)) {
         out[t] <- NA_real_
       } else {
-        mu_t <- mean(exp(eta[rows_t]))
+        mu_t <- mean(exp(eta))
         out[t] <- if (is.finite(mu_t) && mu_t > 0) log1p(1 / mu_t) else NA_real_
       }
     } else {

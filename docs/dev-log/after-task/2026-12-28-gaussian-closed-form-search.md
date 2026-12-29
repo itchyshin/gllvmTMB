@@ -35,7 +35,9 @@ The estimates, standard errors and report still come from TMB. Replacing TMB alt
 | 40 | 3.77 s | 2.07 s | 1.10 s | 0.91 s |
 
 - Full test suite, before the review fix: 1100 files, 49,608 passes, 15 failures in four files. The same four files fail on `main`.
-- After the review fix, only `test-gaussian-curvature.R` was rerun: 146 passes. The full suite and `R CMD check` are to be run on the combined branch.
+- After the review fix, on the branch combined with `main` at `76a207bb68`: 1100 files, 49,612 passes, and the same 15 failures in four files.
+- `R CMD check --as-cran` on the combined branch, without tests, vignettes or the manual: no errors, three notes, and one warning about test lines that are already on `main`.
+- The changed article ran and rendered. The full pkgdown site was not built, because the test machine has no pandoc.
 
 ## 5. Tests of the Tests
 

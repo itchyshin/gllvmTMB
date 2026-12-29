@@ -23,8 +23,8 @@
 ## 4. Checks Run
 
 - The new test: 4 failures on `main`'s code, none after the fix.
-- The 100 test files that mention iterations, passes, evaluations or restarts: all finished. The only failures are 9 in `test-gapclose-parity-ledger.R`, which fails the same way on `main`.
-- Full suite, one process per file: 1100 files, 49,474 passes and 15 failures in four files that also fail on `main`.
+- The 100 test files that mention iterations, passes, evaluations or restarts: all finished. The only failures are 9 in `test-gapclose-parity-ledger.R`, because the test copy had no git history. Rerun from a real git clone, that file passes on `main` and on this branch.
+- Full suite, one process per file: 1100 files, 49,474 passes and 15 failures in four files, because of how the test copy was set up. Rerun from a real git clone, all four pass on `main` and on this branch.
 - After merging `main` at `becece83f9`: 82 related test files, 4,070 passes and no failures. `R CMD check` without tests and vignettes gave no errors, one warning that `main` also gives, and three notes. The full suite was not rerun after the merge.
 
 ## 5. Tests of the Tests

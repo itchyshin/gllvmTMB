@@ -3175,6 +3175,13 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   1e-3 every restart is run a second time in units of that SD
 #'   (`restart_history` adds `"(sd units)"` to its label), also with
 #'   `n_init = 1L`.
+#'   When a Gaussian fit has ordinary unique variances and a second
+#'   covariance term (phylogenetic, kernel, spatial, or species-level
+#'   `indep()`), the default restart set also tries one start per trait with
+#'   that trait's unique SD near zero, plus a split SVD start for the two
+#'   loading blocks. Those extra starts do not change `n_init`. Agreement
+#'   among the original default restarts is still not proof of the best
+#'   optimum; compare `restart_history` and, if needed, raise `n_init`.
 #' @param svd_start Logical. If `TRUE` (default), a fit with an ordinary
 #'   `latent()` block is also optimised from a second, data-informed start
 #'   whose loadings and latent scores come from one singular value

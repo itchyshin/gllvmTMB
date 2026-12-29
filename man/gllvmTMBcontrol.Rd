@@ -76,7 +76,14 @@ session random-number stream (\code{.Random.seed}).
 For some maximum-likelihood Gaussian fits to a response with an SD below
 1e-3 every restart is run a second time in units of that SD
 (\code{restart_history} adds \code{"(sd units)"} to its label), also with
-\code{n_init = 1L}.}
+\code{n_init = 1L}.
+When a Gaussian fit has ordinary unique variances and a second
+covariance term (phylogenetic, kernel, spatial, or species-level
+\code{indep()}), the default restart set also tries one start per trait with
+that trait's unique SD near zero, plus a split SVD start for the two
+loading blocks. Those extra starts do not change \code{n_init}. Agreement
+among the original default restarts is still not proof of the best
+optimum; compare \code{restart_history} and, if needed, raise \code{n_init}.}
 
 \item{optimizer}{Optimiser for the native Laplace and AGHQ routes. For the
 experimental VA route, omission keeps the family registry's automatic

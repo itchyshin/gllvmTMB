@@ -635,3 +635,74 @@
   list(blocked = isTRUE(rel_new >= thresh) && !isTRUE(rel_old >= thresh),
        rel_new = rel_new, rel_old = rel_old)
 }
+
+## #2293: extra starts for a Gaussian model that has ordinary unit-tier
+## unique variances AND a second covariance term (phylogenetic, kernel, or
+## species-level indep). The default start, the ordinary SVD start, and the
+## jittered restarts all begin with equal unique SDs and with the second
+## term's loadings at the identity pattern 0.5. On the issue's examples those
+## starts land in the same inferior basin. Two extra kinds of start break
+## that similarity without changing `n_init`:
+##
+##   * `split_svd`: ordinary loadings from the unit-level SVD, second-term
+##     intercept loadings from an SVD of the species-level residual means;
+##   * `unique_k`: the default start with trait k's unique log-SD set to -6.
+##
+## The returned fit still keeps the lowest objective, so these starts never
+## replace a better default restart.
+.gllvmTMB_unique_zero_start_logsd <- -6
+
+.gllvmTMB_apply_rank1_block <- function(par, par_name, loadings) {
+  idx <- which(names(par) == par_name)
+  n <- length(loadings)
+  if (!length(idx) || n < 1L) return(par)
+  if (length(idx) == n) {
+    par[idx] <- loadings
+    return(par)
+  }
+  if (length(idx) >= n) {
+    par[idx[seq_len(n)]] <- loadings
+  }
+  par
+}
+
+.gllvmTMB_apply_species_svd_loadings <- function(par, loadings) {
+  n <- length(loadings)
+  if (n < 1L || any(!is.finite(loadings))) return(par)
+  par <- .gllvmTMB_apply_rank1_block(par, "theta_rr_phy", loadings)
+  par <- .gllvmTMB_apply_rank1_block(par, "theta_rr_phy_slope", loadings)
+  idx <- which(names(par) == "theta_rr_kernel")
+  if (length(idx) && length(idx) %% n == 0L) {
+    n_block <- length(idx) / n
+    for (b in seq_len(n_block)) {
+      par[idx[(b - 1L) * n + seq_len(n)]] <- loadings
+    }
+  }
+  par
+}
+
+.gllvmTMB_second_term_start_labels <- function(n_traits) {
+  c("split_svd", paste0("unique", seq_len(n_traits)))
+}
+
+.gllvmTMB_apply_second_term_start <- function(par, label, svd_latent_start,
+                                              theta_idx, species_svd,
+                                              unique_logsd = .gllvmTMB_unique_zero_start_logsd) {
+  if (identical(label, "split_svd")) {
+    if (!is.null(svd_latent_start) && length(theta_idx) == length(svd_latent_start$theta)) {
+      par[theta_idx] <- svd_latent_start$theta
+    }
+    if (!is.null(species_svd)) {
+      par <- .gllvmTMB_apply_species_svd_loadings(par, species_svd$theta)
+    }
+    return(par)
+  }
+  if (grepl("^unique[0-9]+$", label)) {
+    k <- as.integer(sub("^unique", "", label))
+    idx <- which(names(par) == "theta_diag_B")
+    if (is.finite(k) && k >= 1L && k <= length(idx)) {
+      par[idx[k]] <- unique_logsd
+    }
+  }
+  par
+}

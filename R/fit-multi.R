@@ -7332,6 +7332,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     )
   } else NULL
 
+  ## #2293: species-level SVD of the same residuals, used only as an extra
+  ## start when a second covariance term sits next to ordinary unique Psi.
+  species_svd_start <- if (n_species >= 2L && n_traits >= 1L) {
+    .gllvmTMB_svd_latent_start(
+      resid = resid_init, trait_id = trait_id, group_id = species_id,
+      n_traits = n_traits, n_groups = n_species, rank = 1L
+    )
+  } else NULL
+
   ## Phase 2a/2b missing-predictor PARAMETERS. beta_mi / log_sigma_mi are the
   ## Gaussian covariate-model coefficients + log residual SD; x_mis is the
   ## latent vector of missing UNIT-level x values (joins `random`). Phase 2b
@@ -9503,7 +9512,27 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
   }
   n_jitter <- max(1L, control$n_init) - 1L
+  ## #2293: keep n_init, the default start, the svd start and the jittered
+  ## restarts unchanged. When ordinary unique Psi shares the fit with a
+  ## second covariance term, add diversified starts that those restarts miss.
+  second_term_starts <- identical(estimator, "ml") &&
+    !isTRUE(start_provenance$start_from) &&
+    is.null(start_method$method) &&
+    all(family_id_vec == 0L & link_id_vec == 0L) &&
+    isTRUE(use_rr_B) && isTRUE(use_diag_B) &&
+    (isTRUE(use_phylo_rr) || isTRUE(use_phylo_diag) ||
+       isTRUE(use_phylo_latent_slope) || isTRUE(use_diag_species) ||
+       isTRUE(has_kernel_term) || isTRUE(use_spde)) &&
+    "theta_diag_B" %in% names(obj$par)
+  extra_start_labels <- if (isTRUE(second_term_starts)) {
+    labs <- .gllvmTMB_second_term_start_labels(n_traits)
+    if (is.null(svd_latent_start) && is.null(species_svd_start)) {
+      labs <- setdiff(labs, "split_svd")
+    }
+    labs
+  } else character(0)
   start_labels <- c("initial", if (!is.null(svd_restart)) "svd",
+                    extra_start_labels,
                     rep("jitter", n_jitter))
   n_restarts <- length(start_labels)
   restart_history <- vector("list", n_restarts)
@@ -9553,6 +9582,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     jitter_id <- rep(jitter_id, 2L)
     n_restarts <- length(start_labels)
     restart_history <- vector("list", n_restarts)
+    ## #2293 extra starts are defined in the response's own units. The
+    ## tiny-response path already reruns every ordinary restart in SD units.
+    if (length(extra_start_labels)) {
+      keep <- !(start_labels %in% extra_start_labels)
+      start_labels <- start_labels[keep]
+      jitter_id <- jitter_id[keep]
+      in_sd_units <- in_sd_units[keep]
+      n_restarts <- length(start_labels)
+      restart_history <- vector("list", n_restarts)
+    }
     first_env <- list(
       last.par = obj$env$last.par,
       last.par.best = obj$env$last.par.best,
@@ -9586,7 +9625,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         obj$env$value.best <- first_env$value.best
       }
     }
-    par0 <- switch(
+    par0 <- if (start_labels[i] %in% extra_start_labels) {
+      if (identical(start_labels[i], "split_svd") && !is.null(svd_restart)) {
+        lp <- obj$env$last.par.best
+        lp[svd_restart$z_idx] <- svd_restart$z
+        obj$env$last.par.best <- lp
+        obj$env$last.par <- lp
+        obj$env$value.best <- Inf
+      }
+      theta_B_idx <- which(names(par_default) == "theta_rr_B")
+      .gllvmTMB_apply_second_term_start(
+        par_default, start_labels[i], svd_latent_start, theta_B_idx,
+        species_svd_start
+      )
+    } else switch(
       start_labels[i],
       initial = par_default,
       svd = {

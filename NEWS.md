@@ -1,7 +1,5 @@
 # gllvmTMB (development version)
 
-* **New error:** two `latent()` terms on the same grouping, or two `spatial_latent()` terms, now stop with a message. Before, only the first was fitted and the second was ignored without a message, so `latent(..., d = 1) + latent(..., d = 2)` gave the `d = 1` model. Use one term, with `d` set to the total number of latent variables.
-
 * **Faster fits, same model:** simple Gaussian fits, by maximum likelihood or `REML = TRUE`, now use exact second derivatives to search for the optimum. In simulated data with 20 and 40 traits, 200 units and two latent axes, whole default fits with standard errors took a quarter to a sixth of the time with REML, and about half to two thirds with maximum likelihood. This applies to complete, unweighted data with one row per trait and unit and one ordinary `latent()` or `dep()` term as the only covariance term; other fits, and very large ones, are unchanged. Estimates agree up to the optimiser's tolerance. When a small dataset has several local optima, the new search can stop at a different one from before, in either direction; more starts (`n_init`) reduce that risk for both. `gllvmTMBcontrol(gaussian_hessian = FALSE)` gives the earlier search.
 
 * **More starts for small data sets:** simple Gaussian fits that use the exact search and have at most 1000 observations now try 10 starting points by default instead of 3. Small data sets often have several optima, so some fits will reach a higher log-likelihood and give different estimates. `gllvmTMBcontrol(n_init = 3)` gives the previous number of starts.
@@ -11,6 +9,8 @@
 * **Changed results:** a `phylo_vcv` or `phylo_tree` supplied to `compare_dep_vs_two_psi()` or `compare_indep_vs_two_psi()` now replaces the phylogeny stored on the fit, as the help says. A matrix supplied for a fit made with a tree used to be ignored. Older fits without a stored phylogeny used to stop even when one was supplied, and now work.
 
 * A random-effect or covariance-structure term with a minus sign, such as `- (1 | batch)` or `- latent(...)`, now stops with an error (class `gllvmTMB_subtracted_covstruct`). It used to be added to the model as if written with `+`.
+
+* **New error:** two `latent()` terms on the same grouping, or two `spatial_latent()` terms, now stop with a message. Before, only the first was fitted and the second was ignored without a message, so `latent(..., d = 1) + latent(..., d = 2)` gave the `d = 1` model. Use one term, with `d` set to the total number of latent variables.
 
 * A prior table row that names a `trait` or `kernel` for anything other than `unique_variance` now stops with an error. On loading rows the choice used to be ignored, and the prior was applied to all of them.
 

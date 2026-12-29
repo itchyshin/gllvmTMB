@@ -64,11 +64,11 @@ results do not establish reliability for those data.
 
 ## Choose a model within the evidence
 
-**Development documentation (0.8.0.9000).** This page follows the current
-GitHub development branch. Its validation results and capabilities include
-changes added after the bounded 0.7.1 source was prepared for CRAN, so some
-material is absent from that snapshot. If you use 0.7.1, consult the help and
-vignette installed with that version (`?gllvmTMB` and `vignette("gllvmTMB")`).
+**Development documentation.** This page follows the current GitHub development
+branch. Its validation results and capabilities may include changes added after
+the current CRAN release, so some material may be absent from the CRAN package.
+If you use the CRAN release, consult the help and vignette installed with that
+version (`?gllvmTMB` and `vignette("gllvmTMB")`).
 
 This page separates three practical decisions:
 

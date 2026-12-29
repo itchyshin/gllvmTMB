@@ -100,6 +100,14 @@ testthat::test_that("README gives the current installation route", {
   testthat::expect_false(grepl(
     "The released package is available from CRAN", text, fixed = TRUE
   ))
+  testthat::expect_false(grepl(
+    "CRAN \\(currently [0-9]+\\.[0-9]+", text, perl = TRUE
+  ))
+  testthat::expect_match(
+    text,
+    "Install the released version from CRAN:",
+    fixed = TRUE
+  )
   testthat::expect_match(
     text,
     'pak::pak\\("itchyshin/gllvmTMB"\\)',

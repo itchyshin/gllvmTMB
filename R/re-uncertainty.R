@@ -212,6 +212,15 @@ getREsd <- function(
     isTRUE(fit$integrated_gaussian_diag_B)
   par_names <- if (integrated) names(sd_rep$value) else names(sd_rep$par.random)
   idx <- which(par_names == if (integrated) "s_B_conditional_mean" else spec$par_name)
+  if (length(idx) == 0L && integrated &&
+      isTRUE(fit$tmb_data$report_cell_mean_se == 0)) {
+    if (isTRUE(sd_rep$pdHess)) {
+      sd_rep <- .gllvmTMB_cell_mean_sdreport(fit)
+      idx <- which(names(sd_rep$value) == "s_B_conditional_mean")
+    } else {
+      idx <- seq_len(spec$nrow * spec$ncol) # every standard error is NA below
+    }
+  }
   if (length(idx) == 0L) {
     if (integrated) {
       cli::cli_abort("The sdreport lacks the reconstructed Gaussian cell means.")
@@ -288,4 +297,27 @@ getREsd <- function(
     ), class = "gllvmTMB_getREsd_block_mismatch")
   }
   matrix(se_vec, nrow = spec$nrow, ncol = spec$ncol)
+}
+
+## The fit leaves the standard errors of its reconstructed Gaussian cell means
+## to this call. The fitted covariance is reused, and the TMB object is put
+## back as it was.
+.gllvmTMB_cell_mean_sdreport <- function(fit) {
+  obj <- fit$tmb_obj
+  env <- obj$env
+  old <- list(data = env$data, last.par = env$last.par,
+              last.par.best = env$last.par.best, value.best = env$value.best)
+  on.exit(for (nm in names(old)) assign(nm, old[[nm]], envir = env))
+  env$data$report_cell_mean_se <- 1L
+  par <- fit$opt$par
+  tryCatch(
+    TMB::sdreport(obj, par.fixed = par,
+                  hessian.fixed = solve(fit$sd_report$cov.fixed),
+                  getReportCovariance = FALSE),
+    error = function(e) cli::cli_abort(c(
+      "{.fn getREsd} could not compute the standard errors of the cell effects.",
+      "x" = "TMB reported: {conditionMessage(e)}",
+      ">" = "Refit the model in this session, then call {.fn getREsd} again."
+    ), class = "gllvmTMB_getREsd_cell_failed")
+  )
 }

@@ -8618,6 +8618,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Gaussian convolution.  Retain the observation residual and leave B-tier
   ## integration to its normal eligibility rule.
   tmb_data$integrate_gaussian_diag_B <- as.integer(integrated_gaussian_diag_B)
+  ## Only getREsd() needs these standard errors; it asks for them itself.
+  tmb_data$report_cell_mean_se <- 0L
   if (integrated_gaussian_diag_B) {
     tmb_map$s_B <- factor(rep(NA_integer_, length(tmb_params$s_B)))
   }

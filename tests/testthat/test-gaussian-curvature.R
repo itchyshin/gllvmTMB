@@ -312,3 +312,31 @@ test_that("constrained refits use as many starts as the fit they are compared wi
   suppressMessages(suppressWarnings(loading_profile(with_se, n_grid = 3L)))
   expect_true(length(used) > 0L && all(used == 10L))
 })
+
+test_that("cell standard errors are worked out on request and match the full report", {
+  data <- curvature_data(p = 4L, n = 30L)
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    y ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+    data = data, trait = "trait", unit = "unit"
+  )))
+  expect_true(fit$integrated_gaussian_diag_B)
+  expect_false("s_B_conditional_mean" %in% names(fit$sd_report$value))
+
+  full_data <- fit$tmb_data
+  full_data$report_cell_mean_se <- 1L
+  full <- fit
+  obj <- TMB::MakeADFun(full_data, fit$tmb_params, map = fit$tmb_map,
+                        random = "z_B", DLL = "gllvmTMB", silent = TRUE)
+  full$sd_report <- TMB::sdreport(obj, par.fixed = fit$opt$par,
+                                  getReportCovariance = FALSE)
+  before <- fit$tmb_obj$env$last.par
+  on_request <- getREsd(fit, "diag_unit")
+  expect_equal(on_request, getREsd(full, "diag_unit"), tolerance = 1e-5)
+  expect_identical(fit$tmb_obj$env$last.par, before)
+  expect_equal(as.numeric(fit$tmb_obj$env$data$report_cell_mean_se), 0)
+
+  flat <- fit
+  flat$sd_report$pdHess <- FALSE
+  expect_warning(none <- getREsd(flat, "diag_unit"), "not positive-definite")
+  expect_true(all(is.na(none)) && identical(dim(none), dim(on_request)))
+})

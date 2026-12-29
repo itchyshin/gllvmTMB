@@ -254,3 +254,31 @@
   plain$gaussian_hessian <- "fallback"
   plain
 }
+
+## Small data sets often have several optima, and the exact search makes extra
+## starts cheap. An `n_init` the user gave, or one set by an internal refit, is
+## kept. Evidence for the limits: dev/aireml-timing/.
+.gllvmTMB_small_data_starts <- function(control, n_traits, n_units) {
+  untouched <- !isTRUE(control$n_init_explicit) && identical(control$n_init, 3L)
+  if (untouched && n_traits * n_units <= 1000) 10L else control$n_init
+}
+
+## Starts a fit used, leaving out the extra SVD start.
+.gllvmTMB_starts_used <- function(history) {
+  sum(grepl("^(initial|jitter)", history$start_label) &
+        !grepl("(sd units)", history$start_label, fixed = TRUE))
+}
+
+## A constrained refit is compared with the fit it came from, so it gets at
+## least as many starts: too few could stop short and inflate the difference.
+.gllvmTMB_match_starts <- function(control, fit) {
+  if (!isTRUE(control$n_init_explicit)) {
+    control$n_init <- max(control$n_init, .gllvmTMB_starts_used(fit$restart_history))
+  }
+  control
+}
+
+## The `n_init` to suggest to someone whose fit needs more starts.
+.gllvmTMB_more_starts <- function(history) {
+  if (.gllvmTMB_starts_used(history) < 5L) 5L else 20L
+}

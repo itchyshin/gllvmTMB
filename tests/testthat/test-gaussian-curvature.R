@@ -389,3 +389,35 @@ test_that("standard_errors() gives exactly the standard errors of the fit", {
     expect_identical(later$sd_report$sd, now$sd_report$sd)
   }
 })
+
+test_that("the closed-form objective matches TMB and an unconfirmed search is refused", {
+  for (REML in c(FALSE, TRUE)) {
+    fit <- collapse_fit(1, REML = REML)
+    env <- fit$tmb_obj$env
+    spec <- .gllvmTMB_gaussian_curvature_setup(
+      fit$tmb_obj, data = fit$tmb_data, map = fit$tmb_map,
+      parameters = fit$tmb_params,
+      random = unique(names(env$last.par)[env$random]),
+      REML = REML, estimator = "ml", control = fit$control
+    )
+    withr::local_seed(4)
+    gap <- replicate(5, {
+      par <- fit$opt$par + rnorm(length(fit$opt$par), 0, 0.2)
+      as.numeric(fit$tmb_obj$fn(par)) - .gllvmTMB_gaussian_objective(par, spec)
+    })
+    expect_lt(diff(range(gap)), 1e-6)
+
+    args <- list(start = fit$opt$par + 0.1, objective = fit$tmb_obj$fn,
+                 gradient = fit$tmb_obj$gr)
+    found <- .gllvmTMB_run_nlminb_closed(args, spec)
+    expect_equal(found$objective, fit$opt$objective, tolerance = 1e-8)
+
+    ## A TMB objective or gradient that disagrees at the end sends it back.
+    off <- args
+    off$objective <- function(par) fit$tmb_obj$fn(par) + 0.01 * sum(par^2)
+    expect_null(.gllvmTMB_run_nlminb_closed(off, spec))
+    off <- args
+    off$gradient <- function(par) fit$tmb_obj$gr(par) + 0.01
+    expect_null(.gllvmTMB_run_nlminb_closed(off, spec))
+  }
+})

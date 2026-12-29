@@ -168,6 +168,12 @@
 # One observation per site and trait. The unique normals separate conditional
 # on the shared score, so the integration uses p*k^2 evaluations per site.
 .aghq_poisson_unique_objective <- function(data, par, grid) {
+  .aghq_poisson_unique_integrator(data, par, grid, holdout = NULL)
+}
+
+# NULL requests only the scalar objective. A logical holdout vector requests
+# conditional moments at fixed parameters, using exactly the same adaptation.
+.aghq_poisson_unique_integrator <- function(data, par, grid, holdout) {
   panel <- .aghq_poisson_check_data(data)
   layout <- .aghq_poisson_check_par(par, panel$p, panel$n_fixed)
   grid <- .aghq_poisson_check_grid(grid)
@@ -176,6 +182,9 @@
   cell <- panel$cell
   Y <- numeric(panel$size)
   Y[cell] <- as.vector(data$y)
+  moments <- !is.null(holdout)
+  hidden <- if (moments) cell[holdout] else integer()
+  Y[hidden] <- 0
   fixed <- layout$fixed
   loading <- layout$loading
   diagonal <- layout$diagonal
@@ -221,19 +230,32 @@
     sd <- exp(par[diagonal])
     if (any(!is.finite(c(base, lambda, sd)))) return(Inf)
 
-    outer_density <- function(shared) {
+    sigma <- rep(sd, each = n)
+    sigma[hidden] <- 0
+    active <- sigma > 0
+    outer_density <- function(shared, collect = FALSE) {
       eta <- base + rep(lambda, each = n) * rep(shared, p)
-      sigma <- rep(sd, each = n)
       if (any(!is.finite(eta))) return(rep(-Inf, n))
+      if (collect) predictor <- eta
+      eta[hidden] <- 0
       # Solve v + sigma*exp(eta + sigma*v) = sigma*y. The
       # zero-Psi limit avoids solving a disappearing random effect.
       z <- numeric(length(Y))
-      active <- sigma > 0
       if (any(active)) {
         # Start from an upper bound on the root, so Newton steps
         # decrease monotonically for this convex score equation.
         z[active] <- pmin(sigma[active] * Y[active],
           pmax(0, (log(pmax(Y[active], 1)) - eta[active]) / sigma[active]))
+        # At a large positive predictor, starting at zero can cost one
+        # iteration per log unit. A tighter upper bound follows from
+        # exp(eta + sigma*z) = y - z/sigma: when log rate >= 0 its
+        # RHS is at most y + eta/sigma^2. Otherwise zero bounds log rate.
+        # Retain the objective's rejection of overflow-scale trial means.
+        high <- active & eta > 0 & eta <= log(.Machine$double.xmax)
+        if (any(high)) {
+          bound <- log(pmax(1, Y[high] + eta[high] / sigma[high]^2))
+          z[high] <- pmin(z[high], (bound - eta[high]) / sigma[high])
+        }
       }
       for (i in seq_len(60L)) {
         mean <- exp(eta + sigma * z)
@@ -252,7 +274,11 @@
           u^2 / 2 - normal_constant + grid$logw[j]
       })
       col_total <- log_sum(terms) + log(scale)
-      rowSums(matrix(col_total, n, p)) + stats::dnorm(shared, log = TRUE)
+      col_total[hidden] <- 0
+      density <- rowSums(matrix(col_total, n, p)) + stats::dnorm(shared, log = TRUE)
+      if (!collect) return(density)
+      .aghq_poisson_inner_moments(density, shared, predictor, sigma,
+                                  z, scale, nodes, terms)
     }
     # Golden-section searches share the density evaluations across sites.
     lo <- rep(-12, n)
@@ -284,6 +310,14 @@
                     outer_density(mode - step)) / step^2
     if (any(!is.finite(curvature) | curvature <= 0 | abs(mode) > 11.9)) return(Inf)
     scale <- 1 / sqrt(curvature)
+    if (moments) {
+      rows <- lapply(nodes, function(node) {
+        outer_density(mode + scale * node, collect = TRUE)
+      })
+      if (!all(vapply(rows, is.list, logical(1)))) return(Inf)
+      return(.aghq_poisson_outer_moments(rows, grid$logw, scale, hidden,
+                                         matrix(base, n, p), lambda, sd))
+    }
     terms <- lapply(seq_len(k), function(j) {
       outer_density(mode + scale * nodes[j]) + grid$logw[j]
     })

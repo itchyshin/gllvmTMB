@@ -34,7 +34,7 @@ Fits before the change, in one simulated Gaussian data set:
 | `phylo_indep()`, `phylo_dep()` or `animal_indep()` repeated exactly | already an error |
 
 - With all eight of today's branches merged, 300 pairs of terms were fitted in both orders on one Gaussian data set. No term was ignored, and the order made no difference.
-- The full test suite ran on Linux: 1,101 files, 49,556 checks pass. Two files fail, `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, and both fail the same way on `main`'s code. 939 checks were skipped; the scan of formulas covers those files too.
+- The full test suite ran on Linux: 1,101 files, 49,556 checks pass. In that run two files failed, `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, because the test copy had no git history. Rerun from a real git clone, both pass on `main` and on this branch. 939 checks were skipped; the scan of formulas covers those files too.
 - `R CMD check --as-cran`, without tests or vignettes: 0 errors, 1 warning (tests use `cluster` and `survival`, which `DESCRIPTION` does not list; also on `main`), 3 notes.
 
 ## 5. Tests of the Tests

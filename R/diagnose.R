@@ -819,6 +819,50 @@
   list(rank = rank, dimension = dimension)
 }
 
+## One covariance term is a p x p matrix, so it holds at most p(p + 1)/2
+## quantities, whatever else is in the model. A term with more free parameters
+## than that has directions along which the likelihood does not change.
+## Kernel, spatial, temporal and random-slope terms are not counted. Neither is
+## a unit-level term with latent-score predictors, whose loadings also enter
+## the mean.
+.gllvmTMB_covariance_counts <- function(object) {
+  free <- names(object$opt$par)
+  count <- function(...) sum(free %in% c(...))
+  p <- object$tmb_data$n_traits
+  tiers <- list(
+    if (!isTRUE(object$use$lv_B)) {
+      list(term = "unit", loadings = "theta_rr_B", unique = "theta_diag_B")
+    },
+    list(term = "unit_obs", loadings = "theta_rr_W", unique = "theta_diag_W"),
+    list(term = "phylo", loadings = "theta_rr_phy", unique = "log_sd_phy_diag")
+  )
+  out <- list()
+  for (tier in tiers) {
+    if (is.null(tier) || count(tier$loadings) == 0L) next
+    n_par <- count(tier$loadings, tier$unique)
+    residual <- identical(tier$term, "unit") &&
+      .gllvmTMB_residual_in_unit_term(object)
+    out[[length(out) + 1L]] <- list(
+      term = tier$term,
+      parameters = n_par + if (residual) count("log_sigma_eps") else 0L,
+      limit = p * (p + 1) / 2,
+      residual = residual
+    )
+  }
+  out
+}
+
+## With one Gaussian row per trait and unit and equal weights, the residual
+## variance only adds to the diagonal of the unit-level covariance.
+.gllvmTMB_residual_in_unit_term <- function(object) {
+  dat <- object$tmb_data
+  weights <- dat$weights_i
+  all(dat$family_id_vec == 0L) &&
+    !isTRUE(object$use$equalto) &&
+    (is.null(weights) || length(unique(as.numeric(weights))) <= 1L) &&
+    !anyDuplicated(paste(dat$trait_id, dat$site_id))
+}
+
 .gllvmTMB_report_matrix <- function(object, name) {
   x <- object$report[[name]]
   if (is.null(x) || length(x) == 0L) {
@@ -1945,6 +1989,15 @@
 #' known-DGP simulations will decide when broader interval or
 #' rank-selection claims can move beyond diagnostic status.
 #'
+#' The `covariance_parameters_*` rows count the free parameters of a
+#' `latent()`, `dep()` or phylogenetic term. A covariance matrix for `p` traits
+#' has only `p(p + 1)/2` distinct entries, so a term with more parameters than
+#' that cannot be determined by any amount of data. For example, four traits
+#' with `latent(d = 2)` have 11 parameters for 10 entries. The covariance
+#' itself can still be estimated, but its split into loadings and unique
+#' variances cannot. A pass does not show that the model is well estimated.
+#' Kernel, spatial, temporal and random-slope terms are not counted.
+#'
 #' For a Gaussian fit whose only random effect is one
 #' `spatial_indep()` field, the `spatial_no_field_plateau` row
 #' is `"FAIL"` when the range and field scales never left their starting
@@ -2405,6 +2458,31 @@ check_gllvmTMB <- function(
       }
     )
   )
+
+  for (tier in if (is_mspl) list() else .gllvmTMB_covariance_counts(object)) {
+    too_many <- tier$parameters > tier$limit
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      paste0("covariance_parameters_", tier$term),
+      if (too_many) "WARN" else "PASS",
+      tier$parameters,
+      paste0("<= ", tier$limit),
+      paste0(
+        "free parameters of this covariance term",
+        if (tier$residual) " and the residual variance", ", against the ",
+        "number of distinct entries in its trait-by-trait covariance matrix",
+        if (too_many) {
+          "; different values of these parameters fit the data equally well"
+        }
+      ),
+      if (!too_many) {
+        "none needed; this count alone does not show that every parameter is well estimated"
+      } else if (tier$residual) {
+        "do not interpret the loadings, unique variances or residual variance separately; lower d, use unique = FALSE, or measure units more than once"
+      } else {
+        "do not interpret the loadings or unique variances separately; lower d, use unique = FALSE, or add traits"
+      }
+    )))
+  }
 
   if (isTRUE(health$premature_termination)) {
     rows <- c(rows, list(.gllvmTMB_check_row(

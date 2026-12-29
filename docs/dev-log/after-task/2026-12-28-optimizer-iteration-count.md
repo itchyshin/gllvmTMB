@@ -24,7 +24,8 @@
 
 - The new test: 4 failures on `main`'s code, none after the fix.
 - The 100 test files that mention iterations, passes, evaluations or restarts: all finished. The only failures are 9 in `test-gapclose-parity-ledger.R`, which fails the same way on `main`.
-- The full suite and `R CMD check` were not run for this branch.
+- Full suite, one process per file: 1100 files, 49,474 passes and 15 failures in four files that also fail on `main`.
+- `R CMD check` was not run for this branch.
 
 ## 5. Tests of the Tests
 

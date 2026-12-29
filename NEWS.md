@@ -1,5 +1,7 @@
 # gllvmTMB (development version)
 
+* `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).
+
 * **Changed predictions:** `predict()` with `newdata` now includes the random slopes of `phylo_latent(1 + x | species)` and `animal_latent(1 + x | id)`. Before, it left them out, with a warning, so those predictions should be recomputed. Species not in the fit get no phylogenetic contribution. With `unique = TRUE` the separate companion slope part is still left out, and `predict()` still warns (refs #1138).
 
 * **Changed results:** a `phylo_vcv` or `phylo_tree` supplied to `compare_dep_vs_two_psi()` or `compare_indep_vs_two_psi()` now replaces the phylogeny stored on the fit, as the help says. A matrix supplied for a fit made with a tree used to be ignored. Older fits without a stored phylogeny used to stop even when one was supplied, and now work.

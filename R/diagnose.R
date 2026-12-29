@@ -777,7 +777,8 @@
 ## Gaussian latent Heywood / near-zero uniqueness screen (Refs #2289).
 ## Evaluates each eligible rank-deficient latent tier ("unit" / "unit_obs") on
 ## Gaussian traits (family_id == 0L). A trait is flagged when its uniqueness
-## u / (s + u) < uniqueness_thresh (equivalently communality > 1 - uniqueness_thresh).
+## share psi_j / (lambda_j'lambda_j + psi_j + sigma_eps^2) < uniqueness_thresh
+## (or sigma_eps^2 / (lambda_j'lambda_j + sigma_eps^2) when unique = FALSE).
 .gllvmTMB_heywood_uniqueness_tiers <- function(
   object,
   uniqueness_thresh = 1e-3
@@ -831,6 +832,32 @@
     }
     if (!length(gauss_idx)) next
 
+    eps_below_tier <- identical(sp$code, "B") &&
+      (isTRUE(use$rr_W) || isTRUE(use$diag_W))
+    eps_var <- NA_real_
+    if (!eps_below_tier) {
+      known_eps <- object$known_sigma_eps
+      has_known_eps <- is.numeric(known_eps) &&
+        length(known_eps) == 1L &&
+        is.finite(known_eps) &&
+        known_eps > 0
+      if (!.gllvmTMB_sigma_eps_mapped_off(object) || has_known_eps) {
+        sigma_eps <- as.numeric(rep$sigma_eps %||% numeric(0L))
+        if (!length(sigma_eps)) {
+          par <- object$opt$par %||% numeric(0L)
+          idx <- which(names(par) == "log_sigma_eps")
+          if (length(idx)) sigma_eps <- exp(unname(par[idx]))
+        }
+        if (!length(sigma_eps) && has_known_eps) {
+          sigma_eps <- known_eps
+        }
+        if (length(sigma_eps) && is.finite(sigma_eps[[1L]]) &&
+            sigma_eps[[1L]] >= 0) {
+          eps_var <- sigma_eps[[1L]]^2
+        }
+      }
+    }
+
     if (sp$diag) {
       sd_vec <- as.numeric(rep[[sp$sd_name]] %||% numeric(0L))
       if (length(sd_vec) < n_tr) next
@@ -840,39 +867,17 @@
       }
       if (!length(gauss_idx)) next
       uniq_var <- sd_vec^2
+      extra_eps <- if (is.finite(eps_var)) eps_var else 0
     } else {
-      if (identical(sp$code, "B") &&
-          (isTRUE(use$rr_W) || isTRUE(use$diag_W))) {
-        next
-      }
-      known_eps <- object$known_sigma_eps
-      has_known_eps <- is.numeric(known_eps) &&
-        length(known_eps) == 1L &&
-        is.finite(known_eps) &&
-        known_eps > 0
-      if (.gllvmTMB_sigma_eps_mapped_off(object) && !has_known_eps) {
-        next
-      }
-      sigma_eps <- as.numeric(rep$sigma_eps %||% numeric(0L))
-      if (!length(sigma_eps)) {
-        par <- object$opt$par %||% numeric(0L)
-        idx <- which(names(par) == "log_sigma_eps")
-        if (length(idx)) sigma_eps <- exp(unname(par[idx]))
-      }
-      if (!length(sigma_eps) && has_known_eps) {
-        sigma_eps <- known_eps
-      }
-      if (!length(sigma_eps) || !is.finite(sigma_eps[[1L]]) ||
-          sigma_eps[[1L]] < 0) {
-        next
-      }
-      uniq_var <- rep(sigma_eps[[1L]]^2, n_tr)
+      if (eps_below_tier || !is.finite(eps_var)) next
+      uniq_var <- rep(eps_var, n_tr)
+      extra_eps <- 0
     }
 
     shared_var <- rowSums(Lam^2)
     s <- shared_var[gauss_idx]
     u <- uniq_var[gauss_idx]
-    tot <- s + u
+    tot <- s + u + extra_eps
     ok <- is.finite(s) & is.finite(u) & s > 0 & tot > 0
     if (!any(ok)) next
     gauss_idx <- gauss_idx[ok]

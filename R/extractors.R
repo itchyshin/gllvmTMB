@@ -216,12 +216,16 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
 #' ## Caveat: communality with no-Psi fits
 #'
 #' If the fit uses `latent(..., unique = FALSE)` at the requested
-#' level, then \eqn{\boldsymbol\Psi = \mathbf 0} and `c_t^2 = 1` for
-#' every trait. This is mathematically correct for the no-residual
-#' subset but tells you nothing about trait integration. The
-#' [extract_Sigma()] advisory message will fire to flag this. To get
-#' meaningful communalities, use ordinary `latent()` with the default
-#' `unique = TRUE`.
+#' level, then \eqn{\boldsymbol\Psi = \mathbf 0}. For Gaussian and
+#' lognormal traits (when no lower within-unit tier sits below `"unit"`
+#' and `sigma_eps` is not mapped off), `extract_communality()` adds the
+#' shared observation residual `sigma_eps^2` to the denominator so
+#' `c_t^2 = lambda_t^2 / (lambda_t^2 + sigma_eps^2)` remains meaningful
+#' rather than collapsing to `1`. For other families without a link
+#' residual (or when `sigma_eps` is mapped off), `c_t^2 = 1` for every
+#' trait and the [extract_Sigma()] advisory message flags that the tier
+#' is latent-only. Use ordinary `latent()` with the default
+#' `unique = TRUE` for per-trait uniqueness.
 #'
 #' For non-Gaussian fits the per-trait link-implicit residual (e.g.
 #' \eqn{\pi^2/3} for binomial logit, \eqn{\log(1 + 1/\hat\mu)} for Poisson

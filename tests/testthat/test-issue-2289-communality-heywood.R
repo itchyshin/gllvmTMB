@@ -4,7 +4,7 @@
 .collect_msgs_2289 <- function(expr) {
   msgs <- character()
   val <- NULL
-  utils::capture.output(
+  out <- utils::capture.output(
     val <- withCallingHandlers(
       expr,
       message = function(m) {
@@ -13,7 +13,7 @@
       }
     )
   )
-  list(value = val, messages = msgs)
+  list(value = val, messages = msgs, output = out)
 }
 
 .make_mock_heywood_obj_2289 <- function(
@@ -310,4 +310,33 @@ test_that("survival::pbc repro flags platelet Heywood and returns non-trivial co
   expect_false(any(grepl("Fit looks healthy", dx_verb$messages, fixed = TRUE)))
   expect_identical(sum(grepl("is latent-only", dx_verb$messages, fixed = TRUE)), 1L)
   expect_true(any(grepl("platelet", dx_verb$value$hints, fixed = TRUE)))
+  expect_true(any(grepl("Heywood", dx_verb$output, fixed = TRUE)))
+  expect_true(any(grepl("platelet", dx_verb$output, fixed = TRUE)))
+  expect_true(any(grepl("platelet", dx_verb$value$sanity$heywood_uniqueness, fixed = TRUE)))
+})
+
+test_that("Heywood cut uses uniqueness share psi_j / (lambda_j'lambda_j + psi_j + sigma_eps^2)", {
+  ## Construct a unique = TRUE case where psi_j / (s + psi_j) > 1e-3,
+  ## while psi_j / (s + psi_j + sigma_eps^2) < 1e-3.
+  Lam <- matrix(c(1.0, 0.5, 0.4), ncol = 1L)
+  psi1 <- 0.0012
+  sd1 <- sqrt(psi1)
+  sigma_eps <- 1.0
+  obj <- .make_mock_heywood_obj_2289(
+    Lam, sigma_eps = sigma_eps, sd_B = c(sd1, 0.5, 0.5), diag_B = TRUE
+  )
+  tiers <- gllvmTMB:::.gllvmTMB_heywood_uniqueness_tiers(obj)
+  expect_length(tiers, 1L)
+  expected_u1 <- psi1 / (1.0^2 + psi1 + sigma_eps^2)
+  expect_equal(unname(tiers[[1L]]$uniqueness[["t1"]]), expected_u1, tolerance = 1e-12)
+  expect_true(isTRUE(tiers[[1L]]$flagged[["t1"]]))
+  expect_false(isTRUE(tiers[[1L]]$flagged[["t2"]]))
+
+  ## Same raw psi1 = 0.0012 on a smaller-scale trait (s = 0.04, sigma_eps = 0.2)
+  ## has uniqueness share > 1e-3 and must NOT fire.
+  Lam_small <- matrix(c(0.2, 0.2, 0.2), ncol = 1L)
+  obj_small <- .make_mock_heywood_obj_2289(
+    Lam_small, sigma_eps = 0.2, sd_B = c(sd1, 0.2, 0.2), diag_B = TRUE
+  )
+  expect_null(gllvmTMB:::.gllvmTMB_heywood_uniqueness_params(obj_small))
 })

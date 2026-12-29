@@ -3781,6 +3781,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       .inform_phylo_species_diag(site, species)
     }
   }
+  ## Same gap without a phylogenetic term: neither slot above exists, so
+  ## `latent()` lost its loadings and `dep()` vanished without a message.
+  if (any(kinds == "rr" & groupings == species) &&
+      !(species %in% c(site, ss_name))) {
+    cli::cli_abort(c(
+      "{.fn latent} and {.fn dep} are not available on {.val {species}}, the {.arg cluster} grouping.",
+      "i" = "Only separate trait variances can be fitted there, with no covariance between traits.",
+      ">" = "For those variances, use {.code indep(0 + trait | {species})}.",
+      ">" = "For covariance between traits at this level, fit {.code latent(0 + trait | {species}, d = K)} with {.code unit = \"{species}\"}."
+    ), class = "gllvmTMB_cluster_covariance")
+  }
   ## cluster2 foot-gun guard: the engine has no reduced-rank (rr / latent)
   ## slot at the cluster2 tier -- it is diagonal-only (a renamed copy of
   ## the diag_species block). Mirror the cluster-tier `rr | species`

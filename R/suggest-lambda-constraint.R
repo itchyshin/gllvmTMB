@@ -76,11 +76,12 @@
 #'       entry to 0, i.e. `M[i, j] = 0` for `j > i`. Removes the
 #'       rotational ambiguity completely. Pins `K(K-1)/2` entries.}
 #'     \item{`"pin_top_one"`}{Single-anchor convention: `M[1, 1] = 1`,
-#'       rest `NA`. Opt-in only, and not a scale choice: the latent axes
-#'       already have unit variance, so the `+1` is an extra restriction
-#'       that removes a free parameter and can bias the other loadings and
-#'       unique variances (a worse log-likelihood that no check flags,
-#'       #1585). It also does NOT remove rotational ambiguity.}
+#'       rest `NA`. Opt-in only; emits a warning when chosen. A `+1` anchor
+#'       is an extra restriction, not a scale choice: the latent axes already
+#'       have unit variance, so pinning a loading at 1 removes a free
+#'       parameter and can bias the other loadings and unique variances (a
+#'       worse log-likelihood that no check flags). It also does NOT remove
+#'       rotational ambiguity.}
 #'     \item{`"none"`}{All-`NA` matrix -- no pins. Useful if you plan to
 #'       rotate the fitted loadings after fitting instead.}
 #'   }
@@ -358,6 +359,11 @@ suggest_lambda_constraint <- function(
       )
     }
   } else if (convention == "pin_top_one") {
+    cli::cli_warn(c(
+      "{.code convention = \"pin_top_one\"} pins {.code M[1, 1] = 1}, which adds an extra restriction rather than setting a scale.",
+      "i" = "Latent axes in {.fn gllvmTMB} already have unit variance, so a {.code +1} anchor removes a free parameter and can bias the other loadings and unique variances.",
+      ">" = "Use {.code convention = \"lower_triangular\"} (the default) or {.code \"none\"} unless you intentionally want that restriction."
+    ))
     M[1L, 1L] <- 1
     n_pins <- 1L
     note <- paste0(

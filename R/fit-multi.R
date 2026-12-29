@@ -572,7 +572,8 @@
   )
 }
 
-.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau, ...) {
+.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau,
+                                             exact_hessian = NULL, ...) {
   H <- .gllvmTMB_loading_ridge_hessian(obj, par, ridge_tau)
   has_fixed_prior <- !is.null(obj$fixed_effect_priors)
   has_kernel_psi_prior <- !is.null(obj$kernel_psi_sd_prior)
@@ -582,7 +583,10 @@
       obj$he(par)
     } else stats::optimHess(par, obj$fn, obj$gr)
   }
-  ans <- TMB::sdreport(obj, par.fixed = par, hessian.fixed = H, ...)
+  ## NULL lets TMB difference the gradient, which costs two gradients per
+  ## parameter.
+  ans <- TMB::sdreport(obj, par.fixed = par,
+                       hessian.fixed = H %||% exact_hessian, ...)
   if (is.matrix(ans$cov.fixed) && is.null(rownames(ans$cov.fixed)) &&
       nrow(ans$cov.fixed) == length(par) && !is.null(names(par))) {
     dimnames(ans$cov.fixed) <- list(names(par), names(par))
@@ -8614,6 +8618,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Gaussian convolution.  Retain the observation residual and leave B-tier
   ## integration to its normal eligibility rule.
   tmb_data$integrate_gaussian_diag_B <- as.integer(integrated_gaussian_diag_B)
+  ## Only getREsd() needs these standard errors; it asks for them itself.
+  tmb_data$report_cell_mean_se <- 0L
   if (integrated_gaussian_diag_B) {
     tmb_map$s_B <- factor(rep(NA_integer_, length(tmb_params$s_B)))
   }
@@ -10997,6 +11003,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## variances suffice for getREsd(); avoid allocating their dense joint
       ## report covariance while retaining all fixed-parameter covariance.
       .gllvmTMB_sdreport_loading_ridge(obj, opt$par, aghq_info$ridge_tau,
+                    exact_hessian = if (identical(opt$gaussian_hessian, "used")) {
+                      .gllvmTMB_exact_hessian(opt$par, gaussian_curvature)
+                    },
                     getJointPrecision = FALSE,
                     getReportCovariance = !integrated_gaussian_diag_B),
       error = function(e) {
@@ -11484,6 +11493,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         warm_sdreport_error <- NULL
         warm_sd_report <- tryCatch(
           .gllvmTMB_sdreport_loading_ridge(obj, warm_opt$par, aghq_info$ridge_tau,
+                        exact_hessian = if (identical(warm_opt$gaussian_hessian, "used")) {
+                          .gllvmTMB_exact_hessian(warm_opt$par, gaussian_curvature)
+                        },
                         getJointPrecision = FALSE,
                         getReportCovariance = !integrated_gaussian_diag_B),
           error = function(e) {

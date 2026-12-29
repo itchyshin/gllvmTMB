@@ -3623,8 +3623,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   refuses them. Ignored when `engine = "tmb"`.
 #' @param gaussian_hessian If `TRUE` (default), simple Gaussian fits, by
 #'   maximum likelihood or `REML = TRUE`, are optimised with exact second
-#'   derivatives, which takes far fewer steps. The model and its likelihood do
-#'   not change. It applies to a complete, unweighted Gaussian response with one
+#'   derivatives, which takes far fewer steps. When that search is used, the
+#'   standard errors use the same exact derivatives instead of finite
+#'   differences. The model and its likelihood do not change. It applies to a complete, unweighted Gaussian response with one
 #'   row per trait and unit, whose only covariance term is an ordinary
 #'   `latent()` or `dep()`, fitted with the `"nlminb"` optimiser and no prior,
 #'   penalty, fixed loading, bound or scaling. Every other fit, and a very large

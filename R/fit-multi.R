@@ -572,7 +572,8 @@
   )
 }
 
-.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau, ...) {
+.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau,
+                                             exact_hessian = NULL, ...) {
   H <- .gllvmTMB_loading_ridge_hessian(obj, par, ridge_tau)
   has_fixed_prior <- !is.null(obj$fixed_effect_priors)
   has_kernel_psi_prior <- !is.null(obj$kernel_psi_sd_prior)
@@ -582,7 +583,10 @@
       obj$he(par)
     } else stats::optimHess(par, obj$fn, obj$gr)
   }
-  ans <- TMB::sdreport(obj, par.fixed = par, hessian.fixed = H, ...)
+  ## NULL lets TMB difference the gradient, which costs two gradients per
+  ## parameter.
+  ans <- TMB::sdreport(obj, par.fixed = par,
+                       hessian.fixed = H %||% exact_hessian, ...)
   if (is.matrix(ans$cov.fixed) && is.null(rownames(ans$cov.fixed)) &&
       nrow(ans$cov.fixed) == length(par) && !is.null(names(par))) {
     dimnames(ans$cov.fixed) <- list(names(par), names(par))
@@ -10997,6 +11001,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## variances suffice for getREsd(); avoid allocating their dense joint
       ## report covariance while retaining all fixed-parameter covariance.
       .gllvmTMB_sdreport_loading_ridge(obj, opt$par, aghq_info$ridge_tau,
+                    exact_hessian = if (identical(opt$gaussian_hessian, "used")) {
+                      .gllvmTMB_exact_hessian(opt$par, gaussian_curvature)
+                    },
                     getJointPrecision = FALSE,
                     getReportCovariance = !integrated_gaussian_diag_B),
       error = function(e) {

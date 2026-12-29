@@ -238,3 +238,41 @@ test_that("ten starts find an optimum that three miss", {
   expect_equal(ten$opt$objective, 192.1757, tolerance = 1e-5)
   expect_gt(three$opt$objective - ten$opt$objective, 1)
 })
+
+test_that("standard errors from the exact Hessian match finite differences", {
+  data <- curvature_data(p = 6L, n = 80L)
+  form <- y ~ 0 + trait + x + latent(0 + trait | unit, d = 2)
+  for (REML in c(FALSE, TRUE)) {
+    fit <- suppressMessages(suppressWarnings(gllvmTMB(
+      form, data = data, trait = "trait", unit = "unit", REML = REML
+    )))
+    expect_identical(fit$opt$gaussian_hessian, "used")
+    differenced <- TMB::sdreport(fit$tmb_obj, par.fixed = fit$opt$par)
+    expect_true(fit$sd_report$pdHess)
+    expect_identical(dimnames(fit$sd_report$cov.fixed),
+                     dimnames(differenced$cov.fixed))
+    for (part in c("fixed", "random", "report")) {
+      expect_equal(summary(fit$sd_report, part), summary(differenced, part),
+                   tolerance = 1e-4, label = paste(part, REML))
+    }
+  }
+})
+
+test_that("the exact Hessian reaches the standard errors only when it was used", {
+  seen <- list()
+  real <- TMB::sdreport
+  testthat::local_mocked_bindings(
+    sdreport = function(obj, par.fixed = NULL, hessian.fixed = NULL, ...) {
+      seen[[length(seen) + 1L]] <<- !is.null(hessian.fixed)
+      real(obj, par.fixed = par.fixed, hessian.fixed = hessian.fixed, ...)
+    }, .package = "TMB"
+  )
+  data <- curvature_data(p = 4L, n = 40L)
+  form <- y ~ 0 + trait + latent(0 + trait | unit, d = 1)
+  fit <- function(...) suppressMessages(suppressWarnings(gllvmTMB(
+    form, data = data, trait = "trait", unit = "unit", ...
+  )))
+  fit()
+  fit(control = gllvmTMBcontrol(gaussian_hessian = FALSE))
+  expect_identical(unlist(seen), c(TRUE, FALSE))
+})

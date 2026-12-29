@@ -262,3 +262,12 @@
   untouched <- !isTRUE(control$n_init_explicit) && identical(control$n_init, 3L)
   if (untouched && n_traits * n_units <= 1000) 10L else control$n_init
 }
+
+## The same Hessian for the standard errors; NULL returns them to TMB's finite
+## differences.
+.gllvmTMB_exact_hessian <- function(par, spec) {
+  H <- tryCatch(.gllvmTMB_gaussian_curvature(par, spec)$hessian,
+                error = function(e) NULL)
+  if (is.null(H) || !all(is.finite(H))) return(NULL)
+  (H + t(H)) / 2
+}

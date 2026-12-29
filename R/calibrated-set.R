@@ -77,7 +77,7 @@ calibrated_confset <- function(Y, X, K, noise, trait, ranks,
 
 .calibrated_check_grid <- function(grid) {
   if (!is.numeric(grid) || length(grid)<2L || any(!is.finite(grid)) ||
-      grid[1L]!=0 || tail(grid,1L)!=1 || any(diff(grid)<=0)) {
+      grid[1L]!=0 || utils::tail(grid,1L)!=1 || any(diff(grid)<=0)) {
     stop("Supply an increasing finite grid including 0 and 1.")
   }
 }
@@ -85,7 +85,7 @@ calibrated_confset <- function(Y, X, K, noise, trait, ranks,
 .calibrated_components <- function(grid, keep, check = TRUE) {
   if (check) .calibrated_check_grid(grid)
   stopifnot(is.logical(keep),length(grid)==length(keep))
-  boundaries <- c(grid[1L], head(grid, -1L) + diff(grid)/2, tail(grid, 1L))
+  boundaries <- c(grid[1L], utils::head(grid, -1L) + diff(grid)/2, utils::tail(grid, 1L))
   retained <- which(keep %in% TRUE)
   if (length(retained)) {
     lower <- retained[c(TRUE,diff(retained)>1)]

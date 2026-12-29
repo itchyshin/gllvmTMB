@@ -287,7 +287,7 @@
   lower <- if (target == "correlation") -1 else 0
   if (!is.numeric(grid) || !is.null(dim(grid)) || length(grid) < 2L ||
       any(!is.finite(grid)) || grid[1L] != lower || any(diff(grid) <= 0) ||
-      (target != "variance" && tail(grid, 1L) != 1)) {
+      (target != "variance" && utils::tail(grid, 1L) != 1)) {
     stop("Supply increasing finite candidates including the exact target boundaries. For variance, begin at zero.")
   }
   .quartet_budget(B, seed)

@@ -84,17 +84,116 @@ test_that("simulate() redraws the low-rank SPDE fields of spatial_latent() (#750
   .spde750_check("spatial_latent(0 + trait | coords, d = 1)")
 })
 
-test_that("slope-augmented SPDE fits are still not claimed redrawable (#750)", {
+## Slope-augmented blocks. With a_o = (A Q^-1 A')_oo' and field design z_o,
+##   dep / indep / unique: Cov(y_o, y_o') = a_oo' * z_o' Sigma_field z_o'
+##   spatial_latent:       Cov = a_oo' * sum_k z_ok z_o'k sum_f L[t,f,k] L[t',f,k]
+##   spatial_slope:        the first form, with a_oo' rescaled to unit diagonal
+## plus sigma_eps^2 on the diagonal. Comparing whole matrices also checks the
+## sign and placement of the cross-field correlations.
+.spde750_slope_oracle <- function(fit) {
+  td <- fit$tmb_data
+  kappa <- exp(fit$tmb_obj$env$parList(fit$opt$par)$log_kappa_spde)
+  Q <- kappa^4 * as.matrix(td$spde_M0) + 2 * kappa^2 * as.matrix(td$spde_M1) +
+    as.matrix(td$spde_M2)
+  A <- as.matrix(td$A_proj)
+  base <- A %*% solve(Q, t(A))
+  trait <- td$trait_id + 1L
+  if (as.integer(td$use_spde_latent_slope) == 1L) {
+    L <- array(as.numeric(fit$report$Lambda_spde_slope),
+      c(td$n_traits, td$d_spde_slope, 2L))
+    Z <- td$Z_spde_lat
+    V <- 0
+    for (k in 1:2) {
+      Lk <- matrix(L[, , k], nrow = td$n_traits)
+      V <- V + tcrossprod(Z[, k]) * tcrossprod(Lk)[trait, trait]
+    }
+  } else {
+    S <- if (as.integer(td$use_spde_dep_slope) == 1L) {
+      fit$report$Sigma_field
+    } else {
+      sd <- as.numeric(fit$report$sd_spde_b)
+      r <- as.numeric(fit$report$cor_spde_b)
+      tcrossprod(sd) * matrix(c(1, r, r, 1), 2L)
+    }
+    V <- td$Z_spde_aug %*% S %*% t(td$Z_spde_aug)
+    if (as.integer(td$use_spatial_column_slope) == 1L) {
+      inv_sd <- 1 / sqrt(diag(base))
+      base <- base * tcrossprod(inv_sd)
+    }
+  }
+  base * V + diag(gllvmTMB:::.gllvmTMB_sigma_eps(fit)^2, length(trait))
+}
+
+.spde750_slope_check <- function(fit, nsim = 2000L) {
+  expect_true(gllvmTMB:::.check_simulate_unconditional(fit)$can_redraw)
+  expect_no_warning(y <- simulate(fit, nsim = nsim, seed = 1L))
+  emp <- stats::cov(t(y))
+  oracle <- .spde750_slope_oracle(fit)
+  expect_equal(mean(diag(emp)), mean(diag(oracle)), tolerance = 0.1)
+  expect_equal(sum(emp * oracle) / sum(oracle^2), 1, tolerance = 0.1)
+  expect_gt(stats::cor(as.numeric(emp), as.numeric(oracle)), 0.9)
+}
+
+for (.term in c("spatial_unique", "spatial_indep", "spatial_dep",
+                "spatial_latent")) {
+  local({
+    term <- .term
+    test_that(paste0("simulate() redraws the ", term,
+                     "(1 + x) SPDE fields (#750)"), {
+      skip_if_not_installed("TMB")
+      skip_if_not_installed("fmesher")
+      fx <- .spde750_fixture()
+      fx$data$x <- stats::rnorm(nrow(fx$data))
+      extra <- if (term == "spatial_latent") ", d = 1" else ""
+      .spde750_slope_check(.spde750_fit(
+        fx, paste0(term, "(1 + x | coords", extra, ")")
+      ))
+    })
+  })
+}
+
+test_that("simulate() redraws the spatial_slope() response-column field (#750)", {
   skip_if_not_installed("TMB")
   skip_if_not_installed("fmesher")
-  fx <- .spde750_fixture()
-  fx$data$x <- stats::rnorm(nrow(fx$data))
+  set.seed(750)
+  locations <- expand.grid(east = 0:2, north = 0:1)
+  locations$trait <- paste0("t", seq_len(nrow(locations)))
+  column_mesh <- make_mesh(locations, c("east", "north"), cutoff = 0.15,
+                           id_col = "trait")
+  df <- expand.grid(unit = factor(paste0("u", 1:20)),
+                    trait = factor(locations$trait, levels = locations$trait))
+  df$x <- stats::rnorm(nrow(df))
+  j <- as.integer(df$trait)
+  df$value <- 0.1 * j + df$x * 0.3 * (locations$east[j] - 1) +
+    stats::rnorm(nrow(df), sd = 0.3)
   fit <- suppressMessages(suppressWarnings(gllvmTMB(
-    value ~ 0 + trait + spatial_indep(1 + x | coords),
-    data = fx$data, mesh = fx$mesh, silent = TRUE,
+    value ~ 0 + trait + spatial_slope(x | trait, mesh = column_mesh),
+    data = df, trait = "trait", unit = "unit",
     control = gllvmTMBcontrol(se = FALSE)
   )))
-  expect_identical(as.integer(fit$tmb_data$use_spde_slope), 1L)
-  ok <- gllvmTMB:::.check_simulate_unconditional(fit)
-  expect_false(ok$can_redraw)
+  expect_identical(as.integer(fit$tmb_data$use_spatial_column_slope), 1L)
+  .spde750_slope_check(fit)
+})
+
+test_that("bootstrap_Sigma() runs end to end on a spatial fit (#750)", {
+  skip_if_not_installed("TMB")
+  skip_if_not_installed("fmesher")
+  fx <- .spde750_fixture(n_site = 60L)
+  fx$data$site <- factor(fx$data$site)
+  fit <- .spde750_fit(
+    fx, "latent(0 + trait | site, d = 1) + spatial_indep(0 + trait | coords)"
+  )
+  warned <- character()
+  boot <- withCallingHandlers(
+    bootstrap_Sigma(fit, n_boot = 20L, level = "unit", what = "Sigma",
+                    seed = 1L, progress = FALSE),
+    warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_false(any(grepl("redraw", warned)))
+  expect_identical(boot$n_failed, 0L)
+  width <- diag(boot$ci_upper$Sigma_B) - diag(boot$ci_lower$Sigma_B)
+  expect_true(all(is.finite(width) & width > 0))
 })

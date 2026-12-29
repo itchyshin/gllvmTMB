@@ -2148,15 +2148,15 @@ tidy.gllvmTMB_multi <- function(
 #'   parametric bootstrap. Redraw is currently implemented for the
 #'   `rr_B`, `diag_B`, `rr_W`, `diag_W`, `propto`, `lv_B`, `phylo_rr`,
 #'   `phylo_diag`, `diag_species`, the SPDE spatial fields of
-#'   `spatial_indep()`, `spatial_scalar()` and `spatial_latent()`, and the
-#'   native temporal tier. A temporal fit redraws its
+#'   `spatial_unique()`, `spatial_indep()`, `spatial_scalar()`,
+#'   `spatial_dep()`, `spatial_latent()` (with or without a slope) and
+#'   `spatial_slope()`, and the native temporal tier. A temporal fit redraws its
 #'   recursive temporal state together with every supported ordinary/source
 #'   tier; it does not retain fitted ordinary modes in an unconditional draw.
 #'
-#'   **Not every tier is covered.** The slope-augmented SPDE spatial forms
-#'   (for example `spatial_indep(1 + x | coords)`) fall back to conditional
-#'   simulation and emit a one-shot warning naming the unhandled
-#'   tiers. Because conditional simulation reuses the fitted random-
+#'   **Not every tier is covered.** A tier that cannot be redrawn makes the
+#'   draw fall back to conditional simulation, with a one-shot warning naming
+#'   the unhandled tiers. Because conditional simulation reuses the fitted random-
 #'   effect modes rather than redrawing them, it understates
 #'   between-unit variability: intervals derived from it (for example
 #'   via [bootstrap_Sigma()]) are **too narrow** and should not be read
@@ -2354,9 +2354,9 @@ simulate.gllvmTMB_multi <- function(
   ## parametric simulate-refit uncertainty.
   ##
   ## Currently handles: rr_B, diag_B, rr_W, diag_W, propto, lv_B, phylo_rr,
-  ## phylo_diag, diag_species and the plain SPDE field tiers -- see
+  ## phylo_diag, diag_species and the SPDE field tiers -- see
   ## .check_simulate_unconditional(), which is the single source of truth for
-  ## this list. Other tiers (notably the slope-augmented spde blocks) fall back
+  ## this list. Other tiers fall back
   ## to conditional with a one-shot warning.
   ok <- .check_simulate_unconditional(object)
   if (!ok$can_redraw) {
@@ -2919,25 +2919,26 @@ simulate.gllvmTMB_multi <- function(
 
 #' Is the fit's SPDE spatial tier one that `simulate()` can redraw?
 #'
-#' Redrawable: the per-trait field (`spatial_indep()`, `spatial_scalar()`), and
-#' the low-rank `spatial_latent()` fields with or without the per-trait unique
-#' companion. Not redrawable here: the slope-augmented SPDE blocks and the
-#' column-slope block (each adds a further field with its own covariance), and
-#' rho-enabled spatial fits, which carry their own redraw route.
+#' Redrawable: the per-trait field (`spatial_indep()`, `spatial_scalar()`), the
+#' low-rank `spatial_latent()` fields with or without the per-trait unique
+#' companion, the slope-augmented blocks, and the `spatial_slope()`
+#' response-column field. Rho-enabled spatial fits carry their own redraw route.
 #'
 #' @keywords internal
 #' @noRd
 .spde_redrawable <- function(fit) {
-  td <- fit$tmb_data
-  if (!isTRUE(fit$use$spde) || !is.null(fit$source_strength) || !is.list(td)) {
+  if (!is.null(fit$source_strength) || !is.list(fit$tmb_data)) {
     return(FALSE)
   }
-  slope_flags <- c("use_spde_slope", "use_spde_dep_slope",
-                   "use_spde_latent_slope", "use_spatial_column_slope")
-  !any(vapply(slope_flags, function(n) {
-    v <- td[[n]]
-    length(v) == 1L && !is.na(v) && as.integer(v) == 1L
-  }, logical(1)))
+  isTRUE(fit$use$spde) || .spde_slope_on(fit, "use_spde_slope") ||
+    .spde_slope_on(fit, "use_spde_latent_slope")
+}
+
+#' @keywords internal
+#' @noRd
+.spde_slope_on <- function(fit, flag) {
+  v <- fit$tmb_data[[flag]]
+  length(v) == 1L && !is.na(v) && as.integer(v) == 1L
 }
 
 #' Draw the SPDE spatial contribution to the linear predictor
@@ -2947,6 +2948,12 @@ simulate.gllvmTMB_multi <- function(
 #' shared fields `~ N(0, Q^-1)` (tau is absorbed into `Lambda_spde`) and maps
 #' them through `Lambda_spde`, adding the per-trait field when
 #' `spde_lv_unique == 1`. Mirrors the template's eta construction.
+#'
+#' Slope-augmented blocks: the `C` fields are jointly
+#' `N(0, Sigma_field (x) Q^-1)` and enter eta through `Z_spde_aug`
+#' (`spatial_slope()` also rescales each response's projection to unit
+#' variance). The `spatial_latent(1 + x)` fields are independent `N(0, Q^-1)`,
+#' mapped through `Lambda_spde_slope` and `Z_spde_lat`.
 #'
 #' @keywords internal
 #' @noRd
@@ -2971,8 +2978,48 @@ simulate.gllvmTMB_multi <- function(
       call. = FALSE)
   }
   trait <- td$trait_id + 1L
-  n_lv <- as.integer(td$spde_lv_k %||% 0L)
   out <- numeric(length(trait))
+  ## Projected draws of `n` independent fields with precision Q.
+  draw_fields <- function(n) {
+    as.matrix(td$A_proj %*%
+      backsolve(U, matrix(stats::rnorm(n_mesh * n), n_mesh, n)))
+  }
+  if (.spde_slope_on(fit, "use_spde_slope")) {
+    if (.spde_slope_on(fit, "use_spde_dep_slope")) {
+      S <- as.matrix(fit$report$Sigma_field)
+    } else {
+      S <- diag(as.numeric(fit$report$sd_spde_b)^2,
+        nrow = length(fit$report$sd_spde_b))
+      if (nrow(S) == 2L) {
+        S[1L, 2L] <- S[2L, 1L] <-
+          as.numeric(fit$report$cor_spde_b) * sqrt(S[1L, 1L] * S[2L, 2L])
+      }
+    }
+    ## Symmetric square root: stays defined when a correlation is near 1.
+    e <- eigen(S, symmetric = TRUE)
+    root <- e$vectors %*% (sqrt(pmax(e$values, 0)) * t(e$vectors))
+    fields <- draw_fields(nrow(S)) %*% root
+    contrib <- rowSums(fields * td$Z_spde_aug)
+    if (.spde_slope_on(fit, "use_spatial_column_slope")) {
+      contrib <- contrib /
+        sqrt(as.numeric(fit$report$spatial_column_variance_raw)[trait])
+    }
+    return(contrib)
+  }
+  if (.spde_slope_on(fit, "use_spde_latent_slope")) {
+    d <- as.integer(td$d_spde_slope)
+    n_lhs <- as.integer(td$n_lhs_cols_spde_lat)
+    Lambda <- array(as.numeric(fit$report$Lambda_spde_slope),
+      c(td$n_traits, d, n_lhs))
+    for (k in seq_len(n_lhs)) {
+      fields <- draw_fields(d)
+      for (f in seq_len(d)) {
+        out <- out + td$Z_spde_lat[, k] * Lambda[trait, f, k] * fields[, f]
+      }
+    }
+    return(out)
+  }
+  n_lv <- as.integer(td$spde_lv_k %||% 0L)
   if (n_lv == 0L || identical(as.integer(td$spde_lv_unique %||% 0L), 1L)) {
     tau <- exp(as.numeric(par$log_tau_spde))
     if (length(tau) != td$n_traits) {
@@ -3010,6 +3057,10 @@ simulate.gllvmTMB_multi <- function(
   if (identical(fit$source_strength$source, "spatial") ||
       .spde_redrawable(fit)) {
     handled <- c(handled, "spde")
+  }
+  if (.spde_redrawable(fit)) {
+    handled <- c(handled, "spde_slope", "spde_dep_slope",
+                 "spde_latent_slope", "spatial_column_slope")
   }
   if (is.list(fit$tmb_data)) {
     # Mode descriptors do not add another field. Actual engine flags are the

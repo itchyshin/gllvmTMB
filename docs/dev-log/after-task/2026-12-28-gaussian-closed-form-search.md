@@ -24,6 +24,7 @@ The estimates, standard errors and report still come from TMB. Replacing TMB alt
 ## 4. Checks Run
 
 - The reviewer's 240 difficult data sets, ML and REML, against the earlier search: all 480 objectives agree within 0.001 log-likelihood units.
+- Eighteen `dep()` fits and six larger fits (up to 60 traits, or 1000 units): the same objectives. In the larger fits the standard errors agree within 1e-6.
 - The objective against a dense calculation in 72 settings: relative error at most 1.3e-15.
 - Installed copies, 200 units, median of three data sets, both versions run side by side on a busy machine:
 
@@ -66,4 +67,5 @@ A tolerance relative to a value must first check that the value is finite.
 - `fit$opt` does not show when a start was searched again.
 - A search that reaches a user's iteration limit now runs three times instead of two.
 - `opt$iterations` is twice the true number. This is an older fault, also present without the exact search, and is not fixed here.
-- `dep()` models and very large fits were not checked for this change.
+- In `dep()` models with one row per trait and unit, the residual variance and the full covariance cannot be separated. The standard errors of single loadings and of the residual are then arbitrary, with either search. Fixed-effect standard errors agree within 1e-5 in nine fits. `check_gllvmTMB()` reported `hessian_rank` in seven of the nine.
+- About half of the `dep()` searches go back to TMB, so those models gain less.

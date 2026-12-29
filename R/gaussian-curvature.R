@@ -4,8 +4,9 @@
 ## unit has covariance Sigma = L L' + diag(psi^2) + sigma^2 I, and the ML and
 ## REML objectives have closed-form second derivatives. Giving them to
 ## `nlminb()` replaces its quasi-Newton approximation, so the search needs far
-## fewer steps. The objective and its gradient still come from TMB: this file
-## changes how the optimum is searched for, not what is optimised.
+## fewer steps. The search also uses the closed-form objective and gradient, and
+## TMB confirms both at the optimum: this file changes how the optimum is
+## searched for, not what is optimised.
 ##
 ## With P the REML projection, U = Sigma^-1 (Y - fitted) and G the derivative of
 ## the negative log-likelihood in Sigma, the observed information is
@@ -230,17 +231,84 @@
   par
 }
 
+## The objective in closed form, up to a constant. Same algebra as the curvature.
+.gllvmTMB_gaussian_objective <- function(par, spec) {
+  par <- unname(par)
+  p <- spec$p
+  L <- matrix(0, p, spec$K)
+  L[spec$idx] <- par[spec$rr]
+  sigma2 <- if (length(spec$eps)) exp(2 * par[spec$eps]) else spec$sigma2_fixed
+  D <- (if (length(spec$psi)) exp(2 * par[spec$psi]) else numeric(p)) + sigma2
+  ## Sigma^-1 = diag(1 / D) - B'B and |Sigma| = prod(D) |R|^2.
+  R <- chol(diag(spec$K) + crossprod(L, L / D))
+  B <- backsolve(R, t(L / D), transpose = TRUE)
+  X <- matrix(spec$X, p)
+  SX <- matrix(X / D - crossprod(B, B %*% X), p * spec$r)
+  M <- crossprod(spec$X, SX)
+  y <- as.vector(spec$Y)
+  value <- spec$n * (sum(log(D)) + 2 * sum(log(diag(R))))
+  if (spec$REML) {
+    RM <- chol((M + t(M)) / 2)
+    beta <- backsolve(RM, backsolve(RM, crossprod(SX, y), transpose = TRUE))
+    value <- value + 2 * sum(log(diag(RM)))
+  } else {
+    beta <- par[spec$b]
+  }
+  A <- tcrossprod(matrix(y - spec$X %*% beta, p)) + spec$rest
+  0.5 * (value + sum(diag(A) / D) - sum((B %*% A) * B))
+}
+
+## Search on the closed forms alone. NULL sends the search back to TMB's
+## objective: when nlminb() does not converge, or when TMB does not confirm the
+## value and the gradient at the point found.
+.gllvmTMB_run_nlminb_closed <- function(args, spec) {
+  tmb_objective <- args$objective
+  tmb_gradient <- args$gradient
+  tryCatch({
+    constant <- as.numeric(tmb_objective(args$start)) -
+      .gllvmTMB_gaussian_objective(args$start, spec)
+    at <- NULL
+    value <- NULL
+    curvature <- function(par) {
+      if (!identical(par, at)) {
+        value <<- .gllvmTMB_gaussian_curvature(par, spec)
+        at <<- par
+      }
+      if (!all(is.finite(value$hessian))) stop("non-finite Gaussian curvature")
+      value
+    }
+    args$objective <- function(par) {
+      tryCatch(constant + .gllvmTMB_gaussian_objective(par, spec),
+               error = function(e) NaN)
+    }
+    args$gradient <- function(par) curvature(par)$gradient
+    args$hessian <- function(par) curvature(par)$hessian
+    raw <- .gllvmTMB_run_nlminb(args)
+    own <- raw$objective
+    raw$objective <- as.numeric(tmb_objective(raw$par))
+    gradient <- as.vector(tmb_gradient(raw$par))
+    confirmed <- identical(as.integer(raw$convergence), 0L) &&
+      abs(raw$objective - own) <= 1e-7 * max(1, abs(own)) &&
+      max(abs(gradient - curvature(raw$par)$gradient)) <=
+        1e-5 * max(1, abs(gradient))
+    if (isTRUE(confirmed)) raw else NULL
+  }, error = function(e) NULL)
+}
+
 ## Search with the exact Hessian. If that stops without converging, or the
 ## Hessian cannot be computed on the way, run the ordinary search from the same
 ## start and keep the better of the two.
 .gllvmTMB_run_nlminb_curvature <- function(args, spec) {
-  with_hessian <- args
-  with_hessian$hessian <- function(par) {
-    H <- .gllvmTMB_gaussian_curvature(par, spec)$hessian
-    if (!all(is.finite(H))) stop("non-finite Gaussian curvature")
-    H
+  raw <- .gllvmTMB_run_nlminb_closed(args, spec)
+  if (is.null(raw)) {
+    with_hessian <- args
+    with_hessian$hessian <- function(par) {
+      H <- .gllvmTMB_gaussian_curvature(par, spec)$hessian
+      if (!all(is.finite(H))) stop("non-finite Gaussian curvature")
+      H
+    }
+    raw <- tryCatch(.gllvmTMB_run_nlminb(with_hessian), error = function(e) NULL)
   }
-  raw <- tryCatch(.gllvmTMB_run_nlminb(with_hessian), error = function(e) NULL)
   if (!is.null(raw) && identical(as.integer(raw$convergence), 0L) &&
       is.finite(raw$objective)) {
     raw$par <- .gllvmTMB_align_axes(raw$par, spec)

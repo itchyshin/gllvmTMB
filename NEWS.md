@@ -23,6 +23,8 @@
 
 * `rotate_loadings()` now works when a trait has all its loadings fixed at zero; it used to stop with an error about infinite or missing values. The rotation, loading-uncertainty and ordination-ellipse helpers also check their inputs and say what is wrong.
 
+* **Corrected iteration count:** `fit$opt$iterations` and `fit$opt$passes_accepted` were twice the true number for fits that use the default optimizer, `nlminb`. Estimates are unchanged.
+
 * `aghq_psi_profile()` (Poisson only) now stops with a clear message, and says what to try, when a fit has non-finite parameters.
 
 * `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when

@@ -281,6 +281,7 @@ test_that("the exact Hessian reaches the standard errors only when it was used",
   fit()
   fit(control = gllvmTMBcontrol(gaussian_hessian = FALSE))
   expect_identical(unlist(seen), c(TRUE, FALSE))
+})
 
 test_that("constrained refits use as many starts as the fit they are compared with", {
   small <- curvature_data(p = 4L, n = 25L)

@@ -270,6 +270,7 @@
                 error = function(e) NULL)
   if (is.null(H) || !all(is.finite(H))) return(NULL)
   (H + t(H)) / 2
+}
 
 ## Starts a fit used, leaving out the extra SVD start.
 .gllvmTMB_starts_used <- function(history) {

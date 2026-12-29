@@ -37,6 +37,8 @@ The limit comes from 6552 simulated fits with 30 starts each: 4 to 30 traits, 15
 
 Files: `starts_by_size.R`, `starts_by_size_fresh.R` (new seeds and sizes), their `_rows.txt`, and `starts_summary.py`. `starts_hard_cases.R` compares 3, 6 and 10 starts on 800 difficult fits. `false_edge.R` tested whether the misses were false edges at a zero variance; they were not.
 
+The raw rows were dropped in favour of `dev/aireml-timing/starts_summary.md` and can be regenerated with `starts_by_size.R`, `starts_by_size_fresh.R` and `starts_hard_cases.R`.
+
 ## 4. Checks Run
 
 - Full test suite on Totoro, one process per file: 1100 files, 49,535 passes, 34 failures in 8 files.

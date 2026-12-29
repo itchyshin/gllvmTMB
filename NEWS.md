@@ -15,6 +15,8 @@
 
 * **Changed results:** a `phylo_vcv` or `phylo_tree` supplied to `compare_dep_vs_two_psi()` or `compare_indep_vs_two_psi()` now replaces the phylogeny stored on the fit, as the help says. A matrix supplied for a fit made with a tree used to be ignored. Older fits without a stored phylogeny used to stop even when one was supplied, and now work.
 
+* **New error:** `latent()` and `dep()` on the `cluster` grouping now stop with a message. Before, `latent()` there was fitted without its loadings, and `dep()`, `latent(unique = FALSE)` and `latent(1 + x | ...)` were left out of the model, all without a message. Refit any such model: use `indep()` on that grouping for separate trait variances, or make it the `unit` grouping for covariance between traits.
+
 * A random-effect or covariance-structure term with a minus sign, such as `- (1 | batch)` or `- latent(...)`, now stops with an error (class `gllvmTMB_subtracted_covstruct`). It used to be added to the model as if written with `+`.
 
 * A prior table row that names a `trait` or `kernel` for anything other than `unique_variance` now stops with an error. On loading rows the choice used to be ignored, and the prior was applied to all of them.

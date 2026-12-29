@@ -159,7 +159,8 @@
 #'   correlation, the slot still functions as a regular crossed/nested
 #'   third grouping (e.g. `cluster = "population"` for 3-level
 #'   personality data, `cluster = "study"` for multi-study
-#'   meta-analysis). Default `NULL`, which resolves to `"species"`. For
+#'   meta-analysis). An ordinary term on this grouping can only be
+#'   `indep()`; [latent()] and [dep()] there stop with an error. Default `NULL`, which resolves to `"species"`. For
 #'   datasets with no third grouping the column may be absent from `data`
 #'   entirely (with or without passing `cluster`); the engine will
 #'   synthesise a placeholder. When `cluster` is omitted and one

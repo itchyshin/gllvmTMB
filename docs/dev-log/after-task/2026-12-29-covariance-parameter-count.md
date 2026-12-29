@@ -33,7 +33,7 @@ A unit term with latent-score predictors is not counted, because its loadings al
 
 The six warned fits without a flat direction were all flagged by earlier checks too.
 
-- Full test suite, 1,101 files: 49,557 checks pass. The only failures are in `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, and `main`'s code gives the same counts there.
+- Full test suite, 1,101 files: 49,557 checks pass. In that run two files failed, `test-gapclose-parity-ledger.R` and `test-interval-calibration-ci09.R`, because the test copy had no git history. Rerun from a real git clone, both pass on `main` and on this branch.
 - `R CMD check` (Linux, tests and vignettes left out): no errors. Its one warning, undeclared `cluster` and `survival` in the tests, is also on `main`.
 
 ## 5. Tests of the Tests

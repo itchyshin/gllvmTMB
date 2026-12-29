@@ -8927,7 +8927,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## #2050: set below for the extra restarts of a tiny Gaussian response, whose
   ## optimiser works in units of sd(y). NULL means the response's own units.
   response_units <- NULL
+  ## Exact second derivatives for simple Gaussian fits (R/gaussian-curvature.R).
+  ## NULL, the ordinary search, for every other model and for the tiny
+  ## responses of #2050, whose restarts have their own rules.
+  gaussian_curvature <- if (is.null(.gllvmTMB_tiny_response_advice(stats::sd(y)))) {
+    ## An aid to the search only, so a failure here must not stop the fit.
+    tryCatch(.gllvmTMB_gaussian_curvature_setup(
+      obj, data = tmb_data, map = tmb_map, parameters = tmb_params,
+      random = random, REML = REML, estimator = estimator, control = control
+    ), error = function(e) NULL)
+  }
   run_one <- function(par_init, .obj = obj, .iter_cap = NULL, .ridge_tau = NULL) {
+    ## The curvature is that of the unpenalised fitted objective only.
+    use_curvature <- !is.null(gaussian_curvature) && missing(.obj) &&
+      is.null(.ridge_tau)
     obj <- .obj
     bound_exact_psi <- function(opt_args) {
       if (!exact_pair_marginal) return(opt_args)
@@ -8998,7 +9011,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       )
       nlminb_args <- bound_exact_psi(nlminb_args)
       nlminb_args <- .gllvmTMB_to_response_units(nlminb_args, response_units)
-      raw <- .gllvmTMB_run_nlminb(nlminb_args)
+      raw <- if (use_curvature) {
+        .gllvmTMB_run_nlminb_curvature(nlminb_args, gaussian_curvature)
+      } else {
+        .gllvmTMB_run_nlminb(nlminb_args)
+      }
       raw <- .gllvmTMB_from_response_units(raw, response_units)
       raw$optimizer_used <- raw$optimizer_used %||% "nlminb"
 

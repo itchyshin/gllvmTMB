@@ -1,0 +1,201 @@
+## Exact second derivatives in the Gaussian search (R/gaussian-curvature.R).
+
+curvature_data <- function(p = 5L, n = 40L, K = 2L, seed = 1L, psi = TRUE) {
+  withr::local_seed(seed)
+  loadings <- matrix(rnorm(p * K, 0, 0.7), p)
+  x <- matrix(rnorm(p * n), p)
+  sd_e <- if (psi) seq(0.5, 1.2, length.out = p) else rep(0.8, p)
+  y <- loadings %*% matrix(rnorm(K * n), K) + 0.3 * x +
+    sd_e * matrix(rnorm(p * n), p)
+  traits <- sprintf("t%02d", seq_len(p))
+  units <- sprintf("u%03d", seq_len(n))
+  data.frame(
+    y = c(y), x = c(x), z = rep(rnorm(n), each = p),
+    trait = factor(rep(traits, n), traits),
+    unit = factor(rep(units, each = p), units)
+  )
+}
+
+curvature_fit <- function(formula, data, ..., REML = FALSE) {
+  suppressMessages(suppressWarnings(gllvmTMB(
+    formula, data = data, trait = "trait", unit = "unit", REML = REML,
+    control = gllvmTMBcontrol(se = FALSE, ...)
+  )))
+}
+
+## The setup object a fit used, caught on its way to the optimiser.
+curvature_spec <- function(formula, data, REML) {
+  caught <- NULL
+  local_mocked_bindings(.gllvmTMB_run_nlminb_curvature = function(args, spec) {
+    caught <<- spec
+    .gllvmTMB_run_nlminb(args)
+  })
+  fit <- curvature_fit(formula, data, REML = REML, n_init = 1L,
+                       svd_start = FALSE)
+  list(fit = fit, spec = caught)
+}
+
+test_that("gradient and Hessian match TMB for ML and REML, with and without Psi", {
+  forms <- list(
+    y ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+    y ~ 0 + trait + (0 + trait):z + latent(0 + trait | unit, d = 3, unique = FALSE),
+    y ~ 0 + trait + latent(0 + trait | unit, d = 2),
+    y ~ 0 + trait + x + z + latent(0 + trait | unit, d = 2, unique = FALSE)
+  )
+  data <- curvature_data()
+  data <- data[withr::with_seed(3, sample(nrow(data))), ]
+  for (form in forms) for (REML in c(FALSE, TRUE)) {
+    got <- curvature_spec(form, data, REML)
+    label <- paste(deparse(form, width.cutoff = 200), "REML", REML)
+    expect_false(is.null(got$spec), label = label)
+    obj <- got$fit$tmb_obj
+    par <- got$fit$opt$par + 0.1 * sin(seq_along(got$fit$opt$par))
+    own <- .gllvmTMB_gaussian_curvature(par, got$spec)
+    expect_equal(own$gradient, as.vector(obj$gr(par)), tolerance = 1e-6,
+                 label = label)
+    h <- 1e-4
+    numeric_hessian <- vapply(seq_along(par), function(j) {
+      step <- replace(numeric(length(par)), j, h)
+      as.vector(obj$gr(par + step) - obj$gr(par - step)) / (2 * h)
+    }, numeric(length(par)))
+    expect_equal(own$hessian, numeric_hessian, tolerance = 1e-5, label = label)
+  }
+})
+
+test_that("the default search reaches the ordinary optimum in fewer steps", {
+  data <- curvature_data(p = 8L, n = 100L)
+  for (REML in c(FALSE, TRUE)) {
+    form <- y ~ 0 + trait + x + latent(0 + trait | unit, d = 2)
+    new <- curvature_fit(form, data, REML = REML)
+    old <- curvature_fit(form, data, REML = REML, gaussian_hessian = FALSE)
+    expect_identical(new$opt$gaussian_hessian, "used")
+    expect_null(old$opt$gaussian_hessian)
+    expect_identical(new$opt$convergence, 0L)
+    expect_equal(new$opt$objective, old$opt$objective, tolerance = 1e-8)
+    expect_equal(
+      suppressMessages(extract_Sigma(new, level = "unit")$Sigma),
+      suppressMessages(extract_Sigma(old, level = "unit")$Sigma),
+      tolerance = 1e-3
+    )
+    expect_lt(sum(new$restart_history$iterations),
+              sum(old$restart_history$iterations) / 2)
+  }
+})
+
+test_that("terms shared by many traits do not break the fit", {
+  ## qr() returns NaN for a matrix with this many equal columns.
+  basis <- .gllvmTMB_unit_basis(cbind(matrix(1, 50, 30), 0, seq_len(50)))
+  expect_equal(crossprod(basis), diag(2))
+  data <- curvature_data(p = 30L, n = 50L, K = 1L)
+  for (REML in c(FALSE, TRUE)) {
+    form <- y ~ z + latent(0 + trait | unit, d = 1)
+    new <- curvature_fit(form, data, REML = REML, n_init = 1L)
+    old <- curvature_fit(form, data, REML = REML, n_init = 1L,
+                         gaussian_hessian = FALSE)
+    expect_identical(new$opt$gaussian_hessian, "used")
+    expect_equal(new$opt$objective, old$opt$objective, tolerance = 1e-7)
+  }
+})
+
+test_that("an error while preparing the curvature leaves the ordinary search", {
+  local_mocked_bindings(.gllvmTMB_unit_basis = function(M) stop("no basis"))
+  fit <- curvature_fit(y ~ 0 + trait + latent(0 + trait | unit, d = 1),
+                       curvature_data())
+  expect_null(fit$opt$gaussian_hessian)
+  expect_identical(fit$opt$convergence, 0L)
+})
+
+test_that("models outside the covered set keep the ordinary search", {
+  data <- curvature_data()
+  form <- y ~ 0 + trait + latent(0 + trait | unit, d = 1)
+  not_used <- function(fit) expect_null(fit$opt$gaussian_hessian)
+  gappy <- data
+  gappy$y[3] <- NA
+  not_used(curvature_fit(form, gappy))
+  not_used(curvature_fit(form, data[-3, ]))
+  not_used(curvature_fit(y ~ 0 + trait + indep(0 + trait | unit), data))
+  tiny <- data
+  tiny$y <- tiny$y * 1e-4
+  not_used(curvature_fit(form, tiny))
+  not_used(curvature_fit(form, data, aghq_ridge = 2))
+  not_used(curvature_fit(form, data, optimizer = "optim"))
+  not_used(curvature_fit(form, data, optArgs = list(lower = -50)))
+  data$batch <- factor(rep(1:8, length.out = nrow(data)))
+  not_used(curvature_fit(
+    y ~ 0 + trait + latent(0 + trait | unit, d = 1) + (1 | batch), data))
+  counts <- data
+  counts$y <- withr::with_seed(1, rpois(nrow(data), 3))
+  not_used(suppressMessages(suppressWarnings(gllvmTMB(
+    form, data = counts, trait = "trait", unit = "unit", family = poisson(),
+    control = gllvmTMBcontrol(se = FALSE, n_init = 1L)
+  ))))
+})
+
+test_that("a gradient that disagrees with TMB refuses the curvature", {
+  data <- curvature_data()
+  form <- y ~ 0 + trait + latent(0 + trait | unit, d = 1)
+  spec <- curvature_spec(form, data, FALSE)
+  obj <- spec$fit$tmb_obj
+  before <- obj$env$last.par
+  expect_true(.gllvmTMB_gaussian_curvature_agrees(obj, spec$spec))
+  wrong <- spec$spec
+  wrong$sigma2_fixed <- wrong$sigma2_fixed + 0.05
+  wrong$rest <- wrong$rest * 1.01
+  expect_false(.gllvmTMB_gaussian_curvature_agrees(obj, wrong))
+  expect_identical(obj$env$last.par, before)
+})
+
+test_that("a failed exact search falls back to the ordinary one", {
+  data <- curvature_data()
+  form <- y ~ 0 + trait + latent(0 + trait | unit, d = 1)
+  old <- curvature_fit(form, data, gaussian_hessian = FALSE)
+  real <- .gllvmTMB_gaussian_curvature
+  calls <- 0L
+  local_mocked_bindings(.gllvmTMB_gaussian_curvature = function(par, spec) {
+    calls <<- calls + 1L
+    out <- real(par, spec)
+    ## The first call is the gradient check made before the search.
+    if (calls > 1L) out$hessian[] <- NaN
+    out
+  })
+  new <- curvature_fit(form, data)
+  expect_gt(calls, 1L)
+  expect_identical(new$opt$gaussian_hessian, "fallback")
+  expect_equal(new$opt$objective, old$opt$objective, tolerance = 1e-10)
+})
+
+test_that("gaussian_hessian is a validated flag", {
+  expect_true(gllvmTMBcontrol()$gaussian_hessian)
+  expect_false(gllvmTMBcontrol(gaussian_hessian = FALSE)$gaussian_hessian)
+  expect_error(gllvmTMBcontrol(gaussian_hessian = NA), "gaussian_hessian")
+})
+
+test_that("a search that ends on the mirror image gives the same loadings and scores", {
+  data <- curvature_data()
+  form <- y ~ 0 + trait + x + latent(0 + trait | unit, d = 2)
+  for (REML in c(FALSE, TRUE)) {
+    fit <- curvature_fit(form, data, REML = REML, n_init = 1L)
+    ordinary <- .gllvmTMB_run_nlminb
+    mirrored <- 0L
+    flipped <- NULL
+    local({
+      ## Reverse the second axis of whatever the exact search returns.
+      local_mocked_bindings(.gllvmTMB_run_nlminb = function(args) {
+        out <- ordinary(args)
+        if (!is.null(args$hessian)) {
+          second <- which(names(args$start) == "theta_rr_B")[c(2L, 7:9)]
+          out$par[second] <- -out$par[second]
+          mirrored <<- mirrored + 1L
+        }
+        out
+      })
+      flipped <<- curvature_fit(form, data, REML = REML, n_init = 1L)
+    })
+    expect_gt(mirrored, 0L)
+    expect_identical(flipped$opt$gaussian_hessian, "used")
+    expect_equal(flipped$report$Lambda_B, fit$report$Lambda_B, tolerance = 1e-8)
+    expect_equal(getLV(flipped), getLV(fit), tolerance = 1e-6)
+    expect_equal(flipped$opt$objective, fit$opt$objective,
+                 tolerance = 1e-10)
+  }
+})

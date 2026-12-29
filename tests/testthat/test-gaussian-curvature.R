@@ -329,9 +329,14 @@ test_that("cell standard errors are worked out on request and match the full rep
                         random = "z_B", DLL = "gllvmTMB", silent = TRUE)
   full$sd_report <- TMB::sdreport(obj, par.fixed = fit$opt$par,
                                   getReportCovariance = FALSE)
+  invisible(fit$tmb_obj$fn(fit$opt$par + 0.3)) # away from the optimum
   before <- fit$tmb_obj$env$last.par
   on_request <- getREsd(fit, "diag_unit")
   expect_equal(on_request, getREsd(full, "diag_unit"), tolerance = 1e-5)
+  expect_identical(getREsd(fit, "diag_unit"), on_request)
+  gone <- fit
+  gone$tmb_obj <- NULL
+  expect_error(getREsd(gone, "diag_unit"), class = "gllvmTMB_getREsd_cell_failed")
   expect_identical(fit$tmb_obj$env$last.par, before)
   expect_equal(as.numeric(fit$tmb_obj$env$data$report_cell_mean_se), 0)
 
@@ -339,4 +344,48 @@ test_that("cell standard errors are worked out on request and match the full rep
   flat$sd_report$pdHess <- FALSE
   expect_warning(none <- getREsd(flat, "diag_unit"), "not positive-definite")
   expect_true(all(is.na(none)) && identical(dim(none), dim(on_request)))
+})
+
+## Data from an independent review: a third of the seeds have a large scale, and
+## many have a trait variance that collapses to zero.
+collapse_fit <- function(seed, ...) {
+  withr::local_seed(seed)
+  p <- sample(3:7, 1); n <- sample(c(20, 30, 60), 1); K <- sample(1:2, 1)
+  if (p < 4) K <- 1
+  scale <- sample(c(1, 1, 100), 1)
+  loadings <- matrix(rnorm(K * p, 0, 1), p)
+  y <- scale * (loadings %*% matrix(rnorm(K * n), K) +
+                  runif(p, 0.02, 1) * matrix(rnorm(p * n), p))
+  x <- matrix(rnorm(p * n), p)
+  data <- data.frame(y = c(y), x = c(x), trait = factor(rep(1:p, n)),
+                     unit = factor(rep(1:n, each = p)))
+  form <- stats::as.formula(sprintf(
+    "y ~ 0 + trait + x + latent(0 + trait | unit, d = %d)", K
+  ))
+  suppressMessages(suppressWarnings(gllvmTMB(
+    form, data = data, trait = "trait", unit = "unit", ...
+  )))
+}
+
+test_that("a collapsed or weakly determined variance does not lose the standard errors", {
+  for (case in list(c(59, 0), c(72, 1), c(107, 1), c(11, 0), c(35, 0))) {
+    fit <- collapse_fit(case[1], REML = case[2] == 1)
+    label <- paste("seed", case[1])
+    expect_identical(fit$opt$gaussian_hessian, "used", label = label)
+    expect_true(fit$sd_report$pdHess, label = label)
+    expect_true(all(is.finite(fit$sd_report$cov.fixed)), label = label)
+    if (case[2] == 0) {
+      expect_true(all(is.finite(getREsd(fit, "diag_unit"))), label = label)
+    }
+  }
+})
+
+test_that("standard_errors() gives exactly the standard errors of the fit", {
+  for (REML in c(FALSE, TRUE)) {
+    now <- collapse_fit(1, REML = REML)
+    later <- standard_errors(collapse_fit(1, REML = REML,
+                                          control = gllvmTMBcontrol(se = FALSE)))
+    expect_identical(later$sd_report$cov.fixed, now$sd_report$cov.fixed)
+    expect_identical(later$sd_report$sd, now$sd_report$sd)
+  }
 })

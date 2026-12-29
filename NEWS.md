@@ -4,7 +4,7 @@
 
 * **Faster maximum-likelihood fits:** Gaussian fits no longer work out a standard error for every trait-by-unit effect when the model is fitted. `getREsd(fit, "diag_unit")` works them out when you ask for them, with the same values. That call now takes longer.
 
-* **Faster standard errors:** simple Gaussian fits that use the exact search now also use its exact second derivatives for the standard errors. In simulated `REML = TRUE` fits with 40 traits and 200 units, that step took about 0.3 seconds instead of about 6.6; the gain for maximum likelihood is small. Standard errors agree with the earlier ones where the data determine the parameter. For a trait variance estimated at zero, the standard error of its log can differ, and it is not meaningful either way.
+* **Faster standard errors:** simple Gaussian fits that use the exact search now also use its exact second derivatives for the standard errors. In simulated `REML = TRUE` fits with 40 traits and 200 units, that step took about 0.3 seconds instead of about 6.6; the gain for maximum likelihood is small. Standard errors agree with the earlier ones where the data determine the parameter. For a trait variance estimated at zero, the standard error of its log can differ, and it is not meaningful either way. In some such fits every standard error used to be missing; they are now given.
 
 * **More starts for small data sets:** simple Gaussian fits that use the exact search and have at most 1000 observations now try 10 starting points by default instead of 3. Small data sets often have several optima, so some fits will reach a higher log-likelihood and give different estimates. `gllvmTMBcontrol(n_init = 3)` gives the previous number of starts.
 

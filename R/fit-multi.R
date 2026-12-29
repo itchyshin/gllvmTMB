@@ -11493,6 +11493,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         warm_sdreport_error <- NULL
         warm_sd_report <- tryCatch(
           .gllvmTMB_sdreport_loading_ridge(obj, warm_opt$par, aghq_info$ridge_tau,
+                        exact_hessian = if (identical(warm_opt$gaussian_hessian, "used")) {
+                          .gllvmTMB_exact_hessian(warm_opt$par, gaussian_curvature)
+                        },
                         getJointPrecision = FALSE,
                         getReportCovariance = !integrated_gaussian_diag_B),
           error = function(e) {

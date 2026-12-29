@@ -263,13 +263,42 @@
   if (untouched && n_traits * n_units <= 1000) 10L else control$n_init
 }
 
-## The same Hessian for the standard errors; NULL returns them to TMB's finite
-## differences.
+## A Hessian that carries its own inverse. TMB::sdreport() inverts the Hessian
+## it is given with solve(), which fails when one variance has collapsed and the
+## rows differ hugely in size, and loses accuracy when the Hessian was itself
+## made by inverting a covariance.
+.gllvmTMB_known_covariance <- function(hessian, covariance) {
+  structure(hessian, covariance = covariance, class = "gllvmTMB_known_covariance")
+}
+
+#' @exportS3Method base::solve
+#' @noRd
+solve.gllvmTMB_known_covariance <- function(a, b, ...) attr(a, "covariance")
+
+## The same Hessian for the standard errors, inverted after scaling to a unit
+## diagonal. NULL returns them to TMB's finite differences.
 .gllvmTMB_exact_hessian <- function(par, spec) {
   H <- tryCatch(.gllvmTMB_gaussian_curvature(par, spec)$hessian,
                 error = function(e) NULL)
   if (is.null(H) || !all(is.finite(H))) return(NULL)
-  (H + t(H)) / 2
+  H <- (H + t(H)) / 2
+  scale <- outer(sqrt(abs(diag(H))), sqrt(abs(diag(H))))
+  covariance <- tryCatch(chol2inv(chol(H / scale)) / scale,
+                         error = function(e) NULL)
+  if (is.null(covariance) || !all(is.finite(covariance))) return(H)
+  .gllvmTMB_known_covariance(H, covariance)
+}
+
+## For standard_errors(): the Hessian a fit made with `se = TRUE` would have used.
+.gllvmTMB_fit_exact_hessian <- function(fit) {
+  if (!identical(fit$opt$gaussian_hessian, "used")) return(NULL)
+  env <- fit$tmb_obj$env
+  spec <- tryCatch(.gllvmTMB_gaussian_curvature_setup(
+    fit$tmb_obj, data = fit$tmb_data, map = fit$tmb_map,
+    parameters = fit$tmb_params, random = unique(names(env$last.par)[env$random]),
+    REML = isTRUE(fit$REML), estimator = "ml", control = fit$control
+  ), error = function(e) NULL)
+  if (is.null(spec)) NULL else .gllvmTMB_exact_hessian(fit$opt$par, spec)
 }
 
 ## Starts a fit used, leaving out the extra SVD start.

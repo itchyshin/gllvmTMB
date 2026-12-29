@@ -39,8 +39,9 @@ Files: `starts_by_size.R`, `starts_by_size_fresh.R` (new seeds and sizes), their
 
 ## 4. Checks Run
 
-- Full test suite on Totoro, one process per file: see the PR for the tally.
-- Failures also present on `main`: `direct-marker-call-deprecations`, `interval-calibration-ci09`, `sigma-rename`, `gapclose-parity-ledger`.
+- Full test suite on Totoro, one process per file: 1100 files, 49,535 passes, 34 failures in 8 files.
+- Four of those files fail in the same way on `main`: `direct-marker-call-deprecations`, `gapclose-parity-ledger`, `interval-calibration-ci09`, `sigma-rename`.
+- The other four reload the package from source, and failed because the compiled file looked out of date in the test copy: `bfgs-smoke-contract`, `g2c-replicated-pa-harness`, `g2d-six-species-harness`, `temporal-ar1-verify-runner`. All four pass once that is corrected.
 - `R CMD check` and the pkgdown site were not run for this branch.
 
 ## 5. Tests of the Tests

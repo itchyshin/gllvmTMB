@@ -630,7 +630,8 @@ meta <- function(value, sampling_var) {
 #' @param formula `0 + trait | g` style formula (LHS is the response
 #'   factor, typically `0 + trait`; RHS is the grouping factor).
 #' @param d Number of latent factors, or `"auto"` to compare ranks for a
-#'   single ordinary `latent()` term. The numeric rank guard only requires
+#'   single ordinary `latent()` term. Write one `latent()` term for each
+#'   grouping; a second one stops with an error. The numeric rank guard only requires
 #'   `d <= n_traits` (the number of traits), but that is not the limit of what
 #'   the data can identify. With the default `unique = TRUE`, each unit-trait
 #'   cell observed once, and \eqn{T} traits, the covariance
@@ -1522,7 +1523,7 @@ spatial_scalar <- function(formula, coords = NULL, mesh = NULL) {
 #' @param formula `0 + trait | coords` style formula (LHS is the trait
 #'   factor `0 + trait`; RHS is the `coords` placeholder symbol).
 #' @param d Integer; number of spatial latent factors (rank K). Defaults
-#'   to 1.
+#'   to 1. A formula can have one `spatial_latent()` term.
 #' @param unique Logical; include a per-trait unique spatial diagonal
 #'   companion. `FALSE` preserves the old low-rank-only
 #'   `spatial_latent()` path; `TRUE` fits the total spatial covariance

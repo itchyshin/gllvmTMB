@@ -2902,6 +2902,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
   }
+  ## latent + latent on the same grouping: the engine reads the first `rr` term
+  ## on each grouping, so a second one was ignored without a message.
+  latent_groupings <- groupings[kinds == "rr" & !rr_is_dep]
+  for (gname in unique(latent_groupings[duplicated(latent_groupings)])) {
+    cli::cli_abort(c(
+      "Only one {.fn latent} term can be fitted on each grouping.",
+      "i" = "The formula has {sum(latent_groupings == gname)} {.fn latent} terms on {.val {gname}}.",
+      ">" = "Use one {.fn latent} term, {.code latent(0 + trait | {gname}, d = K)}, with {.arg d} set to the total number of latent variables you want."
+    ), class = "gllvmTMB_repeated_latent")
+  }
   ## indep + latent on the same grouping (over-parameterised). Skip if the
   ## rr term carries the .dep marker (the dep guards above handle that case
   ## with a more targeted message).
@@ -3185,6 +3195,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ">" = "{.fn spatial_dep} standalone already includes the per-trait spatial diagonal -- pick one."
       ))
     }
+  }
+  ## spatial_latent + spatial_latent: only the first is read by the engine.
+  if (sum(spde_is_latent_flag & !spde_is_dep_flag) > 1L) {
+    cli::cli_abort(c(
+      "Only one {.fn spatial_latent} term can be fitted per formula.",
+      ">" = "Use one {.fn spatial_latent} term with {.arg d} set to the total number of spatial latent variables you want."
+    ), class = "gllvmTMB_repeated_latent")
   }
   if (is_spatial_marginal && is_spatial_latent && !is_spatial_dep) {
     cli::cli_abort(c(

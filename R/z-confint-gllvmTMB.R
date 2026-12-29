@@ -1685,12 +1685,18 @@
 #'     \code{"sigma_phy"} (legacy aliases \code{"Sigma_B"} and
 #'     \code{"Sigma_W"} still work),
 #'     returns a tidy \code{data.frame} with columns \code{parameter},
-#'     \code{estimate}, \code{lower}, \code{upper}, \code{method}. Profile is
-#'     computed element-wise via [TMB::tmbprofile()] for the diagonal entries;
-#'     structural-zero off-diagonal entries in pure-diagonal tiers are labelled
-#'     \code{"structural_zero"}; off-diagonals for reduced-rank tiers fall back
-#'     to bootstrap (full Sigma sampling) since they mix two parameters in a
-#'     non-linear way.
+#'     \code{estimate}, \code{lower}, \code{upper}, \code{method}. For
+#'     diagonal-only tiers with no \code{latent()} at that level,
+#'     \code{method = "profile"} profiles diagonal variances element-wise
+#'     via [TMB::tmbprofile()]; off-diagonal entries fixed at zero are
+#'     labelled \code{"structural_zero"}. When \code{latent()} is present,
+#'     \code{method = "profile"} informs and falls back to parametric
+#'     bootstrap for every upper-triangle entry (diagonal and off-diagonal),
+#'     forwarding \code{nsim} and \code{seed}; that bootstrap is not
+#'     coverage-calibrated. \code{method = "bootstrap"} samples the reported
+#'     Sigma directly. \code{method = "wald"} on a tier with \code{latent()}
+#'     withholds bounds on total-covariance rows (see Return value, Sigma
+#'     path).
 #'   \item \strong{Fixed effects / variance components} -- when \code{parm}
 #'     is missing, an integer index, or a character vector of fixed-effect
 #'     term names, returns a numeric matrix with rows = parameters and
@@ -1723,12 +1729,17 @@
 #'       with any direct Psi at or below \code{1e-8}; diagonal lower bounds are
 #'       truncated at zero. These intervals are not coverage-calibrated.
 #'     \item \code{"Psi_kernel"} -- direct trait-specific Psi variance
-#'       parameters for both named kernels. \code{"Psi_sd_kernel"} -- their
-#'       standard deviations, obtained with the delta method. Both require
-#'       \code{method = "wald"}; rows at or below the \code{1e-8} boundary
-#'       retain their estimates and are flagged, with standard errors and
-#'       bounds set to \code{NA}. Interior lower bounds are truncated at zero.
-#'       These intervals are not coverage-calibrated.
+#'       parameters for both named kernels on the exact paired-kernel Gaussian
+#'       route. Omitting \code{method} selects Wald. \code{method = "profile"}
+#'       profiles one named variance (supply \code{kernel} and \code{trait}
+#'       through \code{...}). \code{method = "bootstrap"} returns percentile
+#'       intervals for all direct Psi variances on complete-data exact-zero
+#'       fits. \code{"Psi_sd_kernel"} -- square roots of those variances via
+#'       the delta method; Wald only. For both Psi tokens, rows at or below
+#'       the \code{1e-8} boundary retain estimates and are flagged, with
+#'       standard errors and bounds set to \code{NA} on Wald and SD paths.
+#'       Interior lower bounds are truncated at zero. These intervals are not
+#'       coverage-calibrated.
 #'     \item \code{"Gamma_kernel"} -- selected cross-trait covariance entries
 #'       for each named kernel tier. Supply \code{row_traits} and
 #'       \code{col_traits} through \code{...}; the result keeps the supplied

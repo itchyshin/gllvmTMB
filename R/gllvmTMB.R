@@ -3614,6 +3614,18 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   per-trait ordinal models with fixed-effect covariates. These are
 #'   experimental point fits without confidence intervals. The default `FALSE`
 #'   refuses them. Ignored when `engine = "tmb"`.
+#' @param gaussian_hessian If `TRUE` (default), simple Gaussian fits, by
+#'   maximum likelihood or `REML = TRUE`, are optimised with exact second
+#'   derivatives, which takes far fewer steps. The model and its likelihood do
+#'   not change. It applies to a complete, unweighted Gaussian response with one
+#'   row per trait and unit, whose only covariance term is an ordinary
+#'   `latent()` or `dep()`, fitted with the `"nlminb"` optimiser and no prior,
+#'   penalty, fixed loading, bound or scaling. Every other fit, and a very large
+#'   one, ignores it. When a model
+#'   has several local optima, the two searches can stop at different ones;
+#'   `FALSE` gives the search of earlier versions. `fit$opt$gaussian_hessian` is
+#'   `"used"`, or `"fallback"` when the ordinary search had to take over, and
+#'   absent when the exact derivatives do not apply.
 #' @param ... Reserved for future use. Currently ignored with a warning,
 #'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
 #' @param opt Not a setting. Supplying it is an error that points to `optArgs`.
@@ -3897,6 +3909,7 @@ gllvmTMBcontrol <- function(
   ## Appended after every pre-existing argument so that adding it does not
   ## shift the position of any argument a caller may pass positionally.
   julia_bridge = FALSE,
+  gaussian_hessian = TRUE,
   ...,
   ## Not a setting. R matches `opt =` to several arguments and stops before
   ## the body runs, so the misspelling of `optArgs` gets its own name after
@@ -3990,6 +4003,7 @@ gllvmTMBcontrol <- function(
     allow_nongaussian_reml, "allow_nongaussian_reml"
   )
   julia_bridge <- .gllvmTMB_as_flag(julia_bridge, "julia_bridge")
+  gaussian_hessian <- .gllvmTMB_as_flag(gaussian_hessian, "gaussian_hessian")
   aghq_iter_cap <- .gllvmTMB_as_count(aghq_iter_cap, "aghq_iter_cap")
   aghq_n_adapt <- .gllvmTMB_as_count(aghq_n_adapt, "aghq_n_adapt")
   aghq_escalate_patience <- .gllvmTMB_as_count(
@@ -4147,7 +4161,8 @@ gllvmTMBcontrol <- function(
     laplace_warn_thresh = laplace_warn_thresh,
     laplace_auto_refit = laplace_auto_refit,
     allow_nongaussian_reml = allow_nongaussian_reml,
-    julia_bridge = julia_bridge
+    julia_bridge = julia_bridge,
+    gaussian_hessian = gaussian_hessian
   )
   if (!is.null(priors)) {
     control$prior_table <- priors

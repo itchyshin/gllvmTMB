@@ -2929,6 +2929,30 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
   }
+  ## The same variance term twice on one grouping. The engine reads the first
+  ## `diag` or `dep()` term only, so `indep(common = TRUE) + indep()` was fitted
+  ## with one shared variance. A repeated `(1 | g)` was entered twice, and only
+  ## the sum of its two variances could be estimated. The `diag` companion that
+  ## `latent()` adds itself is exempt.
+  repeated_terms <- list(
+    indep = kinds == "diag" & !diag_is_auto_residual,
+    dep = rr_is_dep,
+    intercept = kinds == "re_int"
+  )
+  for (term in names(repeated_terms)) {
+    term_groupings <- groupings[repeated_terms[[term]]]
+    for (gname in unique(term_groupings[duplicated(term_groupings)])) {
+      keep <- switch(term,
+        indep = "{.code indep(0 + trait | {gname})} for separate trait variances, or {.code indep(0 + trait | {gname}, common = TRUE)} for one shared variance",
+        dep = "{.code dep(0 + trait | {gname})}",
+        intercept = "{.code (1 | {gname})}"
+      )
+      cli::cli_abort(c(
+        "The formula has the same kind of variance term more than once on {.val {gname}}.",
+        ">" = paste0("Keep one term: ", keep, ".")
+      ), class = "gllvmTMB_repeated_variance")
+    }
+  }
   ## ---- Phylogenetic keyword resolution ---------------------------------
   ## After rewrite_canonical_aliases(), both phylo_latent(species, d=K) and
   ## phylo_unique(species) appear in `parsed$covstructs` as kind="phylo_rr".
@@ -3192,6 +3216,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       "i" = "This includes {.code spatial_indep(..., common = TRUE)} plus {.code spatial_latent(0 + trait | coords, d = K)}.",
       ">" = "Use the marginal term alone for per-trait smoothing, or {.fn spatial_latent} for a shared spatial decomposition. They cannot coexist."
     ))
+  }
+  ## The same spatial variance term twice: only the first is read by the engine.
+  if (sum(spde_is_marginal_flag) > 1L || sum(spde_is_dep_flag) > 1L) {
+    fn <- if (sum(spde_is_dep_flag) > 1L) "spatial_dep" else "spatial_indep"
+    cli::cli_abort(c(
+      "The formula has more than one {.fn {fn}} term.",
+      ">" = "Keep one {.fn {fn}} term."
+    ), class = "gllvmTMB_repeated_variance")
   }
   if (is_spatial_marginal && !is_spatial_dep) {
     ## spatial_indep + spatial_unique: redundant (both produce per-trait

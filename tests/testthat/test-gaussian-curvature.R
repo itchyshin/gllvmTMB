@@ -199,3 +199,42 @@ test_that("a search that ends on the mirror image gives the same loadings and sc
                  tolerance = 1e-10)
   }
 })
+
+test_that("small data sets get ten starts, unless the user chose the number", {
+  form <- y ~ 0 + trait + x + latent(0 + trait | unit, d = 1)
+  starts <- function(data, formula = form, ...) {
+    labels <- curvature_fit(formula, data, ...)$restart_history$start_label
+    sum(labels != "svd")
+  }
+  small <- curvature_data(p = 4L, n = 25L)
+  expect_identical(starts(small), 10L)
+  expect_identical(starts(small, REML = TRUE), 10L)
+  expect_identical(starts(small, n_init = 3L), 3L)
+  expect_identical(starts(small, n_init = 1L), 1L)
+  expect_identical(starts(small, gaussian_hessian = FALSE), 3L)
+  expect_identical(starts(curvature_data(p = 4L, n = 251L)), 3L)
+  ## A model the exact search does not cover.
+  small$group <- factor(rep(1:5, each = 4L, length.out = nrow(small)))
+  expect_identical(
+    starts(small, y ~ 0 + trait + (1 | group) + latent(0 + trait | unit, d = 1)),
+    3L
+  )
+})
+
+test_that("ten starts find an optimum that three miss", {
+  ## Seed 1236 of dev/aireml-timing/hard_compare.R: 6 traits, 25 units.
+  withr::local_seed(1236)
+  p <- sample(4:8, 1); n <- sample(c(15, 25, 40, 60), 1)
+  K <- sample(1:2, 1); sd_l <- sample(c(0.3, 0.8, 2), 1)
+  loadings <- matrix(rnorm(K * p, 0, sd_l), p)
+  x <- matrix(rnorm(p * n), p)
+  y <- loadings %*% matrix(rnorm(K * n), K) + 0.3 * x +
+    runif(p, 0.1, 1.5) * matrix(rnorm(p * n), p)
+  data <- data.frame(y = c(y), x = c(x), trait = factor(rep(1:p, n)),
+                     unit = factor(rep(1:n, each = p)))
+  form <- y ~ 0 + trait + x + latent(0 + trait | unit, d = 1)
+  three <- curvature_fit(form, data, REML = TRUE, n_init = 3L)
+  ten <- curvature_fit(form, data, REML = TRUE)
+  expect_equal(ten$opt$objective, 192.1757, tolerance = 1e-5)
+  expect_gt(three$opt$objective - ten$opt$objective, 1)
+})

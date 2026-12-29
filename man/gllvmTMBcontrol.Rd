@@ -66,6 +66,11 @@ starting values and keeping the fit with the lowest \code{-logLik}
 reduces the risk of settling on a suboptimal solution. Default
 3 (the default start and two jittered restarts, plus the \code{svd_start}
 restart when that applies); \code{n_init = 1L} restores a single start.
+Fits that use the exact search of \code{gaussian_hessian} and have at most 1000
+observations use 10 starts instead, unless you give \code{n_init}, \code{start_from}
+or \code{start_method}: small data sets often have several optima. Ten starts
+can still miss the best one, so with few units (about 30 or fewer) try
+\code{n_init = 20} and check that the log-likelihood does not improve.
 Increase to 5–10 for two-level rr models, and to check any fit whose
 log-likelihood will be compared: a single start can stop at a lower
 local optimum while reporting \code{convergence = 0}, a positive-definite

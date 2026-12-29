@@ -9502,7 +9502,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                           z = as.vector(svd_latent_start$z))
     }
   }
-  n_jitter <- max(1L, control$n_init) - 1L
+  n_init <- control$n_init
+  if (!is.null(gaussian_curvature) && is.null(laplace_ridge_tau) &&
+      !isTRUE(start_provenance$start_from) && is.null(start_method$method)) {
+    n_init <- .gllvmTMB_small_data_starts(control, n_traits, gaussian_curvature$n)
+  }
+  n_jitter <- max(1L, n_init) - 1L
   start_labels <- c("initial", if (!is.null(svd_restart)) "svd",
                     rep("jitter", n_jitter))
   n_restarts <- length(start_labels)

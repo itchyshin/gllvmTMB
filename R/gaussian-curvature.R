@@ -254,3 +254,11 @@
   plain$gaussian_hessian <- "fallback"
   plain
 }
+
+## Small data sets often have several optima, and the exact search makes extra
+## starts cheap. An `n_init` the user gave, or one set by an internal refit, is
+## kept. Evidence for the limits: dev/aireml-timing/.
+.gllvmTMB_small_data_starts <- function(control, n_traits, n_units) {
+  untouched <- !isTRUE(control$n_init_explicit) && identical(control$n_init, 3L)
+  if (untouched && n_traits * n_units <= 1000) 10L else control$n_init
+}

@@ -419,5 +419,26 @@ test_that("the closed-form objective matches TMB and an unconfirmed search is re
     off <- args
     off$gradient <- function(par) fit$tmb_obj$gr(par) + 0.01
     expect_null(.gllvmTMB_run_nlminb_closed(off, spec))
+
+    ## So does a search cut short.
+    off <- args
+    off$control <- list(iter.max = 1)
+    expect_null(.gllvmTMB_run_nlminb_closed(off, spec))
+
+    ## So does a missing TMB value at the start. nlminb() can then stop at once
+    ## and report convergence with an infinite objective, which no tolerance
+    ## relative to that objective would refuse.
+    off <- args
+    calls <- 0
+    off$objective <- function(par) {
+      calls <<- calls + 1
+      if (calls == 1) NaN else fit$tmb_obj$fn(par)
+    }
+    local({
+      local_mocked_bindings(.gllvmTMB_run_nlminb = function(args) {
+        list(par = args$start, objective = Inf, convergence = 0L)
+      })
+      expect_null(.gllvmTMB_run_nlminb_closed(off, spec))
+    })
   }
 })

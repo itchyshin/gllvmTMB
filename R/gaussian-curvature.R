@@ -267,6 +267,7 @@
   tryCatch({
     constant <- as.numeric(tmb_objective(args$start)) -
       .gllvmTMB_gaussian_objective(args$start, spec)
+    if (!is.finite(constant)) return(NULL)
     at <- NULL
     value <- NULL
     curvature <- function(par) {
@@ -288,7 +289,7 @@
     raw$objective <- as.numeric(tmb_objective(raw$par))
     gradient <- as.vector(tmb_gradient(raw$par))
     confirmed <- identical(as.integer(raw$convergence), 0L) &&
-      abs(raw$objective - own) <= 1e-7 * max(1, abs(own)) &&
+      is.finite(own) && abs(raw$objective - own) <= 1e-7 * max(1, abs(own)) &&
       max(abs(gradient - curvature(raw$par)$gradient)) <=
         1e-5 * max(1, abs(gradient))
     if (isTRUE(confirmed)) raw else NULL

@@ -3278,7 +3278,8 @@ gllvmTMB_diagnose <- function(
       hints,
       paste(
         "Optimiser did NOT converge.",
-        "Try `gllvmTMBcontrol(n_init = 5, optimizer = \"optim\",",
+        sprintf("Try `gllvmTMBcontrol(n_init = %d, optimizer = \"optim\",",
+                .gllvmTMB_more_starts(object$restart_history)),
         "optArgs = list(method = \"BFGS\"))`, more starts with modest",
         "jitter, or `start_method = list(method = \"indep\")`",
         "for simpler-model warm starts."
@@ -3316,7 +3317,8 @@ gllvmTMB_diagnose <- function(
           gradient_thresh
         ),
         "Optimum may not be tight; try multiple starts via",
-        "`gllvmTMBcontrol(n_init = 5)` or rescale predictors."
+        sprintf("`gllvmTMBcontrol(n_init = %d)` or rescale predictors.",
+                .gllvmTMB_more_starts(object$restart_history))
       )
     )
   }

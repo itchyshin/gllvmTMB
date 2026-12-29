@@ -83,6 +83,7 @@
     rest = tcrossprod(Y - tcrossprod(Y_in, Q)),
     b = which(blocks == "b_fix"), rr = which(blocks == "theta_rr_B"),
     psi = which(blocks == "theta_diag_B"), eps = which(blocks == "log_sigma_eps"),
+    start = obj$par,
     sigma2_fixed = if (has_sigma) 0 else exp(2 * parameters$log_sigma_eps)
   )
   if (.gllvmTMB_gaussian_curvature_agrees(obj, spec)) spec else NULL
@@ -218,6 +219,17 @@
   list(gradient = gradient, hessian = out)
 }
 
+## Reversing a latent axis changes neither the likelihood nor the fit, and which
+## way the search ends can depend on rounding, as can which of several starts
+## with the same optimum is kept. Point each axis the way of the fit's first start
+## (by default a positive first loading), whichever start this search used.
+.gllvmTMB_align_axes <- function(par, spec) {
+  axis <- spec$idx[, 2L]
+  along <- rowsum(par[spec$rr] * spec$start[spec$rr], axis)[, 1L]
+  par[spec$rr] <- par[spec$rr] * ifelse(along < 0, -1, 1)[axis]
+  par
+}
+
 ## Search with the exact Hessian. If that stops without converging, or the
 ## Hessian cannot be computed on the way, run the ordinary search from the same
 ## start and keep the better of the two.
@@ -231,6 +243,7 @@
   raw <- tryCatch(.gllvmTMB_run_nlminb(with_hessian), error = function(e) NULL)
   if (!is.null(raw) && identical(as.integer(raw$convergence), 0L) &&
       is.finite(raw$objective)) {
+    raw$par <- .gllvmTMB_align_axes(raw$par, spec)
     raw$gaussian_hessian <- "used"
     return(raw)
   }

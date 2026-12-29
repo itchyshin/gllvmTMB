@@ -80,3 +80,7 @@ Time TMB code only on an installed build.
 - With maximum likelihood, standard errors now take most of the time. Faster standard errors would be separate work.
 - Small datasets can have several local optima. Neither search always finds the best one.
 - All data here are simulated.
+
+## Addendum: axis signs (found by the PR checks)
+
+`test-scale-equivariance.R` failed on GitHub and passed on Totoro. The sign of a latent axis is arbitrary, several starts often reach the same optimum, and rounding decided which one was kept. The ordinary search shares this: it reversed an axis between response scales in 2 of 4 datasets tried. The new search now points every axis the way of the fit's first start. Between response scales, axes reversed in 10 of 160 comparisons before the change and in none after it. The test that failed was not changed. A new test reverses an axis on purpose and fails without the fix. Of the 209 test files that use Gaussian fits with loadings or scores, 197 had finished on Totoro without a failure when the fix was pushed.

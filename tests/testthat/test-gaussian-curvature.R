@@ -169,3 +169,33 @@ test_that("gaussian_hessian is a validated flag", {
   expect_false(gllvmTMBcontrol(gaussian_hessian = FALSE)$gaussian_hessian)
   expect_error(gllvmTMBcontrol(gaussian_hessian = NA), "gaussian_hessian")
 })
+
+test_that("a search that ends on the mirror image gives the same loadings and scores", {
+  data <- curvature_data()
+  form <- y ~ 0 + trait + x + latent(0 + trait | unit, d = 2)
+  for (REML in c(FALSE, TRUE)) {
+    fit <- curvature_fit(form, data, REML = REML, n_init = 1L)
+    ordinary <- .gllvmTMB_run_nlminb
+    mirrored <- 0L
+    flipped <- NULL
+    local({
+      ## Reverse the second axis of whatever the exact search returns.
+      local_mocked_bindings(.gllvmTMB_run_nlminb = function(args) {
+        out <- ordinary(args)
+        if (!is.null(args$hessian)) {
+          second <- which(names(args$start) == "theta_rr_B")[c(2L, 7:9)]
+          out$par[second] <- -out$par[second]
+          mirrored <<- mirrored + 1L
+        }
+        out
+      })
+      flipped <<- curvature_fit(form, data, REML = REML, n_init = 1L)
+    })
+    expect_gt(mirrored, 0L)
+    expect_identical(flipped$opt$gaussian_hessian, "used")
+    expect_equal(flipped$report$Lambda_B, fit$report$Lambda_B, tolerance = 1e-8)
+    expect_equal(getLV(flipped), getLV(fit), tolerance = 1e-6)
+    expect_equal(flipped$opt$objective, fit$opt$objective,
+                 tolerance = 1e-10)
+  }
+})

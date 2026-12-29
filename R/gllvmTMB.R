@@ -3169,6 +3169,8 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   or `start_method`: small data sets often have several optima. Ten starts
 #'   can still miss the best one, so with few units (about 30 or fewer) try
 #'   `n_init = 20` and check that the log-likelihood does not improve.
+#'   The default can differ between two models of the same data, so set the
+#'   same `n_init` in both before a likelihood-ratio test or an AIC comparison.
 #'   Increase to 5–10 for two-level rr models, and to check any fit whose
 #'   log-likelihood will be compared: a single start can stop at a lower
 #'   local optimum while reporting `convergence = 0`, a positive-definite

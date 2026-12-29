@@ -212,7 +212,13 @@ test_that("small data sets get ten starts, unless the user chose the number", {
   expect_identical(starts(small, n_init = 3L), 3L)
   expect_identical(starts(small, n_init = 1L), 1L)
   expect_identical(starts(small, gaussian_hessian = FALSE), 3L)
-  expect_identical(starts(curvature_data(p = 4L, n = 251L)), 3L)
+  ## The limit is 1000 observations.
+  expect_identical(starts(curvature_data(p = 5L, n = 200L)), 10L)
+  expect_identical(starts(curvature_data(p = 5L, n = 201L)), 3L)
+  ## Penalised fits and fits with starts from the user keep three.
+  expect_identical(starts(small, loading_ridge = 2), 3L)
+  expect_identical(starts(small, start_from = curvature_fit(form, small)), 3L)
+  expect_identical(starts(small, start_method = list(method = "indep")), 3L)
   ## A model the exact search does not cover.
   small$group <- factor(rep(1:5, each = 4L, length.out = nrow(small)))
   expect_identical(
@@ -237,4 +243,34 @@ test_that("ten starts find an optimum that three miss", {
   ten <- curvature_fit(form, data, REML = TRUE)
   expect_equal(ten$opt$objective, 192.1757, tolerance = 1e-5)
   expect_gt(three$opt$objective - ten$opt$objective, 1)
+})
+
+test_that("constrained refits use as many starts as the fit they are compared with", {
+  small <- curvature_data(p = 4L, n = 25L)
+  form <- y ~ 0 + trait + x + latent(0 + trait | unit, d = 1)
+  ten <- curvature_fit(form, small)
+  expect_identical(.gllvmTMB_match_starts(gllvmTMBcontrol(), ten)$n_init, 10L)
+  expect_identical(.gllvmTMB_match_starts(gllvmTMBcontrol(n_init = 3L), ten)$n_init, 3L)
+  expect_identical(.gllvmTMB_more_starts(ten$restart_history), 20L)
+  expect_identical(
+    .gllvmTMB_more_starts(curvature_fit(form, small, n_init = 3L)$restart_history), 5L
+  )
+
+  used <- integer()
+  real <- gllvmTMB
+  testthat::local_mocked_bindings(gllvmTMB = function(...) {
+    fit <- real(...)
+    used <<- c(used, .gllvmTMB_starts_used(fit$restart_history))
+    fit
+  })
+  suppressMessages(suppressWarnings(
+    suggest_lambda_constraint(ten, convention = "profile_retention")
+  ))
+  expect_true(length(used) > 0L && all(used == 10L))
+  used <- integer()
+  with_se <- suppressMessages(suppressWarnings(real(
+    form, data = small, trait = "trait", unit = "unit"
+  )))
+  suppressMessages(suppressWarnings(loading_profile(with_se, n_grid = 3L)))
+  expect_true(length(used) > 0L && all(used == 10L))
 })

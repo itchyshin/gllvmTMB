@@ -13520,12 +13520,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
            paste(parts, collapse = "; "))
   }, character(1))
   n <- nrow(restart_history)
+  more <- .gllvmTMB_more_starts(restart_history)
   cli::cli_abort(c(
     "All {n} restart{?s} failed.",
     stats::setNames(.gllvmTMB_cli_escape(reasons), rep("x", length(reasons))),
     "i" = "A non-finite objective usually means the start sits where the likelihood cannot be evaluated (for example near-separation in binary data, or too many latent dimensions for the data).",
     .gllvmTMB_tiny_response_advice(data_sd),
-    ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = 5)}), a different {.arg start_method}, or a smaller {.arg d}."
+    ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = {more})}), a different {.arg start_method}, or a smaller {.arg d}."
   ), class = "gllvmTMB_all_restarts_failed")
 }
 

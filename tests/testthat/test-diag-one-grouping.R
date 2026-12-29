@@ -97,3 +97,22 @@ test_that("different columns keep their own terms", {
     variance_terms(fit), c(unit = 3L, unit_obs = 3L, cluster = 3L, cluster2 = 3L)
   )
 })
+
+test_that("an ordinal variance that cannot be estimated still gives a warning", {
+  skip_on_cran()
+  set.seed(951)
+  z <- matrix(rnorm(400), 2)
+  d <- data.frame(
+    unit = factor(rep(seq_len(200), each = 2)), trait = factor(rep(c("a", "b"), 200)),
+    y = c(1L + (z > 0) + (z > 0.6))
+  )
+  fit <- NULL
+  expect_warning(
+    fit <- suppressMessages(gllvmTMB(
+      y ~ 0 + trait + indep(0 + trait | unit), data = d, trait = "trait",
+      unit = "unit", unit_obs = "unit", family = ordinal_probit()
+    )),
+    "not identified for single-observation ordinal"
+  )
+  expect_true(all(fit$report$sd_B < 1e-3))
+})

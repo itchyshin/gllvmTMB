@@ -1,5 +1,6 @@
 # gllvmTMB (development version)
 
+* `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).
 * `gllvmTMB_wide()` now accepts a uniform non-`NA` weight matrix when the wide response matrix contains `NA` entries (refs #2133).
 * **Faster fits, same model:** simple Gaussian fits, by maximum likelihood or `REML = TRUE`, now use exact second derivatives to search for the optimum. In simulated data with 20 and 40 traits, 200 units and two latent axes, whole default fits with standard errors took a quarter to a sixth of the time with REML, and about half to two thirds with maximum likelihood. This applies to complete, unweighted data with one row per trait and unit and one ordinary `latent()` or `dep()` term as the only covariance term; other fits, and very large ones, are unchanged. Estimates agree up to the optimiser's tolerance. When a small dataset has several local optima, the new search can stop at a different one from before, in either direction; more starts (`n_init`) reduce that risk for both. `gllvmTMBcontrol(gaussian_hessian = FALSE)` gives the earlier search.
 

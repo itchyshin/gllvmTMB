@@ -24,12 +24,16 @@
 #' is `block = "diag_unit"` on eligible all-Gaussian fits whose ordinary
 #' cell effects were integrated out (`fit$integrated_gaussian_diag_B`): the
 #' fit leaves `report_cell_mean_se` off so those standard errors are **not**
-#' stored at fit time; the first `getREsd(fit, "diag_unit")` runs an
-#' auxiliary `sdreport()` (via an internal helper) and combines the
-#' propagated uncertainty of the reconstructed conditional means with
-#' `fit$report$s_B_conditional_variance`. Nothing else in the package exposed
-#' these blocks before; `getREsd()` closes that gap where the point-estimate
-#' reshape convention is already established (see `block` below).
+#' stored at fit time; every `getREsd(fit, "diag_unit")` call runs an
+#' auxiliary `sdreport()` (via an internal helper), because the result is not
+#' saved in `fit`, and combines the propagated uncertainty of the
+#' reconstructed conditional means with
+#' `fit$report$s_B_conditional_variance`. If the Hessian is not
+#' positive-definite, no auxiliary run happens and the values are `NA`.
+#' Keep the returned matrix if you need it more than once. Nothing else in
+#' the package exposed these blocks before; `getREsd()` closes that gap where
+#' the point-estimate reshape convention is already established (see `block`
+#' below).
 #'
 #' @param fit A fitted multivariate model returned by [gllvmTMB()].
 #' @param block Which random-effect block to read. One of:
@@ -80,11 +84,10 @@
 #' ordinary cell effects are integrated out analytically at fit time; their
 #' standard errors combine the propagated uncertainty of the reconstructed
 #' conditional means with `fit$report$s_B_conditional_variance`. That sum is
-#' **not** part of the production `sdreport()` at fit time (only
-#' `getREsd()` toggles `report_cell_mean_se` and may run a second
-#' `sdreport()`), so the call can take several seconds for many traits and
-#' sites. All other supported blocks read only from the existing
-#' `fit$sd_report`.
+#' **not** part of the production `sdreport()` at fit time; each such
+#' `getREsd()` call recomputes it with another `sdreport()`, so every call
+#' can take several seconds for many traits and sites. All other supported
+#' blocks read only from the existing `fit$sd_report`.
 #' Their removed coordinates are not present in the reduced tape's raw joint
 #' precision; cross-covariances involving these cells also require conditional
 #' reconstruction, rather than only `getJointPrecision = TRUE`.

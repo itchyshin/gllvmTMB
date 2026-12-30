@@ -58,12 +58,16 @@ reshapes those values and does not call \code{sdreport()} again. The exception
 is \code{block = "diag_unit"} on eligible all-Gaussian fits whose ordinary
 cell effects were integrated out (\code{fit$integrated_gaussian_diag_B}): the
 fit leaves \code{report_cell_mean_se} off so those standard errors are \strong{not}
-stored at fit time; the first \code{getREsd(fit, "diag_unit")} runs an
-auxiliary \code{sdreport()} (via an internal helper) and combines the
-propagated uncertainty of the reconstructed conditional means with
-\code{fit$report$s_B_conditional_variance}. Nothing else in the package exposed
-these blocks before; \code{getREsd()} closes that gap where the point-estimate
-reshape convention is already established (see \code{block} below).
+stored at fit time; every \code{getREsd(fit, "diag_unit")} call runs an
+auxiliary \code{sdreport()} (via an internal helper), because the result is not
+saved in \code{fit}, and combines the propagated uncertainty of the
+reconstructed conditional means with
+\code{fit$report$s_B_conditional_variance}. If the Hessian is not
+positive-definite, no auxiliary run happens and the values are \code{NA}.
+Keep the returned matrix if you need it more than once. Nothing else in
+the package exposed these blocks before; \code{getREsd()} closes that gap where
+the point-estimate reshape convention is already established (see \code{block}
+below).
 }
 \section{What this is, and is not}{
 
@@ -82,11 +86,10 @@ When \code{block = "diag_unit"} and \code{fit$integrated_gaussian_diag_B} is tru
 ordinary cell effects are integrated out analytically at fit time; their
 standard errors combine the propagated uncertainty of the reconstructed
 conditional means with \code{fit$report$s_B_conditional_variance}. That sum is
-\strong{not} part of the production \code{sdreport()} at fit time (only
-\code{getREsd()} toggles \code{report_cell_mean_se} and may run a second
-\code{sdreport()}), so the call can take several seconds for many traits and
-sites. All other supported blocks read only from the existing
-\code{fit$sd_report}.
+\strong{not} part of the production \code{sdreport()} at fit time; each such
+\code{getREsd()} call recomputes it with another \code{sdreport()}, so every call
+can take several seconds for many traits and sites. All other supported
+blocks read only from the existing \code{fit$sd_report}.
 Their removed coordinates are not present in the reduced tape's raw joint
 precision; cross-covariances involving these cells also require conditional
 reconstruction, rather than only \code{getJointPrecision = TRUE}.

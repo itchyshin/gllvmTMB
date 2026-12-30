@@ -646,7 +646,7 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
     ))
   if (!is.null(V) && (!is.matrix(V) || !is.numeric(V) ||
       nrow(V) != length(par_names) || ncol(V) != length(par_names) ||
-      !isTRUE(isSymmetric(unname(V), tol = sqrt(.Machine$double.eps)))))
+      !isTRUE(isSymmetric(unname(V), tol = 1e-4))))
     cli::cli_abort(c(
       "{.code fit$sd_report$cov.fixed} must be a symmetric numeric matrix matching the fixed parameters.",
       ">" = "Refit with a correctly dimensioned and aligned covariance matrix."

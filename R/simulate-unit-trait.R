@@ -212,7 +212,8 @@ simulate_unit_trait <- function(n_units        = 50L,
 }
 
 .gllvmTMB_sim_real_vector <- function(x) {
-  is.numeric(x) && typeof(x) %in% c("integer", "double") && is.null(dim(x))
+  is.numeric(x) && typeof(x) %in% c("integer", "double") &&
+    length(dim(x)) <= 1L  # tapply() returns a one-dimensional array
 }
 
 .gllvmTMB_sim_check_seed <- function(seed) {
@@ -266,6 +267,7 @@ simulate_unit_trait <- function(n_units        = 50L,
 # Use ordinary numeric matrices for arithmetic, retaining the original
 # matrix (including Matrix subclasses and dimnames) in the returned truth.
 .gllvmTMB_sim_matrix <- function(x, arg, nr, nc) {
+  if (is.data.frame(x)) x <- as.matrix(x)
   if (!(is.matrix(x) || inherits(x, "Matrix")) ||
       !identical(as.integer(dim(x)), as.integer(c(nr, nc)))) {
     cli::cli_abort(c(
@@ -286,13 +288,14 @@ simulate_unit_trait <- function(n_units        = 50L,
 
 .gllvmTMB_sim_loading <- function(x, arg, n_traits) {
   if (is.null(x)) return(NULL)
-  if (!(is.matrix(x) || inherits(x, "Matrix")) || nrow(x) != n_traits ||
-      ncol(x) < 1L || ncol(x) > n_traits) {
+  if (is.data.frame(x)) x <- as.matrix(x)
+  if (!(is.matrix(x) || inherits(x, "Matrix")) || nrow(x) != n_traits) {
     cli::cli_abort(c(
-      "{.arg {arg}} must be a loading matrix with {n_traits} rows and rank between 1 and {n_traits}.",
+      "{.arg {arg}} must be a loading matrix with {n_traits} rows.",
       ">" = "Use one row per trait and one column per latent dimension, or pass {.code NULL}."
     ), call = rlang::caller_env())
   }
+  if (ncol(x) == 0L) return(matrix(numeric(), n_traits, 0L))
   .gllvmTMB_sim_matrix(x, arg, n_traits, ncol(x))
 }
 

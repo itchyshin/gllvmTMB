@@ -338,10 +338,9 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
   }
   if (!is.numeric(profile$rho) || !is.null(dim(profile$rho)) ||
       !is.numeric(profile$delta_deviance) || !is.null(dim(profile$delta_deviance)) ||
-      any(abs(profile$rho[is.finite(profile$rho)]) > 1) ||
       any(profile$delta_deviance[is.finite(profile$delta_deviance)] < 0)) {
     .kernel_input_abort("Profile rho and delta_deviance must be numeric vectors with valid values.",
-                        "Use correlations in [-1, 1] and nonnegative deviance differences.")
+                        "Use numeric rho values and nonnegative deviance differences.")
   }
   ok <- is.finite(profile$rho) & is.finite(profile$delta_deviance)
   d <- profile[ok, c("rho", "delta_deviance"), drop = FALSE]

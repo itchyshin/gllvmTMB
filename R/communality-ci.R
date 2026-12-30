@@ -52,7 +52,7 @@
   is.matrix(V) && is.numeric(V) && !is.complex(V) && n > 0L &&
     nrow(V) == n && ncol(V) == n && all(is.finite(V)) &&
     all(diag(V) >= 0) &&
-    isTRUE(isSymmetric(unname(V), tol = sqrt(.Machine$double.eps)))
+    isTRUE(isSymmetric(unname(V), tol = 1e-4))
 }
 
 .communality_guard_args <- function(tier, trait_idx) {

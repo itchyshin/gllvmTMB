@@ -348,11 +348,15 @@
   par_fix_at_mle <- par_full_at_mle[fixed_idx]
   n_par <- length(par_fix_at_mle)
   if (!is.numeric(par_full_at_mle) || any(!is.finite(par_full_at_mle)) ||
-      !is.function(obj$report) || !.ci_guard_covariance(cov_fix, n_par))
+      !is.function(obj$report) || !is.matrix(cov_fix) || !is.numeric(cov_fix) ||
+      !identical(dim(cov_fix), c(n_par, n_par)))
     cli::cli_abort(c(
-      "Wald CI requires finite fixed parameters and a finite symmetric {.code cov.fixed} matrix matching their dimension.",
+      "Wald CI requires finite fixed parameters and a numeric {.code cov.fixed} matrix matching their dimension.",
       ">" = "Refit with a valid sdreport or use bootstrap intervals."
     ))
+  ## A covariance that is not usable (non-finite, negative variance or
+  ## asymmetric) leaves the bounds NA; the estimates are still reported.
+  if (!.ci_guard_covariance(cov_fix, n_par)) cov_fix[] <- NA_real_
 
   ## Evaluate at the MLE. We always evaluate the *full* present-
   ## component set so the denominator is reconstructed correctly even

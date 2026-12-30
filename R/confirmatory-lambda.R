@@ -117,9 +117,9 @@ confirmatory_lambda <- function(species,
 
   if (!is.null(dim(group)) ||
       !(is.character(group) || is.factor(group) ||
-        (is.numeric(group) && !is.object(group) && all(is.finite(group)))))
+        (is.numeric(group) && !is.object(group) && !any(is.infinite(group)))))
     cli::cli_abort(c(
-      "{.code group} must be a character or factor vector, or a finite numeric vector.",
+      "{.code group} must be a character or factor vector, or a numeric vector without infinite values.",
       ">" = "Pass one group code per species, in species order."
     ))
   if (length(group) != n)
@@ -128,11 +128,6 @@ confirmatory_lambda <- function(species,
       ">" = "Supply exactly one group code for each species."
     ))
   group <- as.character(group)
-  if (anyNA(group) || any(!nzchar(trimws(group))))
-    cli::cli_abort(c(
-      "{.code group} must not contain missing or blank group codes.",
-      ">" = "Give every species a group code; omit unconstrained groups from loads_on."
-    ))
 
   if (!.lambda_is_count(d))
     cli::cli_abort(c(

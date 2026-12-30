@@ -214,6 +214,15 @@
   out
 }
 
+## A matrix that went through solve() is symmetric only up to rounding. Return
+## the symmetrised matrix, or NULL when the asymmetry is more than that.
+.structured_rho_symmetrise <- function(K) {
+  dimnames(K) <- NULL
+  gap <- max(abs(K - Matrix::t(K)))
+  if (gap > sqrt(.Machine$double.eps) * max(1, max(abs(K)))) return(NULL)
+  (K + Matrix::t(K)) / 2
+}
+
 .structured_rho_marginal_diagonal <- function(precision, labels) {
   rn <- rownames(precision)
   cn <- colnames(precision)
@@ -230,8 +239,8 @@
     "Modeled source labels are absent from the resolved precision.",
     ">" = "Match every modeled label to a row name of the resolved precision."
   ), class = "gllvmTMB_structured_rho_source")
-  precision <- Matrix::Matrix(precision, sparse = TRUE)
-  if (!isTRUE(Matrix::isSymmetric(precision, checkDN = FALSE))) {
+  precision <- .structured_rho_symmetrise(Matrix::Matrix(precision, sparse = TRUE))
+  if (is.null(precision)) {
     cli::cli_abort(c(
       "The resolved source precision must be symmetric.",
       ">" = "Supply a symmetric positive-definite precision with matching row and column order."
@@ -326,8 +335,8 @@
     ">" = "Supply a finite symmetric positive-definite covariance with positive diagonal entries."
   ), class = "gllvmTMB_structured_rho_source")
   if (!.structured_rho_matrix_ok(K, square = TRUE)) invalid()
-  K <- as.matrix(K)
-  if (any(diag(K) <= 0) || !isSymmetric(unname(K))) invalid()
+  K <- .structured_rho_symmetrise(as.matrix(K))
+  if (is.null(K) || any(diag(K) <= 0)) invalid()
   d <- sqrt(diag(K))
   correlation <- K / outer(d,d)
   if (any(!is.finite(correlation))) invalid()

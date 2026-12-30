@@ -56,8 +56,8 @@ add_utm_columns <- function(
   }
   # An existing sf geometry need not describe the requested coordinates.
   coordinates <- data.frame(
-    longitude = dat[[ll_names[[1L]]]],
-    latitude = dat[[ll_names[[2L]]]]
+    longitude = as.vector(dat[[ll_names[[1L]]]]),
+    latitude = as.vector(dat[[ll_names[[2L]]]])
   )
   points <- sf::st_as_sf(coordinates, coords = c("longitude", "latitude"), crs = ll_crs)
   transformed <- sf::st_coordinates(sf::st_transform(points, utm_crs))
@@ -96,6 +96,8 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
       ">" = "Check {.arg ll_names} names the longitude column first and the latitude column second, in that order."
     ))
   }
+  longitude <- as.vector(longitude)
+  latitude <- as.vector(latitude)
   zone <- floor((longitude + 180) / 6) + 1L
   zone[zone == 61L] <- 60L
   northern <- latitude >= 0
@@ -136,7 +138,7 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
 .gllvm_finite_coordinate_columns <- function(data, columns) {
   all(vapply(columns, function(column) {
     x <- data[[column]]
-    is.numeric(x) && is.null(dim(x)) && length(x) == nrow(data) &&
+    is.numeric(x) && NCOL(x) == 1L && NROW(x) == nrow(data) &&
       all(is.finite(x))
   }, logical(1)))
 }

@@ -110,7 +110,7 @@ make_mesh <- function(
     n_knots <- .gllvm_validate_count(n_knots, "n_knots")
   }
   if (is.null(mesh)) {
-    if (identical(type, "kmeans")) {
+    if (identical(type, "kmeans") && !is.null(seed)) {
       seed <- .gllvm_validate_scalar(seed, "seed")
       max_int <- .Machine$integer.max
       if (abs(trunc(seed)) > max_int) {
@@ -253,7 +253,7 @@ make_mesh <- function(
       ">" = "Check {.arg xy_cols} points at the right columns, and drop or impute rows with NA/Inf coordinates first."
     ))
   }
-  loc_xy <- cbind(data[[xy_cols[[1L]]]], data[[xy_cols[[2L]]]])
+  loc_xy <- cbind(as.vector(data[[xy_cols[[1L]]]]), as.vector(data[[xy_cols[[2L]]]]))
   # Match as.matrix.data.frame(): retain explicit, but not automatic, row names.
   rows <- if (.row_names_info(data, type = 1L) > 0L) row.names(data) else NULL
   dimnames(loc_xy) <- list(rows, unname(xy_cols))

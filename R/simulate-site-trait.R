@@ -243,7 +243,7 @@ simulate_site_trait <- function(n_sites = 50,
     Z_B <- matrix(stats::rnorm(n_sites * ncol(B)),
                   nrow = n_sites, ncol = ncol(B))
     rownames(Z_B) <- as.character(seq_len(n_sites))
-    colnames(Z_B) <- paste0("LV", seq_len(ncol(B)))
+    colnames(Z_B) <- sprintf("LV%d", seq_len(ncol(B)))
     u_mat <- u_mat + Z_B %*% t(B)
   }
   if (!is.null(psi_B)) {
@@ -346,7 +346,7 @@ simulate_site_trait <- function(n_sites = 50,
       ncol = ncol(W),
       dimnames = list(
         ss_levels,
-        paste0("LV", seq_len(ncol(W)))
+        sprintf("LV%d", seq_len(ncol(W)))
       )
     )
     for (nm in names(z_W_draws)) {

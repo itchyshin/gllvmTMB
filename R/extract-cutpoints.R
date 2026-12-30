@@ -143,7 +143,8 @@ extract_cutpoints <- function(fit, quiet = FALSE) {
       length(off_pt) != length(trait_lab) || !valid_index(n_cuts_pt) ||
       !is.numeric(off_pt) || !valid_index(off_pt[n_cuts_pt > 0]) ||
       !is.numeric(taus) || any(!is.finite(taus)) ||
-      sum(n_cuts_pt) != length(taus)) {
+      ## With only binary ordinal traits the report keeps an unused entry.
+      (sum(n_cuts_pt) > 0 && sum(n_cuts_pt) != length(taus))) {
     cli::cli_abort(c(
       "Inconsistent ordinal cutpoint counts, offsets, trait labels, or estimates.",
       ">" = "Supply an intact fitted model with finite cutpoints and one count and offset per trait."

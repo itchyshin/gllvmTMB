@@ -139,10 +139,10 @@ bootstrap_ci_lv_effects <- function(fit,
       ">" = "Check that simulation returns one numeric row per fitted data row and one column per replicate."
     ))
   }
-  if (any(is.infinite(Y_sim)) || any(is.nan(Y_sim)) ||
-      any(colSums(is.finite(Y_sim)) == 0L)) {
+  ## A replicate with bad values fails its own refit below and is dropped.
+  if (!any(is.finite(Y_sim))) {
     cli::cli_abort(c(
-      "Simulated responses must contain finite observations in every replicate.",
+      "Simulated responses must contain finite observations.",
       ">" = "Check the fitted response distribution and missing-data pattern before bootstrapping."
     ))
   }

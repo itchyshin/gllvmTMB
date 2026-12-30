@@ -366,13 +366,7 @@ extract_repeatability <- function(
       ">" = "Supply a numeric vector of percentile bounds, using NA for unavailable intervals."
     ), class = "gllvmTMB_invalid_bootstrap_Sigma")
   }
-  if (length(x) != length(trait_names)) {
-    cli::cli_abort(c(
-      "Bootstrap repeatability {.field {field}} does not match the point-estimate length.",
-      ">" = "Supply exactly one bound per point-estimate trait."
-    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
-  }
-  out <- as.numeric(x)
+  ## Match by name first: a named bound may carry traits beyond the estimates.
   nm <- names(x)
   if (!is.null(nm)) {
     idx <- match(trait_names, nm)
@@ -382,9 +376,15 @@ extract_repeatability <- function(
         ">" = "Supply each point-estimate trait name exactly once."
       ), class = "gllvmTMB_invalid_bootstrap_Sigma")
     }
-    out <- out[idx]
+    x <- x[idx]
   }
-  out
+  if (length(x) != length(trait_names)) {
+    cli::cli_abort(c(
+      "Bootstrap repeatability {.field {field}} does not match the point-estimate length.",
+      ">" = "Supply exactly one bound per point-estimate trait."
+    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
+  }
+  as.numeric(x)
 }
 
 .repeatability_from_bootstrap <- function(boot, fit_traits = NULL) {

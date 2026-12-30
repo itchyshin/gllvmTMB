@@ -42,6 +42,10 @@
 ## `n_init = 3` fit neither consumes nor depends on the user's random stream,
 ## and the same data and model always get the same restart sequence.
 .gllvmTMB_jitter_offsets <- function(n, len, sd, seed = 1331L) {
+  ## No restarts: `sd` is unused, and is NULL for a plain `control = list(...)`.
+  if (isTRUE(n < 1)) {
+    return(list())
+  }
   for (arg in c("n", "len")) {
     value <- if (arg == "n") n else len
     if (!is.numeric(value) || length(value) != 1L || !is.null(dim(value)) ||
@@ -59,9 +63,6 @@
       "{.arg sd} must be a single finite, non-negative jitter scale.",
       ">" = "Use a standard deviation such as {.code sd = 0.1}, or zero for no jitter."
     ))
-  }
-  if (n < 1L) {
-    return(list())
   }
   .gllvmTMB_local_seed(seed)
   lapply(seq_len(n), function(i) stats::rnorm(len, sd = sd))

@@ -44,7 +44,7 @@ extract_Sigma_B <- function(fit) {
   if (!is.list(fit) || !inherits(fit, c("gllvmTMB_multi", "gllvmTMB_julia", "gllvmTMB_va"))) {
     cli::cli_abort(c(
       "{.arg fit} must be a fitted gllvmTMB model.",
-      ">" = "Pass the object returned by {.fun gllvmTMB}."
+      ">" = "Provide a fit returned by {.fun gllvmTMB}."
     ))
   }
   invisible(NULL)
@@ -70,14 +70,15 @@ extract_Sigma_B <- function(fit) {
   if (inherits(x, "Matrix")) as.matrix(x) else x
 }
 
-.extractor_check_sigma <- function(out, allow_na = FALSE) {
+## Structure only. Non-finite entries pass, so that `summary()` and the
+## extractors still work on a fit whose covariance report is incomplete.
+.extractor_check_sigma <- function(out) {
   sigma <- if (is.list(out)) .extractor_matrix(out[["Sigma"]]) else NULL
   if (!is.matrix(sigma) || !is.numeric(sigma) || nrow(sigma) < 1L ||
-      nrow(sigma) != ncol(sigma) || any(is.infinite(sigma)) ||
-      any(is.nan(sigma)) || (!allow_na && anyNA(sigma)) ||
-      any(diag(sigma) < 0, na.rm = TRUE)) {
+      nrow(sigma) != ncol(sigma) ||
+      any(diag(sigma) < 0 & is.finite(diag(sigma)))) {
     cli::cli_abort(c(
-      "The extracted {.field Sigma} must be a non-empty square numeric covariance matrix with finite, non-negative variances.",
+      "The extracted {.field Sigma} must be a non-empty square numeric covariance matrix with non-negative variances.",
       ">" = "Check the fitted variance components and refit the model if the covariance report is incomplete."
     ))
   }
@@ -92,10 +93,10 @@ extract_Sigma_B <- function(fit) {
   if (is.null(out)) {
     return(NULL)
   }
-  .extractor_check_sigma(out, allow_na = identical(link_residual, "auto"))
+  .extractor_check_sigma(out)
   correlation <- .extractor_matrix(out[["R"]])
   if (!is.matrix(correlation) || !is.numeric(correlation) ||
-      !identical(dim(correlation), dim(out[["Sigma"]])) || any(is.infinite(correlation))) {
+      !identical(dim(correlation), dim(out[["Sigma"]]))) {
     cli::cli_abort(c(
       "The extracted {.field R} must be a numeric correlation matrix matching {.field Sigma}.",
       ">" = "Use a fit with a complete covariance and correlation report."
@@ -189,7 +190,7 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
     return(NULL)
   }
   .extractor_check_sigma(B)
-  .extractor_check_sigma(W, allow_na = identical(link_residual, "auto"))
+  .extractor_check_sigma(W)
   trait_names <- .icc_trait_names(fit)
   if (!identical(dim(B$Sigma), dim(W$Sigma)) || nrow(B$Sigma) != length(trait_names)) {
     cli::cli_abort(c(
@@ -200,9 +201,9 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
   vB <- diag(.extractor_matrix(B$Sigma))
   residual <- .icc_observation_residual(fit)
   if (!is.numeric(residual) || !is.null(dim(residual)) ||
-      length(residual) != length(vB) || any(!is.finite(residual)) || any(residual < 0)) {
+      length(residual) != length(vB) || any(residual < 0, na.rm = TRUE)) {
     cli::cli_abort(c(
-      "The observation residual must contain one finite, non-negative variance per trait.",
+      "The observation residual must contain one non-negative variance per trait.",
       ">" = "Check the fitted observation residuals and refit with the original trait data."
     ))
   }
@@ -238,9 +239,9 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
     return(stats::setNames(numeric(length(trait_names)), trait_names))
   }
   if (!is.null(sigma_eps) && (!is.numeric(sigma_eps) || !length(sigma_eps) ||
-      any(!is.finite(sigma_eps)) || any(sigma_eps < 0))) {
+      any(sigma_eps < 0, na.rm = TRUE))) {
     cli::cli_abort(c(
-      "{.arg sigma_eps} must contain finite, non-negative observation standard deviations.",
+      "{.arg sigma_eps} must contain non-negative observation standard deviations.",
       ">" = "Pass the fitted observation standard deviations or leave {.arg sigma_eps} as NULL."
     ))
   }

@@ -7,7 +7,8 @@
     terms = character(0),
     has_fixed = FALSE
   )
-  if (is.null(Xcoef_fixed)) {
+  ## An empty numeric vector pins nothing, as NULL does.
+  if (is.null(Xcoef_fixed) || (is.numeric(Xcoef_fixed) && !length(Xcoef_fixed))) {
     return(out)
   }
   if (!isFALSE(REML) || !is.null(dim(REML))) {

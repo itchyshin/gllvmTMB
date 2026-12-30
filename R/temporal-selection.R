@@ -25,13 +25,9 @@
     .temporal_abort("Temporal candidates must have an available, finite numeric response.")
   }
   ## A single-column TMB matrix and its vector representation describe the
-  ## same observations. Preserve row names when dropping that dimension.
-  if (is.matrix(y) && ncol(y) == 1L) {
-    rows <- rownames(y)
-    y <- as.vector(y)
-    if (!is.null(rows)) names(y) <- rows
-  }
-  y
+  ## same observations, whatever their row names.
+  if (is.matrix(y) && ncol(y) == 1L) y <- as.vector(y)
+  unname(y)
 }
 
 ## Keep generic dispatch separate from the validation path so that guard
@@ -69,15 +65,27 @@ compare_temporal <- function(...) {
     .temporal_abort("Temporal candidates must use identical response rows and ordering.")
   }
   ## Response values alone cannot distinguish reordered observations with
-  ## ties. Compare row identifiers where the fitted data have matching size.
-  rows <- Map(function(x, y) {
+  ## ties. Compare the series, time, replicate and trait of each row where the
+  ## fitted data have matching size. Row names are arbitrary, so ignore them.
+  row_values <- function(x, y, column) {
     data <- x[["data"]]
-    if (is.data.frame(data) && nrow(data) == NROW(y)) rownames(data) else NULL
-  }, fits, responses)
-  rows <- Filter(Negate(is.null), rows)
-  if (length(rows) > 1L &&
-      !all(vapply(rows[-1L], identical, logical(1), rows[[1L]]))) {
-    .temporal_abort("Temporal candidates must use identical response rows and ordering.")
+    if (is.null(column) || !is.data.frame(data) || nrow(data) != NROW(y)) return(NULL)
+    values <- data[[column]]
+    if (is.null(values)) NULL else as.character(values)
+  }
+  columns <- list(
+    function(x) x[["trait_col"]],
+    function(x) x[["temporal"]][["series_col"]],
+    function(x) x[["temporal"]][["time_col"]],
+    function(x) x[["temporal"]][["replicate_col"]]
+  )
+  for (column in columns) {
+    rows <- Map(function(x, y) row_values(x, y, column(x)), fits, responses)
+    rows <- Filter(Negate(is.null), rows)
+    if (length(rows) > 1L &&
+        !all(vapply(rows[-1L], identical, logical(1), rows[[1L]]))) {
+      .temporal_abort("Temporal candidates must use identical response rows and ordering.")
+    }
   }
   objective <- vapply(fits, function(x) {
     opt <- x[["opt"]]

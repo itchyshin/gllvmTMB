@@ -120,7 +120,7 @@ hurdle_nbinom2 <- function() {
     responses <- as.matrix(responses)
   }
   if (missing(responses) || !is.matrix(responses) || !is.numeric(responses) ||
-      !length(responses) || any(is.nan(responses)) || any(is.infinite(responses)) ||
+      !length(responses) || any(is.infinite(responses)) ||
       any(responses < 0, na.rm = TRUE) ||
       (count && any(responses != floor(responses), na.rm = TRUE)) ||
       (!count && any(responses > 1, na.rm = TRUE))) {

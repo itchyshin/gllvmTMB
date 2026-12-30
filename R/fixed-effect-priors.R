@@ -144,11 +144,13 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
       ">" = "Supply the expanded fixed-effects column names as a character vector."
     ))
   }
-  if (!nrow(priors) || any(!vapply(priors, function(x)
+  ## A table without rows sets no prior, as NULL does.
+  if (!nrow(priors)) return(NULL)
+  if (any(!vapply(priors, function(x)
       is.null(dim(x)) && length(x) == nrow(priors), logical(1)))) {
     cli::cli_abort(c(
-      "The fixed-effect prior table must have at least one row and one value per column per row.",
-      ">" = "Supply a nonempty data.frame of vector columns, or use NULL for no priors."
+      "The fixed-effect prior table must have one value per column per row.",
+      ">" = "Supply a data.frame of vector columns, or use NULL for no priors."
     ))
   }
   if (!is.character(priors$coefficient) || anyNA(priors$coefficient) ||

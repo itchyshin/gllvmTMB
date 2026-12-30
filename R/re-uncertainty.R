@@ -15,11 +15,21 @@
 #'
 #' [getLV()] exposes standard errors for the ordinary latent-variable score
 #' blocks (`z_B` / `z_W`). Several other random-effect families fitted by
-#' [gllvmTMB()] have the identical machinery available -- a marginal
-#' variance for every random-effect coordinate, already computed by the
-#' fit's TMB `sdreport()` -- but no accessor exposed it. `getREsd()` closes
-#' that gap for the blocks whose point-estimate reshape convention is
-#' already established elsewhere in the package (see `block` below).
+#' [gllvmTMB()] share the same Wald / `sdreport()` machinery. For most
+#' `block` choices below, each coordinate's marginal variance is already in
+#' `fit$sd_report$diag.cov.random` from the single production
+#' `sdreport()` run at fitting time when
+#' `control = gllvmTMBcontrol(se = TRUE)` (the default); `getREsd()` only
+#' reshapes those values and does not call `sdreport()` again. The exception
+#' is `block = "diag_unit"` on eligible all-Gaussian fits whose ordinary
+#' cell effects were integrated out (`fit$integrated_gaussian_diag_B`): the
+#' fit leaves `report_cell_mean_se` off so those standard errors are **not**
+#' stored at fit time; the first `getREsd(fit, "diag_unit")` runs an
+#' auxiliary `sdreport()` (via an internal helper) and combines the
+#' propagated uncertainty of the reconstructed conditional means with
+#' `fit$report$s_B_conditional_variance`. Nothing else in the package exposed
+#' these blocks before; `getREsd()` closes that gap where the point-estimate
+#' reshape convention is already established (see `block` below).
 #'
 #' @param fit A fitted multivariate model returned by [gllvmTMB()].
 #' @param block Which random-effect block to read. One of:
@@ -66,12 +76,15 @@
 #' NOT give cross-block or random-vs-fixed covariance (that needs
 #' `sdreport(getJointPrecision = TRUE)`, which this fit's single production
 #' `sdreport()` call does not request).
-#' For eligible Gaussian fits, the ordinary cell effects are integrated out
-#' analytically. Their standard errors combine the propagated uncertainty of
-#' their reconstructed conditional means with their conditional variances.
-#' This preserves the same first-order uncertainty convention. They are
-#' computed when you call `getREsd()`, not when the model is fitted, so the call
-#' can take some seconds for many traits and units.
+#' When `block = "diag_unit"` and `fit$integrated_gaussian_diag_B` is true, the
+#' ordinary cell effects are integrated out analytically at fit time; their
+#' standard errors combine the propagated uncertainty of the reconstructed
+#' conditional means with `fit$report$s_B_conditional_variance`. That sum is
+#' **not** part of the production `sdreport()` at fit time (only
+#' `getREsd()` toggles `report_cell_mean_se` and may run a second
+#' `sdreport()`), so the call can take several seconds for many traits and
+#' sites. All other supported blocks read only from the existing
+#' `fit$sd_report`.
 #' Their removed coordinates are not present in the reduced tape's raw joint
 #' precision; cross-covariances involving these cells also require conditional
 #' reconstruction, rather than only `getJointPrecision = TRUE`.
@@ -92,8 +105,8 @@
 #' `cluster2`, `g_phy`, `g_phy_diag`, the SPDE spatial fields
 #' `omega_spde*`, the dense-kernel blocks `g_kernel*`, every augmented
 #' random-slope block, and the missing-predictor latent blocks `x_mis` /
-#' `u_mi_group` / `g_x`) are, in principle, reachable the same way -- the
-#' underlying `sdreport()` call already covers their marginal variances too
+#' `u_mi_group` / `g_x`) are, in principle, reachable the same way -- their
+#' marginal variances are ordinarily already in the fit-time `sdreport()`
 #' -- but either their point-estimate reshape convention is not yet
 #' established anywhere else in the package (so getting the row/column
 #' order right cannot be cross-checked against existing code), or their

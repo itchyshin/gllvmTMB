@@ -49,11 +49,21 @@ single-observation ordinal trait) has an all-\code{NA} row.
 \description{
 \code{\link[=getLV]{getLV()}} exposes standard errors for the ordinary latent-variable score
 blocks (\code{z_B} / \code{z_W}). Several other random-effect families fitted by
-\code{\link[=gllvmTMB]{gllvmTMB()}} have the identical machinery available -- a marginal
-variance for every random-effect coordinate, already computed by the
-fit's TMB \code{sdreport()} -- but no accessor exposed it. \code{getREsd()} closes
-that gap for the blocks whose point-estimate reshape convention is
-already established elsewhere in the package (see \code{block} below).
+\code{\link[=gllvmTMB]{gllvmTMB()}} share the same Wald / \code{sdreport()} machinery. For most
+\code{block} choices below, each coordinate's marginal variance is already in
+\code{fit$sd_report$diag.cov.random} from the single production
+\code{sdreport()} run at fitting time when
+\code{control = gllvmTMBcontrol(se = TRUE)} (the default); \code{getREsd()} only
+reshapes those values and does not call \code{sdreport()} again. The exception
+is \code{block = "diag_unit"} on eligible all-Gaussian fits whose ordinary
+cell effects were integrated out (\code{fit$integrated_gaussian_diag_B}): the
+fit leaves \code{report_cell_mean_se} off so those standard errors are \strong{not}
+stored at fit time; the first \code{getREsd(fit, "diag_unit")} runs an
+auxiliary \code{sdreport()} (via an internal helper) and combines the
+propagated uncertainty of the reconstructed conditional means with
+\code{fit$report$s_B_conditional_variance}. Nothing else in the package exposed
+these blocks before; \code{getREsd()} closes that gap where the point-estimate
+reshape convention is already established (see \code{block} below).
 }
 \section{What this is, and is not}{
 
@@ -68,12 +78,15 @@ measuring its coverage. \code{diag.cov.random} reflects fixed-effect-uncertainty
 NOT give cross-block or random-vs-fixed covariance (that needs
 \code{sdreport(getJointPrecision = TRUE)}, which this fit's single production
 \code{sdreport()} call does not request).
-For eligible Gaussian fits, the ordinary cell effects are integrated out
-analytically. Their standard errors combine the propagated uncertainty of
-their reconstructed conditional means with their conditional variances.
-This preserves the same first-order uncertainty convention. They are
-computed when you call \code{getREsd()}, not when the model is fitted, so the call
-can take some seconds for many traits and units.
+When \code{block = "diag_unit"} and \code{fit$integrated_gaussian_diag_B} is true, the
+ordinary cell effects are integrated out analytically at fit time; their
+standard errors combine the propagated uncertainty of the reconstructed
+conditional means with \code{fit$report$s_B_conditional_variance}. That sum is
+\strong{not} part of the production \code{sdreport()} at fit time (only
+\code{getREsd()} toggles \code{report_cell_mean_se} and may run a second
+\code{sdreport()}), so the call can take several seconds for many traits and
+sites. All other supported blocks read only from the existing
+\code{fit$sd_report}.
 Their removed coordinates are not present in the reduced tape's raw joint
 precision; cross-covariances involving these cells also require conditional
 reconstruction, rather than only \code{getJointPrecision = TRUE}.
@@ -94,8 +107,8 @@ Blocks not covered here (\code{s_B_slope}, \code{s_W_slope}, \code{r_c2} / diago
 \code{cluster2}, \code{g_phy}, \code{g_phy_diag}, the SPDE spatial fields
 \verb{omega_spde*}, the dense-kernel blocks \verb{g_kernel*}, every augmented
 random-slope block, and the missing-predictor latent blocks \code{x_mis} /
-\code{u_mi_group} / \code{g_x}) are, in principle, reachable the same way -- the
-underlying \code{sdreport()} call already covers their marginal variances too
+\code{u_mi_group} / \code{g_x}) are, in principle, reachable the same way -- their
+marginal variances are ordinarily already in the fit-time \code{sdreport()}
 -- but either their point-estimate reshape convention is not yet
 established anywhere else in the package (so getting the row/column
 order right cannot be cross-checked against existing code), or their

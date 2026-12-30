@@ -156,11 +156,11 @@ plot.gllvmTMB_multi <- function(
   check_flag(order_axes, "order_axes")
   check_flag(standardize_loadings, "standardize_loadings")
   if (type == "ordination" || !missing(axes)) {
-    if (!is.numeric(axes) || !is.null(dim(axes)) || !(length(axes) %in% c(2L, 3L)) ||
+    if (!is.numeric(axes) || !is.null(dim(axes)) || !(length(axes) %in% c(1L, 2L, 3L)) ||
         any(!is.finite(axes)) || any(axes < 1 | axes != floor(axes)) ||
         anyDuplicated(axes)) {
       cli::cli_abort(c(
-        "{.arg axes} must contain two or three distinct positive whole numbers.",
+        "{.arg axes} must contain one to three distinct positive whole numbers.",
         ">" = "Pass {.code axes = c(1, 2)}, {.code axes = c(1, 2, 3)}, or choose another set of fitted axes."
       ))
     }
@@ -1774,7 +1774,14 @@ plot.gllvmTMB_multi <- function(
     ))
   }
 
-  ## d >= 2: 2D biplot or 3-axis pair-grid.
+  ## d >= 2: 2D biplot or 3-axis pair-grid. A single axis is only meaningful
+  ## for the rank-1 plot above, which does not read `axes`.
+  if (length(axes) == 1L) {
+    cli::cli_abort(c(
+      "{.arg axes} must contain two or three axis numbers when d_{level_label} = {d}.",
+      ">" = "Choose two or three distinct axes between 1 and {d}."
+    ))
+  }
   if (max(axes) > d) {
     cli::cli_abort(c(
       "Requested {.arg axes = c({paste(axes, collapse = ', ')})} exceed d_{level_label} = {d}.",

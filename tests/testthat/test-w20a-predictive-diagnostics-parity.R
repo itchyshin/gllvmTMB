@@ -115,3 +115,13 @@ test_that("abbreviations, equal aliases and integer boundary seeds preserve resu
   expect_s3_class(p, "ggplot")
   expect_identical(attr(p, "gllvmTMB_diagnostic")$nsim, 2L)
 })
+
+test_that("a factor trait filters like its character names", {
+  meta <- data.frame(trait = factor(c("a", "b", "a")))
+  keep <- gllvmTMB:::.gllvmTMB_trait_keep
+  expect_identical(keep(meta, meta$trait[1]), c(TRUE, FALSE, TRUE))
+  expect_identical(keep(meta, unique(meta$trait)), c(TRUE, TRUE, TRUE))
+  expect_identical(keep(meta, factor("b", levels = c("z", "b"))), c(FALSE, TRUE, FALSE))
+  expect_error(keep(meta, factor("typo")), "typo")
+  expect_error(keep(meta, factor(NA_character_)), "non-empty trait names")
+})

@@ -1626,6 +1626,8 @@ residuals.gllvmTMB_multi <- function(
 .gllvmTMB_trait_keep <- function(row_meta, trait = NULL) {
   keep <- rep(TRUE, nrow(row_meta))
   if (!is.null(trait)) {
+    # A factor is how a trait column usually arrives, e.g. df$trait[1].
+    if (is.factor(trait)) trait <- as.character(trait)
     if (!is.character(trait) || !length(trait) || !is.null(dim(trait)) ||
         anyNA(trait) || any(!nzchar(trimws(trait)))) {
       cli::cli_abort(c(

@@ -21,6 +21,8 @@
 
 * A random-effect or covariance-structure term with a minus sign, such as `- (1 | batch)` or `- latent(...)`, now stops with an error (class `gllvmTMB_subtracted_covstruct`). It used to be added to the model as if written with `+`.
 
+* **New error:** two `latent()` terms on the same grouping, or two `spatial_latent()` terms, now stop with a message. Before, only the first was fitted and the second was ignored without a message, so `latent(..., d = 1) + latent(..., d = 2)` gave the `d = 1` model. Use one term, with `d` set to the total number of latent variables.
+
 * A prior table row that names a `trait` or `kernel` for anything other than `unique_variance` now stops with an error. On loading rows the choice used to be ignored, and the prior was applied to all of them.
 
 * **New error:** a variance term written twice on one grouping now stops with a message. This covers `indep()`, `dep()`, `(1 | group)`, `spatial_indep()` and `spatial_dep()`. Before, only the first `indep()` counted, so `indep(..., common = TRUE) + indep(...)` was fitted with one shared variance. A repeated `(1 | group)` was entered twice, and its two variances could not be told apart. Keep one of the terms and refit.

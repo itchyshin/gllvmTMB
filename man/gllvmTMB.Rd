@@ -134,7 +134,8 @@ column does \strong{not} match a phylogenetic
 correlation, the slot still functions as a regular crossed/nested
 third grouping (e.g. \code{cluster = "population"} for 3-level
 personality data, \code{cluster = "study"} for multi-study
-meta-analysis). Default \code{NULL}, which resolves to \code{"species"}. For
+meta-analysis). An ordinary term on this grouping can only be
+\code{indep()}; \code{\link[=latent]{latent()}} and \code{\link[=dep]{dep()}} there stop with an error. Default \code{NULL}, which resolves to \code{"species"}. For
 datasets with no third grouping the column may be absent from \code{data}
 entirely (with or without passing \code{cluster}); the engine will
 synthesise a placeholder. When \code{cluster} is omitted and one

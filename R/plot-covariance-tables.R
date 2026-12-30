@@ -52,7 +52,10 @@
   }
   if (!is.null(pair)) {
     if (!is.character(pair) || length(pair) != 2L) {
-      cli::cli_abort("{.arg pair} must be a character vector of length 2.")
+      cli::cli_abort(c(
+        "{.arg pair} must be a character vector of length 2.",
+        ">" = "Pass two trait names, for example {.code pair = c(\"t1\", \"t2\")}."
+      ))
     }
     keep <- (rows$trait_i == pair[[1L]] & rows$trait_j == pair[[2L]]) |
       (rows$trait_i == pair[[2L]] & rows$trait_j == pair[[1L]])
@@ -111,9 +114,10 @@
       length(show_intervals) != 1L ||
       is.na(show_intervals)
   ) {
-    cli::cli_abort(
-      "{.arg show_intervals} must be {.code TRUE}, {.code FALSE}, or {.code NULL}."
-    )
+    cli::cli_abort(c(
+      "{.arg show_intervals} must be {.code TRUE}, {.code FALSE}, or {.code NULL}.",
+      ">" = "Pass {.code TRUE} to draw interval bars, {.code FALSE} to omit them, or leave {.arg show_intervals} unset for the default of the chosen {.arg style}."
+    ))
   }
   isTRUE(show_intervals)
 }
@@ -126,7 +130,10 @@
       level <= 0 ||
       level >= 1
   ) {
-    cli::cli_abort("{.arg {arg}} must be a single number between 0 and 1.")
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a single number between 0 and 1.",
+      ">" = "Use a probability strictly between 0 and 1, such as {.code 0.95}."
+    ))
   }
   level
 }
@@ -257,7 +264,10 @@
 
 .gtmb_validate_plot_labels <- function(label, label_digits) {
   if (!is.logical(label) || length(label) != 1L || is.na(label)) {
-    cli::cli_abort("{.arg label} must be {.code TRUE} or {.code FALSE}.")
+    cli::cli_abort(c(
+      "{.arg label} must be {.code TRUE} or {.code FALSE}.",
+      ">" = "Pass {.code label = TRUE} to print cell values, or {.code FALSE} to omit labels."
+    ))
   }
   if (
     !is.numeric(label_digits) ||
@@ -266,7 +276,10 @@
       label_digits < 0 ||
       label_digits != floor(label_digits)
   ) {
-    cli::cli_abort("{.arg label_digits} must be a non-negative whole number.")
+    cli::cli_abort(c(
+      "{.arg label_digits} must be a non-negative whole number.",
+      ">" = "Use a whole number of decimal places, for example {.code label_digits = 2}."
+    ))
   }
   invisible(TRUE)
 }
@@ -276,9 +289,10 @@
     !is.null(x) &&
       (!is.character(x) || length(x) != 1L || is.na(x))
   ) {
-    cli::cli_abort(
-      "{.arg {arg}} must be {.code NULL} or a scalar character string."
-    )
+    cli::cli_abort(c(
+      "{.arg {arg}} must be {.code NULL} or a scalar character string.",
+      ">" = "Omit {.arg {arg}} or pass one character string."
+    ))
   }
   invisible(TRUE)
 }
@@ -290,9 +304,10 @@
     label_type <- rep(label_type, nrow(dat))
   }
   if (length(label_type) != nrow(dat) || any(!label_type %in% allowed)) {
-    cli::cli_abort(
-      "{.arg label_type} must be one of {.val estimate}, {.val ci}, {.val estimate_ci}, or {.val none}."
-    )
+    cli::cli_abort(c(
+      "{.arg label_type} must be one of {.val estimate}, {.val ci}, {.val estimate_ci}, or {.val none}.",
+      ">" = "Choose one of those names, or {.code auto} to pick per cell from {.arg matrix_layout}."
+    ))
   }
   estimate <- ifelse(
     is.finite(dat$.estimate),
@@ -399,9 +414,10 @@
       length(include_diagonal) != 1L ||
       is.na(include_diagonal)
   ) {
-    cli::cli_abort(
-      "{.arg include_diagonal} must be {.code TRUE} or {.code FALSE}."
-    )
+    cli::cli_abort(c(
+      "{.arg include_diagonal} must be {.code TRUE} or {.code FALSE}.",
+      ">" = "Pass {.code include_diagonal = TRUE} to show trait variances on the diagonal."
+    ))
   }
   label_type <- match.arg(
     label_type,
@@ -538,7 +554,10 @@
     drop = FALSE
   ]
   if (nrow(cells) == 0L) {
-    cli::cli_abort("No correlation matrix cells to plot.")
+    cli::cli_abort(c(
+      "No correlation matrix cells to plot.",
+      ">" = "Relax {.arg pair}, {.arg tier}, or triangle filters, or build a fuller table with {.fn extract_correlations} first."
+    ))
   }
   cells$.triangle <- factor(
     cells$.triangle,
@@ -1137,7 +1156,10 @@ plot_correlations <- function(
   caption = NULL
 ) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    cli::cli_abort("Install ggplot2: {.code install.packages(\"ggplot2\")}.")
+    cli::cli_abort(c(
+      "Install ggplot2: {.code install.packages(\"ggplot2\")}.",
+      ">" = "Run {.code install.packages(\"ggplot2\")}, load it, and call the plot function again."
+    ))
   }
   facet <- match.arg(facet)
   sort <- match.arg(sort)
@@ -1190,9 +1212,10 @@ plot_correlations <- function(
   } else if (is.data.frame(x)) {
     dat <- x
   } else {
-    cli::cli_abort(
-      "{.arg x} must be a fit returned by {.fun gllvmTMB}, a {.cls bootstrap_Sigma} object, or a data frame from {.fun extract_correlations}."
-    )
+    cli::cli_abort(c(
+      "{.arg x} must be a fit returned by {.fun gllvmTMB}, a {.cls bootstrap_Sigma} object, or a data frame from {.fun extract_correlations}.",
+      ">" = "Pass the fit from {.fn gllvmTMB}, a {.cls bootstrap_Sigma} object, or {.code extract_correlations(fit)}."
+    ))
   }
 
   .gtmb_require_plot_columns(
@@ -1200,7 +1223,10 @@ plot_correlations <- function(
     c("tier", "trait_i", "trait_j", "correlation", "lower", "upper", "method")
   )
   if (nrow(dat) == 0L) {
-    cli::cli_abort("No correlation rows to plot.")
+    cli::cli_abort(c(
+      "No correlation rows to plot.",
+      ">" = "Widen {.arg tier} or {.arg pair}, or call {.fn extract_correlations} with less restrictive arguments."
+    ))
   }
   plot_notes <- attr(dat, "notes") %||% character(0)
 
@@ -1471,7 +1497,10 @@ plot_Sigma_comparison <- function(
   style = c("difference", "scatter")
 ) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    cli::cli_abort("Install ggplot2: {.code install.packages(\"ggplot2\")}.")
+    cli::cli_abort(c(
+      "Install ggplot2: {.code install.packages(\"ggplot2\")}.",
+      ">" = "Run {.code install.packages(\"ggplot2\")}, load it, and call the plot function again."
+    ))
   }
   part <- match.arg(part)
   measure <- match.arg(measure)
@@ -1483,9 +1512,10 @@ plot_Sigma_comparison <- function(
 
   if (missing(truth)) {
     if (!is.data.frame(x)) {
-      cli::cli_abort(
-        "{.arg truth} is required unless {.arg x} is already a data frame from {.fun compare_Sigma_table}."
-      )
+      cli::cli_abort(c(
+        "{.arg truth} is required unless {.arg x} is already a data frame from {.fun compare_Sigma_table}.",
+        ">" = "Pass a known-truth {.cls extract_Sigma} object to {.arg truth}, or supply the data frame returned by {.fn compare_Sigma_table}."
+      ))
     }
     dat <- x
   } else {
@@ -1527,7 +1557,8 @@ plot_Sigma_comparison <- function(
   if (nrow(dat) == 0L) {
     cli::cli_abort(c(
       "No Sigma comparison rows to plot.",
-      "i" = "If you passed only diagonal rows, set {.code include_diagonal = TRUE}."
+      "i" = "If you passed only diagonal rows, set {.code include_diagonal = TRUE}.",
+      ">" = "Set {.code include_diagonal = TRUE} or pass off-diagonal comparison rows."
     ))
   }
 
@@ -1540,9 +1571,10 @@ plot_Sigma_comparison <- function(
     is.finite(dat$.truth) &
     is.finite(dat$.error)
   if (!any(dat$.can_compare)) {
-    cli::cli_abort(
-      "No finite comparison rows to plot; check {.field estimate} and {.field truth}."
-    )
+    cli::cli_abort(c(
+      "No finite comparison rows to plot; check {.field estimate} and {.field truth}.",
+      ">" = "Ensure both {.field estimate} and {.field truth} are finite for at least one row before plotting."
+    ))
   }
   if (identical(facet, "comparison")) {
     .gtmb_require_plot_columns(dat, "comparison")
@@ -1810,7 +1842,10 @@ plot_Sigma_table <- function(
   raindrop_level = NULL
 ) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    cli::cli_abort("Install ggplot2: {.code install.packages(\"ggplot2\")}.")
+    cli::cli_abort(c(
+      "Install ggplot2: {.code install.packages(\"ggplot2\")}.",
+      ">" = "Run {.code install.packages(\"ggplot2\")}, load it, and call the plot function again."
+    ))
   }
   part <- match.arg(part)
   measure <- match.arg(measure)
@@ -1838,9 +1873,10 @@ plot_Sigma_table <- function(
   } else if (is.data.frame(x)) {
     dat <- x
   } else {
-    cli::cli_abort(
-      "{.arg x} must be a fit returned by {.fun gllvmTMB}, an admitted {.cls gllvmTMB_julia} bridge fit, a {.cls bootstrap_Sigma} object, or a data frame from {.fun extract_Sigma_table}."
-    )
+    cli::cli_abort(c(
+      "{.arg x} must be a fit returned by {.fun gllvmTMB}, an admitted {.cls gllvmTMB_julia} bridge fit, a {.cls bootstrap_Sigma} object, or a data frame from {.fun extract_Sigma_table}.",
+      ">" = "Pass the fit from {.fn gllvmTMB}, a bootstrap object, or {.code extract_Sigma_table(fit)}."
+    ))
   }
 
   .gtmb_require_plot_columns(
@@ -1864,7 +1900,8 @@ plot_Sigma_table <- function(
   if (nrow(dat) == 0L) {
     cli::cli_abort(c(
       "No Sigma table rows to plot.",
-      "i" = "If you passed only diagonal rows, set {.code include_diagonal = TRUE}."
+      "i" = "If you passed only diagonal rows, set {.code include_diagonal = TRUE}.",
+      ">" = "Set {.code include_diagonal = TRUE} or choose broader {.arg entries}."
     ))
   }
   plot_notes <- attr(dat, "notes") %||% character(0)
@@ -2133,7 +2170,10 @@ plot_Sigma_heatmap <- function(
   caption = NULL
 ) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    cli::cli_abort("Install ggplot2: {.code install.packages(\"ggplot2\")}.")
+    cli::cli_abort(c(
+      "Install ggplot2: {.code install.packages(\"ggplot2\")}.",
+      ">" = "Run {.code install.packages(\"ggplot2\")}, load it, and call the plot function again."
+    ))
   }
   part <- match.arg(part)
   measure <- match.arg(measure)
@@ -2145,12 +2185,16 @@ plot_Sigma_heatmap <- function(
       length(include_diagonal) != 1L ||
       is.na(include_diagonal)
   ) {
-    cli::cli_abort(
-      "{.arg include_diagonal} must be {.code TRUE} or {.code FALSE}."
-    )
+    cli::cli_abort(c(
+      "{.arg include_diagonal} must be {.code TRUE} or {.code FALSE}.",
+      ">" = "Pass {.code include_diagonal = TRUE} to show trait variances on the diagonal."
+    ))
   }
   if (!is.logical(label) || length(label) != 1L || is.na(label)) {
-    cli::cli_abort("{.arg label} must be {.code TRUE} or {.code FALSE}.")
+    cli::cli_abort(c(
+      "{.arg label} must be {.code TRUE} or {.code FALSE}.",
+      ">" = "Pass {.code label = TRUE} to print cell values, or {.code FALSE} to omit labels."
+    ))
   }
   if (
     !is.numeric(label_digits) ||
@@ -2159,16 +2203,20 @@ plot_Sigma_heatmap <- function(
       label_digits < 0 ||
       label_digits != floor(label_digits)
   ) {
-    cli::cli_abort("{.arg label_digits} must be a non-negative whole number.")
+    cli::cli_abort(c(
+      "{.arg label_digits} must be a non-negative whole number.",
+      ">" = "Use a whole number of decimal places, for example {.code label_digits = 2}."
+    ))
   }
   .gtmb_validate_optional_text <- function(x, arg) {
     if (
       !is.null(x) &&
         (!is.character(x) || length(x) != 1L || is.na(x))
     ) {
-      cli::cli_abort(
-        "{.arg {arg}} must be {.code NULL} or a scalar character string."
-      )
+      cli::cli_abort(c(
+        "{.arg {arg}} must be {.code NULL} or a scalar character string.",
+        ">" = "Omit {.arg {arg}} or pass one character string."
+      ))
     }
   }
   .gtmb_validate_optional_text(title, "title")
@@ -2191,9 +2239,10 @@ plot_Sigma_heatmap <- function(
   } else if (is.data.frame(x)) {
     dat <- x
   } else {
-    cli::cli_abort(
-      "{.arg x} must be a fit returned by {.fun gllvmTMB}, an admitted {.cls gllvmTMB_julia} bridge fit, a {.cls bootstrap_Sigma} object, or a data frame from {.fun extract_Sigma_table}."
-    )
+    cli::cli_abort(c(
+      "{.arg x} must be a fit returned by {.fun gllvmTMB}, an admitted {.cls gllvmTMB_julia} bridge fit, a {.cls bootstrap_Sigma} object, or a data frame from {.fun extract_Sigma_table}.",
+      ">" = "Pass the fit from {.fn gllvmTMB}, a bootstrap object, or {.code extract_Sigma_table(fit)}."
+    ))
   }
 
   .gtmb_require_plot_columns(
@@ -2215,7 +2264,8 @@ plot_Sigma_heatmap <- function(
   if (nrow(dat) == 0L) {
     cli::cli_abort(c(
       "No Sigma table rows to plot.",
-      "i" = "If you passed only diagonal rows, set {.code include_diagonal = TRUE}."
+      "i" = "If you passed only diagonal rows, set {.code include_diagonal = TRUE}.",
+      ">" = "Set {.code include_diagonal = TRUE} or choose broader {.arg entries}."
     ))
   }
   plot_notes <- attr(dat, "notes") %||% character(0)

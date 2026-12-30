@@ -245,5 +245,10 @@ test_that("the package-wide bare-abort count has not gone up", {
   ## `n_modules`, `tol` and kernel-K validation behind extract_Gamma(),
   ## predict_cross_covariance() and extract_coevolution_modules()) gain a
   ## ">" bullet -> 754.
-  expect_lte(length(hits), 754L)
+  ##
+  ## #1247 follow-up 6 (2026-12-25): 26 bare aborts in R/plot-covariance-tables.R
+  ## (plot_correlations(), compare_Sigma_table plots, plot_Sigma_table(),
+  ## plot_Sigma_heatmap()) and 25 in R/methods-gllvmTMB.R (predict() / simulate()
+  ## / predict_missing() validation paths) gain a ">" bullet -> 703.
+  expect_lte(length(hits), 703L)
 })

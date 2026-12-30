@@ -142,6 +142,9 @@ check_identifiability <- function(
     )
   }
 
+  ## Validate refit support before simulating any responses.
+  refit_args <- .bootstrap_refit_args(fit, "check_identifiability")
+  response <- .bootstrap_response_setup(fit)
   .gllvmTMB_local_seed(seed)
 
   ## ---- extract truth --------------------------------------------------
@@ -168,7 +171,10 @@ check_identifiability <- function(
     if (verbose && (i %% progress_step == 0L || i == sim_reps)) {
       cli::cli_inform("  rep {i}/{sim_reps}")
     }
-    replicas[[i]] <- .ci_refit_one(fit, sim_y[, i], truth = truth)
+    replicas[[i]] <- .ci_refit_one(
+      fit, sim_y[, i], truth = truth,
+      refit_args = refit_args, response = response
+    )
   }
 
   ## ---- Procrustes alignment of Lambda blocks per tier ---------------
@@ -297,6 +303,18 @@ check_identifiability <- function(
   truth
 }
 
+## Both diagnostics consume each refit's sd_report, unlike the percentile
+## bootstrap. Keep all other canonical settings and replace only the response
+## inputs, omitting NULL weights and missing controls as in bootstrap_Sigma().
+.ci_refit_call_args <- function(refit_args, response, y) {
+  refit_args$control$se <- TRUE
+  refit_args$formula <- response$formula
+  refit_args$data <- .bootstrap_response_data(response, y)
+  refit_args$weights <- response$weights
+  refit_args$missing <- response$missing
+  refit_args
+}
+
 ## Refit one replica: replace the response column with sim_y_i and re-call
 ## gllvmTMB() with the same formula + family + grouping arguments. Wrap
 ## in tryCatch so a single non-converging replica does not poison the run.
@@ -306,34 +324,15 @@ check_identifiability <- function(
 ## full formula via `.reconstruct_multi_formula(fit)` so the refit picks
 ## up `latent()` / `unique()` / `phylo_*()` / `spatial_*()` keywords. This
 ## is the same recipe `bootstrap_Sigma()` uses.
-.ci_refit_one <- function(fit, sim_y_i, truth) {
-  response <- .bootstrap_response_setup(fit)
-  full_formula <- response$formula
-  df_i <- .bootstrap_response_data(response, sim_y_i)
+.ci_refit_one <- function(
+  fit,
+  sim_y_i,
+  truth,
+  refit_args = .bootstrap_refit_args(fit, "check_identifiability"),
+  response = .bootstrap_response_setup(fit)
+) {
+  call_args <- .ci_refit_call_args(refit_args, response, sim_y_i)
   t0 <- Sys.time()
-  aux <- list(
-    weights = response$weights,
-    known_sigma_eps = fit$known_sigma_eps,
-    missing = response$missing,
-    phylo_vcv = fit$phylo_vcv,
-    phylo_tree = fit$phylo_tree,
-    mesh = fit$mesh,
-    lambda_constraint = fit$lambda_constraint
-  )
-  aux <- aux[!vapply(aux, is.null, logical(1L))]
-  call_args <- c(
-    list(
-      formula = full_formula,
-      data = df_i,
-      family = fit$family_input %||% fit$family,
-      trait = fit$trait_col,
-      unit = fit$unit_col,
-      unit_obs = fit$unit_obs_col,
-      cluster = fit$cluster_col,
-      silent = TRUE
-    ),
-    aux
-  )
   refit <- tryCatch(
     suppressMessages(suppressWarnings(do.call(gllvmTMB, call_args))),
     error = function(e) e
@@ -352,8 +351,7 @@ check_identifiability <- function(
   }
   b_idx <- which(names(refit$opt$par) == "b_fix")
   list(
-    converged = identical(refit$opt$convergence, 0L) ||
-      isTRUE(refit$sd_report$pdHess),
+    converged = identical(refit$opt$convergence, 0L),
     elapsed = elapsed,
     error = NA_character_,
     loadings = .extract_loadings_for_ci(refit),

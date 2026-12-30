@@ -44,6 +44,7 @@ gllvmTMBcontrol(
   va_polish = TRUE,
   priors = NULL,
   julia_bridge = FALSE,
+  gaussian_hessian = TRUE,
   ...,
   opt
 )
@@ -65,13 +66,24 @@ starting values and keeping the fit with the lowest \code{-logLik}
 reduces the risk of settling on a suboptimal solution. Default
 3 (the default start and two jittered restarts, plus the \code{svd_start}
 restart when that applies); \code{n_init = 1L} restores a single start.
+Fits that use the exact search of \code{gaussian_hessian} and have at most 1000
+observations use 10 starts instead, unless you give \code{n_init}, \code{start_from}
+or \code{start_method}: small data sets often have several optima. Ten starts
+can still miss the best one, so with few units (about 30 or fewer) try
+\code{n_init = 20} and check that the log-likelihood does not improve.
+The default can differ between two models of the same data, so set the
+same \code{n_init} in both before a likelihood-ratio test or an AIC comparison.
 Increase to 5–10 for two-level rr models, and to check any fit whose
 log-likelihood will be compared: a single start can stop at a lower
 local optimum while reporting \code{convergence = 0}, a positive-definite
 Hessian and a small gradient. The jittered restarts
 are drawn under a fixed internal seed, so the same data and model
 give the same restarts, and the fit does not change or depend on the
-session random-number stream (\code{.Random.seed}).}
+session random-number stream (\code{.Random.seed}).
+For some maximum-likelihood Gaussian fits to a response with an SD below
+1e-3 every restart is run a second time in units of that SD
+(\code{restart_history} adds \code{"(sd units)"} to its label), also with
+\code{n_init = 1L}.}
 
 \item{optimizer}{Optimiser for the native Laplace and AGHQ routes. For the
 experimental VA route, omission keeps the family registry's automatic
@@ -542,6 +554,20 @@ existing unnormalized quadratic penalty.}
 per-trait ordinal models with fixed-effect covariates. These are
 experimental point fits without confidence intervals. The default \code{FALSE}
 refuses them. Ignored when \code{engine = "tmb"}.}
+
+\item{gaussian_hessian}{If \code{TRUE} (default), simple Gaussian fits, by
+maximum likelihood or \code{REML = TRUE}, are optimised with exact second
+derivatives, which takes far fewer steps. When that search is used, the
+standard errors use the same exact derivatives instead of finite
+differences. The model and its likelihood do not change. It applies to a complete, unweighted Gaussian response with one
+row per trait and unit, whose only covariance term is an ordinary
+\code{latent()} or \code{dep()}, fitted with the \code{"nlminb"} optimiser and no prior,
+penalty, fixed loading, bound or scaling. Every other fit, and a very large
+one, ignores it. When a model
+has several local optima, the two searches can stop at different ones;
+\code{FALSE} gives the search of earlier versions. \code{fit$opt$gaussian_hessian} is
+\code{"used"}, or \code{"fallback"} when the ordinary search had to take over, and
+absent when the exact derivatives do not apply.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning,
 except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}

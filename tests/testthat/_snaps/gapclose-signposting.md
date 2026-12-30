@@ -1,4 +1,4 @@
-# indep(1 + x | trait) redirects to the response-column slope grammar
+# indep(1 + x | trait) redirects to the response-column coefficient helpers
 
     Code
       gllvmTMB:::desugar_brms_sugar(value ~ 0 + trait + indep(1 + x | trait))
@@ -7,7 +7,7 @@
       ! `indep()` augmented LHS is not yet supported.
       i You wrote `indep(1 + x | trait)`.
       x This wrapper accepts only intercept-only `0 + trait | g` or `1 | g` forms.
-      > Use the response-column slope grammar instead: `slope()`, `phylo_slope()`, or `animal_slope()`, e.g. `phylo_slope(x | trait, tree = tree)`.
+      > Use a response-column coefficient helper instead: `column_coef()`, `phylo_coef()`, or `animal_coef()`, e.g. `phylo_coef(0 + x | trait, tree = tree, rho = 1)`.
 
 # indep(1 + x | site) redirects to latent()/unique(), not phylo_slope()
 
@@ -20,7 +20,7 @@
       x This wrapper accepts only intercept-only `0 + trait | g` or `1 | g` forms.
       > Use `latent(1 + x | site, d = K)` instead -- `indep()` itself does not support a slope term, and there is no diagonal-only slope spelling yet.
 
-# phylo_indep(0 + trait + trait:x | trait) redirects to the response-column slope grammar
+# phylo_indep(0 + trait + trait:x | trait) redirects to the response-column coefficient helpers
 
     Code
       gllvmTMB:::desugar_brms_sugar(value ~ 0 + trait + phylo_indep(0 + trait + trait:
@@ -29,7 +29,7 @@
       Error in `rewrite()`:
       ! `phylo_indep()` LHS richer than `0 + trait` is not yet supported.
       i Got LHS: `0 + trait + trait:x`.
-      > Use the response-column slope grammar instead: `slope()`, `phylo_slope()`, or `animal_slope()`, e.g. `phylo_slope(x | trait, tree = tree)`.
+      > Use a response-column coefficient helper instead: `column_coef()`, `phylo_coef()`, or `animal_coef()`, e.g. `phylo_coef(0 + x | trait, tree = tree, rho = 1)`.
 
 # phylo_indep(0 + trait + trait:x | species) redirects to the group-axis slope grammar
 
@@ -51,5 +51,5 @@
       Error in `gllvmTMB::gllvmTMB()`:
       ! A random-effect grouping column is identical to `trait = "trait"`.
       i trait_copy takes exactly the same values as `trait`, so its random effect collides with the fixed per-trait intercepts.
-      > Use the response-column slope grammar instead (e.g. `slope(x | trait)`, `phylo_slope(x | trait, tree = tree)`), or group by a different column.
+      > Use a response-column coefficient helper instead (e.g. `column_coef(0 + x | trait)`, `phylo_coef(0 + x | trait, tree = tree, rho = 1)`), or group by a different column.
 

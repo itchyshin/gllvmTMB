@@ -23,7 +23,8 @@ predict_missing(
 \item{type}{One of \code{"link"} (default; the linear predictor) or
 \code{"response"} (the inverse-link conditional mean; for
 \code{\link[=ordinal_probit]{ordinal_probit()}} / \code{\link[=ordinal_logit]{ordinal_logit()}} traits, the expected category
-instead -- see Details).}
+instead -- see Details). \code{"response"} stops for a fit with a
+\code{\link[=multinomial]{multinomial()}} trait; use \code{predict(fit, type = "response")} there.}
 
 \item{se}{EXPERIMENTAL, internal-only. If \code{TRUE}, appends \code{se_confidence}
 (delta-method SE of the reconstructed mean) and \code{se_prediction}
@@ -66,7 +67,8 @@ A data frame with one row per masked response cell, with columns:
 \code{original_row} (the supplied long-data row, the supplied wide-data row
 before \code{traits()} stacking, or -- for a \code{\link[=multinomial]{multinomial()}} fit -- the
 pre-expansion row of the user's data that the K-1 category-contrast
-pseudo-row belongs to),
+pseudo-row belongs to; \code{NA}, with a warning, for a \code{\link[=multinomial]{multinomial()}} fit
+saved by a version that did not keep these rows),
 \code{model_row} (the row index into the fitted long-format data / response),
 the unit / cluster / trait identifier columns, \code{est} (the prediction
 on the requested scale), and, when \code{se = TRUE}, \code{se_confidence} and

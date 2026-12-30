@@ -36,6 +36,8 @@
 
 * `aghq_psi_profile()` (Poisson only) now stops with a clear message, and says what to try, when a fit has non-finite parameters.
 
+* **New check:** `check_gllvmTMB()` now warns when a covariance term has more parameters than any data could determine, in the new `covariance_parameters_*` rows. Four traits with `latent(d = 2)`, for example, have 11 parameters for a covariance matrix with 10 distinct entries. Such fits could pass every earlier check. The covariance matrix can still be used; the separate loadings and unique variances cannot. Kernel, spatial, temporal and random-slope terms are not counted yet.
+
 * `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
   gllvm was not available while gllvmTMB was being installed. `R CMD check
   --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method

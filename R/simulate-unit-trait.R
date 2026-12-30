@@ -36,17 +36,18 @@
 #'   the reduced-rank observation-level component (matching a default
 #'   `latent()` term, or an explicit `latent(unique = TRUE)` term, on the
 #'   within-unit grouping). Set to `NULL` (default) to omit.
-#' @param psi_B Optional length-`n_traits` vector of trait-specific
+#' @param psi_B Optional scalar or length-`n_traits` vector of trait-specific
 #'   between-unit variances. (Lowercase psi matches the factor-analysis
 #'   convention -- `\boldsymbol\Psi_B = diag(psi_B)`; see `decisions.md`
 #'   2026-05-14 notation reversal.)
-#' @param psi_W Optional length-`n_traits` vector of trait-specific
+#' @param psi_W Optional scalar or length-`n_traits` vector of trait-specific
 #'   within-unit (observation-level) variances --
 #'   `\boldsymbol\Psi_W = diag(psi_W)`.
 #' @param sigma2_eps Row-level residual variance: one value for all traits, or
 #'   one value per trait (length `n_traits`). Default 0.5.
 #' @param seed Optional RNG seed. The caller's random-number state is restored on exit.
-#' @param ... Reserved for future extensions; currently ignored.
+#' @param ... Reserved for future extensions; currently ignored. Only Gaussian
+#'   responses are supported if `family` is explicitly supplied.
 #'
 #' @return A list with components:
 #' \describe{
@@ -87,35 +88,55 @@ simulate_unit_trait <- function(n_units        = 50L,
                                 sigma2_eps     = 0.5,
                                 seed           = NULL,
                                 ...) {
-  .gllvmTMB_local_seed(seed)
-
   .check_design_count(n_units, "n_units")
   .check_design_count(n_obs_per_unit, "n_obs_per_unit")
   .check_design_count(n_traits, "n_traits")
+  .gllvmTMB_sim_check_seed(seed)
   n_units        <- as.integer(n_units)
   n_obs_per_unit <- as.integer(n_obs_per_unit)
   n_traits       <- as.integer(n_traits)
+  .gllvmTMB_sim_check_size(c(n_units, n_obs_per_unit, n_traits),
+                           "n_units, n_obs_per_unit and n_traits")
 
-  if (!length(sigma2_eps) %in% c(1L, n_traits)) {
-    cli::cli_abort(c(
-      "{.arg sigma2_eps} must have length 1 or {n_traits} (one value per trait).",
-      "x" = "Got length {length(sigma2_eps)}.",
-      ">" = "Pass one variance for all traits, or one per trait."
-    ))
+  # Do not force unrelated reserved arguments. In particular, do not silently
+  # generate Gaussian data when a caller has requested another family.
+  dot_names <- names(match.call(expand.dots = FALSE)$...)
+  family_idx <- which(dot_names == "family")
+  if (length(family_idx)) {
+    family <- ...elt(family_idx[[1L]])
+    if (inherits(family, "family")) {
+      family <- if (identical(family$link, "identity")) family$family else NULL
+    } else if (identical(family, stats::gaussian)) {
+      family <- "gaussian"
+    }
+    if (length(family_idx) != 1L || !is.character(family) ||
+        length(family) != 1L || !is.null(dim(family)) || is.na(family) ||
+        tolower(family) != "gaussian") {
+      cli::cli_abort(c(
+        "{.arg family} must specify a Gaussian response with identity link.",
+        ">" = "Omit {.arg family} or use {.code family = 'gaussian'}."
+      ))
+    }
   }
+
+  .gllvmTMB_sim_check_vector(sigma2_eps, "sigma2_eps", n_traits, variance = TRUE)
+  if (!is.null(alpha)) .gllvmTMB_sim_check_vector(alpha, "alpha", n_traits)
+  if (!is.null(psi_B)) .gllvmTMB_sim_check_vector(psi_B, "psi_B", n_traits, variance = TRUE)
+  if (!is.null(psi_W)) .gllvmTMB_sim_check_vector(psi_W, "psi_W", n_traits, variance = TRUE)
+  B <- .gllvmTMB_sim_loading(Lambda_B, "Lambda_B", n_traits)
+  W <- .gllvmTMB_sim_loading(Lambda_W, "Lambda_W", n_traits)
   sd_eps <- rep_len(sqrt(sigma2_eps), n_traits)
 
+  .gllvmTMB_local_seed(seed)
   ## ---- Truth defaults ------------------------------------------------------
   if (is.null(alpha)) alpha <- stats::rnorm(n_traits, mean = 0, sd = 1)
-  stopifnot(length(alpha) == n_traits)
 
   ## ---- Between-unit b_{ut}: reduced-rank Lambda_B + diagonal psi_B ---------
   b_mat <- matrix(0, nrow = n_units, ncol = n_traits)
-  if (!is.null(Lambda_B)) {
-    stopifnot(nrow(Lambda_B) == n_traits)
-    Z_B <- matrix(stats::rnorm(n_units * ncol(Lambda_B)),
-                  nrow = n_units, ncol = ncol(Lambda_B))
-    b_mat <- b_mat + Z_B %*% t(Lambda_B)
+  if (!is.null(B)) {
+    Z_B <- matrix(stats::rnorm(n_units * ncol(B)),
+                  nrow = n_units, ncol = ncol(B))
+    b_mat <- b_mat + Z_B %*% t(B)
   }
   if (!is.null(psi_B)) {
     psi_B <- rep_len(psi_B, n_traits)
@@ -125,17 +146,16 @@ simulate_unit_trait <- function(n_units        = 50L,
 
   ## ---- Build long-format data ---------------------------------------------
   rows <- list()
+  if (!is.null(psi_W)) psi_W <- rep_len(psi_W, n_traits)
   for (u in seq_len(n_units)) {
     for (o in seq_len(n_obs_per_unit)) {
       ## Within-unit observation-level w_{uot}: reduced-rank + diagonal.
       w_uot <- numeric(n_traits)
-      if (!is.null(Lambda_W)) {
-        stopifnot(nrow(Lambda_W) == n_traits)
-        z_W   <- stats::rnorm(ncol(Lambda_W))
-        w_uot <- as.numeric(Lambda_W %*% z_W)
+      if (!is.null(W)) {
+        z_W   <- stats::rnorm(ncol(W))
+        w_uot <- as.numeric(W %*% z_W)
       }
       if (!is.null(psi_W)) {
-        psi_W <- rep_len(psi_W, n_traits)
         w_uot <- w_uot + stats::rnorm(n_traits, sd = sqrt(psi_W))
       }
 
@@ -155,6 +175,7 @@ simulate_unit_trait <- function(n_units        = 50L,
     }
   }
   dat <- do.call(rbind, rows)
+  .gllvmTMB_sim_check_response(dat$value)
 
   dat$unit             <- factor(dat$unit, levels = seq_len(n_units))
   dat$observation      <- factor(dat$observation, levels = seq_len(n_obs_per_unit))
@@ -176,13 +197,111 @@ simulate_unit_trait <- function(n_units        = 50L,
        truth = truth)
 }
 
-## Refuse a simulation design that would have no rows (#2131).
+## Refuse a simulation design that would have no rows (#2131), or would
+## silently change size when converted to the integer dimensions used by R.
 .check_design_count <- function(n, arg) {
-  if (isTRUE(n < 1)) {
+  if (!.gllvmTMB_sim_real_vector(n) || length(n) != 1L || !is.finite(n) ||
+      n < 1 || n > .Machine$integer.max || n != trunc(n)) {
     cli::cli_abort(c(
-      "{.arg {arg}} must be at least 1.",
-      "x" = "Got {n}, which gives a data set with no rows.",
-      ">" = "Set {.arg {arg}} to a whole number of 1 or more."
+      "{.arg {arg}} must be at least 1 and a single finite whole number.",
+      "x" = "Invalid counts can give a data set with no rows or overflow integer dimensions.",
+      ">" = "Set {.arg {arg}} to a whole number of 1 or more, within the R integer range."
     ), call = rlang::caller_env())
   }
+  invisible(NULL)
+}
+
+.gllvmTMB_sim_real_vector <- function(x) {
+  is.numeric(x) && typeof(x) %in% c("integer", "double") && is.null(dim(x))
+}
+
+.gllvmTMB_sim_check_seed <- function(seed) {
+  if (!is.null(seed) && (!.gllvmTMB_sim_real_vector(seed) ||
+      length(seed) != 1L || !is.finite(seed) || seed != trunc(seed) ||
+      abs(as.double(seed)) > .Machine$integer.max)) {
+    cli::cli_abort(c(
+      "{.arg seed} must be a single finite whole number in the R integer range or {.code NULL}.",
+      ">" = "Use an integer seed such as {.code seed = 1L}, or omit it."
+    ), call = rlang::caller_env())
+  }
+  invisible(NULL)
+}
+
+.gllvmTMB_sim_check_size <- function(dims, arg) {
+  if (prod(as.double(dims)) > .Machine$integer.max) {
+    cli::cli_abort(c(
+      "The simulation dimensions ({arg}) exceed the integer size limit.",
+      ">" = "Reduce the design counts before simulating."
+    ), call = rlang::caller_env())
+  }
+  invisible(NULL)
+}
+
+.gllvmTMB_sim_check_vector <- function(x, arg, n_traits, variance = FALSE) {
+  expected <- if (variance) c(1L, n_traits) else n_traits
+  if (!length(x) %in% expected) {
+    if (variance) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must have length 1 or {n_traits} (one value per trait).",
+        "x" = "Got length {length(x)}.",
+        ">" = "Pass one variance for all traits, or one per trait."
+      ), call = rlang::caller_env())
+    }
+    cli::cli_abort(c(
+      "{.arg {arg}} must have length {n_traits} (one value per trait).",
+      ">" = "Supply one finite numeric value per trait."
+    ), call = rlang::caller_env())
+  }
+  if (!.gllvmTMB_sim_real_vector(x) || any(!is.finite(x)) ||
+      (variance && any(x < 0))) {
+    requirement <- if (variance) "finite non-negative numeric" else "finite numeric"
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a {requirement} vector.",
+      ">" = "Supply a numeric vector without missing or infinite values; variances must be non-negative."
+    ), call = rlang::caller_env())
+  }
+  invisible(NULL)
+}
+
+# Use ordinary numeric matrices for arithmetic, retaining the original
+# matrix (including Matrix subclasses and dimnames) in the returned truth.
+.gllvmTMB_sim_matrix <- function(x, arg, nr, nc) {
+  if (!(is.matrix(x) || inherits(x, "Matrix")) ||
+      !identical(as.integer(dim(x)), as.integer(c(nr, nc)))) {
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a matrix with {nr} rows and {nc} columns.",
+      ">" = "Check the matrix dimensions against the simulation design."
+    ), call = rlang::caller_env())
+  }
+  if (!is.matrix(x)) x <- as.matrix(x)
+  if (!is.numeric(x) || !typeof(x) %in% c("integer", "double") ||
+      any(!is.finite(x))) {
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a finite numeric matrix.",
+      ">" = "Replace missing, infinite or non-numeric entries with finite real numbers."
+    ), call = rlang::caller_env())
+  }
+  x
+}
+
+.gllvmTMB_sim_loading <- function(x, arg, n_traits) {
+  if (is.null(x)) return(NULL)
+  if (!(is.matrix(x) || inherits(x, "Matrix")) || nrow(x) != n_traits ||
+      ncol(x) < 1L || ncol(x) > n_traits) {
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a loading matrix with {n_traits} rows and rank between 1 and {n_traits}.",
+      ">" = "Use one row per trait and one column per latent dimension, or pass {.code NULL}."
+    ), call = rlang::caller_env())
+  }
+  .gllvmTMB_sim_matrix(x, arg, n_traits, ncol(x))
+}
+
+.gllvmTMB_sim_check_response <- function(x) {
+  if (any(!is.finite(x))) {
+    cli::cli_abort(c(
+      "The simulated Gaussian response contains non-finite values.",
+      ">" = "Reduce the magnitude of the intercepts, slopes, loadings or variances."
+    ), call = rlang::caller_env())
+  }
+  invisible(NULL)
 }

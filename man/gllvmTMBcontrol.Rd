@@ -45,6 +45,7 @@ gllvmTMBcontrol(
   priors = NULL,
   julia_bridge = FALSE,
   gaussian_hessian = TRUE,
+  second_term_starts = TRUE,
   ...,
   opt
 )
@@ -86,11 +87,15 @@ For some maximum-likelihood Gaussian fits to a response with an SD below
 \code{n_init = 1L}.
 When a Gaussian fit has ordinary unique variances and a second
 covariance term (phylogenetic, kernel, spatial, or species-level
-\code{indep()}), the default restart set also tries one start per trait with
-that trait's unique SD near zero, plus a split SVD start for the two
-loading blocks. Those extra starts do not change \code{n_init}. Agreement
-among the original default restarts is still not proof of the best
-optimum; compare \code{restart_history} and, if needed, raise \code{n_init}.}
+\code{indep()}), the default restart set also tries a split SVD start for
+the two loading blocks, plus at most five unique-SD starts. Each
+unique-SD start sets one trait's unique SD to \code{sd(y_k) * exp(-6)}.
+The five traits are those with the smallest uniqueness share at the
+best fit from the existing starts. Those extra starts are added once
+and do not change \code{n_init}. Agreement among the original default
+restarts is still not proof of the best optimum; compare
+\code{restart_history} and, if needed, raise \code{n_init}.
+Set \code{second_term_starts = FALSE} to skip the extra starts.}
 
 \item{optimizer}{Optimiser for the native Laplace and AGHQ routes. For the
 experimental VA route, omission keeps the family registry's automatic
@@ -575,6 +580,12 @@ has several local optima, the two searches can stop at different ones;
 \code{FALSE} gives the search of earlier versions. \code{fit$opt$gaussian_hessian} is
 \code{"used"}, or \code{"fallback"} when the ordinary search had to take over, and
 absent when the exact derivatives do not apply.}
+
+\item{second_term_starts}{Logical. If \code{TRUE} (default), a
+maximum-likelihood Gaussian fit with ordinary unique variances and a
+second covariance term also tries the split SVD start and at most five
+unique-SD starts described under \code{n_init}. \code{FALSE} keeps only the
+ordinary \code{initial}, \code{svd} and jittered starts.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning,
 except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}

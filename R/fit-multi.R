@@ -9613,13 +9613,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
        isTRUE(use_phylo_latent_slope) || isTRUE(use_diag_species) ||
        isTRUE(has_kernel_term) || isTRUE(use_spde)) &&
     "theta_diag_B" %in% names(obj$par)
-  extra_start_labels <- if (isTRUE(second_term_starts)) {
-    labs <- .gllvmTMB_second_term_start_labels(n_traits)
-    if (is.null(svd_latent_start) && is.null(species_svd_start)) {
-      labs <- setdiff(labs, "split_svd")
-    }
-    labs
-  } else character(0)
+  ## Unique labels are chosen after the existing starts, from uniqueness
+  ## shares at that best fit. split_svd is queued with them so the extra
+  ## starts are added once, after the n_init set, not once per start.
+  extra_start_labels <- character(0)
+  trait_sd <- .gllvmTMB_trait_response_sd(y, trait_id, n_traits)
+  unique_start_logsd <- .gllvmTMB_unique_start_logsd(trait_sd)
   start_labels <- c("initial", if (!is.null(svd_restart)) "svd",
                     extra_start_labels,
                     rep("jitter", n_jitter))
@@ -9687,7 +9686,33 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       value.best = obj$env$value.best
     )
   }
-  for (i in seq_len(n_restarts)) {
+  original_n_restarts <- n_restarts
+  extras_queued <- FALSE
+  queue_second_term_starts <- function() {
+    if (extras_queued || i != original_n_restarts ||
+        !isTRUE(second_term_starts) || !is.null(sd_units)) {
+      return(invisible(NULL))
+    }
+    extras_queued <<- TRUE
+    share_par <- if (!is.null(best_opt)) best_opt$par else obj$par
+    unique_traits <- .gllvmTMB_select_unique_start_traits(
+      .gllvmTMB_uniqueness_share_from_par(share_par, n_traits, d_B)
+    )
+    extra_start_labels <<- .gllvmTMB_second_term_start_labels(
+      unique_traits,
+      split_svd = !is.null(svd_latent_start) || !is.null(species_svd_start)
+    )
+    if (length(extra_start_labels)) {
+      start_labels <<- c(start_labels, extra_start_labels)
+      jitter_id <<- c(jitter_id, integer(length(extra_start_labels)))
+      in_sd_units <<- c(in_sd_units, rep(FALSE, length(extra_start_labels)))
+      n_restarts <<- length(start_labels)
+      restart_history <<- c(restart_history, vector("list", length(extra_start_labels)))
+    }
+    invisible(NULL)
+  }
+  i <- 1L
+  while (i <= n_restarts) {
     ## Under a mapped theta_rr_B the svd start is an extra start: the later
     ## jittered starts see the inner-optimiser state the default start left,
     ## as they did before the svd start was admitted there (#1585).
@@ -9725,7 +9750,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       theta_B_idx <- which(names(par_default) == "theta_rr_B")
       .gllvmTMB_apply_second_term_start(
         par_default, start_labels[i], svd_latent_start, theta_B_idx,
-        species_svd_start
+        species_svd_start, unique_start_logsd
       )
     } else switch(
       start_labels[i],
@@ -9768,6 +9793,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         evaluations = NA_integer_,
         success = FALSE
       )
+      ## The restart loop is a while() so extra starts can be appended.
+      ## `next` would skip the index increment and retry this start forever.
+      queue_second_term_starts()
+      i <- i + 1L
       next
     }
     objective_i <- .gllvmTMB_restart_objective(opt_i)
@@ -9886,6 +9915,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       }
       best_i <- i
     }
+    queue_second_term_starts()
+    i <- i + 1L
   }
   ## Later passes over the selected fit work in the response's own units.
   response_units <- NULL
@@ -11985,6 +12016,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     fit$spatial_scale_objective <- selected_objective
   }
   fit <- .gllvmTMB_record_fit_convergence(fit)
+  fit <- .gllvmTMB_unique_start_boundary_check(fit)
   if (any(family_id_vec %in% c(17L, 18L, 19L))) {
     fit$fit_health$min_random_curvature <-
       .gllvmTMB_min_random_curvature(fit$tmb_obj, fit$opt$par)

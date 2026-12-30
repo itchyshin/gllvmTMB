@@ -3185,11 +3185,15 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   `n_init = 1L`.
 #'   When a Gaussian fit has ordinary unique variances and a second
 #'   covariance term (phylogenetic, kernel, spatial, or species-level
-#'   `indep()`), the default restart set also tries one start per trait with
-#'   that trait's unique SD near zero, plus a split SVD start for the two
-#'   loading blocks. Those extra starts do not change `n_init`. Agreement
-#'   among the original default restarts is still not proof of the best
-#'   optimum; compare `restart_history` and, if needed, raise `n_init`.
+#'   `indep()`), the default restart set also tries a split SVD start for
+#'   the two loading blocks, plus at most five unique-SD starts. Each
+#'   unique-SD start sets one trait's unique SD to `sd(y_k) * exp(-6)`.
+#'   The five traits are those with the smallest uniqueness share at the
+#'   best fit from the existing starts. Those extra starts are added once
+#'   and do not change `n_init`. Agreement among the original default
+#'   restarts is still not proof of the best optimum; compare
+#'   `restart_history` and, if needed, raise `n_init`.
+#'   Set `second_term_starts = FALSE` to skip the extra starts.
 #' @param svd_start Logical. If `TRUE` (default), a fit with an ordinary
 #'   `latent()` block is also optimised from a second, data-informed start
 #'   whose loadings and latent scores come from one singular value
@@ -3642,6 +3646,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   `FALSE` gives the search of earlier versions. `fit$opt$gaussian_hessian` is
 #'   `"used"`, or `"fallback"` when the ordinary search had to take over, and
 #'   absent when the exact derivatives do not apply.
+#' @param second_term_starts Logical. If `TRUE` (default), a
+#'   maximum-likelihood Gaussian fit with ordinary unique variances and a
+#'   second covariance term also tries the split SVD start and at most five
+#'   unique-SD starts described under `n_init`. `FALSE` keeps only the
+#'   ordinary `initial`, `svd` and jittered starts.
 #' @param ... Reserved for future use. Currently ignored with a warning,
 #'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
 #' @param opt Not a setting. Supplying it is an error that points to `optArgs`.
@@ -3926,6 +3935,7 @@ gllvmTMBcontrol <- function(
   ## shift the position of any argument a caller may pass positionally.
   julia_bridge = FALSE,
   gaussian_hessian = TRUE,
+  second_term_starts = TRUE,
   ...,
   ## Not a setting. R matches `opt =` to several arguments and stops before
   ## the body runs, so the misspelling of `optArgs` gets its own name after
@@ -4020,6 +4030,13 @@ gllvmTMBcontrol <- function(
   )
   julia_bridge <- .gllvmTMB_as_flag(julia_bridge, "julia_bridge")
   gaussian_hessian <- .gllvmTMB_as_flag(gaussian_hessian, "gaussian_hessian")
+  if (!is.logical(second_term_starts) || length(second_term_starts) != 1L ||
+      is.na(second_term_starts)) {
+    cli::cli_abort(c(
+      "{.arg second_term_starts} must be {.code TRUE} or {.code FALSE}.",
+      ">" = "Use {.code second_term_starts = FALSE} to skip the extra starts for a Gaussian fit with a second covariance term."
+    ))
+  }
   aghq_iter_cap <- .gllvmTMB_as_count(aghq_iter_cap, "aghq_iter_cap")
   aghq_n_adapt <- .gllvmTMB_as_count(aghq_n_adapt, "aghq_n_adapt")
   aghq_escalate_patience <- .gllvmTMB_as_count(
@@ -4178,7 +4195,8 @@ gllvmTMBcontrol <- function(
     laplace_auto_refit = laplace_auto_refit,
     allow_nongaussian_reml = allow_nongaussian_reml,
     julia_bridge = julia_bridge,
-    gaussian_hessian = gaussian_hessian
+    gaussian_hessian = gaussian_hessian,
+    second_term_starts = second_term_starts
   )
   if (!is.null(priors)) {
     control$prior_table <- priors

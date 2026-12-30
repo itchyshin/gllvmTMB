@@ -192,3 +192,10 @@ test_that("gllvmTMBcontrol(): default n_init is 3 and n_init = 1L is explicit (#
   expect_identical(gllvmTMBcontrol(n_init = 1L)$n_init, 1L)
   expect_true(gllvmTMBcontrol(n_init = 1L)$n_init_explicit)
 })
+
+test_that("gllvmTMBcontrol(): second_term_starts defaults to TRUE and rejects non-logical values", {
+  expect_true(gllvmTMBcontrol()$second_term_starts)
+  expect_false(gllvmTMBcontrol(second_term_starts = FALSE)$second_term_starts)
+  expect_error(gllvmTMBcontrol(second_term_starts = NA), "second_term_starts")
+  expect_error(gllvmTMBcontrol(second_term_starts = "yes"), "second_term_starts")
+})

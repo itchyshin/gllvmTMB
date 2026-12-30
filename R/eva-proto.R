@@ -40,12 +40,43 @@
   x
 }
 
-.eva_theta_length <- function(T, q) as.integer(T * q - q * (q - 1L) / 2L)
+.eva_finite <- function(x) is.numeric(x) && all(is.finite(x))
+
+.eva_positive_integer <- function(x) {
+  length(x) == 1L && is.null(dim(x)) && .eva_finite(x) &&
+    x >= 1 && x <= .Machine$integer.max && x == trunc(x)
+}
+
+.eva_theta_length <- function(T, q) {
+  if (!.eva_positive_integer(T) || !.eva_positive_integer(q) || q > T) {
+    cli::cli_abort(c(
+      "T and q must be positive integers with q <= T.",
+      ">" = "Set T to the trait count and choose one rank q from 1 through T."
+    ))
+  }
+  # Use double arithmetic even when the packed length fits in an integer.
+  n <- q * (T - (q - 1) / 2)
+  if (n > .Machine$integer.max) {
+    cli::cli_abort(c(
+      "The theta_rr length exceeds the integer limit.",
+      ">" = "Reduce T or q before packing the loadings."
+    ))
+  }
+  as.integer(n)
+}
+
+.eva_check_theta <- function(theta_rr, T, q) {
+  n <- .eva_theta_length(T, q)
+  if (length(theta_rr) != n || !is.null(dim(theta_rr)) || !.eva_finite(theta_rr)) {
+    cli::cli_abort(c(
+      "theta_rr must be a finite numeric vector of length {n}.",
+      ">" = "Supply the q diagonal entries first, then the entries below them by column."
+    ))
+  }
+}
 
 .eva_unpack_theta <- function(theta_rr, T, q) {
-  if (length(theta_rr) != .eva_theta_length(T, q) || any(!is.finite(theta_rr))) {
-    stop("theta_rr has the wrong length or non-finite values.", call. = FALSE)
-  }
+  .eva_check_theta(theta_rr, T, q)
   Lambda <- matrix(0, T, q)
   Lambda[cbind(seq_len(q), seq_len(q))] <- theta_rr[seq_len(q)]
   cursor <- q + 1L
@@ -112,26 +143,82 @@
   stop("Cannot find inst/tmb/gllvmTMB_eva.cpp.", call. = FALSE)
 }
 
+.eva_check_design <- function(x, rows) {
+  if (!is.matrix(x$X) || !.eva_finite(x$X) || nrow(x$X) != rows ||
+      !.eva_finite(x$beta) || !is.null(dim(x$beta)) || ncol(x$X) != length(x$beta) ||
+      !.eva_finite(x$y) || !is.null(dim(x$y)) || length(x$y) != rows) {
+    cli::cli_abort(c(
+      "The dimensions or values of y, X and beta are invalid.",
+      ">" = "Supply finite numeric vectors y and beta and a finite matrix X with {rows} rows and one column per coefficient."
+    ))
+  }
+}
+
+.eva_check_index <- function(x, name, size, zero_based = FALSE) {
+  if (!.eva_finite(x) || any(x != trunc(x)) ||
+      !(all(x >= 0 & x < size) || (!zero_based && all(x >= 1 & x <= size)))) {
+    base <- if (zero_based) "starting at zero" else "starting at zero or one"
+    cli::cli_abort(c(
+      "{name} must contain finite integer indices.",
+      ">" = "Use consecutive indices for {size} levels, {base}."
+    ))
+  }
+}
+
 .eva_validate_fixture <- function(x, family) {
   if (!is.list(x) || !identical(sort(names(x)), sort(c(
     "y", "X", "unit_id", "trait_id", "N", "T", "q", "beta", "theta_rr",
     "a", "log_A_diag", "A_off", "gaussian_sd"
-  )))) stop("Fixture has unsupported fields.", call. = FALSE)
-  if (x$N < 1L || x$T < 1L || x$q < 1L || x$q > x$T ||
-      any(!is.finite(x$y)) || any(!is.finite(x$X)) || any(!is.finite(x$beta)) ||
-      any(!is.finite(x$theta_rr)) || any(!is.finite(x$a)) || any(!is.finite(x$log_A_diag)) ||
-      any(!is.finite(x$A_off)) || length(x$y) != x$N * x$T ||
-      nrow(x$X) != x$N * x$T || ncol(x$X) != length(x$beta) ||
-      length(x$theta_rr) != .eva_theta_length(x$T, x$q) ||
-      any(x$unit_id < 0L | x$unit_id >= x$N) || any(x$trait_id < 0L | x$trait_id >= x$T) ||
-      any(tabulate(x$unit_id * x$T + x$trait_id + 1L, nbins = x$N * x$T) != 1L)) {
-    stop("Fixture is not a finite complete Gate-1 design.", call. = FALSE)
+  )))) {
+    cli::cli_abort(c(
+      "Fixture has unsupported fields.",
+      ">" = "Start with a complete fixture from .eva_fixture()."
+    ))
   }
-  if (identical(family, 1L) && any(!(x$y %in% c(0, 1)))) {
-    stop("Bernoulli Gate-1 fixtures require n_it = 1 and y in {0, 1}.", call. = FALSE)
+  if (length(family) != 1L || !is.null(dim(family)) || !.eva_finite(family) ||
+      !family %in% 0:1) {
+    cli::cli_abort(c(
+      "Invalid Gate-1 family code.",
+      ">" = "Use 0 for Gaussian or 1 for Bernoulli."
+    ))
   }
-  if (identical(family, 0L) && (!is.finite(x$gaussian_sd) || x$gaussian_sd <= 0)) {
-    stop("Gaussian test fixture requires a positive fixed standard deviation.", call. = FALSE)
+  .eva_check_theta(x$theta_rr, x$T, x$q)
+  if (!.eva_positive_integer(x$N)) {
+    cli::cli_abort(c("Invalid fixture N.", ">" = "Set N to the positive integer unit count."))
+  }
+  rows <- as.double(x$N) * x$T
+  .eva_check_design(x, rows)
+  .eva_check_index(x$unit_id, "unit_id", x$N, TRUE)
+  .eva_check_index(x$trait_id, "trait_id", x$T, TRUE)
+  if (length(x$unit_id) != rows || length(x$trait_id) != rows ||
+      anyDuplicated(as.double(x$unit_id) * x$T + x$trait_id)) {
+    cli::cli_abort(c(
+      "Fixture is not a complete Gate-1 design.",
+      ">" = "Provide one unit_id and trait_id per row, with each pair occurring once."
+    ))
+  }
+  for (field in c("a", "log_A_diag", "A_off")) {
+    cols <- if (field == "A_off") x$q * (x$q - 1) / 2 else x$q
+    m <- x[[field]]
+    if (!is.matrix(m) || !.eva_finite(m) || nrow(m) != x$N || ncol(m) != cols) {
+      cli::cli_abort(c(
+        "Invalid fixture matrix {field}.",
+        ">" = "Supply a finite numeric matrix with {x$N} rows and {cols} columns."
+      ))
+    }
+  }
+  if (family == 1L && any(!x$y %in% 0:1)) {
+    cli::cli_abort(c(
+      "Bernoulli Gate-1 fixtures require binary responses.",
+      ">" = "Code each response y as 0 or 1."
+    ))
+  }
+  if (length(x$gaussian_sd) != 1L || !.eva_finite(x$gaussian_sd) ||
+      (family == 0L && x$gaussian_sd <= 0)) {
+    cli::cli_abort(c(
+      "Invalid fixture gaussian_sd.",
+      ">" = "Supply one finite standard deviation, positive for Gaussian data."
+    ))
   }
   invisible(x)
 }
@@ -253,6 +340,18 @@
 ## engines) exactly as this file already reuses .va_r3_gh_rule() in
 ## .eva_aghq_marginal_q1() above.
 
+.eva_family <- function(family) {
+  choices <- c("binomial", "poisson", "gaussian_anchor")
+  if (!is.character(family) || length(family) != 1L || !is.null(dim(family)) ||
+      is.na(family) || is.na(pmatch(family, choices))) {
+    cli::cli_abort(c(
+      "Invalid EVA family.",
+      ">" = "Choose one of binomial, poisson or gaussian_anchor."
+    ))
+  }
+  match.arg(family, choices)
+}
+
 .eva_validate_data <- function(y, n_trials, X, unit_id, trait_id, q,
                                N = NULL, T = NULL,
                                family = c("binomial", "poisson", "gaussian_anchor"),
@@ -261,87 +360,111 @@
                                  poisson = "log",
                                  "logit"),
                                unique = FALSE, gaussian_sd = 1) {
-  if (length(q) != 1L || !is.numeric(q) || !is.finite(q) ||
-      q != as.integer(q) || q < 1L || q > 6L) {
-    stop("q must be one integer in 1..6.", call. = FALSE)
+  family <- if (missing(family)) "binomial" else .eva_family(family)
+  if (!.eva_positive_integer(q) || q > 6L) {
+    cli::cli_abort(c("q must be one integer in 1..6.", ">" = "Choose a rank from 1 to 6."))
   }
   q <- as.integer(q)
-  if (!is.matrix(X) || !is.numeric(X) || nrow(X) != length(y) ||
-      ncol(X) < 1L || any(!is.finite(X))) {
-    stop("X must be a finite numeric matrix with one row per response and at least one column.",
-         call. = FALSE)
+  if (!.eva_finite(y) || !.eva_finite(n_trials) || !length(y)) {
+    cli::cli_abort(c(
+      "y and n_trials must be finite numeric values.",
+      ">" = "Supply one response and trial count per row, using 1 for non-binomial trials."
+    ))
+  }
+  if (!is.matrix(X) || !.eva_finite(X) || nrow(X) != length(y) || ncol(X) < 1L) {
+    cli::cli_abort(c(
+      "X must be a finite numeric matrix with one row per response and at least one column.",
+      ">" = "Check the predictors for missing values and align the rows with y."
+    ))
   }
   if (length(unit_id) != length(y) || length(trait_id) != length(y) ||
       length(n_trials) != length(y)) {
-    stop("y, n_trials, unit_id, trait_id, and the rows of X must have equal length.",
-         call. = FALSE)
+    cli::cli_abort(c(
+      "y, n_trials, unit_id, trait_id, and the rows of X must have equal length.",
+      ">" = "Supply one trial count and one pair of indices per response."
+    ))
   }
+  y <- as.numeric(y)
+  n_trials <- as.numeric(n_trials)
   if (is.null(N)) N <- length(unique(unit_id))
   if (is.null(T)) T <- length(unique(trait_id))
-  if (length(N) != 1L || length(T) != 1L || !is.finite(N) || !is.finite(T) ||
-      N != as.integer(N) || T != as.integer(T) || N < 1L || T < 1L) {
-    stop("N and T must be positive integers.", call. = FALSE)
+  if (!.eva_positive_integer(N) || !.eva_positive_integer(T)) {
+    cli::cli_abort(c(
+      "N and T must be positive integers.",
+      ">" = "Supply the unit and trait counts or omit both to infer them from the indices."
+    ))
   }
   N <- as.integer(N)
   T <- as.integer(T)
-  if (q > T) stop("q must not exceed T.", call. = FALSE)
+  if (q > T) {
+    cli::cli_abort(c("q must not exceed T.", ">" = "Reduce q to at most {T}."))
+  }
 
+  .eva_check_index(unit_id, "unit_id", N)
+  .eva_check_index(trait_id, "trait_id", T)
   uid <- .va_r3_normalise_index(unit_id, N, "unit_id")
   tid <- .va_r3_normalise_index(trait_id, T, "trait_id")
-  cell <- uid * T + tid
-  if (length(y) != N * T || length(unique(cell)) != N * T ||
-      !identical(sort(cell), 0:(N * T - 1L))) {
-    stop("EVA requires exactly one complete observation for every unit-trait cell.",
-         call. = FALSE)
+  if (length(y) != as.double(N) * T || anyDuplicated(as.double(uid) * T + tid)) {
+    cli::cli_abort(c(
+      "EVA requires exactly one complete observation for every unit-trait cell.",
+      ">" = "Remove duplicate pairs and supply any missing pairs."
+    ))
   }
   if (qr(X)$rank != ncol(X)) {
-    stop("X must have full column rank.", call. = FALSE)
+    cli::cli_abort(c("X must have full column rank.", ">" = "Remove redundant columns from X."))
   }
   if (!identical(unique, FALSE)) {
-    stop("EVA admits only ordinary latent(..., unique = FALSE) data.", call. = FALSE)
+    cli::cli_abort(c(
+      "EVA admits only ordinary latent(..., unique = FALSE) data.",
+      ">" = "Set unique = FALSE."
+    ))
+  }
+  if (length(gaussian_sd) != 1L || !.eva_finite(gaussian_sd) ||
+      (family == "gaussian_anchor" && gaussian_sd <= 0)) {
+    cli::cli_abort(c(
+      "Invalid gaussian_sd for EVA.",
+      ">" = "Supply one finite standard deviation, positive for the Gaussian anchor."
+    ))
   }
 
-  family <- match.arg(family, c("binomial", "poisson", "gaussian_anchor"))
   if (family == "binomial") {
     if (!identical(link, "logit")) {
-      stop("EVA admits only the binomial logit link.", call. = FALSE)
+      cli::cli_abort(c("EVA admits only the binomial logit link.", ">" = "Set link = 'logit'."))
     }
-    if (!is.numeric(y) || any(!is.finite(y)) || any(y != as.integer(y)) ||
-        !is.numeric(n_trials) || any(!is.finite(n_trials)) ||
-        any(n_trials != as.integer(n_trials)) || any(n_trials < 1L) ||
-        any(y < 0L) || any(y > n_trials)) {
-      stop("Binomial EVA data require integer n_trials >= 1 and integer 0 <= y <= n_trials.",
-           call. = FALSE)
+    if (any(y != trunc(y)) || any(n_trials != trunc(n_trials)) ||
+        any(n_trials < 1 | n_trials > .Machine$integer.max) ||
+        any(y < 0) || any(y > n_trials)) {
+      cli::cli_abort(c(
+        "Binomial EVA data require integer n_trials >= 1 and integer 0 <= y <= n_trials.",
+        ">" = "Keep trial counts within the integer range and check each success count against its total."
+      ))
     }
     family_code <- 1L
   } else if (family == "poisson") {
     if (!identical(link, "log")) {
-      stop("EVA admits only the Poisson log link.", call. = FALSE)
+      cli::cli_abort(c("EVA admits only the Poisson log link.", ">" = "Set link = 'log'."))
     }
-    if (!is.numeric(y) || any(!is.finite(y)) || any(y != as.integer(y)) ||
-        any(y < 0L)) {
-      stop("Poisson EVA data require finite non-negative integer y.", call. = FALSE)
+    if (any(y != trunc(y)) || any(y < 0 | y > .Machine$integer.max)) {
+      cli::cli_abort(c(
+        "Poisson EVA data require finite non-negative integer y.",
+        ">" = "Supply non-negative counts within the R integer range."
+      ))
     }
-    ## The standalone template declares n_trials for every branch; the Poisson
-    ## algebra does not use it, but it must be finite and correctly sized.
     n_trials <- rep.int(1L, length(y))
     family_code <- 2L
   } else {
     if (!identical(link, "identity")) {
-      stop("The Gaussian EVA anchor uses the identity link.", call. = FALSE)
+      cli::cli_abort(c(
+        "The Gaussian EVA anchor uses the identity link.",
+        ">" = "Set link = 'identity'."
+      ))
     }
-    if (!is.numeric(y) || any(!is.finite(y)) || length(gaussian_sd) != 1L ||
-        !is.numeric(gaussian_sd) || !is.finite(gaussian_sd) || gaussian_sd <= 0) {
-      stop("The Gaussian EVA anchor requires finite y and one positive gaussian_sd.",
-           call. = FALSE)
-    }
-    ## The standalone template declares n_trials for both branches.
     n_trials <- rep.int(1L, length(y))
     family_code <- 0L
   }
 
   list(
-    y = as.numeric(y),
+    y = y,
     n_trials = as.numeric(n_trials),
     X = unname(X),
     unit_id = uid,
@@ -416,7 +539,7 @@
                      source = NULL, rebuild = FALSE,
                      control = list(eval.max = 2000L, iter.max = 2000L),
                      silent = TRUE) {
-  family <- match.arg(family)
+  family <- if (missing(family)) "binomial" else .eva_family(family)
   validated <- .eva_validate_data(y, n_trials, X, unit_id, trait_id, q, N, T,
                                   family, link, unique, gaussian_sd)
   parameters <- .eva_default_parameters(validated)
@@ -572,9 +695,29 @@
 }
 
 .eva_aghq_marginal_q1 <- function(x, H) {
-  stopifnot(x$q == 1L, x$N == 1L)
-  rule <- .va_r3_gh_rule(H)
+  if (!.eva_positive_integer(H) || H < 3 || H %% 2 == 0) {
+    cli::cli_abort(c(
+      "H must be a single odd integer of at least 3.",
+      ">" = "Choose an odd quadrature order such as H = 7."
+    ))
+  }
+  required <- c("N", "T", "q", "X", "beta", "theta_rr", "y")
+  if (!is.list(x) || !all(required %in% names(x)) || anyDuplicated(names(x)) ||
+      !.eva_positive_integer(x$q) || x$q != 1 || !.eva_positive_integer(x$N) || x$N != 1) {
+    cli::cli_abort(c(
+      "AGHQ requires x with N = 1 and q = 1.",
+      ">" = "Supply a named list containing {required} for one unit and one latent variable."
+    ))
+  }
+  if (!.eva_positive_integer(x$T)) {
+    cli::cli_abort(c("Invalid AGHQ trait count T.", ">" = "Set T to the number of traits."))
+  }
+  .eva_check_design(x, x$T)
+  if (any(!x$y %in% 0:1)) {
+    cli::cli_abort(c("AGHQ requires Bernoulli y.", ">" = "Use 0 or 1 for each trait."))
+  }
   lambda <- .eva_unpack_theta(x$theta_rr, x$T, x$q)[, 1L]
+  rule <- .va_r3_gh_rule(H)
   log_joint <- function(u) {
     eta <- drop(x$X %*% x$beta) + lambda * u
     sum(x$y * eta - .eva_softplus_R(eta)) + stats::dnorm(u, log = TRUE)

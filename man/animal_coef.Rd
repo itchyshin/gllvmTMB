@@ -34,8 +34,12 @@ basis is full for \code{|} and diagonal for \code{||}.
 This point-model route is covered for Gaussian multivariate data in long or
 \code{traits(...)} wide form. The first public version accepts a fixed numeric
 \code{rho} in \verb{[0, 1]}. Estimated source strength, interval inference, and
-non-Gaussian coefficient models are not available. Existing
-\code{\link[=animal_slope]{animal_slope()}} remains current and warning-free.
+non-Gaussian coefficient models are not available.
+
+New code should use this helper for one coefficient per response column.
+\code{\link[=animal_slope]{animal_slope()}} still works without a warning:
+\code{animal_slope(x | trait, A = A)} is the same model as
+\code{animal_coef(0 + x | trait, A = A, rho = 1)}.
 
 For exact compatibility with the released slope engine, a no-intercept
 dense-\code{A} fit with \code{rho = 1} uses the existing \code{\link[=animal_slope]{animal_slope()}} conditioning

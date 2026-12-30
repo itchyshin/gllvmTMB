@@ -440,7 +440,7 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   cli::cli_abort(c(
     "The fixed-effect design for {.arg newdata} has {nrow(X_new)} row{?s} but {.arg newdata} has {n_nd}.",
     "i" = "Rows with a missing covariate should stay in place as NA predictions.",
-    ">" = "Keep every {.arg newdata} row in the design (use {.code na.action = na.pass}) or fix the missing covariates."
+    ">" = "Check {.arg newdata} for missing or unusable predictor values, then fill or remove those rows and predict again."
   ), class = "gllvmTMB_predict_newdata_row_mismatch")
 }
 
@@ -748,7 +748,7 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
     cli::cli_abort(c(
       "{.code se.fit = TRUE} is not yet supported together with {.arg newdata}.",
       "i" = "Standard errors are currently only available for the training rows ({.code newdata = NULL}).",
-      ">" = "Omit {.arg newdata} and use {.code predict(fit, se.fit = TRUE)} on the training rows."
+      ">" = "To predict at {.arg newdata}, use {.code se.fit = FALSE}; omitting {.arg newdata} gives standard errors for the training rows only."
     ), class = "gllvmTMB_predict_se_newdata_unsupported")
   }
   if (!is.null(object$tmb_data$family_id_vec) &&
@@ -4111,7 +4111,7 @@ predict.gllvmTMB_multi <- function(
       cli::cli_abort(c(
         "{.fn predict} with {.arg newdata} is not yet supported for {.fn multinomial} fits.",
         "i" = "Training-row per-category predictions are available with the default {.code newdata = NULL}.",
-        ">" = "Call {.code predict(fit)} without {.arg newdata} for in-sample category probabilities."
+        ">" = "Use {.code predict(fit, type = \"response\")} without {.arg newdata} for in-sample category probabilities."
       ), class = "gllvmTMB_multinomial_predict_newdata")
     }
     return(.predict_multinomial(object, type))
@@ -5227,7 +5227,7 @@ deviance.gllvmTMB_multi <- function(object, ...) {
     cli::cli_abort(c(
       "{.code route = \"joint\"} requires a joint precision from {.fn sdreport}.",
       "i" = "{.fn TMB::sdreport} did not return a {.field jointPrecision} block for this fit.",
-      ">" = "Try another {.arg route}, or refit and check that {.fn sdreport} succeeds at fit time."
+      ">" = "Try {.code se_route = \"quad\"}, or refit and check that {.fn sdreport} succeeds at fit time."
     ), class = "gllvmTMB_predict_missing_se_joint_precision_unavailable")
   }
   par_names <- rownames(Q)
@@ -5277,7 +5277,7 @@ deviance.gllvmTMB_multi <- function(object, ...) {
         cli::cli_abort(c(
           "Could not align the {.field theta_rr_B} block in the joint precision.",
           "i" = "Expected {expected_theta} free loading entries; found {length(theta_idx)}.",
-          ">" = "Refit the model with the current package version before using {.code route = \"joint_load\"}."
+          ">" = "Refit the model with the current package version before using {.code se_route = \"joint_load\"}."
         ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
       }
       theta_pos_mat <- .gllvmTMB_rr_loading_theta_positions(n_traits, fit$d_B)
@@ -5410,7 +5410,7 @@ deviance.gllvmTMB_multi <- function(object, ...) {
     cli::cli_abort(c(
       "{.code route = \"sim\"} requires a joint precision from {.fn sdreport}.",
       "i" = "{.fn TMB::sdreport} did not return a {.field jointPrecision} block for this fit.",
-      ">" = "Try {.code route = \"quad\"} or refit and confirm {.fn sdreport} succeeds."
+      ">" = "Try {.code se_route = \"quad\"} or refit and confirm {.fn sdreport} succeeds."
     ), class = "gllvmTMB_predict_missing_se_joint_precision_unavailable")
   }
   par_names <- rownames(Q)
@@ -5473,7 +5473,7 @@ deviance.gllvmTMB_multi <- function(object, ...) {
       cli::cli_abort(c(
         "Could not align the {.field theta_rr_B} block in the joint precision.",
         "i" = "Expected {expected_theta} free loading entries; found {length(theta_idx)}.",
-        ">" = "Refit the model with the current package version before using {.code route = \"sim\"}."
+        ">" = "Refit the model with the current package version before using {.code se_route = \"sim\"}."
       ), class = "gllvmTMB_predict_missing_se_joint_block_mismatch")
     }
     theta_pos_mat <- .gllvmTMB_rr_loading_theta_positions(n_traits, fit$d_B)
@@ -5518,7 +5518,7 @@ deviance.gllvmTMB_multi <- function(object, ...) {
   if (is.null(U)) {
     cli::cli_abort(c(
       "{.code route = \"sim\"}: the involved-parameter covariance is not numerically positive definite.",
-      ">" = "Try {.code route = \"quad\"} or {.code route = \"joint\"}, or refit from a better starting point."
+      ">" = "Try {.code se_route = \"quad\"} or {.code se_route = \"joint\"}, or refit from a better starting point."
     ), class = "gllvmTMB_predict_missing_se_sim_not_pd")
   }
 

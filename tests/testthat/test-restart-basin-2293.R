@@ -208,18 +208,23 @@ test_that("#2293 initial inner state is kept when n_init = 1 and it wins the bas
   ctrl <- function(...) gllvmTMBcontrol(
     se = FALSE, n_init = 1L, svd_start = FALSE, silent = TRUE, ...
   )
-  snap_opt <- getOption("gllvmTMB.test.restart_loop_snapshot", FALSE)
-  options(gllvmTMB.test.restart_loop_snapshot = TRUE)
-  on.exit(options(gllvmTMB.test.restart_loop_snapshot = snap_opt), add = TRUE)
+  .pkg_state <- function() get(".gllvmTMB_state", envir = asNamespace("gllvmTMB"))
+  clear_snap <- function() {
+    st <- .pkg_state()
+    st$restart_loop_snapshot <- NULL
+  }
+  withr::local_options(gllvmTMB.test.restart_loop_snapshot = TRUE)
+  clear_snap()
   fit_on <- suppressMessages(suppressWarnings(gllvmTMB(
     form, fx$data, trait = "trait", unit = "obs", cluster = "species",
     control = ctrl(second_term_starts = TRUE)
   )))
+  snap <- .pkg_state()$restart_loop_snapshot
+  clear_snap()
   fit_ref <- suppressMessages(suppressWarnings(gllvmTMB(
     form, fx$data, trait = "trait", unit = "obs", cluster = "species",
     control = ctrl(second_term_starts = FALSE)
   )))
-  snap <- gllvmTMB:::.gllvmTMB_state$restart_loop_snapshot
   expect_identical(which(fit_on$restart_history$selected), 1L)
   expect_false(is.null(snap$best_state))
   expect_identical(snap$best_i, 1L)

@@ -144,14 +144,6 @@
   est    <- as.numeric(Lambda)
   pinned <- as.logical(!is.na(M_user))
 
-  ## ---- Simulate response vectors (reuse the parametric simulator) ----
-  .gllvmTMB_local_seed(seed)
-  Y_sim <- simulate(fit, nsim = nsim)
-  if (!is.matrix(Y_sim) || ncol(Y_sim) != nsim)
-    cli::cli_abort(
-      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix."
-    )
-
   ## ---- Refit machinery: same approach as bootstrap_Sigma() ----
   response <- .bootstrap_response_setup(fit)
   formula <- response$formula
@@ -173,6 +165,14 @@
     lambda_constraint = fit$lambda_constraint
   )
   aux <- aux[!vapply(aux, is.null, logical(1))]
+
+  ## ---- Simulate response vectors (reuse the parametric simulator) ----
+  .gllvmTMB_local_seed(seed)
+  Y_sim <- simulate(fit, nsim = nsim)
+  if (!is.matrix(Y_sim) || ncol(Y_sim) != nsim)
+    cli::cli_abort(
+      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix."
+    )
 
   ## Allocate a (T * d) x nsim matrix of aligned bootstrap entries.
   boot_entries <- matrix(NA_real_, nrow = n_traits * d, ncol = nsim)

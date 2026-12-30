@@ -159,7 +159,8 @@
 #'   correlation, the slot still functions as a regular crossed/nested
 #'   third grouping (e.g. `cluster = "population"` for 3-level
 #'   personality data, `cluster = "study"` for multi-study
-#'   meta-analysis). Default `NULL`, which resolves to `"species"`. For
+#'   meta-analysis). An ordinary term on this grouping can only be
+#'   `indep()`; [latent()] and [dep()] there stop with an error. Default `NULL`, which resolves to `"species"`. For
 #'   datasets with no third grouping the column may be absent from `data`
 #'   entirely (with or without passing `cluster`); the engine will
 #'   synthesise a placeholder. When `cluster` is omitted and one
@@ -3164,6 +3165,13 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   reduces the risk of settling on a suboptimal solution. Default
 #'   3 (the default start and two jittered restarts, plus the `svd_start`
 #'   restart when that applies); `n_init = 1L` restores a single start.
+#'   Fits that use the exact search of `gaussian_hessian` and have at most 1000
+#'   observations use 10 starts instead, unless you give `n_init`, `start_from`
+#'   or `start_method`: small data sets often have several optima. Ten starts
+#'   can still miss the best one, so with few units (about 30 or fewer) try
+#'   `n_init = 20` and check that the log-likelihood does not improve.
+#'   The default can differ between two models of the same data, so set the
+#'   same `n_init` in both before a likelihood-ratio test or an AIC comparison.
 #'   Increase to 5–10 for two-level rr models, and to check any fit whose
 #'   log-likelihood will be compared: a single start can stop at a lower
 #'   local optimum while reporting `convergence = 0`, a positive-definite
@@ -3623,8 +3631,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   refuses them. Ignored when `engine = "tmb"`.
 #' @param gaussian_hessian If `TRUE` (default), simple Gaussian fits, by
 #'   maximum likelihood or `REML = TRUE`, are optimised with exact second
-#'   derivatives, which takes far fewer steps. The model and its likelihood do
-#'   not change. It applies to a complete, unweighted Gaussian response with one
+#'   derivatives, which takes far fewer steps. When that search is used, the
+#'   standard errors use the same exact derivatives instead of finite
+#'   differences. The model and its likelihood do not change. It applies to a complete, unweighted Gaussian response with one
 #'   row per trait and unit, whose only covariance term is an ordinary
 #'   `latent()` or `dep()`, fitted with the `"nlminb"` optimiser and no prior,
 #'   penalty, fixed loading, bound or scaling. Every other fit, and a very large

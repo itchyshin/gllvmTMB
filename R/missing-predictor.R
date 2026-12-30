@@ -60,10 +60,27 @@
 #' impute_model(x ~ z)
 #' impute_model(score ~ z, family = cumulative_logit())
 impute_model <- function(formula, family = stats::gaussian()) {
-  if (!inherits(formula, "formula") || length(formula) != 3L) {
-    cli::cli_abort(
-      "{.arg formula} must be a two-sided formula such as {.code x ~ z}."
-    )
+  if (missing(formula) || !inherits(formula, "formula") ||
+      !is.call(formula) || !identical(formula[[1L]], quote(`~`)) ||
+      length(formula) != 3L) {
+    cli::cli_abort(c(
+      "{.arg formula} must be a two-sided formula such as {.code x ~ z}.",
+      ">" = "Write the predictor on the left, as in {.code x ~ z} or {.code x ~ 1}."
+    ))
+  }
+  if (!is.symbol(formula[[2L]]) || identical(formula[[2L]], quote(.))) {
+    cli::cli_abort(c(
+      "The left-hand side of the {.arg impute} formula must name one predictor.",
+      ">" = "Use a single column name, such as {.code x ~ z}."
+    ))
+  }
+  rhs <- formula[[3L]]
+  if (!is.symbol(rhs) && !is.call(rhs) &&
+      !(is.numeric(rhs) && length(rhs) == 1L && rhs %in% c(0, 1))) {
+    cli::cli_abort(c(
+      "The {.arg impute} formula needs covariates or an intercept of 0 or 1.",
+      ">" = "Write {.code x ~ z} for a covariate or {.code x ~ 1} for an intercept alone."
+    ))
   }
   family_type <- gll_impute_family_type(family)
   structure(
@@ -162,18 +179,23 @@ categorical <- function() {
 ## mirrors drmTMB so an unsupported family is rejected explicitly (not silently
 ## treated as Gaussian).
 gll_impute_family_type <- function(family) {
-  if (inherits(family, "family") && identical(family$family, "gaussian")) {
+  standard <- is.list(family) && inherits(family, "family") &&
+    is.character(family[["link"]]) && length(family[["link"]]) == 1L &&
+    !is.na(family[["link"]]) && nzchar(family[["link"]])
+  tagged <- is.list(family) && inherits(family, "gllvmTMB_impute_family")
+  if (standard && identical(family[["family"]], "gaussian")) {
     return("gaussian")
   }
   ## Phase 5a (design 68 sec.1.1, drmTMB MD6a): a BINARY predictor model via
   ## binomial(link = "logit"). The binary SUM math (sec.1.1) is written for the
   ## logit prior, so a non-logit binomial link is rejected loudly (port of
   ## drm_impute_family_type, R/missing-data.R:178-186).
-  if (inherits(family, "family") && identical(family$family, "binomial")) {
-    if (!identical(family$link, "logit")) {
+  if (standard && identical(family[["family"]], "binomial")) {
+    if (!identical(family[["link"]], "logit")) {
       cli::cli_abort(c(
         "Binary missing-predictor models require {.code binomial(link = \"logit\")}.",
-        "x" = "Received binomial link {.val {family$link}}."
+        "x" = "Received binomial link {.val {family$link}}.",
+        ">" = "Use {.code family = binomial()} for a binary predictor."
       ))
     }
     return("bernoulli")
@@ -181,42 +203,55 @@ gll_impute_family_type <- function(family) {
   ## Phase 5b (design 68 sec.1.2 / sec.5, drmTMB MD6b): an ORDERED categorical
   ## predictor via cumulative_logit(). The ordered SUM (sec.1.2) is written for
   ## the cumulative-logit prior with K-1 free cutpoints.
-  if (inherits(family, "gllvmTMB_impute_family") &&
-        identical(family$family, "cumulative_logit")) {
+  if (tagged && identical(family[["family"]], "cumulative_logit") &&
+      identical(family[["link"]], "cumulative_logit")) {
     return("ordinal")
   }
   ## Phase 5c (design 68 sec.1.3 / sec.5, drmTMB MD6c): an UNORDERED categorical
   ## predictor via categorical(). The unordered SUM (sec.1.3) is written for the
   ## baseline-category softmax prior with (K-1) blocks of n_coef coefficients.
-  if (inherits(family, "gllvmTMB_impute_family") &&
-        identical(family$family, "categorical")) {
+  if (tagged && identical(family[["family"]], "categorical") &&
+      identical(family[["link"]], "baseline_softmax")) {
     return("categorical")
   }
-  label <- if (inherits(family, "family")) {
-    family$family
-  } else if (inherits(family, "gllvmTMB_impute_family")) {
-    family$family
-  } else {
-    class(family)[[1L]]
+  label <- if (standard || tagged) family[["family"]]
+  if (!is.character(label) || length(label) != 1L || is.na(label)) {
+    label <- class(family)[[1L]]
   }
   cli::cli_abort(c(
     "Unsupported missing-predictor family {.val {label}}.",
     "i" = "This version fits the Gaussian ({.code gaussian()} or a bare {.code x ~ z} formula), binary ({.code binomial(link = \"logit\")}), ordered ({.fn cumulative_logit}), and unordered ({.fn categorical}) fixed-effect predictor models.",
-    "i" = "Count families and continuous non-Gaussian families are not supported."
+    "i" = "Count families and continuous non-Gaussian families are not supported.",
+    ">" = "Choose {.fn gaussian}, {.fn binomial}, {.fn cumulative_logit}, or {.fn categorical} for the predictor."
   ))
 }
 
 ## Bare formula -> Gaussian impute_model sugar (drmTMB drm_standardize_impute_model).
 gll_standardize_impute_model <- function(x) {
   if (inherits(x, "gllvmTMB_impute_model")) {
+    fields <- c("formula", "family", "family_type")
+    if (!is.list(x) || anyDuplicated(names(x)) || !all(fields %in% names(x))) {
+      cli::cli_abort(c(
+        "Malformed {.arg impute} model.",
+        ">" = "Rebuild the entry with {.code impute_model(x ~ z, family = gaussian())}."
+      ))
+    }
+    checked <- impute_model(x$formula, x$family)
+    if (!identical(x$family_type, checked$family_type)) {
+      cli::cli_abort(c(
+        "The stored {.arg impute} family type does not match the family.",
+        ">" = "Rebuild the entry with {.fn impute_model} and the intended family."
+      ))
+    }
     return(x)
   }
   if (inherits(x, "formula")) {
     return(impute_model(x, family = stats::gaussian()))
   }
-  cli::cli_abort(
-    "{.arg impute} entries must be formulas or objects created by {.fn impute_model}."
-  )
+  cli::cli_abort(c(
+    "{.arg impute} entries must be formulas or objects created by {.fn impute_model}.",
+    ">" = "Supply a formula such as {.code x ~ z} or call {.code impute_model(x ~ z)}."
+  ))
 }
 
 # ---- mi() detection + Phase 2a setup (parser-adjacent) --------------------
@@ -243,18 +278,27 @@ gll_find_mi_calls <- function(expr) {
 ## with the validated impute formula + family. ADAPTed from
 ## drm_prepare_gaussian_mi_setup for the gllvmTMB multi-formula RHS.
 gll_prepare_mi_setup <- function(rhs, impute, missing) {
+  if (!is.null(missing) && (!is.list(missing) ||
+      !(identical(missing[["predictor"]], "fail") ||
+        identical(missing[["predictor"]], "model")))) {
+    cli::cli_abort(c(
+      "Invalid predictor policy in {.arg missing}.",
+      ">" = "Use {.code miss_control()} or {.code miss_control(predictor = \"model\")}."
+    ))
+  }
   mi_calls <- gll_find_mi_calls(rhs)
   predictor_model <- identical(missing$predictor, "model")
   if (!predictor_model && length(mi_calls) > 0L) {
     cli::cli_abort(c(
       "{.fn mi} terms require {.code missing = miss_control(predictor = \"model\")}.",
-      "i" = "Use ordinary predictor syntax for complete predictors, or supply a matching {.arg impute} formula for missing predictors."
+      ">" = "Use ordinary predictor syntax for complete predictors, or supply a matching {.arg impute} formula for missing predictors."
     ))
   }
   if (!predictor_model && !is.null(impute)) {
-    cli::cli_abort(
-      "{.arg impute} is used only with {.code missing = miss_control(predictor = \"model\")}."
-    )
+    cli::cli_abort(c(
+      "{.arg impute} is used only with {.code missing = miss_control(predictor = \"model\")}.",
+      ">" = "Remove {.arg impute} for complete predictors or enable predictor modelling with a matching {.fn mi} term."
+    ))
   }
   if (!predictor_model) {
     return(gll_empty_mi_setup())
@@ -262,14 +306,17 @@ gll_prepare_mi_setup <- function(rhs, impute, missing) {
   if (length(mi_calls) != 1L) {
     cli::cli_abort(c(
       "The missing-predictor model requires exactly one {.fn mi} term in the location formula.",
-      "x" = "Found {length(mi_calls)} {.fn mi} term{?s}."
+      "x" = "Found {length(mi_calls)} {.fn mi} term{?s}.",
+      ">" = "Include one term such as {.code mi(x)} in the location formula."
     ))
   }
   mi_call <- mi_calls[[1L]]
-  if (length(mi_call) != 2L || !is.symbol(mi_call[[2L]])) {
+  if (length(mi_call) != 2L || !is.symbol(mi_call[[2L]]) ||
+      identical(mi_call[[2L]], quote(.))) {
     cli::cli_abort(c(
       "{.fn mi} supports only a bare predictor, such as {.code mi(x)}.",
-      "x" = "Transformations, interactions inside {.fn mi}, and multiple missing predictors are not supported."
+      "x" = "Transformations, interactions inside {.fn mi}, and multiple missing predictors are not supported.",
+      ">" = "Pass one column name to {.fn mi}, as in {.code mi(x)}."
     ))
   }
   variable <- as.character(mi_call[[2L]])
@@ -284,7 +331,7 @@ gll_prepare_mi_setup <- function(rhs, impute, missing) {
   if (!identical(mi_term_labels, mi_label)) {
     cli::cli_abort(c(
       "{.fn mi} is supported only as a simple additive location term.",
-      "x" = "Use syntax like {.code y ~ z + mi(x)}, not interactions or transformed {.fn mi} terms."
+      ">" = "Use syntax like {.code y ~ z + mi(x)}, not interactions or transformed {.fn mi} terms."
     ))
   }
   impute_spec <- gll_validate_single_impute_formula(impute, variable)
@@ -389,7 +436,7 @@ gll_extract_impute_random_intercept <- function(formula) {
     cli::cli_abort(c(
       "The grouped {.arg impute} model supports only one random-intercept term.",
       "x" = "Found {sum(is_bar)} random-effect term{?s}.",
-      "i" = "Use a single {.code (1 | group)}; multiple covariate random effects are not supported."
+      ">" = "Use a single {.code (1 | group)}; multiple covariate random effects are not supported."
     ))
   }
   random_term <- gll_unwrap_parentheses(rhs_terms[[which(is_bar)]])
@@ -398,20 +445,20 @@ gll_extract_impute_random_intercept <- function(formula) {
   ) {
     cli::cli_abort(c(
       "The grouped {.arg impute} random-effect term must be additive and simple.",
-      "i" = "Use syntax such as {.code x ~ z + (1 | group)}."
+      ">" = "Use syntax such as {.code x ~ z + (1 | group)}."
     ))
   }
   if (length(random_term) != 3L || !gll_is_one_expr(random_term[[2L]])) {
     cli::cli_abort(c(
       "The grouped {.arg impute} route supports only random intercepts.",
-      "x" = "Use {.code (1 | group)}, not random slopes or correlated covariate blocks."
+      ">" = "Use {.code (1 | group)}, not random slopes or correlated covariate blocks."
     ))
   }
   group_expr <- random_term[[3L]]
   if (!is.symbol(group_expr)) {
     cli::cli_abort(c(
       "The grouped {.arg impute} grouping variable must be a bare column name.",
-      "x" = "Use syntax such as {.code (1 | group)}."
+      ">" = "Use syntax such as {.code (1 | group)}."
     ))
   }
   fixed_terms <- rhs_terms[!is_bar]
@@ -455,14 +502,14 @@ gll_extract_impute_group_level <- function(formula) {
     cli::cli_abort(c(
       "The group-level {.arg impute} model supports only one {.fn mi_group} marker.",
       "x" = "Found {sum(is_group)} {.fn mi_group} marker{?s}.",
-      "i" = "Use a single {.code mi_group(group)}; the missing predictor lives at one level."
+      ">" = "Use a single {.code mi_group(group)}; the missing predictor lives at one level."
     ))
   }
   group_term <- gll_unwrap_parentheses(rhs_terms[[which(is_group)]])
   if (length(group_term) != 2L || !is.symbol(group_term[[2L]])) {
     cli::cli_abort(c(
       "The {.fn mi_group} grouping variable must be a bare column name.",
-      "x" = "Use syntax such as {.code mi_group(region)}, not a transformed or interacted grouping."
+      ">" = "Use syntax such as {.code mi_group(region)}, not a transformed or interacted grouping."
     ))
   }
   group_expr <- group_term[[2L]]
@@ -516,7 +563,7 @@ gll_extract_impute_phylo_intercept <- function(formula, env = parent.frame()) {
     cli::cli_abort(c(
       "The phylogenetic {.arg impute} model supports only one {.fn phylo} term.",
       "x" = "Found {sum(is_phylo)} {.fn phylo} marker{?s}.",
-      "i" = "Use a single {.code phylo(1 | species, tree = tree)}; the covariate model carries one structured field."
+      ">" = "Use a single {.code phylo(1 | species, tree = tree)}; the covariate model carries one structured field."
     ))
   }
   phylo_term <- gll_unwrap_parentheses(rhs_terms[[which(is_phylo)]])
@@ -531,14 +578,15 @@ gll_extract_impute_phylo_intercept <- function(formula, env = parent.frame()) {
   if (is.na(bar_pos)) {
     cli::cli_abort(c(
       "The phylogenetic {.arg impute} term needs a {.code 1 | species} grouping.",
-      "i" = "Use {.code phylo(1 | species, tree = tree)}."
+      ">" = "Use {.code phylo(1 | species, tree = tree)}."
     ))
   }
   bar <- args[[bar_pos]]
   if (!is.call(bar) || !identical(as.character(bar[[1L]]), "|")) {
     cli::cli_abort(c(
       "The phylogenetic {.arg impute} term must be of the form {.code phylo(1 | species, tree = tree)}.",
-      "x" = "Its first argument is not a {.code lhs | group} formula."
+      "x" = "Its first argument is not a {.code lhs | group} formula.",
+      ">" = "Specify the grouping as {.code phylo(1 | species, tree = tree)}."
     ))
   }
   ## Intercept-only guard: the LHS must be the literal 1. A structured SLOPE
@@ -548,14 +596,15 @@ gll_extract_impute_phylo_intercept <- function(formula, env = parent.frame()) {
     cli::cli_abort(c(
       "The phylogenetic {.arg impute} covariate model supports only a structured INTERCEPT.",
       "x" = "Found {.code phylo({deparse(bar[[2L]])} | {deparse(bar[[3L]])})}; use {.code phylo(1 | species, tree = tree)}.",
-      "i" = "Structured covariate slopes are not supported."
+      "i" = "Structured covariate slopes are not supported.",
+      ">" = "Replace the slope with {.code 1 | species} inside {.fn phylo}."
     ))
   }
   group_expr <- bar[[3L]]
   if (!is.symbol(group_expr)) {
     cli::cli_abort(c(
       "The phylogenetic {.arg impute} grouping variable must be a bare column name.",
-      "x" = "Use {.code phylo(1 | species, tree = tree)}, not a transformed grouping."
+      ">" = "Use {.code phylo(1 | species, tree = tree)}, not a transformed grouping."
     ))
   }
   ## Reject the deferred Phase-4 joint / correlated field loudly.
@@ -563,7 +612,7 @@ gll_extract_impute_phylo_intercept <- function(formula, env = parent.frame()) {
     cli::cli_abort(c(
       "A joint response-covariate phylogenetic field ({.code correlate_with}) is not supported.",
       "i" = "Only an independent covariate field is supported; a joint response-covariate field is not.",
-      "i" = "Remove {.code correlate_with} to use the independent {.code phylo(1 | species, tree = tree)} covariate model."
+      ">" = "Remove {.code correlate_with} to use the independent {.code phylo(1 | species, tree = tree)} covariate model."
     ))
   }
   ## Resolve the tree (named arg `tree =`) against the calling frame. NULL when
@@ -608,44 +657,45 @@ gll_validate_single_impute_formula <- function(impute, variable) {
   if (is.null(impute)) {
     cli::cli_abort(c(
       "{.code miss_control(predictor = \"model\")} requires an {.arg impute} formula.",
-      "i" = "Use syntax such as {.code impute = list(x = x ~ z)} for a Gaussian predictor model."
+      ">" = "Use syntax such as {.code impute = list(x = x ~ z)} for a Gaussian predictor model."
     ))
   }
-  if (!is.list(impute) || length(impute) != 1L) {
-    cli::cli_abort(
-      "{.arg impute} must be a one-element named list for the missing-predictor model."
-    )
+  if (is.list(impute) && anyDuplicated(names(impute))) {
+    cli::cli_abort(c(
+      "Duplicate {.arg impute} names. The model requires a one-element named list.",
+      ">" = "Keep one formula for {.val {variable}} and remove the duplicate entries."
+    ))
+  }
+  if (!is.list(impute) || is.data.frame(impute) || length(impute) != 1L) {
+    cli::cli_abort(c(
+      "{.arg impute} must be a one-element named list for the missing-predictor model.",
+      ">" = "Supply one entry, such as {.code impute = list({variable} = {variable} ~ z)}."
+    ))
   }
   name <- names(impute)
   if (
-    !is.null(name) && nzchar(name[[1L]]) && !identical(name[[1L]], variable)
+    !is.null(name) && !identical(name[[1L]], "") && !identical(name[[1L]], variable)
   ) {
     cli::cli_abort(c(
       "{.arg impute} name must match the {.fn mi} predictor.",
-      "x" = "Found {.code impute = list({name[[1L]]} = ...)} for {.code mi({variable})}."
+      "x" = "Found {.code impute = list({name[[1L]]} = ...)} for {.code mi({variable})}.",
+      ">" = "Rename the list entry to {.val {variable}}."
     ))
   }
   impute_model <- gll_standardize_impute_model(impute[[1L]])
   formula <- impute_model$formula
   family <- impute_model$family_type
-  if (!inherits(formula, "formula") || length(formula) != 3L) {
-    cli::cli_abort(
-      "{.arg impute} must contain a two-sided formula such as {.code x ~ z}."
-    )
-  }
-  if (
-    !is.symbol(formula[[2L]]) ||
-      !identical(as.character(formula[[2L]]), variable)
-  ) {
+  if (!identical(as.character(formula[[2L]]), variable)) {
     cli::cli_abort(c(
       "The left-hand side of the {.arg impute} formula must match the {.fn mi} predictor.",
-      "x" = "Use {.code {variable} ~ ...} for {.code mi({variable})}."
+      ">" = "Use {.code {variable} ~ ...} for {.code mi({variable})}."
     ))
   }
   if (length(gll_find_mi_calls(formula[[3L]])) > 0L) {
-    cli::cli_abort(
-      "Nested {.fn mi} terms inside {.arg impute} formulas are not implemented."
-    )
+    cli::cli_abort(c(
+      "Nested {.fn mi} terms inside {.arg impute} formulas are not implemented.",
+      ">" = "Use fully observed covariates on the right, as in {.code {variable} ~ z}."
+    ))
   }
   ## The covariate model has its own design matrix and no offset plumbing, so
   ## an offset() here reached model.matrix() and failed with the raw base-R
@@ -687,7 +737,7 @@ gll_validate_single_impute_formula <- function(impute, variable) {
     cli::cli_abort(c(
       "A {.fn phylo} covariate model combined with an explicit {.fn mi_group} level is not supported.",
       "x" = "Found both {.code phylo(1 | {phylo_extracted$phylo$group})} and {.code mi_group({group_extracted$group_level$group})}.",
-      "i" = "The {.fn phylo} term already declares the species level; drop the {.fn mi_group} marker."
+      ">" = "The {.fn phylo} term already declares the species level; drop the {.fn mi_group} marker."
     ))
   }
   if (phylo_enabled) {
@@ -713,7 +763,8 @@ gll_validate_single_impute_formula <- function(impute, variable) {
     cli::cli_abort(c(
       "Structured {.arg impute} covariate models are not yet supported.",
       "x" = "Found structured marker{?s}: {.val {structured_markers}}.",
-      "i" = "The {.fn mi} model fits fixed effects, one grouped intercept, or a {.fn phylo} intercept; spatial, animal, and relmat covariate models are not supported."
+      "i" = "The {.fn mi} model fits fixed effects, one grouped intercept, or a {.fn phylo} intercept; spatial, animal, and relmat covariate models are not supported.",
+      ">" = "Remove the unsupported terms or use a fixed-effect model such as {.code {variable} ~ z}."
     ))
   }
   ## Phase 2b: pull at most ONE grouped random intercept (1|group) off the RHS.
@@ -722,9 +773,10 @@ gll_validate_single_impute_formula <- function(impute, variable) {
   extracted <- gll_extract_impute_random_intercept(formula)
   fixed_formula <- extracted$fixed_formula
   if ("." %in% all.names(fixed_formula[[3L]], functions = FALSE, unique = TRUE)) {
-    cli::cli_abort(
-      "The {.arg impute} model requires explicit predictor names; {.code .} is not supported."
-    )
+    cli::cli_abort(c(
+      "The {.arg impute} model requires explicit predictor names; {.code .} is not supported.",
+      ">" = "List the covariates explicitly, as in {.code {variable} ~ z + w}."
+    ))
   }
   ## GAP-1: a grouped covariate random intercept (1 | group) combined with an
   ## explicit mi_group() level is not supported in v1. When `group` cross-cuts
@@ -741,7 +793,7 @@ gll_validate_single_impute_formula <- function(impute, variable) {
     cli::cli_abort(c(
       "A grouped covariate random intercept combined with an explicit level key is not supported.",
       "x" = "Found both {.code (1 | {extracted$random$group})} and {.code {combo_with}} in the {.arg impute} formula.",
-      "i" = "Use either a grouped random intercept or a level key ({.fn mi_group} / {.fn phylo}), not both."
+      ">" = "Use either a grouped random intercept or a level key ({.fn mi_group} / {.fn phylo}), not both."
     ))
   }
   ## Phase 5a/5b/5c (design 68 sec.7.3 / sec.7.4, drmTMB "fixed effects only"
@@ -765,7 +817,7 @@ gll_validate_single_impute_formula <- function(impute, variable) {
       cli::cli_abort(c(
         "The {fam_label} {.fn mi} predictor model is fixed-effect only in this version.",
         "x" = "A grouped, level-keyed ({.fn mi_group}), or structured ({.fn phylo}) covariate model is not supported for a discrete missing predictor.",
-        "i" = "Use a fixed-effect covariate model; grouped and structured discrete predictor models are not supported."
+        ">" = "Use a fixed-effect covariate model; grouped and structured discrete predictor models are not supported."
       ))
     }
   }
@@ -1177,15 +1229,15 @@ gll_binary_mi_response <- function(x, variable) {
       cli::cli_abort(c(
         "The binary {.fn mi} model does not accept an ordered factor predictor.",
         "x" = "Predictor {.val {variable}} is an ordered factor.",
-        "i" = "An ordered missing predictor uses {.fn cumulative_logit}; a binary one needs a two-level unordered factor, logical, or 0/1 numeric."
+        ">" = "Use {.fn cumulative_logit} for three or more ordered levels. For binary data supply a two-level unordered factor, logical, or 0/1 numeric."
       ))
     }
     lv <- levels(x)
-    if (length(lv) != 2L) {
+    if (length(lv) != 2L || length(unique(x[observed])) != 2L) {
       cli::cli_abort(c(
         "The binary {.fn mi} model requires exactly two predictor levels.",
-        "x" = "Predictor {.val {variable}} has {length(lv)} level{?s}: {.val {lv}}.",
-        "i" = "Use {.fn categorical} for an unordered predictor with more than two levels."
+        "x" = "Predictor {.val {variable}} has {length(lv)} declared level{?s}: {.val {lv}}.",
+        ">" = "Supply observations from both levels, or use {.fn categorical} for an unordered predictor with more than two levels."
       ))
     }
     value <- as.numeric(as.integer(x) - 1L)
@@ -1200,7 +1252,7 @@ gll_binary_mi_response <- function(x, variable) {
       cli::cli_abort(c(
         "The binary {.fn mi} model requires exactly two predictor levels.",
         "x" = "Logical predictor {.val {variable}} has {length(lv)} observed level{?s}: {.val {lv}}.",
-        "i" = "Both {.code FALSE} and {.code TRUE} must appear among the observed values."
+        ">" = "Include both {.code FALSE} and {.code TRUE} among the observed values."
       ))
     }
     return(list(value = as.numeric(x), levels = c("FALSE", "TRUE")))
@@ -1211,7 +1263,7 @@ gll_binary_mi_response <- function(x, variable) {
       cli::cli_abort(c(
         "The binary {.fn mi} model requires exactly two predictor levels.",
         "x" = "Predictor {.val {variable}} has {length(lv)} observed level{?s}: {.val {lv}}.",
-        "i" = "Use {.fn categorical} for an unordered predictor with more than two levels."
+        ">" = "Supply both binary values or use {.fn categorical} for more than two levels."
       ))
     }
     value <- as.numeric(match(x, lv) - 1L)
@@ -1225,7 +1277,7 @@ gll_binary_mi_response <- function(x, variable) {
       cli::cli_abort(c(
         "The binary {.fn mi} model requires a two-level or 0/1-like predictor.",
         "x" = "Predictor {.val {variable}} has observed value{?s} {.val {values}}.",
-        "i" = "Use {.fn categorical} for an unordered predictor with more than two levels."
+        ">" = "Supply both binary values or use {.fn categorical} for more than two levels."
       ))
     }
     value <- as.numeric(x)
@@ -1234,7 +1286,8 @@ gll_binary_mi_response <- function(x, variable) {
   }
   cli::cli_abort(c(
     "The binary {.fn mi} model supports logical, two-level factor, character, or 0/1 numeric predictors.",
-    "x" = "Predictor {.val {variable}} has class {.val {class(x)}}."
+    "x" = "Predictor {.val {variable}} has class {.val {class(x)}}.",
+    ">" = "Encode the two categories as 0 and 1 and leave missing values as {.code NA}."
   ))
 }
 
@@ -1261,13 +1314,14 @@ gll_ordered_mi_response <- function(x, variable) {
     cli::cli_abort(c(
       "Ordered missing-predictor models require an ordered predictor.",
       "x" = "Predictor {.val {variable}} is an unordered factor.",
-      "i" = "Use {.code ordered({variable})} for {.fn cumulative_logit} predictor models, or use {.fn categorical} for unordered predictor models."
+      ">" = "Use {.code ordered({variable})} for {.fn cumulative_logit} predictor models, or use {.fn categorical} for unordered predictor models."
     ))
   }
   if (!is.numeric(x) && !is.integer(x)) {
     cli::cli_abort(c(
       "Ordered missing-predictor models require an ordered factor or integer category scores.",
-      "x" = "Predictor {.val {variable}} has class {.val {class(x)}}."
+      "x" = "Predictor {.val {variable}} has class {.val {class(x)}}.",
+      ">" = "Supply an ordered factor with levels in the intended order."
     ))
   }
   tolerance <- sqrt(.Machine$double.eps)
@@ -1278,7 +1332,8 @@ gll_ordered_mi_response <- function(x, variable) {
   ) {
     cli::cli_abort(c(
       "Numeric ordered missing predictors must be finite integer category scores starting at 1.",
-      "x" = "Predictor {.val {variable}} contains non-integer, non-finite, or less-than-one observed values."
+      "x" = "Predictor {.val {variable}} contains non-integer, non-finite, or less-than-one observed values.",
+      ">" = "Recode the ordered categories as consecutive integers from 1."
     ))
   }
   value <- as.integer(round(x))
@@ -1299,14 +1354,15 @@ gll_validate_ordered_mi <- function(value, levels, variable) {
     cli::cli_abort(c(
       "{.fn cumulative_logit} missing-predictor models need at least three ordered categories.",
       "x" = "Predictor {.val {variable}} has {n_category} categor{?y/ies}.",
-      "i" = "Use {.fn binomial} (the binary route) for a two-level predictor."
+      ">" = "Use {.fn binomial} (the binary route) for a two-level predictor."
     ))
   }
   observed <- !is.na(value)
   if (!all(value[observed] %in% seq_len(n_category))) {
-    cli::cli_abort(
-      "Internal ordered missing-predictor coding is outside 1, ..., K."
-    )
+    cli::cli_abort(c(
+      "Internal ordered missing-predictor coding is outside 1, ..., K.",
+      ">" = "Check the ordered factor levels and recode the categories from 1."
+    ))
   }
   counts <- tabulate(value[observed], nbins = n_category)
   if (any(counts == 0L)) {
@@ -1314,7 +1370,7 @@ gll_validate_ordered_mi <- function(value, levels, variable) {
     cli::cli_abort(c(
       "Every ordered predictor category must appear at least once among observed values.",
       "x" = "Predictor {.val {variable}} has empty observed categor{?y/ies}: {.val {empty}}.",
-      "i" = "Drop unused ordered-factor levels or combine sparse categories before fitting the ordered {.fn mi} model."
+      ">" = "Drop unused ordered-factor levels or combine sparse categories before fitting the ordered {.fn mi} model."
     ))
   }
   list(value = as.numeric(value), levels = levels)
@@ -1337,7 +1393,7 @@ gll_unordered_mi_response <- function(x, variable) {
     cli::cli_abort(c(
       "Unordered categorical missing-predictor models require an unordered predictor.",
       "x" = "Predictor {.val {variable}} is ordered.",
-      "i" = "Use {.fn cumulative_logit} for ordered categorical predictor models."
+      ">" = "Use {.fn cumulative_logit} for ordered categorical predictor models."
     ))
   }
   if (is.factor(x)) {
@@ -1363,7 +1419,8 @@ gll_unordered_mi_response <- function(x, variable) {
     ) {
       cli::cli_abort(c(
         "Numeric unordered categorical missing predictors must be finite integer category scores starting at 1.",
-        "x" = "Predictor {.val {variable}} contains non-integer, non-finite, or less-than-one observed values."
+        "x" = "Predictor {.val {variable}} contains non-integer, non-finite, or less-than-one observed values.",
+        ">" = "Recode the categories as consecutive integers from 1 or supply an unordered factor."
       ))
     }
     value <- as.integer(round(x))
@@ -1376,7 +1433,8 @@ gll_unordered_mi_response <- function(x, variable) {
   }
   cli::cli_abort(c(
     "Unordered categorical missing-predictor models require an unordered factor, character, or integer category predictor.",
-    "x" = "Predictor {.val {variable}} has class {.val {class(x)}}."
+    "x" = "Predictor {.val {variable}} has class {.val {class(x)}}.",
+    ">" = "Supply an unordered factor with at least three observed levels."
   ))
 }
 
@@ -1389,14 +1447,15 @@ gll_validate_unordered_mi <- function(value, levels, variable) {
     cli::cli_abort(c(
       "{.fn categorical} missing-predictor models need at least three unordered categories.",
       "x" = "Predictor {.val {variable}} has {n_category} categor{?y/ies}.",
-      "i" = "Use {.code binomial(link = \"logit\")} for two-level missing predictors."
+      ">" = "Use {.code binomial(link = \"logit\")} for two-level missing predictors."
     ))
   }
   observed <- !is.na(value)
   if (!all(value[observed] %in% seq_len(n_category))) {
-    cli::cli_abort(
-      "Internal unordered categorical missing-predictor coding is outside 1, ..., K."
-    )
+    cli::cli_abort(c(
+      "Internal unordered categorical missing-predictor coding is outside 1, ..., K.",
+      ">" = "Check the factor levels and recode the categories from 1."
+    ))
   }
   counts <- tabulate(value[observed], nbins = n_category)
   if (any(counts == 0L)) {
@@ -1404,7 +1463,7 @@ gll_validate_unordered_mi <- function(value, levels, variable) {
     cli::cli_abort(c(
       "Every unordered predictor category must appear at least once among observed values.",
       "x" = "Predictor {.val {variable}} has empty observed categor{?y/ies}: {.val {empty}}.",
-      "i" = "Drop unused factor levels or combine sparse categories before fitting the unordered {.fn mi} model."
+      ">" = "Drop unused factor levels or combine sparse categories before fitting the unordered {.fn mi} model."
     ))
   }
   list(value = as.numeric(value), levels = levels)

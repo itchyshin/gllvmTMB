@@ -2568,10 +2568,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ">" = "Use default {.code latent(1 + x | {site}, d = K)} for the individual-level reaction-norm slope."
     ))
   }
-  use_rr_W   <- any(kinds == "rr"   & groupings == ss_name & !rr_is_latent_augmented)
-  use_diag_W <- any(kinds == "diag" & groupings == ss_name & !diag_is_unique_augmented)
+  ## When `unit_obs == unit`, a term on that column belongs to the unit tier.
+  use_rr_W   <- any(kinds == "rr"   & groupings == ss_name & groupings != site &
+                      !rr_is_latent_augmented)
+  use_diag_W <- any(kinds == "diag" & groupings == ss_name & groupings != site &
+                      !diag_is_unique_augmented)
   diag_W_common <- isTRUE({
-    idx <- which(kinds == "diag" & groupings == ss_name & !diag_is_unique_augmented)
+    idx <- which(kinds == "diag" & groupings == ss_name & groupings != site &
+                   !diag_is_unique_augmented)
     length(idx) > 0L && isTRUE(parsed$covstructs[[idx[1L]]]$extra$common)
   })
   ## A `diag` covstruct on the unit grouping is already consumed by the unit
@@ -2585,20 +2589,22 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## exactly-flat directions so `pdHess` is FALSE and every Wald SE becomes NA,
   ## and `extract_Sigma()` / `extract_communality()` / `extract_repeatability()`
   ## / `extract_phylo_signal()` / `VP()` each report one arbitrary half.
-  ## Claim each covstruct for exactly one tier. Crossed `site x species`
-  ## designs (the `q_it` term, see the foot-gun note above) are unaffected:
-  ## there a cluster-grouped covstruct is never claimed by the unit tier.
-  diag_claimed_by_B <- kinds == "diag" & groupings == site &
+  ## The same happens whenever one column fills two of the unit, unit_obs,
+  ## cluster and cluster2 slots, so claim each covstruct for the first of
+  ## those that it matches. Crossed `site x species` designs (the `q_it` term,
+  ## see the foot-gun note above) are unaffected: there a cluster-grouped
+  ## covstruct is never claimed by the unit tier.
+  diag_claimed <- kinds == "diag" & groupings %in% c(site, ss_name) &
     !diag_is_unique_augmented
   use_diag_species <- any(kinds == "diag" & groupings == species &
-                            !diag_claimed_by_B)
+                            !diag_claimed)
   ## `indep(..., common = TRUE)` / `scalar()` on the cluster slot: one shared
   ## trait variance (Sigma = sigma^2 I_T). Same TMB `map` as `diag_B_common`.
-  ## A diagonal already claimed by the unit tier stays on `diag_B_common`.
+  ## A diagonal already claimed by the unit or unit_obs tier stays there.
   diag_species_common <- FALSE
   if (!is.null(species)) {
     idx_species_common <- which(
-      kinds == "diag" & groupings == species & !diag_claimed_by_B
+      kinds == "diag" & groupings == species & !diag_claimed
     )
     diag_species_common <- length(idx_species_common) > 0L &&
       isTRUE(parsed$covstructs[[idx_species_common[1L]]]$extra$common)
@@ -2611,14 +2617,19 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## contribution is added to eta before family dispatch (no per-family
   ## C++ branching), exactly like diag_species. See issue #342.
   cluster2_col <- if (is.null(cluster2)) NULL else as.character(cluster2)[1]
+  if (!is.null(species)) {
+    diag_claimed <- diag_claimed | (kinds == "diag" & groupings == species)
+  }
   use_diag_cluster2 <- !is.null(cluster2_col) &&
-    any(kinds == "diag" & groupings == cluster2_col)
+    any(kinds == "diag" & groupings == cluster2_col & !diag_claimed)
   ## Same shared-variance request on the cluster2 slot. The predicate matches
   ## `use_diag_cluster2`, so a term that does not activate this slot is not
   ## pooled here.
   diag_cluster2_common <- FALSE
   if (isTRUE(use_diag_cluster2)) {
-    idx_cluster2_common <- which(kinds == "diag" & groupings == cluster2_col)
+    idx_cluster2_common <- which(
+      kinds == "diag" & groupings == cluster2_col & !diag_claimed
+    )
     diag_cluster2_common <- length(idx_cluster2_common) > 0L &&
       isTRUE(parsed$covstructs[[idx_cluster2_common[1L]]]$extra$common)
   }

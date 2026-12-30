@@ -1,16 +1,12 @@
 # gllvmTMB (development version)
 
-<<<<<<< HEAD
 * Rank-one Poisson AGHQ latent-mode search no longer returns an infinite
   negative log-likelihood for a zero count with a large exposure offset
   (#1739).
-=======
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).
 * Parametric bootstrap refits (`bootstrap_Sigma()` and loading CIs) now stop with a clear message on right-censored `censored_poisson()` fits instead of refitting uncensored draws (refs #2177).
 * `gllvmTMB_wide()` now accepts a uniform non-`NA` weight matrix when the wide response matrix contains `NA` entries (refs #2133).
 * `suggest_lambda_constraint(..., convention = "pin_top_one")` now warns that a `+1` anchor adds an extra restriction, and suggested column orders now first minimise the number of rows with no estimable loading (Refs #1585).
-
->>>>>>> origin/main
 * **Faster fits, same model:** simple Gaussian fits, by maximum likelihood or `REML = TRUE`, now use exact second derivatives to search for the optimum. In simulated data with 20 and 40 traits, 200 units and two latent axes, whole default fits with standard errors took a quarter to a sixth of the time with REML, and about half to two thirds with maximum likelihood. This applies to complete, unweighted data with one row per trait and unit and one ordinary `latent()` or `dep()` term as the only covariance term; other fits, and very large ones, are unchanged. Estimates agree up to the optimiser's tolerance. When a small dataset has several local optima, the new search can stop at a different one from before, in either direction; more starts (`n_init`) reduce that risk for both. `gllvmTMBcontrol(gaussian_hessian = FALSE)` gives the earlier search.
 
 * **Faster maximum-likelihood fits:** Gaussian fits no longer work out a standard error for every trait-by-unit effect when the model is fitted. `getREsd(fit, "diag_unit")` works them out when you ask for them, with the same values. That call now takes longer. In simulated data with 40 traits and 200 units, a whole fit with standard errors took 0.8 seconds instead of 9.4.

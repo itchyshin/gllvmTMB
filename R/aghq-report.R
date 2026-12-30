@@ -369,11 +369,13 @@
 
 ## Catch holes before list(...) forces a missing argument. Keep names and
 ## leave the original promises intact for NextMethod() and its row labels.
-.gllvmTMB_comparison_objects <- function(fn_label, object, ...) {
+## `.fn_label` follows `...` so a model the user names `f` or `fn` is not
+## partial-matched to it.
+.gllvmTMB_comparison_objects <- function(object, ..., .fn_label) {
   dots <- as.list(substitute(list(...)))[-1L]
   if (missing(object) || any(vapply(dots, rlang::is_missing, logical(1L)))) {
     cli::cli_abort(c(
-      "{fn_label}() received an empty model argument.",
+      "{(.fn_label)}() received an empty model argument.",
       ">" = "Supply a fitted model in each position and remove any trailing comma."
     ))
   }
@@ -414,14 +416,15 @@ AIC.gllvmTMB_multi <- function(object, ..., k = 2) {
       ">" = "Use {.code k = 2} for ordinary AIC."
     ))
   }
-  .gllvmTMB_check_ic(.gllvmTMB_comparison_objects("AIC", object, ...), "AIC")
+  objs <- .gllvmTMB_comparison_objects(object, ..., .fn_label = "AIC")
+  .gllvmTMB_check_ic(objs, "AIC")
   NextMethod()
 }
 
 #' @rdname gllvmTMB_multi-methods
 #' @export
 BIC.gllvmTMB_multi <- function(object, ...) {
-  objs <- .gllvmTMB_comparison_objects("BIC", object, ...)
+  objs <- .gllvmTMB_comparison_objects(object, ..., .fn_label = "BIC")
   .gllvmTMB_check_ic(objs, "BIC")
   out <- NextMethod()
   ## `stats::BIC()` takes n from the `nobs` attribute of logLik(), which counts
@@ -746,7 +749,10 @@ BIC.gllvmTMB_multi <- function(object, ...) {
 #' @export
 anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none")) {
   choices <- c("chibar", "chisq", "none")
-  if (missing(test)) test <- choices[[1L]]
+  ## As match.arg() does: NULL or the full default vector means the default.
+  if (missing(test) || is.null(test) || identical(test, choices)) {
+    test <- choices[[1L]]
+  }
   if (!is.character(test) || length(test) != 1L || !is.null(dim(test)) ||
       is.na(test) || is.na(pmatch(test, choices))) {
     cli::cli_abort(c(
@@ -755,7 +761,7 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
     ))
   }
   test <- match.arg(test, choices)
-  objs <- .gllvmTMB_comparison_objects("anova", object, ...)
+  objs <- .gllvmTMB_comparison_objects(object, ..., .fn_label = "anova")
   .gllvmTMB_anova_global_check(objs)
 
   ll_list <- lapply(objs, stats::logLik)
@@ -902,15 +908,6 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
 #' @param digits Number of significant digits printed in the comparison table.
 #' @export
 print.anova.gllvmTMB_multi <- function(x, digits = 4, ...) {
-  ## The data frame printer accepts 1 to 22 significant digits.
-  if (!is.numeric(digits) || length(digits) != 1L || !is.null(dim(digits)) ||
-      !is.finite(digits) || digits < 1 || digits > 22 || digits != floor(digits)) {
-    cli::cli_abort(c(
-      "{.arg digits} must be a single finite positive integer from 1 to 22.",
-      ">" = "Use {.code digits = 4} for the default precision."
-    ))
-  }
-  cat("Likelihood-ratio comparison of gllvmTMB fits\n\n")
   full_cols <- c(
     "model", "d", "npar", "logLik", "deviance", "df", "LRT", "test", "p.value"
   )
@@ -918,7 +915,19 @@ print.anova.gllvmTMB_multi <- function(x, digits = 4, ...) {
   ## has lost some of them prints whatever the user kept.
   show <- as.data.frame(x)
   if (all(full_cols %in% names(show))) show <- show[, full_cols, drop = FALSE]
-  print(show, row.names = FALSE, digits = digits)
+  ## Format before printing the title, so that unusable `digits` print nothing.
+  ## The data frame printer decides which values are usable.
+  table_lines <- tryCatch(
+    utils::capture.output(print(show, row.names = FALSE, digits = digits)),
+    error = function(e) {
+      cli::cli_abort(c(
+        "{.arg digits} must be {.code NULL} or give 1 to 22 significant digits.",
+        ">" = "Use {.code digits = 4} for the default precision."
+      ), parent = e)
+    }
+  )
+  cat("Likelihood-ratio comparison of gllvmTMB fits\n\n")
+  cat(table_lines, sep = "\n")
   notes <- attr(x, "note")
   ## Selecting columns drops the "note" attribute, and with it the caveats.
   if (is.null(notes) && "p.value" %in% names(show) && any(!is.na(show$p.value))) {

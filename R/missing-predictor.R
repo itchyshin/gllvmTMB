@@ -278,8 +278,11 @@ gll_find_mi_calls <- function(expr) {
 ## with the validated impute formula + family. ADAPTed from
 ## drm_prepare_gaussian_mi_setup for the gllvmTMB multi-formula RHS.
 gll_prepare_mi_setup <- function(rhs, impute, missing) {
+  ## A plain list without `predictor`, such as list(response = "include"),
+  ## keeps the default policy.
   if (!is.null(missing) && (!is.list(missing) ||
-      !(identical(missing[["predictor"]], "fail") ||
+      !(is.null(missing[["predictor"]]) ||
+        identical(missing[["predictor"]], "fail") ||
         identical(missing[["predictor"]], "model")))) {
     cli::cli_abort(c(
       "Invalid predictor policy in {.arg missing}.",

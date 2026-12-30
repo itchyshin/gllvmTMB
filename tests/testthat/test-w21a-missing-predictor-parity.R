@@ -57,6 +57,9 @@ test_that("setup pairs exactly one additive mi term with its covariate model", {
     gll_prepare_mi_setup(rhs, spec, control)
   }
   expect_false(setup(NULL, quote(z), miss_control())$enabled)
+  expect_false(setup(NULL, quote(z), list(response = "include"))$enabled)
+  expect_false(setup(NULL, quote(z), list())$enabled)
+  expect_mi_guidance(setup(NULL, quote(z), list(predictor = "modle")), "policy")
   expect_true(setup(list(x ~ 1))$enabled)
   expect_mi_guidance(setup(list(x ~ 1), control = "model"), "miss_control")
   expect_mi_guidance(setup(list(x = x ~ z, x = x ~ w)), "Duplicate")

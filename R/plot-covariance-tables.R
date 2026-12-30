@@ -306,7 +306,7 @@
   if (length(label_type) != nrow(dat) || any(!label_type %in% allowed)) {
     cli::cli_abort(c(
       "{.arg label_type} must be one of {.val estimate}, {.val ci}, {.val estimate_ci}, or {.val none}.",
-      ">" = "Choose one of those names, or {.code auto} to pick per cell from {.arg matrix_layout}."
+      ">" = "Choose one of those four names."
     ))
   }
   estimate <- ifelse(
@@ -416,7 +416,7 @@
   ) {
     cli::cli_abort(c(
       "{.arg include_diagonal} must be {.code TRUE} or {.code FALSE}.",
-      ">" = "Pass {.code include_diagonal = TRUE} to show trait variances on the diagonal."
+      ">" = "Pass {.code include_diagonal = TRUE} to keep the diagonal cells, or {.code include_diagonal = FALSE} to drop them."
     ))
   }
   label_type <- match.arg(
@@ -1514,7 +1514,7 @@ plot_Sigma_comparison <- function(
     if (!is.data.frame(x)) {
       cli::cli_abort(c(
         "{.arg truth} is required unless {.arg x} is already a data frame from {.fun compare_Sigma_table}.",
-        ">" = "Pass a known-truth {.cls extract_Sigma} object to {.arg truth}, or supply the data frame returned by {.fn compare_Sigma_table}."
+        ">" = "Pass a numeric square trait-by-trait matrix to {.arg truth}, or supply the data frame returned by {.fn compare_Sigma_table} as {.arg x}."
       ))
     }
     dat <- x
@@ -2187,7 +2187,7 @@ plot_Sigma_heatmap <- function(
   ) {
     cli::cli_abort(c(
       "{.arg include_diagonal} must be {.code TRUE} or {.code FALSE}.",
-      ">" = "Pass {.code include_diagonal = TRUE} to show trait variances on the diagonal."
+      ">" = "Pass {.code include_diagonal = TRUE} to keep the diagonal cells, or {.code include_diagonal = FALSE} to drop them."
     ))
   }
   if (!is.logical(label) || length(label) != 1L || is.na(label)) {

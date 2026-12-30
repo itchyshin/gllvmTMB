@@ -3619,7 +3619,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
           unname(as.matrix(original[ids,,drop=FALSE])),tolerance=1e-12)))
         cli::cli_abort(c(
           "Known spatial location identifiers must retain their fitted coordinates.",
-          ">" = "Pass the same {.field x} and {.field y} (or mesh coordinate columns) recorded at fit time for each location group."
+          ">" = "Pass the {.field {xy}} values recorded at fit time for each location group."
         ), class = "gllvmTMB_structured_rho_spatial_prediction")
     }
     effect <- .structured_rho_spatial_contribution(object)

@@ -1,44 +1,99 @@
-# A malformed argument must fail before the plot tries to extract fitted data.
-expect_plot_guard <- function(arg, value, hint, type = "ordination") {
-  fit <- structure(list(), class = "gllvmTMB_multi")
-  args <- c(list(x = fit, type = type), setNames(list(value), arg))
-  err <- tryCatch(do.call(plot, args), error = identity)
-  expect_s3_class(err, "rlang_error")
-  expect_match(conditionMessage(err), arg, fixed = TRUE)
-  expect_match(conditionMessage(err), hint, fixed = TRUE)
+# Arguments are checked only where a plot uses them.
+w21a_stub <- function(d) {
+  traits <- paste0("T", 1:3)
+  structure(list(
+    data = data.frame(trait = factor(rep(traits, each = 3)), unit = factor(rep(1:3, 3))),
+    trait_col = "trait", unit_col = "unit", n_sites = 3L,
+    use = list(rr_B = TRUE, rr_W = FALSE), d_B = d, d_W = 0L,
+    report = list(Lambda_B = matrix(seq_len(3 * d) / 10, 3, d, dimnames = list(traits, NULL))),
+    tmb_obj = list(env = list(last.par.best = setNames(seq_len(3 * d), rep("z_B", 3 * d))))
+  ), class = "gllvmTMB_multi")
 }
 
-test_that("plot flags accept only single non-missing logical values", {
+w21a_plot <- function(d, ...) plot(w21a_stub(d), type = "ordination", ...)
+
+w21a_data <- function(d, ...) attr(w21a_plot(d, ...), "gllvmTMB_data")
+
+test_that("NA or empty anchor_traits entries request automatic anchoring", {
   skip_if_not_installed("ggplot2")
-  for (arg in c("order_axes", "standardize_loadings")) {
-    for (bad in list(NULL, NA, 1, 0, "TRUE", logical(), c(TRUE, FALSE), matrix(TRUE))) {
-      expect_plot_guard(arg, bad, "Set ")
+  for (anchors in list(c(NA, "T2"), c("", "T2"), c(NA_character_, NA), character())) {
+    expect_s3_class(w21a_plot(2L, anchor_traits = anchors), "ggplot")
+  }
+})
+
+test_that("arguments a plot type does not use are ignored", {
+  skip_if_not_installed("ggplot2")
+  drawn <- function(...) "drawn"
+  testthat::local_mocked_bindings(
+    .plot_correlation_gtmb = drawn,
+    .plot_correlation_ellipse_gtmb = drawn,
+    .plot_loadings_gtmb = drawn,
+    .plot_integration_gtmb = drawn,
+    .plot_communality_gtmb = drawn,
+    .plot_variance_gtmb = drawn
+  )
+  unused <- list(
+    list(axes = NULL), list(axes = 1:4), list(anchor_traits = character()),
+    list(anchor_traits = 1), list(order_axes = NULL), list(order_axes = NA),
+    list(standardize_loadings = NA)
+  )
+  types <- c(
+    "correlation", "correlation_ellipse", "loadings",
+    "integration", "communality", "variance"
+  )
+  for (type in types) {
+    args <- unused
+    if (type != "loadings") {
+      args <- c(args, list(list(level = NA), list(level = factor("unit"))))
+    }
+    for (arg in args) {
+      expect_identical(
+        do.call(plot, c(list(x = w21a_stub(2L), type = type), arg)),
+        "drawn"
+      )
     }
   }
 })
 
-test_that("ordination rejects malformed axes before coercion or extraction", {
+test_that("a rank-1 ordination ignores axes", {
   skip_if_not_installed("ggplot2")
-  for (bad in list(
-    NULL, integer(), 1:4, c(1, 1), c(0, 2), c(-1, 2), c(1.5, 2),
-    c(1, NA), c(1, NaN), c(Inf, 2), c(1, -Inf), c("1", "2"),
-    c(TRUE, FALSE), list(1, 2), matrix(1:2)
-  )) {
-    expect_plot_guard("axes", bad, "choose another set")
+  for (axes in list(NULL, c(1, 1), 1:4, c(0, 2))) {
+    expect_s3_class(w21a_plot(1L, axes = axes), "ggplot")
   }
-  expect_plot_guard("axes", c(1, 1), "choose another set", "loadings")
 })
 
-test_that("plot levels and anchors require non-missing character vectors", {
+test_that("ordination coerces axes with as.integer()", {
   skip_if_not_installed("ggplot2")
-  for (bad in list(
-    1, TRUE, NA, NA_character_, character(), "", c("unit", NA),
-    factor("unit"), list("unit"), matrix("unit")
-  )) {
-    expect_plot_guard("level", bad, "or omit")
-    expect_plot_guard("anchor_traits", bad, "Supply names")
+  default <- w21a_data(2L, rotation = "none")
+  for (axes in list(c("1", "2"), c(1.5, 2), matrix(1:2))) {
+    expect_equal(w21a_data(2L, rotation = "none", axes = axes), default)
   }
-  expect_plot_guard("level", c("unit", "unit_obs"), "separately")
+})
+
+test_that("only standardize_loadings = TRUE standardizes", {
+  skip_if_not_installed("ggplot2")
+  for (flag in list(NA, NULL, 1, "TRUE")) {
+    dat <- w21a_data(2L, standardize_loadings = flag)
+    expect_identical(dat$rotation$loading_scale, "raw")
+  }
+})
+
+test_that("order_axes and anchor_traits are ignored when rotation = \"none\"", {
+  skip_if_not_installed("ggplot2")
+  for (flag in list(NULL, NA)) {
+    expect_s3_class(w21a_plot(2L, rotation = "none", order_axes = flag), "ggplot")
+  }
+  expect_s3_class(w21a_plot(2L, rotation = "none", anchor_traits = 1), "ggplot")
+})
+
+test_that("arguments a rank-2 ordination uses are still checked", {
+  skip_if_not_installed("ggplot2")
+  for (axes in list(NULL, 1:4, c(1, 1), c(0, 2), c(1, NA), c(1, 3))) {
+    expect_error(w21a_plot(2L, axes = axes), "axes", class = "rlang_error")
+  }
+  expect_error(w21a_plot(2L, order_axes = NA), "order_axes", class = "rlang_error")
+  expect_error(w21a_plot(2L, anchor_traits = 1), "anchor_traits", class = "rlang_error")
+  expect_error(w21a_plot(2L, level = c("unit", "unit_obs")), "separately")
 })
 
 test_that("valid ordination preserves axis order and equivalent levels", {

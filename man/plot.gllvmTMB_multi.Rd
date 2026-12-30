@@ -31,8 +31,9 @@ Used by \code{"loadings"} (which level to plot; the default
 \code{c("unit", "unit_obs")} means "both available levels, faceted
 side-by-side"; pass a length-1 string to plot one tier) and
 \code{"ordination"} (single level required; omitted \code{level} defaults to
-\code{"unit"}). Ignored for \code{"correlation"} (which always shows both if
-available), \code{"integration"}, and \code{"variance"}.
+\code{"unit"}). Ignored for \code{"correlation"} and \code{"correlation_ellipse"}
+(which always show both if available), \code{"integration"},
+\code{"communality"}, and \code{"variance"}.
 
 \emph{Note}: the default \code{level = c("unit", "unit_obs")} is intentionally a
 length-2 vector, not the usual \code{match.arg} shortcut. The dispatcher
@@ -72,8 +73,9 @@ latent axes by decreasing shared variance after rotation. Default
 a positive loading. Default \code{"auto"}. Ignored when \code{rotation = "none"}.}
 
 \item{anchor_traits}{Optional character vector of trait names used for
-sign anchoring in rotated \code{"ordination"} plots. Supply one trait per
-axis after any \code{order_axes} step. Missing axes fall back to the trait
+sign anchoring in rotated \code{"ordination"} plots. Supply at most one trait
+per axis, in the axis order after any \code{order_axes} step. An axis whose
+entry is \code{NA} or \code{""}, or that has no entry, falls back to the trait
 with the largest absolute loading. Ignored when \code{rotation = "none"}.}
 
 \item{standardize_loadings}{Logical. For \code{"ordination"} plots, divide

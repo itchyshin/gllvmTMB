@@ -60,8 +60,9 @@
 #'   `c("unit", "unit_obs")` means "both available levels, faceted
 #'   side-by-side"; pass a length-1 string to plot one tier) and
 #'   `"ordination"` (single level required; omitted `level` defaults to
-#'   `"unit"`). Ignored for `"correlation"` (which always shows both if
-#'   available), `"integration"`, and `"variance"`.
+#'   `"unit"`). Ignored for `"correlation"` and `"correlation_ellipse"`
+#'   (which always show both if available), `"integration"`,
+#'   `"communality"`, and `"variance"`.
 #'
 #'   *Note*: the default `level = c("unit", "unit_obs")` is intentionally a
 #'   length-2 vector, not the usual `match.arg` shortcut. The dispatcher
@@ -95,8 +96,9 @@
 #'   `"ordination"` plots, `"auto"` flips each axis so its anchor trait has
 #'   a positive loading. Default `"auto"`. Ignored when `rotation = "none"`.
 #' @param anchor_traits Optional character vector of trait names used for
-#'   sign anchoring in rotated `"ordination"` plots. Supply one trait per
-#'   axis after any `order_axes` step. Missing axes fall back to the trait
+#'   sign anchoring in rotated `"ordination"` plots. Supply at most one trait
+#'   per axis, in the axis order after any `order_axes` step. An axis whose
+#'   entry is `NA` or `""`, or that has no entry, falls back to the trait
 #'   with the largest absolute loading. Ignored when `rotation = "none"`.
 #' @param standardize_loadings Logical. For `"ordination"` plots, divide
 #'   each trait loading by the square root of that trait's model-implied total
@@ -145,34 +147,6 @@ plot.gllvmTMB_multi <- function(
   type <- match.arg(type)
   rotation <- match.arg(rotation)
   sign_anchor <- match.arg(sign_anchor)
-  check_flag <- function(flag, arg) {
-    if (!is.logical(flag) || !is.null(dim(flag)) || length(flag) != 1L || is.na(flag)) {
-      cli::cli_abort(c(
-        "{.arg {arg}} must be a single non-missing logical value.",
-        ">" = "Set {.arg {arg}} to {.code TRUE} or {.code FALSE}."
-      ))
-    }
-  }
-  check_flag(order_axes, "order_axes")
-  check_flag(standardize_loadings, "standardize_loadings")
-  if (type == "ordination" || !missing(axes)) {
-    if (!is.numeric(axes) || !is.null(dim(axes)) || !(length(axes) %in% c(1L, 2L, 3L)) ||
-        any(!is.finite(axes)) || any(axes < 1 | axes != floor(axes)) ||
-        anyDuplicated(axes)) {
-      cli::cli_abort(c(
-        "{.arg axes} must contain one to three distinct positive whole numbers.",
-        ">" = "Pass {.code axes = c(1, 2)}, {.code axes = c(1, 2, 3)}, or choose another set of fitted axes."
-      ))
-    }
-  }
-  if (!is.null(anchor_traits) &&
-      (!is.character(anchor_traits) || !is.null(dim(anchor_traits)) ||
-       !length(anchor_traits) || anyNA(anchor_traits) || any(!nzchar(anchor_traits)))) {
-    cli::cli_abort(c(
-      "{.arg anchor_traits} must be a non-empty character vector of trait names.",
-      ">" = "Supply names from the fitted traits or omit {.arg anchor_traits}."
-    ))
-  }
   level_missing <- missing(level)
   ## level intentionally not match.arg'd up-front: each helper decides
   ## whether to require a single value or accept "both/NULL".
@@ -185,14 +159,7 @@ plot.gllvmTMB_multi <- function(
   ## "'arg' must be of length 1" because the prior length-4 default
   ## `c("unit", "unit_obs", "B", "W")` normalised to `c("B","W","B","W")`,
   ## skipped the length-2 guard, then hit match.arg.
-  if (!is.null(level)) {
-    if (!is.character(level) || !is.null(dim(level)) || !length(level) ||
-        anyNA(level) || any(!nzchar(level))) {
-      cli::cli_abort(c(
-        "{.arg level} must be a non-empty character vector without missing values.",
-        ">" = "Pass {.code level = \"unit\"} or omit {.arg level}."
-      ))
-    }
+  if (is.character(level) && length(level) > 0L) {
     level <- vapply(level, .normalise_level, character(1L), arg_name = "level")
     level <- unique(level)
   }
@@ -1774,11 +1741,26 @@ plot.gllvmTMB_multi <- function(
     ))
   }
 
-  ## d >= 2: 2D biplot or 3-axis pair-grid. A single axis is only meaningful
-  ## for the rank-1 plot above, which does not read `axes`.
-  if (length(axes) == 1L) {
+  ## d >= 2: 2D biplot or 3-axis pair-grid.
+  axes <- as.integer(axes)
+  if (d == 3L && identical(axes, c(1L, 2L))) {
+    axes <- 1:3
+  }
+  if (!length(axes) %in% c(2L, 3L)) {
     cli::cli_abort(c(
       "{.arg axes} must contain two or three axis numbers when d_{level_label} = {d}.",
+      ">" = "Choose two or three distinct axes between 1 and {d}."
+    ))
+  }
+  if (anyDuplicated(axes)) {
+    cli::cli_abort(c(
+      "{.arg axes} must contain unique axis numbers.",
+      ">" = "Choose two or three distinct axes between 1 and {d}."
+    ))
+  }
+  if (anyNA(axes) || min(axes) < 1L) {
+    cli::cli_abort(c(
+      "{.arg axes} must contain positive axis numbers.",
       ">" = "Choose two or three distinct axes between 1 and {d}."
     ))
   }
@@ -1789,10 +1771,6 @@ plot.gllvmTMB_multi <- function(
     ))
   }
 
-  axes <- as.integer(axes)
-  if (d == 3L && identical(axes, c(1L, 2L))) {
-    axes <- 1:3
-  }
   if (length(axes) == 3L) {
     axis_pairs <- utils::combn(axes, 2L)
     selected_scores <- Sc[, axes, drop = FALSE]

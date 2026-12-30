@@ -159,7 +159,8 @@
 #'   correlation, the slot still functions as a regular crossed/nested
 #'   third grouping (e.g. `cluster = "population"` for 3-level
 #'   personality data, `cluster = "study"` for multi-study
-#'   meta-analysis). Default `NULL`, which resolves to `"species"`. For
+#'   meta-analysis). An ordinary term on this grouping can only be
+#'   `indep()`; [latent()] and [dep()] there stop with an error. Default `NULL`, which resolves to `"species"`. For
 #'   datasets with no third grouping the column may be absent from `data`
 #'   entirely (with or without passing `cluster`); the engine will
 #'   synthesise a placeholder. When `cluster` is omitted and one
@@ -3623,8 +3624,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   refuses them. Ignored when `engine = "tmb"`.
 #' @param gaussian_hessian If `TRUE` (default), simple Gaussian fits, by
 #'   maximum likelihood or `REML = TRUE`, are optimised with exact second
-#'   derivatives, which takes far fewer steps. The model and its likelihood do
-#'   not change. It applies to a complete, unweighted Gaussian response with one
+#'   derivatives, which takes far fewer steps. When that search is used, the
+#'   standard errors use the same exact derivatives instead of finite
+#'   differences. The model and its likelihood do not change. It applies to a complete, unweighted Gaussian response with one
 #'   row per trait and unit, whose only covariance term is an ordinary
 #'   `latent()` or `dep()`, fitted with the `"nlminb"` optimiser and no prior,
 #'   penalty, fixed loading, bound or scaling. Every other fit, and a very large

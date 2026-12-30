@@ -137,7 +137,9 @@
 #' \eqn{\mathrm{sd}_g[t]^2 + \sigma_\varepsilon^2} is identified.
 #'
 #' In that case the engine **auto-suppresses** `sigma_eps` (fixed at
-#' \eqn{\approx 10^{-3}} of `sd(y)`) so the diagonal random effects fully
+#' \eqn{10^{-3}} of the smallest within-trait standard deviation of the
+#' responses, taken on `log(y)` for lognormal traits, and for those at no less
+#' than 1e-6) so the diagonal random effects fully
 #' absorb the row-level residual variance, and emits a one-shot message
 #' announcing the suppression. This matches the user's intent when they
 #' write a per-row `indep()` term: they want the diagonal variance to

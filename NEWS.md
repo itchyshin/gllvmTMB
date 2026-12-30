@@ -1,5 +1,7 @@
 # gllvmTMB (development version)
 
+* **Changed results:** when a `latent()` Psi, `indep()` or `unique()` term has one row per observation, the fixed Gaussian or lognormal `sigma_eps` is now 1/1000 of the smallest within-trait standard deviation of the responses (on `log(y)` for lognormal traits). Before, it was 1/1000 of `sd(y)` over all responses pooled on the raw scale, so large lognormal responses, or traits with different means or units, put a floor under every residual SD and could collapse the latent covariance. Refit such models if the traits differ in mean or units, or if a lognormal response is large. When the traits share a scale, estimates change very little (refs #2323, #2324).
+
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
 
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).

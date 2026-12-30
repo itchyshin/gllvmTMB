@@ -8378,21 +8378,27 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ## sum sd_W[t]^2 + sigma_eps^2; the user's intent when they wrote
     ## `+ indep(0 + trait | <row-level group>)` (or legacy `unique()`
     ## compatibility spelling) is for diag(Psi) to BE the row-level residual.
-    ## We honour that by fixing sigma_eps to a tiny fraction of the response sd
+    ## We honour that by fixing sigma_eps to a tiny fraction of the smallest
+    ## within-trait sd (on log(y) for lognormal rows)
     ## so the Gaussian density stays well-defined while diag(Psi) absorbs the
     ## row-level variation.
     if ((per_row_diag_W || per_row_diag_B) &&
         !(temporal_active && identical(temporal$workflow, "unreplicated"))) {
       level_lab <- if (per_row_diag_W) ss_name else site
-      data_sd  <- stats::sd(y)
-      small_eps <- .sigma_eps_autosuppress_pin(
-        data_sd,
-        lognormal = if (has_gaussian_rows && has_lognormal_rows) {
-          c(FALSE, TRUE)
-        } else {
-          has_lognormal_rows
-        }
-      )
+      ## One value per `log_sigma_eps` slot, each from the rows and the scale
+      ## of its own family: y for Gaussian, log(y) for lognormal
+      ## (#2323, #2324).
+      slot_lognormal <- if (has_gaussian_rows && has_lognormal_rows) {
+        c(FALSE, TRUE)
+      } else {
+        has_lognormal_rows
+      }
+      data_sd <- vapply(slot_lognormal, function(log_scale) {
+        rows <- is_y_observed == 1L &
+          family_id_vec == if (log_scale) 3L else 0L
+        .sigma_eps_within_trait_sd(y[rows], trait_id[rows], log_scale)
+      }, numeric(1))
+      small_eps <- .sigma_eps_autosuppress_pin(data_sd, slot_lognormal)
       tmb_params$log_sigma_eps[] <- log(small_eps)
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
@@ -14108,21 +14114,34 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
      .frequency_id = "gllvmTMB-phylo-q-decomposition-inform")
 }
 
-## Fixed value for Q7 sigma_eps auto-suppress: a tiny fraction of the response
-## sd, so the Gaussian density stays defined while diag(Psi) owns the residual.
-## For Gaussian rows there is no lower limit, so the value follows the units of
-## the response; sqrt(machine epsilon) is used only when sd(y) is zero or not
-## finite (#2050). For lognormal rows sigma_eps is on the log scale, which does
-## not shrink with the units of the response, so the value stays at 1e-6 or
-## more: without that, fits of a response in tiny units stopped converging.
-## `lognormal` has one element per `log_sigma_eps` slot.
-.sigma_eps_autosuppress_pin <- function(data_sd, lognormal = FALSE) {
-  pin <- if (is.finite(data_sd) && data_sd > 0) {
-    1e-3 * data_sd
-  } else {
-    sqrt(.Machine$double.eps)
+## Smallest within-trait SD of the observed rows of one residual family. The
+## fixed sigma_eps sits under every trait's residual, so it is taken from the
+## trait that varies least. Pooling the traits would count differences between
+## trait means and units (#2324), and lognormal rows are measured on log(y),
+## where their residual is (#2323). Traits that are constant (up to rounding)
+## or have a single row carry no scale and are skipped; NA when none is left.
+.sigma_eps_within_trait_sd <- function(y, trait_id, log_scale = FALSE) {
+  if (log_scale) {
+    y <- log(y)
   }
-  ifelse(lognormal, max(pin, 1e-6), pin)
+  trait_sd <- vapply(split(y, trait_id), function(v) {
+    s <- stats::sd(v)
+    if (is.finite(s) && s > sqrt(.Machine$double.eps) * max(abs(v))) s else NA_real_
+  }, numeric(1))
+  if (all(is.na(trait_sd))) NA_real_ else min(trait_sd, na.rm = TRUE)
+}
+
+## Fixed value for Q7 sigma_eps auto-suppress: a tiny fraction of the smallest
+## within-trait sd, so the Gaussian density stays defined while diag(Psi) owns
+## the residual. For Gaussian rows there is no lower limit, so the value follows
+## the units of the response; sqrt(machine epsilon) is used only when no trait
+## has a usable sd (#2050). For lognormal rows the sd is that of log(y) and the
+## value stays at 1e-6 or more.
+## `data_sd` and `lognormal` have one element per `log_sigma_eps` slot.
+.sigma_eps_autosuppress_pin <- function(data_sd, lognormal = FALSE) {
+  usable <- is.finite(data_sd) & data_sd > 0
+  pin <- ifelse(usable, 1e-3 * data_sd, sqrt(.Machine$double.eps))
+  ifelse(lognormal, pmax(pin, 1e-6), pin)
 }
 
 ## Auto-suppress note when a per-row diagonal already absorbs the
@@ -14131,18 +14150,21 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 ## and for a legacy `unique()` term (#1580).
 .inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
                                            data_sd = NA_real_) {
-  usable_sd <- is.finite(data_sd) && data_sd > 0
-  pin_note <- if (missing(data_sd) || usable_sd) {
-    "1/1000 of sd(y)"
-  } else {
-    "a tiny number, because sd(y) is zero or cannot be computed"
-  }
-  small_eps <- unique(small_eps)
+  usable_sd <- is.finite(data_sd) & data_sd > 0
+  pin_note <- ifelse(
+    usable_sd | missing(data_sd),
+    "1/1000 of the smallest within-trait SD",
+    "a tiny number, because no trait has a usable SD"
+  )
   pin_note <- ifelse(
     usable_sd & small_eps > 1e-3 * data_sd,
     "the lower limit for lognormal traits, whose residual is on the log scale",
     pin_note
   )
+  ## One entry per distinct value: a slot repeats only when both agree.
+  keep <- !duplicated(small_eps)
+  pin_note <- rep_len(pin_note, length(small_eps))[keep]
+  small_eps <- small_eps[keep]
   fixed_at <- paste0(
     vapply(signif(small_eps, 3), format, character(1)), " (", pin_note, ")",
     collapse = " and "

@@ -46,24 +46,48 @@
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a scalar in (0, 1); got {.val {level}}.")
+  if (!.ci_guard_number(level) || level <= 0 || level >= 1) {
+    cli::cli_abort(c(
+      "{.arg level} must be a scalar in (0, 1); got {.val {level}}.",
+      ">" = "Supply one finite confidence level, for example 0.95."
+    ))
   }
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)
+  if (T < 1L || anyNA(trait_names) || any(!nzchar(trait_names)))
+    cli::cli_abort(c(
+      "The fitted trait factor has no usable trait levels.",
+      ">" = "Refit with a non-empty trait factor and named levels."
+    ))
   if (is.null(trait_idx)) {
     trait_idx <- seq_len(T)
   }
-  if (
-    !is.numeric(trait_idx) || any(trait_idx < 1L) || any(trait_idx > T)
-  ) {
-    cli::cli_abort(
-      "{.arg trait_idx} must be integers in 1:{T}; got {.val {trait_idx}}."
-    )
+  if (!is.numeric(trait_idx) || !is.null(dim(trait_idx)) ||
+      !length(trait_idx) || any(!is.finite(trait_idx)) ||
+      any(trait_idx != trunc(trait_idx)) || any(trait_idx < 1L) ||
+      any(trait_idx > T)) {
+    cli::cli_abort(c(
+      "{.arg trait_idx} must be integers in 1:{T}; got {.val {trait_idx}}.",
+      ">" = "Supply a non-empty vector of whole, 1-based trait indices or NULL."
+    ))
   }
   trait_idx <- as.integer(trait_idx)
 
+  if (!is.null(components) &&
+      (!(is.character(components) || is.factor(components)) ||
+       !is.null(dim(components)) || !length(components) || anyNA(components) ||
+       any(!nzchar(trimws(as.character(components))))))
+    cli::cli_abort(c(
+      "{.arg components} must contain non-empty component names.",
+      ">" = "Supply a character vector of component names or NULL for all components."
+    ))
   comps_present <- .proportions_components_present(fit)
+  if (!length(comps_present) || anyNA(comps_present) ||
+      any(!nzchar(trimws(comps_present))))
+    cli::cli_abort(c(
+      "No usable variance components are present in this fit.",
+      ">" = "Inspect extract_proportions(fit) before requesting intervals."
+    ))
   if (is.null(components)) {
     components <- comps_present
   } else {
@@ -72,7 +96,8 @@
     if (length(bad) > 0L) {
       cli::cli_abort(c(
         "{cli::qty(length(bad))} component name{?s} not present in this fit: {.val {bad}}.",
-        i = "Available components: {.val {comps_present}}."
+        i = "Available components: {.val {comps_present}}.",
+        ">" = "Select only available components or use NULL."
       ))
     }
   }
@@ -93,7 +118,15 @@
   for (cc in comps_present) {
     rows_c <- pt[as.character(pt$component) == cc, , drop = FALSE]
     row_idx <- match(as.character(rows_c$trait), trait_names)
-    pt_mat[row_idx, cc] <- rows_c$proportion
+    if (anyNA(row_idx) || anyDuplicated(row_idx) ||
+        !is.numeric(rows_c$proportion) || length(rows_c$proportion) != length(row_idx))
+      cli::cli_abort(c(
+        "Cannot align extracted proportions to the fitted traits for {.val {cc}}.",
+        ">" = "Check that extract_proportions(fit) has one numeric value per trait and component."
+      ))
+    values <- rows_c$proportion
+    values[!is.finite(values) | values < 0 | values > 1] <- NA_real_
+    pt_mat[row_idx, cc] <- values
   }
 
   list(
@@ -160,26 +193,24 @@
   num <- matrix(0, nrow = T, ncol = length(comps_present),
                 dimnames = list(NULL, comps_present))
 
+  ## A requested component is present in the original fit. A missing or
+  ## malformed report slot is not evidence of a zero variance.
   pull_LLt_diag <- function(slot) {
     L <- rep[[slot]]
-    if (is.null(L)) {
-      return(rep(0, T))
-    }
+    if (!is.numeric(L) || (!is.null(dim(L)) && !is.matrix(L)))
+      return(rep(NA_real_, T))
     L <- as.matrix(L)
-    if (nrow(L) != T) {
-      return(rep(0, T))
-    }
+    if (nrow(L) != T || ncol(L) < 1L)
+      return(rep(NA_real_, T))
     diag(L %*% t(L))
   }
   pull_diag_var <- function(slot) {
     s <- rep[[slot]]
-    if (is.null(s)) {
-      return(rep(0, T))
-    }
+    if (!is.numeric(s) || length(s) != T ||
+        (!is.null(dim(s)) && (!is.matrix(s) || ncol(s) != 1L)))
+      return(rep(NA_real_, T))
     s <- as.numeric(s)
-    if (length(s) != T) {
-      return(rep(0, T))
-    }
+    s[!is.finite(s) | s < 0] <- NA_real_
     s^2
   }
 
@@ -201,8 +232,10 @@
         sigma_eps = rep$sigma_eps
       )),
       link_residual   = rep(0, T),  ## handled separately below
-      rep(0, T)
+      rep(NA_real_, T)
     )
+    if (!is.numeric(v) || length(v) != T) v <- rep(NA_real_, T)
+    v[!is.finite(v) | v < 0] <- NA_real_
     num[, cc] <- v
   }
 
@@ -211,13 +244,11 @@
   ## for fixed-scale families and yields the same Wald variance for
   ## those families. For mean-dependent families the caller has already
   ## rejected the `link_residual` component above.
-  link_const <- tryCatch(
-    as.numeric(link_residual_per_trait(fit)),
-    error = function(e) rep(0, T)
-  )
-  if (length(link_const) != T) link_const <- rep(0, T)
-
   if ("link_residual" %in% comps_present) {
+    link_const <- tryCatch(link_residual_per_trait(fit), error = function(e) NULL)
+    if (!is.numeric(link_const) || length(link_const) != T)
+      link_const <- rep(NA_real_, T)
+    link_const[!is.finite(link_const) | link_const < 0] <- NA_real_
     num[, "link_residual"] <- link_const
   }
   ## Denominator = sum across present components (link_residual already
@@ -303,7 +334,7 @@
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport")) {
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
-      i = "Refit so {.code fit$sd_report} is populated."
+      ">" = "Refit so {.code fit$sd_report} is populated."
     ))
   }
 
@@ -316,6 +347,12 @@
   fixed_idx <- setdiff(seq_along(par_full_at_mle), random_idx)
   par_fix_at_mle <- par_full_at_mle[fixed_idx]
   n_par <- length(par_fix_at_mle)
+  if (!is.numeric(par_full_at_mle) || any(!is.finite(par_full_at_mle)) ||
+      !is.function(obj$report) || !.ci_guard_covariance(cov_fix, n_par))
+    cli::cli_abort(c(
+      "Wald CI requires finite fixed parameters and a finite symmetric {.code cov.fixed} matrix matching their dimension.",
+      ">" = "Refit with a valid sdreport or use bootstrap intervals."
+    ))
 
   ## Evaluate at the MLE. We always evaluate the *full* present-
   ## component set so the denominator is reconstructed correctly even
@@ -323,10 +360,12 @@
   base <- .proportions_components_at(fit, par_full_at_mle, comps_present, T)
   num_hat <- base$num
   den_hat <- base$den
-  if (any(!is.finite(den_hat)) || any(den_hat <= 0)) {
-    cli::cli_abort(
-      "Total variance denominator is non-positive at the MLE for {sum(den_hat <= 0)} trait{?s}; Wald CI undefined."
-    )
+  bad_den <- !is.finite(den_hat) | den_hat <= 0
+  if (any(bad_den)) {
+    cli::cli_abort(c(
+      "Total variance denominator is non-positive at the MLE for {sum(bad_den)} trait{?s}; Wald CI undefined.",
+      ">" = "Check for missing, non-finite, or zero variance components in the fitted report."
+    ))
   }
 
   ## Build per-(trait, component) p_hat from the reconstruction so the
@@ -351,13 +390,17 @@
   for (j in seq_len(n_par)) {
     par_plus <- par_full_at_mle
     par_plus[fixed_idx[j]] <- par_plus[fixed_idx[j]] + eps
-    pert <- .proportions_components_at(fit, par_plus, comps_present, T)
-    if (any(!is.finite(pert$den)) || any(pert$den <= 0)) {
-      ## Skip: derivative undefined at this perturbation -- Jz row
-      ## stays zero, contribution to SE^2 is zero. (The MLE check
-      ## already ruled out boundary issues at the unperturbed point.)
+    pert <- tryCatch(
+      .proportions_components_at(fit, par_plus, comps_present, T),
+      error = function(e) NULL
+    )
+    if (is.null(pert)) {
+      Jz[j, , ] <- NA_real_
       next
     }
+    ## Invalidate only the affected traits, never substitute a zero
+    ## derivative or discard a valid sibling trait's perturbation.
+    pert$den[!is.finite(pert$den) | pert$den <= 0] <- NA_real_
     p_pert <- sweep(pert$num[, fixed_only_components, drop = FALSE], 1,
                     pert$den, FUN = "/")
     z_pert <- stats::qlogis(pmin(pmax(p_pert, .Machine$double.eps),
@@ -366,7 +409,7 @@
     Jz[j, , ] <- (z_pert - z_base) / eps
   }
 
-  zcrit <- stats::qnorm(0.5 + level / 2)
+  zcrit <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
 
   ## The residual numerator is constant in theta for a trait that does not
   ## use sigma_eps (structurally 0) and for a sigma_eps the engine fixed (a
@@ -409,11 +452,15 @@
       ## column of Jz indexed by (t, comp).
       jvec <- Jz[, t, comp]
       var_z <- as.numeric(t(jvec) %*% cov_fix %*% jvec)
-      if (!is.finite(var_z) || var_z < 0) var_z <- 0
-      se_z <- sqrt(var_z)
-      z_pt <- z_hat_mat[t, comp]
-      lo <- stats::plogis(z_pt - zcrit * se_z)
-      hi <- stats::plogis(z_pt + zcrit * se_z)
+      lo <- hi <- NA_real_
+      if (is.finite(p_hat) && p_hat > 0 && p_hat < 1 &&
+          p_hat_mat[t, comp] > 0 && p_hat_mat[t, comp] < 1 &&
+          is.finite(var_z) && var_z > 0) {
+        se_z <- sqrt(var_z)
+        z_pt <- z_hat_mat[t, comp]
+        lo <- stats::plogis(z_pt - zcrit * se_z)
+        hi <- stats::plogis(z_pt + zcrit * se_z)
+      }
       out_rows[[length(out_rows) + 1L]] <- .proportions_row(
         trait_names[t], comp, p_hat,
         lower = lo, upper = hi,
@@ -461,6 +508,12 @@
   .temporal_assert_no_iid_inference(fit, ".proportions_bootstrap_ci")
   .gllvmTMB_mspl_assert_inference(fit, ".proportions_bootstrap_ci")
   .gllvmTMB_require_unweighted_inference(fit, ".proportions_bootstrap_ci")
+  if (!.ci_guard_integer(nsim, 2L))
+    cli::cli_abort(c(
+      "{.arg nsim} must be an integer >= 2; got {.val {nsim}}.",
+      ">" = "Supply a whole bootstrap replicate count of at least 2 within the R integer range."
+    ))
+  .ci_guard_seed(seed)
   v <- .proportions_validate_inputs(fit, components, trait_idx, level)
   trait_names <- v$trait_names
   T <- v$T
@@ -469,9 +522,6 @@
   comps_present <- v$comps_present
   pt_mat <- v$pt_mat
 
-  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 2L) {
-    cli::cli_abort("{.arg nsim} must be an integer >= 2; got {.val {nsim}}.")
-  }
   nsim <- as.integer(nsim)
 
   fixed_only_components <- setdiff(components, "link_residual")
@@ -499,10 +549,12 @@
 
   .gllvmTMB_local_seed(seed)
   Y_sim <- simulate(fit, nsim = nsim)
-  if (!is.matrix(Y_sim) || ncol(Y_sim) != nsim) {
-    cli::cli_abort(
-      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix."
-    )
+  if (!is.matrix(Y_sim) || !is.numeric(Y_sim) || nrow(Y_sim) < 1L ||
+      ncol(Y_sim) != nsim) {
+    cli::cli_abort(c(
+      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix.",
+      ">" = "Check that simulation returns a non-empty numeric matrix with one column per replicate."
+    ))
   }
 
   refit_one <- function(b) {
@@ -558,7 +610,10 @@
       rows_c <- pt_b[as.character(pt_b$component) == cc, , drop = FALSE]
       if (nrow(rows_c) == 0L) next
       row_idx <- match(as.character(rows_c$trait), trait_names)
-      ok <- !is.na(row_idx)
+      if (!is.numeric(rows_c$proportion) || anyDuplicated(row_idx[!is.na(row_idx)]))
+        next
+      ok <- !is.na(row_idx) & is.finite(rows_c$proportion) &
+        rows_c$proportion >= 0 & rows_c$proportion <= 1
       mat[row_idx[ok], cc] <- rows_c$proportion[ok]
     }
     mat
@@ -566,14 +621,16 @@
 
   draws <- vector("list", nsim)
   for (b in seq_len(nsim)) {
-    draws[[b]] <- refit_one(b)
+    ## [[<- NULL deletes a list element and shifts replicate indices.
+    draws[b] <- list(refit_one(b))
   }
 
   ok_idx <- which(!vapply(draws, is.null, logical(1)))
   if (length(ok_idx) < 2L) {
-    cli::cli_abort(
-      "Bootstrap: only {length(ok_idx)} replicate{?s} converged out of {nsim}; cannot form a percentile CI."
-    )
+    cli::cli_abort(c(
+      "Bootstrap: only {length(ok_idx)} replicate{?s} converged out of {nsim}; cannot form a percentile CI.",
+      ">" = "Check refit convergence and increase the number of bootstrap replicates."
+    ))
   }
 
   alpha <- 1 - level
@@ -607,7 +664,7 @@
         numeric(1)
       )
       vals <- vals[is.finite(vals)]
-      if (length(vals) < 2L) {
+      if (!is.finite(p_hat) || length(vals) < 2L) {
         out_rows[[length(out_rows) + 1L]] <- .proportions_row(
           trait_names[t], comp, p_hat,
           method = "bootstrap"

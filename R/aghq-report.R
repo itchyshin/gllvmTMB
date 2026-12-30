@@ -384,9 +384,12 @@
   ## Other fitted model classes can participate via stats::logLik().
   valid <- vapply(objs, function(x) {
     if (inherits(x, "gllvmTMB_multi")) return(is.list(x) && length(x) > 0L)
-    any(vapply(class(x), function(cl) {
-      !is.null(utils::getS3method("logLik", cl, optional = TRUE))
-    }, logical(1L)))
+    ## Ask logLik() itself: an S4 model can inherit an S3 method (lme4's
+    ## lmerMod uses logLik.merMod), which a lookup on class(x) misses.
+    tryCatch({
+      stats::logLik(x)
+      TRUE
+    }, error = function(e) FALSE)
   }, logical(1L))
   if (!length(objs) || !inherits(objs[[1L]], "gllvmTMB_multi") || !all(valid)) {
     cli::cli_abort(c(

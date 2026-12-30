@@ -54,3 +54,17 @@ test_that("anova printing validates precision before printing", {
     expect_error(print(tab, digits = digits), "digits = 4")
   }
 })
+
+test_that("AIC and BIC accept an S4 model that inherits an S3 logLik method", {
+  ## The shape of lme4's fits: class lmerMod, method logLik.merMod.
+  methods::setClass("w22aMerMod", methods::representation(ll = "numeric"),
+                    where = environment())
+  methods::setClass("w22aLmerMod", contains = "w22aMerMod", where = environment())
+  registerS3method("logLik", "w22aMerMod", function(object, ...) {
+    structure(object@ll, df = 2L, nobs = 10L, class = "logLik")
+  }, envir = asNamespace("stats"))
+  other <- methods::new(methods::getClass("w22aLmerMod", where = environment()), ll = -5)
+  fit <- .w22a_fit()
+  expect_equal(AIC(fit, other)$AIC, c(20, 14))
+  expect_equal(nrow(BIC(fit, other)), 2L)
+})

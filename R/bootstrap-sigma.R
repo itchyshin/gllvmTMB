@@ -457,6 +457,15 @@
 #'   \item{`link_residual`}{Character; the link-residual convention used
 #'     in point estimates and bootstrap refit summaries.}
 #'   \item{`conf`, `n_boot`, `n_failed`}{Configuration metadata.}
+#'   \item{`coverage_ceiling`}{Numeric scalar `(n_boot - 1) / (n_boot + 1)`:
+#'     the hard arithmetic ceiling on coverage of a percentile interval from
+#'     `n_boot` draws (`[min, max]`). If this is below `conf`, the reported
+#'     interval cannot reach the requested confidence level regardless of the
+#'     data.}
+#'   \item{`level`}{Character vector of the normalised tiers kept from the fit
+#'     (e.g. `"B"`, `"W"`, `"phy"`), after dropping levels absent from the fit.}
+#'   \item{`what`}{Character vector of the summaries actually computed (with
+#'     `"ICC"` dropped if both `"B"` and `"W"` tiers are not present).}
 #'   \item{`draws`}{`NULL` unless `keep_draws = TRUE`; otherwise a
 #'     named list of bootstrap draw arrays.}
 #' }

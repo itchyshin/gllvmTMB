@@ -95,9 +95,17 @@
 #'
 #' @return A data frame (one row per Lambda entry) with columns
 #'   `trait`, `axis`, `estimate`, `se`, `lower`, `upper`, `method`,
-#'   `loading_scale`, and `pinned`. `pinned = TRUE` records that the raw
-#'   loading was fixed by `lambda_constraint`. Its raw SE is zero, but its
-#'   standardised SE can be nonzero because total variance can still vary.
+#'   `loading_scale`, `pinned`, `pd_hessian`, and `ci_status`.
+#'   `pinned = TRUE` records that the raw loading was fixed by
+#'   `lambda_constraint`. Its raw SE is zero, but its standardised SE can be
+#'   nonzero because total variance can still vary. `pd_hessian` is a logical
+#'   flag recording whether `fit$sd_report$pdHess` is `TRUE` (when `FALSE` on
+#'   Wald paths, `se`, `lower`, and `upper` are `NA`). `ci_status` is a
+#'   character status string: `"ok"` for Wald intervals with a positive-definite
+#'   Hessian, `"not_available_non_positive_definite_hessian"` when Wald
+#'   inference is blocked by a non-positive-definite Hessian, or `"pinned"`,
+#'   `"profile"`, `"interval_unavailable"`, or
+#'   `"interval_unavailable_no_minimum"` on the profile path.
 #'
 #' @seealso [flag_unreliable_loadings()] for a decision-aid summary;
 #'   [confirmatory_lambda()] to build a confirmatory constraint matrix;

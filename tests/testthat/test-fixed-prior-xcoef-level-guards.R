@@ -121,7 +121,7 @@ test_that('prior resolution rejects invalid schemas and malformed column dimensi
     names(x) <- bad
     expect_error(fp_guard_resolve(x), 'data.frame')
   }
-  expect_error(fp_guard_resolve(p[0, , drop = FALSE]), 'at least one row')
+  expect_null(fp_guard_resolve(p[0, , drop = FALSE]))
   for (nm in names(fp_guard_general())) {
     x <- fp_guard_general()
     x[[nm]] <- matrix(x[[nm]], ncol = 1L)
@@ -354,9 +354,11 @@ test_that('structural-zero inputs require a nonempty named numeric vector', {
   named_matrix <- matrix(0)
   names(named_matrix) <- 'a'
   for (x in list(0, c(FALSE), c(a = FALSE), c(a = '0'), list(a = 0),
-                 stats::setNames(numeric(), character()), named_matrix)) {
+                 named_matrix)) {
     expect_error(.normalise_Xcoef_fixed(x, 'a'), 'named numeric vector')
   }
+  expect_identical(.normalise_Xcoef_fixed(stats::setNames(numeric(), character()), 'a'),
+                   .normalise_Xcoef_fixed(NULL, 'a'))
   for (x in list(TRUE, NA, NULL, 0, logical(), c(FALSE, FALSE), matrix(FALSE))) {
     expect_error(.normalise_Xcoef_fixed(c(a = 0), 'a', REML = x), 'REML')
   }

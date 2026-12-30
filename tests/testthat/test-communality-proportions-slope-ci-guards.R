@@ -256,8 +256,18 @@ test_that('proportion Wald uses the full denominator and isolates failed perturb
   fit <- ci_mock()
   fit$sd_report$cov.fixed <- matrix(0, 2, 2)
   expect_true(all(is.na(w(fit)$lower)))
-  fit$sd_report$cov.fixed <- matrix(c(1, 0, .5, 1), 2)
-  ci_expect_guard(w(fit), 'symmetric', 'Refit with a valid')
+  ## An unusable covariance leaves the bounds NA and keeps the estimates.
+  point <- w(fit)$proportion
+  for (V in list(matrix(c(1, 0, .5, 1), 2), matrix(NaN, 2, 2), diag(c(-1, 1)))) {
+    fit$sd_report$cov.fixed <- V
+    x <- w(fit)
+    expect_identical(x$proportion, point)
+    expect_true(all(is.na(x$lower)) && all(is.na(x$upper)))
+  }
+  fit$sd_report$cov.fixed <- diag(c(.04, .09)) + c(0, 1e-7, 0, 0)
+  expect_true(all(is.finite(w(fit, 'shared_unit')$lower)))
+  fit$sd_report$cov.fixed <- diag(3)
+  ci_expect_guard(w(fit), 'matching their dimension', 'Refit with a valid')
   fit <- ci_mock()
   fit$tmb_obj$report <- function(p) list(Lambda_B = matrix(c(0, 1), 2), sd_B = c(0, 2))
   ci_expect_guard(w(fit), 'denominator', 'Check for missing')
@@ -356,6 +366,8 @@ test_that('diagonal slope extraction asserts packing and covariance alignment', 
   fit$sd_report$cov.fixed <- diag(3)
   ci_expect_guard(s(fit), 'symmetric numeric matrix', 'Refit with a correctly')
   fit <- ci_slope_fit()
+  fit$sd_report$cov.fixed[1, 2] <- 1e-7
+  expect_equal(s(fit)$se_theta, c(.2, .3))
   fit$sd_report$cov.fixed[1, 2] <- .5
   ci_expect_guard(s(fit), 'symmetric numeric matrix', 'Refit with a correctly')
   fit <- ci_slope_fit()

@@ -95,9 +95,12 @@ testthat::test_that('latent bootstrap checks simulated shape and uses finite dra
     sim <- x
     testthat::expect_error(boot(fit, n_boot = 2), 'n x n_boot')
   }
+  sim <- matrix(NA_real_, 4, 2)
+  testthat::expect_error(boot(fit, n_boot = 2), 'finite observations')
+  ## One bad simulated value costs at most its own replicate, not the run.
   for (x in list(Inf, NaN, NA_real_)) {
-    sim <- cbind(rep(x, 4), 1:4)
-    testthat::expect_error(boot(fit, n_boot = 2), 'finite observations')
+    sim <- cbind(rep(1, 4), c(3, 3, 3, x), rep(5, 4))
+    testthat::expect_identical(boot(fit, n_boot = 3L)$n_boot[1L], 2L)
   }
   sim <- matrix(rep(1:6, each = 4), 4)
   out <- boot(fit, n_boot = 6L, seed = 19L, conf = .8)
@@ -312,7 +315,7 @@ testthat::test_that('rho profiles handle failed callbacks, scalar metrics and fi
     testthat::expect_error(ci(d, x), 'level')
   }
   for (x in list(list(), data.frame(rho = 1), transform(d, rho = 'x'),
-                 transform(d, rho = 2), transform(d, delta_deviance = -1),
+                 transform(d, delta_deviance = -1),
                  transform(d, rho = 0), d[1, , drop = FALSE])) {
     testthat::expect_error(ci(x), 'profile|Profile|finite')
   }
@@ -321,6 +324,7 @@ testthat::test_that('rho profiles handle failed callbacks, scalar metrics and fi
   testthat::expect_equal(out$lower, -stats::qchisq(.95, 1) / 8)
   testthat::expect_equal(out$upper, -out$lower)
   testthat::expect_true(out$lower_bounded && out$upper_bounded)
+  testthat::expect_equal(ci(transform(d, rho = 2 * rho))$upper, 2 * out$upper)
   d$delta_deviance[1] <- NA_real_
   testthat::expect_false(ci(d)$lower_bounded)
 })

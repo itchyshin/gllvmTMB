@@ -44,7 +44,7 @@ test_that("pedigree standardisation normalises blank and zero parent codes", {
   ped <- data.frame(
     id = c("A", "B", "C"),
     dam = c(NA, "", "0"),
-    sire = c("A", NA, "B"),
+    sire = c(NA, NA, "B"),
     stringsAsFactors = FALSE
   )
   out <- gllvmTMB:::.gllvm_standardize_pedigree(ped)

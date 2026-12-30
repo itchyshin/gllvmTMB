@@ -112,8 +112,7 @@ test_that("intercepts, loadings and diagonal variances are dimensionally safe", 
       expect_error(fun(alpha = x), "alpha")
     }
     for (arg in c("Lambda_B", "Lambda_W")) {
-      for (x in list(1:3, matrix(1, 2, 1), matrix(1, 3, 0),
-                     matrix(1, 3, 4), matrix(NA_real_, 3, 1),
+      for (x in list(1:3, matrix(1, 2, 1), matrix(NA_real_, 3, 1),
                      matrix(Inf, 3, 1), matrix("a", 3, 1))) {
         expect_error(.guard_call(fun, arg, x), arg)
       }
@@ -131,6 +130,18 @@ test_that("intercepts, loadings and diagonal variances are dimensionally safe", 
     expect_equal(sim$truth$psi_B, rep(0, 3))
     expect_equal(sim$truth$psi_W, c(0, 1, 2))
     expect_true(all(is.finite(sim$data$value)))
+  }
+  ## tapply() output, a loading matrix without columns, and more columns
+  ## than traits are all usable.
+  per_trait <- tapply(c(0.1, 0.2, 0.3), 1:3, sum)
+  for (fun in list(.guard_unit, .guard_site)) {
+    expect_identical(fun(alpha = per_trait, psi_B = per_trait, sigma2_eps = per_trait)$data$value,
+                     fun(alpha = as.vector(per_trait), psi_B = as.vector(per_trait),
+                         sigma2_eps = as.vector(per_trait))$data$value)
+    for (arg in c("Lambda_B", "Lambda_W")) {
+      expect_identical(.guard_call(fun, arg, matrix(1, 3, 0))$data$value, fun()$data$value)
+      expect_true(all(is.finite(.guard_call(fun, arg, matrix(1, 3, 4))$data$value)))
+    }
   }
   expect_error(.guard_unit(sigma2_eps = 1:2), "length 1 or 3")
   expect_error(.guard_site(sigma2_eps = NULL), "sigma2_eps")
@@ -225,6 +236,9 @@ test_that("site phylogenetic, spatial and species variance inputs are checked", 
   xy <- matrix(c(1, 2, 3, 4), 2, 2)
   sim <- .guard_site(coords = xy, sigma2_spa = 0, spatial_range = 1)
   expect_identical(sim$coords, xy)
+  frame <- .guard_site(coords = data.frame(lon = 1:2, lat = 3:4),
+                       sigma2_spa = 0, spatial_range = 1)
+  expect_equal(frame$data, sim$data)
   expect_equal(sim$data$lon, xy[as.integer(sim$data$site), 1])
   expect_equal(sim$data$lat, xy[as.integer(sim$data$site), 2])
   expect_equal(sim$truth$sigma2_spa, rep(0, 3))

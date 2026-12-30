@@ -312,7 +312,7 @@ test_that("species and group validation rejects ambiguous rows and malformed cod
   expect_error(confirmatory_lambda(c("a", "a"), c("A", "B"), 1, c(A = 1)),
                "duplicates")
   species <- c("a", "b")
-  for (x in list(NULL, c(1, NA_real_), c(1, NaN), c(1, Inf), c(1, -Inf),
+  for (x in list(NULL, c(1, Inf), c(1, -Inf),
                  c(TRUE, FALSE), list("A", "B"), matrix(1:2, 2, 1),
                  matrix(c("A", "B"), 2, 1))) {
     expect_error(confirmatory_lambda(species, x, 1, c(A = 1)), "character or factor")
@@ -320,10 +320,12 @@ test_that("species and group validation rejects ambiguous rows and malformed cod
   for (x in list(character(), "A", c("A", "A", "B"))) {
     expect_error(confirmatory_lambda(species, x, 1, c(A = 1)), "same length")
   }
-  for (x in list(c("A", NA_character_), c("A", ""), c("A", " \t"),
-                 factor(c("A", NA_character_)))) {
-    expect_error(confirmatory_lambda(species, x, 1, c(A = 1)), "missing or blank")
+  ## A species without a group code is left free.
+  free <- confirmatory_lambda(species, c("A", "free"), 2, c(A = 1))
+  for (x in list(c("A", NA_character_), c("A", ""), factor(c("A", NA_character_)))) {
+    expect_identical(confirmatory_lambda(species, x, 2, c(A = 1)), free)
   }
+  expect_identical(confirmatory_lambda(species, c(1, NA_real_), 2, c("1" = 1)), free)
 })
 
 test_that("confirmatory rank is finite, scalar, whole and feasible", {

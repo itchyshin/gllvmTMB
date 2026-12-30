@@ -44,6 +44,9 @@ test_that('ordinal cutpoints preserve trait order, zero-based offsets and empty 
   expect_identical(empty, out[FALSE, ])
   fit$tmb_data$family_id_vec[1L] <- 14L
   fit$tmb_data$n_ordinal_cuts_per_trait <- integer(3L)
+  ## Only binary ordinal traits: the report carries an unused entry.
+  fit$report$ordinal_cutpoints <- 0
+  expect_identical(extract_cutpoints(fit, quiet = TRUE), empty)
   fit$report$ordinal_cutpoints <- NULL
   expect_identical(extract_cutpoints(fit), empty)
 })
@@ -214,7 +217,7 @@ test_that('bootstrap rejects malformed estimates, ambiguous names and invalid bo
   for (field in c('ci_lower', 'ci_upper')) {
     for (bound in list(0.1, c(0.2, 0.3, 0.4), c(Inf, 0.1), c(NaN, 0.1),
                        c('a', 'b'), matrix(c(0.1, 0.2)), c(a = 0.1, a = 0.2),
-                       c(a = 0.1, c = 0.2), c(a = 0.1, b = 0.2, c = 0.3),
+                       c(a = 0.1, c = 0.2),
                        setNames(c(0.1, 0.2), c('a', NA_character_)))) {
       b <- guard_boot()
       b[[field]]$ICC_site <- bound
@@ -224,6 +227,11 @@ test_that('bootstrap rejects malformed estimates, ambiguous names and invalid bo
     b[[field]] <- 1
     expect_error(extract_repeatability(b), class = bad_class)
   }
+  ## Named bounds are matched to the estimates; a bound for another trait is unused.
+  b <- guard_boot()
+  expected <- extract_repeatability(b)
+  b$ci_lower$ICC_site <- c(c = 0.3, b$ci_lower$ICC_site)
+  expect_equal(extract_repeatability(b), expected)
   b <- guard_boot()
   b$ci_lower$ICC_site['a'] <- 0.9
   expect_error(extract_repeatability(b), 'ordered confidence bounds', class = bad_class)

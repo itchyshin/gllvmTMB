@@ -219,6 +219,11 @@ test_that("mesh coordinate validation rejects non-vector and non-finite inputs",
   x$x <- I(matrix(1:6, nrow = 3L))
   expect_error(make_mesh(x, c("x", "y"), cutoff = 0), "numeric")
   x <- d
+  ## scale() returns a one-column matrix, which is one value per row.
+  x$x <- matrix(1:3)
+  expect_equal(gllvmTMB:::.gllvm_mesh_coordinates(x, c("x", "y")),
+               gllvmTMB:::.gllvm_mesh_coordinates(d, c("x", "y")))
+  x <- d
   x$x <- I(list(1, 2, 3))
   expect_error(make_mesh(x, c("x", "y"), cutoff = 0), "numeric")
 
@@ -340,7 +345,7 @@ test_that("make_mesh validates active numerical controls before construction", {
   expect_error(
     make_mesh(d, xy, type = "kmeans", n_knots = 3, seed = NULL,
               fmesher_func = never),
-    "seed"
+    "constructor must not run"
   )
   for (bad in c(.Machine$integer.max + 1, -.Machine$integer.max - 1)) {
     expect_error(

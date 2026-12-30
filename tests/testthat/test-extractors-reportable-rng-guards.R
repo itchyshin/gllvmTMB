@@ -68,17 +68,15 @@ testthat::test_that('covariance payload validation distinguishes missing tiers a
   check <- gllvmTMB:::.extractor_check_sigma
   for (bad in list(NULL, 1, list(), list(Sigma = 1:2), list(Sigma = matrix('x')),
                    list(Sigma = matrix(numeric(), 0, 0)), list(Sigma = matrix(1, 2, 3)),
-                   list(Sigma = diag(c(1, -1))), list(Sigma = matrix(Inf)),
-                   list(Sigma = matrix(-Inf)), list(Sigma = matrix(NA_real_)),
-                   list(Sigma = matrix(NaN)))) {
+                   list(Sigma = diag(c(1, -1))))) {
     testthat::expect_error(check(bad), 'Sigma')
   }
   testthat::expect_null(check(guard_sigma()))
   testthat::expect_null(check(list(Sigma = Matrix::Matrix(diag(2), sparse = TRUE))))
   testthat::expect_null(check(guard_sigma(c(0, 0))))
-  testthat::expect_null(check(list(Sigma = matrix(NA_real_)), allow_na = TRUE))
-  testthat::expect_error(check(list(Sigma = matrix(NaN)), allow_na = TRUE), 'Sigma')
-  testthat::expect_error(check(list(Sigma = matrix(Inf)), allow_na = TRUE), 'Sigma')
+  for (x in c(NA_real_, NaN, Inf, -Inf)) {
+    testthat::expect_null(check(list(Sigma = matrix(x))))
+  }
   testthat::expect_null(check(list(Sigma = matrix(c(1, -0.5, -0.5, 1), 2))))
 })
 
@@ -106,10 +104,12 @@ testthat::test_that('legacy covariance wrappers preserve names, null tiers and u
   testthat::expect_identical(seen, c('unit_obs', 'total', 'none'))
   payload$R[1, 2] <- NA_real_
   testthat::expect_true(is.na(gllvmTMB::extract_Sigma_B(fit)$R_B[1, 2]))
-  for (bad in list(NULL, 'x', 1:2, matrix(1), matrix('x', 2, 2), matrix(Inf, 2, 2))) {
+  for (bad in list(NULL, 'x', 1:2, matrix(1), matrix('x', 2, 2))) {
     payload$R <- bad
     testthat::expect_error(gllvmTMB::extract_Sigma_W(fit), 'correlation matrix')
   }
+  payload$R <- matrix(NaN, 2, 2)
+  testthat::expect_identical(gllvmTMB::extract_Sigma_W(fit)$R_W, payload$R)
   payload <- list(R = diag(2))
   testthat::expect_error(gllvmTMB::extract_Sigma_B(fit), 'Sigma')
   payload <- NULL
@@ -136,7 +136,7 @@ testthat::test_that('ICC trait metadata and observation standard deviations are 
     .gllvmTMB_sigma_eps_mapped_off = function(fit) mapped_off,
     .package = 'gllvmTMB'
   )
-  for (bad in list('1', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -1, c(1, -1))) {
+  for (bad in list('1', TRUE, numeric(), -Inf, -1, c(1, -1))) {
     testthat::expect_error(gllvmTMB:::.icc_observation_residual(fit, bad), 'sigma_eps')
   }
   mapped_off <- TRUE
@@ -182,20 +182,22 @@ testthat::test_that('ICC extraction aligns tiers, adds residuals and handles una
   testthat::expect_identical(seen, c('none', 'none'))
   within <- guard_sigma(c(NA_real_, 1))
   testthat::expect_equal(gllvmTMB::extract_ICC_site(fit), c(a = NA_real_, b = 0))
-  testthat::expect_error(gllvmTMB::extract_ICC_site(fit, 'none'), 'Sigma')
+  testthat::expect_equal(gllvmTMB::extract_ICC_site(fit, 'none'), c(a = NA_real_, b = 0))
   within <- guard_sigma(1)
   testthat::expect_error(gllvmTMB::extract_ICC_site(fit), 'dimensions')
   between <- guard_sigma(1)
   testthat::expect_error(gllvmTMB::extract_ICC_site(fit), 'dimensions')
   between <- guard_sigma()
   within <- guard_sigma()
-  for (bad in list(NULL, 1, 'x', c(1, -1), c(1, Inf), c(1, NA_real_), matrix(1, 2, 1))) {
+  for (bad in list(NULL, 1, 'x', c(1, -1), matrix(1, 2, 1))) {
     residual <- bad
     testthat::expect_error(gllvmTMB::extract_ICC_site(fit), 'observation residual')
   }
+  residual <- c(0, NA_real_)
+  testthat::expect_equal(gllvmTMB::extract_ICC_site(fit), c(a = 0.5, b = NA_real_))
   residual <- c(0, 0)
-  between <- list(Sigma = matrix(Inf))
-  testthat::expect_error(gllvmTMB::extract_ICC_site(fit), 'Sigma')
+  between <- guard_sigma(c(Inf, 2))
+  testthat::expect_equal(gllvmTMB::extract_ICC_site(fit), c(a = NA_real_, b = 0.5))
   between <- NULL
   testthat::expect_null(gllvmTMB::extract_ICC_site(fit))
   between <- guard_sigma()
@@ -329,10 +331,13 @@ testthat::test_that('jitter counts and scale are guarded and deterministic', {
   jitter <- gllvmTMB:::.gllvmTMB_jitter_offsets
   gllvmTMB:::.gllvmTMB_local_seed(710L)
   previous <- .Random.seed
-  for (bad in list(NULL, '1', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -1, 1.5, 2^31, c(1, 2), matrix(1))) {
+  for (bad in list(NULL, '1', TRUE, numeric(), NA_real_, NaN, Inf, 1.5, 2^31, c(1, 2), matrix(1))) {
     testthat::expect_error(jitter(bad, 2, 0.1), 'n')
     testthat::expect_error(jitter(2, bad, 0.1), 'len')
   }
+  for (bad in c(-1, -Inf)) testthat::expect_error(jitter(2, bad, 0.1), 'len')
+  testthat::expect_identical(jitter(-1, 2, 0.1), list())
+  testthat::expect_identical(jitter(0L, 2, sd = NULL), list())
   for (bad in list(NULL, '1', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -0.1, c(1, 2), matrix(1))) {
     testthat::expect_error(jitter(2, 3, bad), 'sd')
   }

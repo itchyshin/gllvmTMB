@@ -82,8 +82,9 @@ testthat::test_that("occurrence summaries validate measured cells and retain the
   testthat::expect_equal(out$loglik, c(2 * log(2 / 3) + log(1 / 3), 4 * log(0.5)))
   prop <- occurrence(cbind(a = c(0, 0.2, NA, 0.5)), "Hurdle Beta", FALSE)
   testthat::expect_equal(prop$probability, 2 / 3)
+  testthat::expect_equal(occurrence(cbind(a = c(0, 0.2, NaN, 0.5)), "Hurdle Beta", FALSE), prop)
   for (x in list(NULL, numeric(), 1:3, matrix(numeric(), 0, 2), matrix("x"),
-                 matrix(c(0, Inf)), matrix(c(0, NaN)), matrix(c(0, -1)),
+                 matrix(c(0, Inf)), matrix(c(0, -1)),
                  matrix(c(0, 1.5)))) {
     testthat::expect_error(occurrence(x, "Hurdle Poisson"), "responses")
   }

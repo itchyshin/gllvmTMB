@@ -39,7 +39,7 @@ test_that("selection uses likelihood responses before formula data", {
   fit$tmb_data$y <- matrix(c(7, 8), ncol = 1L)
   expect_identical(.temporal_selection_response(fit), c(7, 8))
   rownames(fit$tmb_data$y) <- c("one", "two")
-  expect_identical(.temporal_selection_response(fit), c(one = 7, two = 8))
+  expect_identical(.temporal_selection_response(fit), c(7, 8))
   fit$tmb_data$y <- matrix(1:6, ncol = 2L)
   expect_identical(.temporal_selection_response(fit), fit$tmb_data$y)
   for (bad in list(numeric(), NA_real_, NaN, Inf, "1", array(1, c(1, 1, 1)))) {
@@ -56,7 +56,7 @@ test_that("formula response fallback evaluates transformations without recursive
   fit$formula <- I(y + z) ~ 1
   expect_equal(as.numeric(.temporal_selection_response(fit)), c(4, 7, 10))
   fit$formula <- cbind(y, z) ~ 1
-  expect_equal(.temporal_selection_response(fit), with(fit$data, cbind(y, z)))
+  expect_equal(.temporal_selection_response(fit), unname(with(fit$data, cbind(y, z))))
   fit$formula <- rep(4, 3) ~ 1
   expect_equal(.temporal_selection_response(fit), rep(4, 3))
   offset_value <- 20
@@ -101,6 +101,18 @@ test_that("comparison validates fitted rows and optimizer diagnostics before AIC
   other <- fit
   other$tmb_data$y <- matrix(fit$tmb_data$y, ncol = 1L)
   expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
+  other <- fit
+  rownames(other$data) <- c("r1", "r2", "r3")
+  names(other$tmb_data$y) <- c("r1", "r2", "r3")
+  expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
+  timed <- fit
+  timed$data$year <- c(1L, 2L, 3L)
+  timed$temporal$time_col <- "year"
+  other <- timed
+  other$data$year <- c(1, 2, 3)
+  expect_equal(compare_temporal(a = timed, b = other)$AIC, c(26, 26))
+  other$data$year <- c(2, 1, 3)
+  expect_error(compare_temporal(a = timed, b = other), "identical response")
   other <- fit
   fit$tmb_data$y <- other$tmb_data$y <- c(1, 1, 2)
   other$data <- other$data[c(2, 1, 3), , drop = FALSE]

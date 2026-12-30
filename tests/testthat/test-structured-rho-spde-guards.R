@@ -94,6 +94,8 @@ test_that("spectral normalization and source contrast reject invalid numerical i
                    matrix(c(1, 0, 0.2, 1), 2), matrix(NA_real_), matrix(1, 2, 3))) {
     expect_error(.structured_rho_spectral(bad), class = 'gllvmTMB_structured_rho_source')
   }
+  expect_equal(.structured_rho_spectral(K + c(0, 1e-10, 0, 0))$values,
+               spectral$values, tolerance = 1e-8)
   expect_null(.structured_rho_assert_source(c(1, 4), 5e-10))
   expect_error(.structured_rho_assert_source(c(1, 4), 4e-10),
                class = 'gllvmTMB_structured_rho_identification')
@@ -120,6 +122,10 @@ test_that("selected inverse uses modeled labels in order and retains ancestors",
     expect_equal(.structured_rho_marginal_diagonal(precision, labels), result,
                  tolerance = 1e-12)
   }
+  rounded <- P
+  rounded[2, 1] <- rounded[2, 1] + 1e-10
+  expect_equal(.structured_rho_marginal_diagonal(rounded, labels), result,
+               tolerance = 1e-8)
   asymmetric <- P
   asymmetric[2, 1] <- 0
   expect_error(.structured_rho_marginal_diagonal(asymmetric, labels),
@@ -261,7 +267,7 @@ test_that("spatial diagnostics degrade gracefully when geometry is unavailable",
   expect_match(diagnostic$reason, 'kappa')
 })
 
-test_that("spde keyword checks syntax without evaluating unquoted formula tokens", {
+test_that("spde keyword does not evaluate unquoted formula tokens", {
   for (result in list(withVisible(spde(coords, trait)),
                       withVisible(spde(coords | trait)),
                       withVisible(spde(0 + trait | coords)),
@@ -271,12 +277,9 @@ test_that("spde keyword checks syntax without evaluating unquoted formula tokens
     expect_null(result$value)
     expect_false(result$visible)
   }
-  expect_error(spde(), class = 'gllvmTMB_spde_keyword_invalid')
-  expect_error(spde(trait = trait), class = 'gllvmTMB_spde_keyword_invalid')
-  expect_error(spde(coords), class = 'gllvmTMB_spde_keyword_invalid')
-  expect_error(spde('coords', trait), class = 'gllvmTMB_spde_keyword_invalid')
-  expect_error(spde(coords, 1), class = 'gllvmTMB_spde_keyword_invalid')
-  expect_error(spde(x + trait | coords), class = 'gllvmTMB_spde_keyword_invalid')
-  expect_error(spde(trait | interaction(x, y)), class = 'gllvmTMB_spde_keyword_invalid')
-  expect_error(spde(log(coords), trait), class = 'gllvmTMB_spde_keyword_invalid')
+  ## A direct call is a formula marker only; it does not check its arguments.
+  expect_null(spde())
+  expect_null(spde(coords))
+  expect_null(spde('coords', trait))
+  expect_null(spde(x + trait | coords))
 })

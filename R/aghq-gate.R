@@ -48,21 +48,50 @@
 ## ---------------------------------------------------------------------------
 
 .aghq_union_find <- function(n) {
+  if (!.aghq_is_count(n, 0L)) {
+    cli::cli_abort(c(
+      "Union-find size {.arg n} must be a non-negative integer.",
+      ">" = "Pass the number of vertices in the Hessian graph."
+    ))
+  }
   list(parent = seq_len(n), rank = integer(n))
 }
 
 .aghq_uf_find <- function(uf, x) {
-  while (uf$parent[x] != x) {
-    uf$parent[x] <- uf$parent[uf$parent[x]]
-    x <- uf$parent[x]
+  n <- length(uf$parent)
+  if (!.aghq_is_count(x) || x > n || length(uf$rank) != n) {
+    cli::cli_abort(c(
+      "Invalid union-find vertex or inconsistent parent and rank lengths.",
+      ">" = "Pass a vertex index between 1 and the union-find size."
+    ))
   }
-  x
+  x <- as.integer(x)
+  steps <- 0L
+  repeat {
+    parent <- uf$parent[[x]]
+    if (!.aghq_is_count(parent) || parent > n || steps >= n) {
+      cli::cli_abort(c(
+        "The union-find parent chain is invalid or cyclic.",
+        ">" = "Rebuild the graph with {.fn .aghq_union_find} and valid vertex indices."
+      ))
+    }
+    if (parent == x) return(x)
+    x <- as.integer(parent)
+    steps <- steps + 1L
+  }
 }
 
 .aghq_uf_union <- function(uf, x, y) {
   rx <- .aghq_uf_find(uf, x)
   ry <- .aghq_uf_find(uf, y)
   if (rx == ry) return(uf)
+  if (!.aghq_is_count(uf$rank[[rx]], 0L) || !.aghq_is_count(uf$rank[[ry]], 0L) ||
+      uf$rank[[rx]] >= length(uf$parent) || uf$rank[[ry]] >= length(uf$parent)) {
+    cli::cli_abort(c(
+      "Invalid union-find root rank.",
+      ">" = "Rebuild the union-find state with {.fn .aghq_union_find}."
+    ))
+  }
   if (uf$rank[rx] < uf$rank[ry]) {
     tmp <- rx; rx <- ry; ry <- tmp
   }
@@ -83,10 +112,33 @@
 ## are already destined for "laplace" on cost grounds, so exactness there
 ## buys nothing.
 .aghq_treewidth_upper_bound <- function(adj, size_cap = 400L) {
+  if (!is.list(adj) || is.data.frame(adj) || !.aghq_is_count(size_cap, 0L)) {
+    cli::cli_abort(c(
+      "Treewidth requires an adjacency list and a non-negative integer {.arg size_cap}.",
+      ">" = "Pass one neighbor vector per vertex and a finite whole size cap."
+    ))
+  }
   n <- length(adj)
-  if (n <= 1L) return(0L)
   if (n > size_cap) return(n - 1L)
-  nbr <- adj
+  nbr <- lapply(seq_len(n), function(v) {
+    nb <- adj[[v]]
+    if (is.null(nb)) return(integer(0))
+    if (!is.numeric(nb) || is.complex(nb) || !is.null(dim(nb)) ||
+        any(!is.finite(nb) | nb < 1 | nb > n | nb != floor(nb))) {
+      cli::cli_abort(c(
+        "Invalid treewidth neighbors for vertex {v}.",
+        ">" = "Pass finite integer neighbor indices between 1 and the graph size."
+      ))
+    }
+    unique(as.integer(nb[nb != v]))
+  })
+  if (n <= 1L) return(0L)
+  ## Treat one-sided and symmetric storage as the same undirected graph.
+  for (v in seq_len(n)) {
+    for (u in nbr[[v]]) {
+      if (!(v %in% nbr[[u]])) nbr[[u]] <- c(nbr[[u]], v)
+    }
+  }
   active <- rep(TRUE, n)
   width <- 0L
   for (step in seq_len(n)) {
@@ -193,6 +245,12 @@
 #' @keywords internal
 #' @noRd
 .aghq_gate <- function(obj, data, threshold = 4L) {
+  if (!.aghq_is_count(threshold, 0L)) {
+    cli::cli_abort(c(
+      "AGHQ treewidth {.arg threshold} must be a non-negative integer.",
+      ">" = "Pass a finite whole threshold, such as {.code 4L}."
+    ))
+  }
   random_idx <- obj$env$random
   if (length(random_idx) == 0L) {
     return(data.frame(
@@ -203,14 +261,54 @@
   }
 
   par_names <- names(obj$env$par)
+  if (!is.numeric(random_idx) || is.complex(random_idx) || !is.null(dim(random_idx)) ||
+      any(!is.finite(random_idx) | random_idx < 1 | random_idx > length(par_names) |
+          random_idx != floor(random_idx)) || anyDuplicated(random_idx)) {
+    cli::cli_abort(c(
+      "AGHQ random indices do not match the named TMB parameters.",
+      ">" = "Supply a fitted TMB object with unique, in-range random parameter indices."
+    ))
+  }
   rn <- par_names[random_idx]
+  if (anyNA(rn) || any(!nzchar(rn))) {
+    cli::cli_abort(c(
+      "AGHQ random parameters have missing or empty block names.",
+      ">" = "Supply a fitted TMB object with named random parameter blocks."
+    ))
+  }
 
   H <- obj$env$spHess(obj$env$last.par, random = TRUE)
+  if (length(dim(H)) != 2L || any(dim(H) != length(random_idx))) {
+    cli::cli_abort(c(
+      "The random Hessian dimensions do not match the random parameter indices.",
+      ">" = "Supply a fitted TMB object with a square random-effect Hessian in parameter order."
+    ))
+  }
+  if (is.matrix(H) && is.numeric(H) && !is.complex(H)) H <- Matrix::Matrix(H, sparse = TRUE)
+  if (!inherits(H, "dMatrix")) {
+    cli::cli_abort(c(
+      "The random Hessian must be a real numeric matrix.",
+      ">" = "Supply a fitted object whose random Hessian contains numeric entries."
+    ))
+  }
   H <- as(H, "TsparseMatrix")
   n <- nrow(H)
+  if (any(!is.finite(H@x))) {
+    cli::cli_abort(c(
+      "The random Hessian contains non-finite entries.",
+      ">" = "Check the fitted parameters and Hessian before requesting AGHQ admission."
+    ))
+  }
   keep <- H@i != H@j & H@x != 0
   ii <- H@i[keep] + 1L
   jj <- H@j[keep] + 1L
+  ## A general sparse matrix may store both triangles, unlike a symmetric
+  ## Matrix class. Count each undirected edge only once in either case.
+  if (length(ii)) {
+    edges <- unique(data.frame(i = pmin(ii, jj), j = pmax(ii, jj)))
+    ii <- edges$i
+    jj <- edges$j
+  }
 
   uf <- .aghq_union_find(n)
   for (k in seq_along(ii)) uf <- .aghq_uf_union(uf, ii[k], jj[k])

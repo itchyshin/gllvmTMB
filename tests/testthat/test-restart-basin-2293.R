@@ -175,6 +175,78 @@ test_that("#2293 second_term_starts = FALSE matches the ordinary restart set", {
   expect_equal(off$opt$objective, 773.485, tolerance = 1e-2)
 })
 
+test_that("#2293 initial inner state is kept when n_init = 1 and it wins the basin", {
+  skip_on_cran()
+  skip_if_not_installed("ape")
+  seed <- NA_integer_
+  for (s in seq_len(100L)) {
+    fx <- .issue_2293_gated_data(4L, seed = s)
+    form <- value ~ 0 + trait + phylo_latent(species, d = 1, vcv = fx$A) +
+      latent(0 + trait | obs, d = 1)
+    fit_try <- suppressMessages(suppressWarnings(gllvmTMB(
+      form, data = fx$data, trait = "trait", unit = "obs", cluster = "species",
+      silent = TRUE,
+      control = gllvmTMBcontrol(
+        se = FALSE, n_init = 1L, svd_start = FALSE, second_term_starts = TRUE
+      )
+    )))
+    rh <- fit_try$restart_history
+    sel <- which(rh$selected)[1L]
+    labs <- rh$start_label
+    if (identical(sel, 1L) && identical(labs[1L], "initial") &&
+        any(grepl("^unique[0-9]+$|^split_svd$", labs))) {
+      seed <- s
+      break
+    }
+  }
+  if (is.na(seed)) {
+    skip("no seed in 1:100 where the initial start wins with second-term extras")
+  }
+  fx <- .issue_2293_gated_data(4L, seed = seed)
+  form <- value ~ 0 + trait + phylo_latent(species, d = 1, vcv = fx$A) +
+    latent(0 + trait | obs, d = 1)
+  ctrl <- function(...) gllvmTMBcontrol(
+    se = FALSE, n_init = 1L, svd_start = FALSE, silent = TRUE, ...
+  )
+  snap_opt <- getOption("gllvmTMB.test.restart_loop_snapshot", FALSE)
+  options(gllvmTMB.test.restart_loop_snapshot = TRUE)
+  on.exit(options(gllvmTMB.test.restart_loop_snapshot = snap_opt), add = TRUE)
+  fit_on <- suppressMessages(suppressWarnings(gllvmTMB(
+    form, fx$data, trait = "trait", unit = "obs", cluster = "species",
+    control = ctrl(second_term_starts = TRUE)
+  )))
+  fit_ref <- suppressMessages(suppressWarnings(gllvmTMB(
+    form, fx$data, trait = "trait", unit = "obs", cluster = "species",
+    control = ctrl(second_term_starts = FALSE)
+  )))
+  snap <- gllvmTMB:::.gllvmTMB_state$restart_loop_snapshot
+  expect_identical(which(fit_on$restart_history$selected), 1L)
+  expect_false(is.null(snap$best_state))
+  expect_identical(snap$best_i, 1L)
+  expect_equal(
+    snap$best_state$last.par.best, fit_ref$tmb_obj$env$last.par.best,
+    tolerance = 1e-6
+  )
+  modes_on <- fit_on$tmb_obj$env$parList(
+    fit_on$opt$par, par = fit_on$tmb_obj$env$last.par.best
+  )
+  modes_ref <- fit_ref$tmb_obj$env$parList(
+    fit_ref$opt$par, par = fit_ref$tmb_obj$env$last.par.best
+  )
+  expect_equal(modes_on$z_B, modes_ref$z_B, tolerance = 1e-6)
+  expect_equal(
+    as.numeric(logLik(fit_on)), as.numeric(logLik(fit_ref)), tolerance = 1e-6
+  )
+  expect_equal(fit_on$opt$objective, fit_ref$opt$objective, tolerance = 1e-6)
+  pred_vec <- function(fit) {
+    pred <- predict(fit, type = "link")
+    if (is.list(pred) && !is.null(pred$est)) pred$est else pred
+  }
+  expect_equal(as.numeric(pred_vec(fit_on)), as.numeric(pred_vec(fit_ref)),
+               tolerance = 1e-5)
+  expect_equal(fit_on$report$eta, fit_ref$report$eta, tolerance = 1e-5)
+})
+
 test_that("#2293 unique starts stay scale-equivariant when one trait is multiplied by 1000", {
   skip_on_cran()
   skip_if_not_installed("ape")

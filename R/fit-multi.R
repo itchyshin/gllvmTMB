@@ -9807,18 +9807,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ## at the returned point (seen with student()), the reported value
     ## depends on where TMB's inner Newton solve happened to start and need
     ## not be reproducible by `obj$fn(opt$par)`; selecting on it returned a
-    ## fit whose logLik was worse than restart 1. The TMB state the
-    ## re-evaluation started from is kept so the post-loop refresh at the
-    ## selected optimum repeats the same computation. Skipped for
-    ## n_init = 1 so the default single-start path is unchanged.
+    ## fit whose logLik was worse than restart 1. The TMB state after
+    ## re-evaluation (or after the lone successful pass when there is no
+    ## re-evaluation) is kept so the post-loop refresh at the selected optimum
+    ## starts from the winner's inner modes. #2293: the extra second-term
+    ## starts are queued after the initial pass while `n_restarts` is still 1,
+    ## so the initial fit must save its inner state then too.
     state_i <- NULL
     reeval_note <- ""
-    if (n_restarts > 1L && success_i) {
-      state_i <- list(
-        last.par = obj$env$last.par,
-        last.par.best = obj$env$last.par.best,
-        value.best = obj$env$value.best
-      )
+    if (success_i && n_restarts > 1L) {
       reevaluated_i <- .gllvmTMB_restart_reevaluate(
         obj, opt_i$par, laplace_ridge_tau
       )
@@ -9832,6 +9829,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       objective_i <- reevaluated_i
       opt_i$objective <- reevaluated_i
       success_i <- is.finite(objective_i)
+    }
+    if (success_i) {
+      state_i <- list(
+        last.par = obj$env$last.par,
+        last.par.best = obj$env$last.par.best,
+        value.best = obj$env$value.best
+      )
     }
     ## #2050: a restart that ran away can report an objective that no parameter
     ## values can give, and being the lowest it would be selected.
@@ -9940,6 +9944,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   start_provenance$selected_restart <- restart_history$restart[
     which(restart_history$selected)[1L]
   ]
+  if (isTRUE(getOption("gllvmTMB.test.restart_loop_snapshot", FALSE))) {
+    .gllvmTMB_state$restart_loop_snapshot <- list(
+      last.par = obj$env$last.par,
+      best_state = best_state,
+      best_i = best_i
+    )
+  }
   ## #1335: hand TMB back the state the selected restart was re-evaluated
   ## from, so every later `obj$fn(opt$par)` reproduces its objective rather
   ## than starting the inner solve from another restart's random effects.

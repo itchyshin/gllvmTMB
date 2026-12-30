@@ -1,5 +1,7 @@
 # gllvmTMB (development version)
 
+* **Changed results:** fits with both a between-unit and a within-unit term are now polished with Newton steps when the absolute gradient is above `1e-4`. The polish is kept only if the objective is lower and the gradient is no larger, so some estimates move slightly from before. The optimiser's convergence code is not changed; gradient-based fit-health flags are recomputed at the polished point. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).
+
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
 
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).

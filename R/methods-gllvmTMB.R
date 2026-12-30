@@ -3354,6 +3354,31 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
     ))
   }
 
+  ## 6. Gaussian latent Heywood / near-zero uniqueness (Refs #2289)
+  heywood_tiers <- tryCatch(
+    .gllvmTMB_heywood_uniqueness_tiers(object),
+    error = function(e) list()
+  )
+  heywood_flagged <- character(0L)
+  for (tr in heywood_tiers) {
+    bad <- tr$traits[tr$flagged]
+    if (length(bad) > 0L) {
+      heywood_flagged <- c(
+        heywood_flagged,
+        paste0(tr$level, ": ", paste(bad, collapse = ", "))
+      )
+    }
+  }
+  if (length(heywood_flagged) > 0L) {
+    flags$heywood_uniqueness <- heywood_flagged
+    cat(sprintf(
+      "%-44s WARN (%s)
+",
+      "Gaussian latent Heywood uniqueness:",
+      paste(heywood_flagged, collapse = "; ")
+    ))
+  }
+
   invisible(flags)
 }
 

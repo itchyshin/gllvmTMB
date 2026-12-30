@@ -139,7 +139,13 @@ normalise_weights <- function(
         ">" = "Give those cells a numeric weight, or set the matching cells of {.arg Y} to NA."
       ))
     }
-    if (any(mask & !na_w)) {
+    ## A uniform non-NA matrix (e.g. matrix(1, n, p)) carries the same
+    ## weights as a scalar; mask its NA-response cells like a scalar
+    ## rather than rejecting it as misaligned (Refs #2133).
+    w_vals <- as.numeric(w_mat)
+    uniform_non_na <- length(w_vals) > 0L && !any(na_w) &&
+      all(w_vals == w_vals[1L])
+    if (any(mask & !na_w) && !uniform_non_na) {
       cli::cli_abort(c(
         "{.arg weights} has a value where {.arg Y} is NA.",
         "i" = "Each NA cell in {.arg Y} must also be NA in {.arg weights}.",

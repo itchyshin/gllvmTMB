@@ -88,11 +88,11 @@ standard errors combine the propagated uncertainty of the reconstructed
 conditional means with \code{fit$report$s_B_conditional_variance}. That sum is
 \strong{not} part of the production \code{sdreport()} at fit time; each such
 \code{getREsd()} call recomputes it with another \code{sdreport()}, so every call
-can take several seconds for many traits and sites. All other supported
-blocks read only from the existing \code{fit$sd_report}.
-Their removed coordinates are not present in the reduced tape's raw joint
-precision; cross-covariances involving these cells also require conditional
-reconstruction, rather than only \code{getJointPrecision = TRUE}.
+can take several seconds for many traits and sites.
+The integrated cell effects' removed coordinates are not present in the
+reduced tape's raw joint precision; cross-covariances involving these cells
+also require conditional reconstruction, rather than only \code{getJointPrecision = TRUE}.
+All other supported blocks read only from the existing \code{fit$sd_report}.
 
 Because of that fixed-effect-uncertainty propagation, a near-saturated or
 otherwise degenerate design (e.g. an \code{indep()} diagonal term at a grouping

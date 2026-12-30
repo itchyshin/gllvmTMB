@@ -86,11 +86,11 @@
 #' conditional means with `fit$report$s_B_conditional_variance`. That sum is
 #' **not** part of the production `sdreport()` at fit time; each such
 #' `getREsd()` call recomputes it with another `sdreport()`, so every call
-#' can take several seconds for many traits and sites. All other supported
-#' blocks read only from the existing `fit$sd_report`.
-#' Their removed coordinates are not present in the reduced tape's raw joint
-#' precision; cross-covariances involving these cells also require conditional
-#' reconstruction, rather than only `getJointPrecision = TRUE`.
+#' can take several seconds for many traits and sites.
+#' The integrated cell effects' removed coordinates are not present in the
+#' reduced tape's raw joint precision; cross-covariances involving these cells
+#' also require conditional reconstruction, rather than only `getJointPrecision = TRUE`.
+#' All other supported blocks read only from the existing `fit$sd_report`.
 #'
 #' Because of that fixed-effect-uncertainty propagation, a near-saturated or
 #' otherwise degenerate design (e.g. an `indep()` diagonal term at a grouping

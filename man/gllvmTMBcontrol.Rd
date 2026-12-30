@@ -66,6 +66,13 @@ starting values and keeping the fit with the lowest \code{-logLik}
 reduces the risk of settling on a suboptimal solution. Default
 3 (the default start and two jittered restarts, plus the \code{svd_start}
 restart when that applies); \code{n_init = 1L} restores a single start.
+Fits that use the exact search of \code{gaussian_hessian} and have at most 1000
+observations use 10 starts instead, unless you give \code{n_init}, \code{start_from}
+or \code{start_method}: small data sets often have several optima. Ten starts
+can still miss the best one, so with few units (about 30 or fewer) try
+\code{n_init = 20} and check that the log-likelihood does not improve.
+The default can differ between two models of the same data, so set the
+same \code{n_init} in both before a likelihood-ratio test or an AIC comparison.
 Increase to 5–10 for two-level rr models, and to check any fit whose
 log-likelihood will be compared: a single start can stop at a lower
 local optimum while reporting \code{convergence = 0}, a positive-definite
@@ -550,8 +557,9 @@ refuses them. Ignored when \code{engine = "tmb"}.}
 
 \item{gaussian_hessian}{If \code{TRUE} (default), simple Gaussian fits, by
 maximum likelihood or \code{REML = TRUE}, are optimised with exact second
-derivatives, which takes far fewer steps. The model and its likelihood do
-not change. It applies to a complete, unweighted Gaussian response with one
+derivatives, which takes far fewer steps. When that search is used, the
+standard errors use the same exact derivatives instead of finite
+differences. The model and its likelihood do not change. It applies to a complete, unweighted Gaussian response with one
 row per trait and unit, whose only covariance term is an ordinary
 \code{latent()} or \code{dep()}, fitted with the \code{"nlminb"} optimiser and no prior,
 penalty, fixed loading, bound or scaling. Every other fit, and a very large

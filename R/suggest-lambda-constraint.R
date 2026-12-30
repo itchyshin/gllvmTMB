@@ -548,6 +548,7 @@ suggest_lambda_constraint <- function(
               fit$cluster_col
             },
             lambda_constraint = lc_test,
+            control = .gllvmTMB_match_starts(gllvmTMBcontrol(), fit),
             silent = TRUE
           )),
           silent = TRUE

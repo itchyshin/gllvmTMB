@@ -42,7 +42,7 @@ The raw rows were dropped in favour of `dev/aireml-timing/starts_summary.md` and
 ## 4. Checks Run
 
 - Full test suite on Totoro, one process per file: 1100 files, 49,535 passes, 34 failures in 8 files.
-- Four of those files fail in the same way on `main`: `direct-marker-call-deprecations`, `gapclose-parity-ledger`, `interval-calibration-ci09`, `sigma-rename`.
+- Four of those files failed only because of how the test copy was set up, and pass on `main` and on this branch when rerun from a real git clone: `direct-marker-call-deprecations`, `gapclose-parity-ledger`, `interval-calibration-ci09`, `sigma-rename`.
 - The other four reload the package from source, and failed because the compiled file looked out of date in the test copy: `bfgs-smoke-contract`, `g2c-replicated-pa-harness`, `g2d-six-species-harness`, `temporal-ar1-verify-runner`. All four pass once that is corrected.
 - `R CMD check --as-cran` without tests, vignettes or the manual: no errors, three notes, and one warning about test lines that are already on `main`. The pkgdown site was not built.
 

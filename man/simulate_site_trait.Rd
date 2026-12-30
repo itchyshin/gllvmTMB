@@ -46,19 +46,19 @@ if \code{NULL}.}
 slopes; random if \code{NULL}.}
 
 \item{sigma2_eps}{Residual variance (\code{psi_W} only term in fixed-effects-only
-simulator). Default 0.5.}
+simulator). Default 0.5. Supply one value or one per trait.}
 
 \item{Lambda_B, Lambda_W}{Optional \code{n_traits} x \code{d_B} / \code{n_traits} x \code{d_W}
 loading matrices for between-site / within-site reduced-rank components.
 Set to \code{NULL} (default) to omit.}
 
-\item{psi_B, psi_W}{Optional length-\code{n_traits} vectors of trait-specific
+\item{psi_B, psi_W}{Optional scalars or length-\code{n_traits} vectors of trait-specific
 variances at the global / local level. (Lowercase psi matches the
 factor-analysis convention -- \verb{\\boldsymbol\\Psi_B = diag(psi_B)},
 \verb{\\boldsymbol\\Psi_W = diag(psi_W)}; see \code{decisions.md} 2026-05-14
 notation reversal.)}
 
-\item{sigma2_phy, sigma2_sp}{Optional length-\code{n_traits} vectors of
+\item{sigma2_phy, sigma2_sp}{Optional scalars or length-\code{n_traits} vectors of
 phylogenetic and non-phylogenetic species variance. \code{Cphy} is required
 if \code{sigma2_phy} is supplied.}
 

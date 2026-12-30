@@ -1,5 +1,18 @@
 # gllvmTMB (development version)
 
+* **Stricter input checks:** many functions now stop with a message, and a suggested next step, on input that they used to accept without a word. The changes most likely to affect existing code are listed here.
+    * **Kernel uniqueness priors:** `kernel_psi_sd_prior` together with `aghq =` now stops. Before, the fit used the Laplace approximation without saying so (refs #2215).
+    * **Seeds:** functions that take a `seed` for simulation or bootstrap now need one whole number or `NULL`. A seed such as `1.5`, `"42"` or `TRUE` stops (refs #2243, #2242, #2223).
+    * **Phylogenetic trees:** the check that a tree is ultrametric is now relative to the height of the tree. It is stricter for trees shorter than 1, so a short tree with small differences between its root-to-tip distances can now stop (refs #2212).
+    * **Pedigrees:** an individual recorded as its own parent now stops (refs #2212).
+    * **`confirmatory_lambda()`:** an anchor on a loading that `loads_on` sets to zero now stops; before, the anchor replaced the zero. Duplicate names in `loads_on`, a logical `group`, and more axes than species also stop (refs #2213).
+    * **`lambda_constraint`:** `NaN`, infinite or text entries, and two names for the same level (such as `unit` and `B`), now stop (refs #2213).
+    * **`simulate_unit_trait()` and `simulate_site_trait()`:** variances such as `psi_B` must have length 1 or one value per trait, and must not be negative. Before, a vector of another length was recycled. A `family` other than Gaussian stops; before, it was ignored and Gaussian data were returned. `Cphy` must be symmetric (refs #2223).
+    * **`compare_temporal()`:** candidates must have the same series, time, replicate and trait in each row, not only the same responses. Row names are not compared (refs #2210).
+    * **`profile_cross_rho_ci()`:** negative deviance differences, or a profile with only one distinct `rho`, now stop (refs #2242).
+* **Changed names:** `make_cross_kernel()` now takes level names from the column names when a kernel has column names but no row names. Before, it used `H1`, `H2`, ... or `P1`, `P2`, ... (refs #2242).
+* **Changed intervals:** a Wald interval for a variance proportion or a random-slope standard deviation is now `NA` when its standard error is zero. Before, it could be an interval of zero width. When the covariance matrix of the estimates is unusable (a missing or infinite entry, or a negative variance), the Wald intervals for variance proportions are all `NA`, and the estimates are still given (refs #2224).
+
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
 
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).

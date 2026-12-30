@@ -129,7 +129,9 @@ explaining why and a \code{cli::cli_warn()}) whenever any of:
 \itemize{
 \item \code{fit$sd_report$pdHess} is \code{FALSE} (\code{status = "no_pd_hessian"},
 applies to every row);
-\item the log-SD estimate or its standard error is non-finite
+\item the log-SD estimate or its standard error is non-finite,
+the standard error is non-positive, or the transformed estimate or
+bounds cannot be represented as finite positive numbers
 (\code{status = "se_nonfinite"}) -- for the ADREPORT-based routes this
 also covers a non-positive natural-scale estimate, which cannot be
 logged;

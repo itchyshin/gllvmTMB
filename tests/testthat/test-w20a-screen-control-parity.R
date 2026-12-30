@@ -15,13 +15,17 @@ test_that("screen counts truncate non-negative fractions as in Julia", {
   }
 })
 
-test_that("screen choices distinguish omitted defaults from explicit vectors", {
+test_that("screen choices accept NULL and the full default vector, as match.arg does", {
   expect_identical(screen_control()$module, "binomial")
   expect_identical(screen_control()$separation, "none")
   expect_identical(screen_control(module = "bin")$module, "binomial")
   expect_identical(screen_control(separation = "fix")$separation, "fixed")
-  for (x in list(NULL, NA_character_, "", character(), 1L, TRUE, factor("none"),
-                 c("none", "fixed"), c("binomial", "binomial"), "unknown")) {
+  # Wrappers that forward the default, or NULL, keep working.
+  expect_identical(screen_control(separation = c("none", "fixed"))$separation, "none")
+  expect_identical(screen_control(module = NULL)$module, "binomial")
+  expect_identical(screen_control(separation = NULL)$separation, "none")
+  for (x in list(NA_character_, "", character(), 1L, TRUE, factor("none"),
+                 c("fixed", "none"), c("binomial", "binomial"), "unknown")) {
     expect_error(screen_control(module = x), "Pass a single string", class = "rlang_error")
     expect_error(screen_control(separation = x), "Pass a single string", class = "rlang_error")
   }
@@ -64,7 +68,9 @@ test_that("screen_table guides invalid requests and preserves table selection", 
   for (key in tables) {
     expect_identical(screen_table(x, key), x[[key]])
   }
-  for (key in list(NULL, 1, "", NA_character_, "s", "unknown", tables, c("traits", "pairs"))) {
+  expect_identical(screen_table(x, NULL), x$summary)
+  expect_identical(screen_table(x, tables), x$summary)
+  for (key in list(1, "", NA_character_, "s", "unknown", c("traits", "pairs"))) {
     expect_error(screen_table(x, key), "Pass a single string", class = "rlang_error")
   }
 })

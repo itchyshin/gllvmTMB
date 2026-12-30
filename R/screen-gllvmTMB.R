@@ -37,11 +37,7 @@ screen_control <- function(
   separation_tolerance = 1e-4
 ) {
   module <- .screen_choice(module, "module", "binomial")
-  separation <- if (missing(separation)) {
-    separation[[1L]]
-  } else {
-    .screen_choice(separation, "separation", c("none", "fixed"))
-  }
+  separation <- .screen_choice(separation, "separation", c("none", "fixed"))
   .screen_assert_count(rare_warn_n, "rare_warn_n")
   .screen_assert_count(rare_strong_n, "rare_strong_n")
   .screen_assert_count(discordant_warn_n, "discordant_warn_n")
@@ -435,11 +431,7 @@ screen_table <- function(
       ">" = "Pass the result of {.fn screen_gllvmTMB} as {.arg x}."
     ))
   }
-  table <- if (missing(table)) {
-    table[[1L]]
-  } else {
-    .screen_choice(table, "table", eval(formals(screen_table)$table))
-  }
+  table <- .screen_choice(table, "table", eval(formals(screen_table)$table))
   out <- x[[table]]
   rownames(out) <- NULL
   out
@@ -488,8 +480,10 @@ print.gllvmTMB_screen <- function(x, ...) {
   invisible(x)
 }
 
-# Keep match.arg-style abbreviations, but reject explicit vectors and NULL.
+# Keep match.arg behaviour: NULL or the full default vector selects the first
+# choice, and unambiguous abbreviations are accepted.
 .screen_choice <- function(x, arg, choices) {
+  if (is.null(x) || identical(x, choices)) return(choices[[1L]])
   if (is.character(x) && length(x) == 1L && !is.na(x)) {
     index <- pmatch(x, choices)
     if (!is.na(index)) {

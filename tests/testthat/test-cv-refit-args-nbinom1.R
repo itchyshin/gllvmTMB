@@ -232,7 +232,7 @@ test_that("unsupported family IDs remain unscored alongside nbinom1", {
 test_that("CV refits recover auxiliary inputs and controls but nulls omit structures", {
   testthat::local_mocked_bindings(
     gllvmTMB = function(...) list(...),
-    .bootstrap_response_setup = function(fit) list(weights = fit$weights),
+    .bootstrap_response_setup = function(fit, ...) list(weights = fit$weights),
     .gllvmTMB_fixed_prior_inference = function(...) NULL,
     .package = "gllvmTMB"
   )
@@ -290,7 +290,7 @@ test_that("CV refits recover auxiliary inputs and controls but nulls omit struct
 test_that("CV preserves column offsets and never duplicates formula offsets", {
   testthat::local_mocked_bindings(
     gllvmTMB = function(...) list(...),
-    .bootstrap_response_setup = function(fit) list(weights = fit$weights),
+    .bootstrap_response_setup = function(fit, ...) list(weights = fit$weights),
     .gllvmTMB_fixed_prior_inference = function(...) NULL,
     .package = "gllvmTMB"
   )

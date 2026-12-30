@@ -572,7 +572,8 @@
   )
 }
 
-.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau, ...) {
+.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau,
+                                             exact_hessian = NULL, ...) {
   H <- .gllvmTMB_loading_ridge_hessian(obj, par, ridge_tau)
   has_fixed_prior <- !is.null(obj$fixed_effect_priors)
   has_kernel_psi_prior <- !is.null(obj$kernel_psi_sd_prior)
@@ -582,7 +583,10 @@
       obj$he(par)
     } else stats::optimHess(par, obj$fn, obj$gr)
   }
-  ans <- TMB::sdreport(obj, par.fixed = par, hessian.fixed = H, ...)
+  ## NULL lets TMB difference the gradient, which costs two gradients per
+  ## parameter.
+  ans <- TMB::sdreport(obj, par.fixed = par,
+                       hessian.fixed = H %||% exact_hessian, ...)
   if (is.matrix(ans$cov.fixed) && is.null(rownames(ans$cov.fixed)) &&
       nrow(ans$cov.fixed) == length(par) && !is.null(names(par))) {
     dimnames(ans$cov.fixed) <- list(names(par), names(par))
@@ -2564,10 +2568,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ">" = "Use default {.code latent(1 + x | {site}, d = K)} for the individual-level reaction-norm slope."
     ))
   }
-  use_rr_W   <- any(kinds == "rr"   & groupings == ss_name & !rr_is_latent_augmented)
-  use_diag_W <- any(kinds == "diag" & groupings == ss_name & !diag_is_unique_augmented)
+  ## When `unit_obs == unit`, a term on that column belongs to the unit tier.
+  use_rr_W   <- any(kinds == "rr"   & groupings == ss_name & groupings != site &
+                      !rr_is_latent_augmented)
+  use_diag_W <- any(kinds == "diag" & groupings == ss_name & groupings != site &
+                      !diag_is_unique_augmented)
   diag_W_common <- isTRUE({
-    idx <- which(kinds == "diag" & groupings == ss_name & !diag_is_unique_augmented)
+    idx <- which(kinds == "diag" & groupings == ss_name & groupings != site &
+                   !diag_is_unique_augmented)
     length(idx) > 0L && isTRUE(parsed$covstructs[[idx[1L]]]$extra$common)
   })
   ## A `diag` covstruct on the unit grouping is already consumed by the unit
@@ -2581,20 +2589,22 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## exactly-flat directions so `pdHess` is FALSE and every Wald SE becomes NA,
   ## and `extract_Sigma()` / `extract_communality()` / `extract_repeatability()`
   ## / `extract_phylo_signal()` / `VP()` each report one arbitrary half.
-  ## Claim each covstruct for exactly one tier. Crossed `site x species`
-  ## designs (the `q_it` term, see the foot-gun note above) are unaffected:
-  ## there a cluster-grouped covstruct is never claimed by the unit tier.
-  diag_claimed_by_B <- kinds == "diag" & groupings == site &
+  ## The same happens whenever one column fills two of the unit, unit_obs,
+  ## cluster and cluster2 slots, so claim each covstruct for the first of
+  ## those that it matches. Crossed `site x species` designs (the `q_it` term,
+  ## see the foot-gun note above) are unaffected: there a cluster-grouped
+  ## covstruct is never claimed by the unit tier.
+  diag_claimed <- kinds == "diag" & groupings %in% c(site, ss_name) &
     !diag_is_unique_augmented
   use_diag_species <- any(kinds == "diag" & groupings == species &
-                            !diag_claimed_by_B)
+                            !diag_claimed)
   ## `indep(..., common = TRUE)` / `scalar()` on the cluster slot: one shared
   ## trait variance (Sigma = sigma^2 I_T). Same TMB `map` as `diag_B_common`.
-  ## A diagonal already claimed by the unit tier stays on `diag_B_common`.
+  ## A diagonal already claimed by the unit or unit_obs tier stays there.
   diag_species_common <- FALSE
   if (!is.null(species)) {
     idx_species_common <- which(
-      kinds == "diag" & groupings == species & !diag_claimed_by_B
+      kinds == "diag" & groupings == species & !diag_claimed
     )
     diag_species_common <- length(idx_species_common) > 0L &&
       isTRUE(parsed$covstructs[[idx_species_common[1L]]]$extra$common)
@@ -2607,14 +2617,19 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## contribution is added to eta before family dispatch (no per-family
   ## C++ branching), exactly like diag_species. See issue #342.
   cluster2_col <- if (is.null(cluster2)) NULL else as.character(cluster2)[1]
+  if (!is.null(species)) {
+    diag_claimed <- diag_claimed | (kinds == "diag" & groupings == species)
+  }
   use_diag_cluster2 <- !is.null(cluster2_col) &&
-    any(kinds == "diag" & groupings == cluster2_col)
+    any(kinds == "diag" & groupings == cluster2_col & !diag_claimed)
   ## Same shared-variance request on the cluster2 slot. The predicate matches
   ## `use_diag_cluster2`, so a term that does not activate this slot is not
   ## pooled here.
   diag_cluster2_common <- FALSE
   if (isTRUE(use_diag_cluster2)) {
-    idx_cluster2_common <- which(kinds == "diag" & groupings == cluster2_col)
+    idx_cluster2_common <- which(
+      kinds == "diag" & groupings == cluster2_col & !diag_claimed
+    )
     diag_cluster2_common <- length(idx_cluster2_common) > 0L &&
       isTRUE(parsed$covstructs[[idx_cluster2_common[1L]]]$extra$common)
   }
@@ -2902,6 +2917,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
   }
+  ## latent + latent on the same grouping: the engine reads the first `rr` term
+  ## on each grouping, so a second one was ignored without a message.
+  latent_groupings <- groupings[kinds == "rr" & !rr_is_dep]
+  for (gname in unique(latent_groupings[duplicated(latent_groupings)])) {
+    cli::cli_abort(c(
+      "Only one {.fn latent} term can be fitted on each grouping.",
+      "i" = "The formula has {sum(latent_groupings == gname)} {.fn latent} terms on {.val {gname}}.",
+      ">" = "Use one {.fn latent} term, {.code latent(0 + trait | {gname}, d = K)}, with {.arg d} set to the total number of latent variables you want."
+    ), class = "gllvmTMB_repeated_latent")
+  }
   ## indep + latent on the same grouping (over-parameterised). Skip if the
   ## rr term carries the .dep marker (the dep guards above handle that case
   ## with a more targeted message).
@@ -2927,6 +2952,30 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         "i" = "Both {.code indep(0 + trait | {gname})} and {.code unique(0 + trait | {gname})} appear in the formula.",
         ">" = "Remove the deprecated {.fn unique} term and keep {.fn indep}."
       ))
+    }
+  }
+  ## The same variance term twice on one grouping. The engine reads the first
+  ## `diag` or `dep()` term only, so `indep(common = TRUE) + indep()` was fitted
+  ## with one shared variance. A repeated `(1 | g)` was entered twice, and only
+  ## the sum of its two variances could be estimated. The `diag` companion that
+  ## `latent()` adds itself is exempt.
+  repeated_terms <- list(
+    indep = kinds == "diag" & !diag_is_auto_residual,
+    dep = rr_is_dep,
+    intercept = kinds == "re_int"
+  )
+  for (term in names(repeated_terms)) {
+    term_groupings <- groupings[repeated_terms[[term]]]
+    for (gname in unique(term_groupings[duplicated(term_groupings)])) {
+      keep <- switch(term,
+        indep = "{.code indep(0 + trait | {gname})} for separate trait variances, or {.code indep(0 + trait | {gname}, common = TRUE)} for one shared variance",
+        dep = "{.code dep(0 + trait | {gname})}",
+        intercept = "{.code (1 | {gname})}"
+      )
+      cli::cli_abort(c(
+        "The formula has the same kind of variance term more than once on {.val {gname}}.",
+        ">" = paste0("Keep one term: ", keep, ".")
+      ), class = "gllvmTMB_repeated_variance")
     }
   }
   ## ---- Phylogenetic keyword resolution ---------------------------------
@@ -3186,12 +3235,27 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
   }
+  ## spatial_latent + spatial_latent: only the first is read by the engine.
+  if (sum(spde_is_latent_flag & !spde_is_dep_flag) > 1L) {
+    cli::cli_abort(c(
+      "Only one {.fn spatial_latent} term can be fitted per formula.",
+      ">" = "Use one {.fn spatial_latent} term with {.arg d} set to the total number of spatial latent variables you want."
+    ), class = "gllvmTMB_repeated_latent")
+  }
   if (is_spatial_marginal && is_spatial_latent && !is_spatial_dep) {
     cli::cli_abort(c(
       "A marginal spatial term and {.fn spatial_latent} are over-parameterised together.",
       "i" = "This includes {.code spatial_indep(..., common = TRUE)} plus {.code spatial_latent(0 + trait | coords, d = K)}.",
       ">" = "Use the marginal term alone for per-trait smoothing, or {.fn spatial_latent} for a shared spatial decomposition. They cannot coexist."
     ))
+  }
+  ## The same spatial variance term twice: only the first is read by the engine.
+  if (sum(spde_is_marginal_flag) > 1L || sum(spde_is_dep_flag) > 1L) {
+    fn <- if (sum(spde_is_dep_flag) > 1L) "spatial_dep" else "spatial_indep"
+    cli::cli_abort(c(
+      "The formula has more than one {.fn {fn}} term.",
+      ">" = "Keep one {.fn {fn}} term."
+    ), class = "gllvmTMB_repeated_variance")
   }
   if (is_spatial_marginal && !is_spatial_dep) {
     ## spatial_indep + spatial_unique: redundant (both produce per-trait
@@ -3780,6 +3844,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (species_diag && !identical(site, species)) {
       .inform_phylo_species_diag(site, species)
     }
+  }
+  ## Same gap without a phylogenetic term: neither slot above exists, so
+  ## `latent()` lost its loadings and `dep()` vanished without a message.
+  if (any(kinds == "rr" & groupings == species) &&
+      !(species %in% c(site, ss_name))) {
+    cli::cli_abort(c(
+      "{.fn latent} and {.fn dep} are not available on {.val {species}}, the {.arg cluster} grouping.",
+      "i" = "Only separate trait variances can be fitted there, with no covariance between traits.",
+      ">" = "For those variances, use {.code indep(0 + trait | {species})}.",
+      ">" = "For covariance between traits at this level, fit {.code latent(0 + trait | {species}, d = K)} with {.code unit = \"{species}\"}."
+    ), class = "gllvmTMB_cluster_covariance")
   }
   ## cluster2 foot-gun guard: the engine has no reduced-rank (rr / latent)
   ## slot at the cluster2 tier -- it is diagonal-only (a renamed copy of
@@ -8614,6 +8689,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Gaussian convolution.  Retain the observation residual and leave B-tier
   ## integration to its normal eligibility rule.
   tmb_data$integrate_gaussian_diag_B <- as.integer(integrated_gaussian_diag_B)
+  ## Only getREsd() needs these standard errors; it asks for them itself.
+  tmb_data$report_cell_mean_se <- 0L
   if (integrated_gaussian_diag_B) {
     tmb_map$s_B <- factor(rep(NA_integer_, length(tmb_params$s_B)))
   }
@@ -9410,8 +9487,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }))
     current$pass_history <- pass_history
     current$passes_requested <- requested
-    current$passes_accepted <- sum(pass_history$accepted)
-    current$iterations <- sum(pass_history$iterations, na.rm = TRUE)
+    ## nlminb() gives a function and a gradient count, so each of its passes has
+    ## two rows here. Everything except `evaluations` repeats: count it once.
+    first_row <- !duplicated(pass_history$pass)
+    current$passes_accepted <- sum(pass_history$accepted[first_row])
+    current$iterations <- sum(pass_history$iterations[first_row], na.rm = TRUE)
     current$evaluations <- sum(pass_history$evaluations, na.rm = TRUE)
     if (requested > 1L) {
       current$message <- paste0(
@@ -9502,7 +9582,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                           z = as.vector(svd_latent_start$z))
     }
   }
-  n_jitter <- max(1L, control$n_init) - 1L
+  n_init <- control$n_init
+  if (!is.null(gaussian_curvature) && is.null(laplace_ridge_tau) &&
+      !isTRUE(start_provenance$start_from) && is.null(start_method$method)) {
+    n_init <- .gllvmTMB_small_data_starts(control, n_traits, gaussian_curvature$n)
+  }
+  n_jitter <- max(1L, n_init) - 1L
   start_labels <- c("initial", if (!is.null(svd_restart)) "svd",
                     rep("jitter", n_jitter))
   n_restarts <- length(start_labels)
@@ -10992,6 +11077,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## variances suffice for getREsd(); avoid allocating their dense joint
       ## report covariance while retaining all fixed-parameter covariance.
       .gllvmTMB_sdreport_loading_ridge(obj, opt$par, aghq_info$ridge_tau,
+                    exact_hessian = if (identical(opt$gaussian_hessian, "used")) {
+                      .gllvmTMB_exact_hessian(opt$par, gaussian_curvature)
+                    },
                     getJointPrecision = FALSE,
                     getReportCovariance = !integrated_gaussian_diag_B),
       error = function(e) {
@@ -11479,6 +11567,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         warm_sdreport_error <- NULL
         warm_sd_report <- tryCatch(
           .gllvmTMB_sdreport_loading_ridge(obj, warm_opt$par, aghq_info$ridge_tau,
+                        exact_hessian = if (identical(warm_opt$gaussian_hessian, "used")) {
+                          .gllvmTMB_exact_hessian(warm_opt$par, gaussian_curvature)
+                        },
                         getJointPrecision = FALSE,
                         getReportCovariance = !integrated_gaussian_diag_B),
           error = function(e) {
@@ -13515,12 +13606,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
            paste(parts, collapse = "; "))
   }, character(1))
   n <- nrow(restart_history)
+  more <- .gllvmTMB_more_starts(restart_history)
   cli::cli_abort(c(
     "All {n} restart{?s} failed.",
     stats::setNames(.gllvmTMB_cli_escape(reasons), rep("x", length(reasons))),
     "i" = "A non-finite objective usually means the start sits where the likelihood cannot be evaluated (for example near-separation in binary data, or too many latent dimensions for the data).",
     .gllvmTMB_tiny_response_advice(data_sd),
-    ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = 5)}), a different {.arg start_method}, or a smaller {.arg d}."
+    ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = {more})}), a different {.arg start_method}, or a smaller {.arg d}."
   ), class = "gllvmTMB_all_restarts_failed")
 }
 

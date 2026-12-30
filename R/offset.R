@@ -94,7 +94,7 @@
     eval(expr, newdata, environment(fit$formula)),
     error = function(e) cli::cli_abort(c(
       "Could not evaluate the offset {.code {deparse(expr)}} against {.arg newdata}.",
-      "x" = conditionMessage(e)
+      "x" = .gllvmTMB_cli_escape(conditionMessage(e))
     ))
   )
   if (!is.numeric(off))
@@ -119,7 +119,7 @@ gll_prepare_offset <- function(offset_expr, data, formula_env,
     eval(offset_expr, data, formula_env),
     error = function(e) cli::cli_abort(c(
       "{.fn offset} could not evaluate {.code {deparse(offset_expr)}}.",
-      "x" = conditionMessage(e),
+      "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
       "i" = "The offset is evaluated against {.arg data}, like any other term in the formula."
     ))
   )
@@ -166,12 +166,6 @@ gll_prepare_offset <- function(offset_expr, data, formula_env,
       as.character(trait_vec)[idx]
     }
     fams <- vapply(idx, fam_name, character(1))
-    ## Braces in a trait label would be read as cli interpolation and abort
-    ## with "Invalid cli literal" INSTEAD of this message -- a guard that
-    ## fires but says nothing useful. Escape them.
-    cli_safe <- function(x) gsub("\\}", "}}", gsub("\\{", "{{", x))
-    labs <- cli_safe(labs)
-    fams <- cli_safe(fams)
     ## Every distinct offending (trait, family) pair, so a fit with several
     ## non-count traits names all of them rather than only the first.
     pairs <- unique(data.frame(trait = labs, family = fams,

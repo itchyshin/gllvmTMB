@@ -38,7 +38,8 @@
 #' @param nsim,ndraws Number of fitted-model draws. `ndraws` is accepted as
 #'   a bayesplot/brms-style alias; supply only one.
 #' @param seed Optional RNG seed.
-#' @param trait Optional character vector of trait names to keep.
+#' @param trait Optional vector of trait names to keep. Factors and numbers are
+#'   matched by their printed value. Every entry must name a trait of the fit.
 #' @param group Row-metadata column used by `"stat_grouped"`. Default is
 #'   `"trait"`.
 #' @param stat Grouped statistic for `"stat_grouped"`.
@@ -47,8 +48,10 @@
 #'   a simulation-based fallback.
 #' @param condition_on_RE Logical. Passed to [simulate.gllvmTMB_multi()] for
 #'   simulation-based checks. The default `TRUE` checks the fitted response
-#'   distribution conditional on fitted random-effect modes.
-#' @param max_count Optional upper count shown separately in `"rootogram"`.
+#'   distribution conditional on fitted random-effect modes. `NULL` and `NA`
+#'   act as `FALSE`. Not read by exact randomized-quantile residuals.
+#' @param max_count Optional upper count shown separately in `"rootogram"`;
+#'   the other plot types do not read it.
 #'   Counts larger than this value are pooled into a final `">max_count"`
 #'   bin. Default `NULL` chooses a bounded automatic display range and pools
 #'   larger counts so that a single extreme simulated draw cannot create a
@@ -102,7 +105,10 @@ predictive_check <- function(
   residual_type <- .gllvmTMB_diagnostic_choice(
     residual_type, "residual_type", c("randomized_quantile", "simulation_rank")
   )
-  .gllvmTMB_validate_max_count(max_count)
+  ## Only the rootogram reads `max_count`.
+  if (type == "rootogram") {
+    .gllvmTMB_validate_max_count(max_count)
+  }
   if (type == "stat_grouped" && !is.null(group)) {
     .gllvmTMB_diagnostic_group(group, .gllvmTMB_diagnostic_row_metadata(object))
   }
@@ -212,9 +218,11 @@ predictive_check <- function(
 #'   `type = "simulation_rank"`. Ignored by exact randomized-quantile
 #'   residuals.
 #' @param seed Optional RNG seed.
-#' @param trait Optional character vector of trait names to keep.
+#' @param trait Optional vector of trait names to keep. Factors and numbers are
+#'   matched by their printed value. Every entry must name a trait of the fit.
 #' @param condition_on_RE Logical. Passed to [simulate.gllvmTMB_multi()] for
-#'   simulation-rank residuals.
+#'   simulation-rank residuals, where `NULL` and `NA` act as `FALSE`. Ignored by
+#'   exact randomized-quantile residuals.
 #' @param ... Currently unused.
 #' @return A data frame with row metadata (`.row`, `trait`, `family_id`,
 #'   `family`, `link_id`), `observed`, randomized PIT value `u`,
@@ -263,8 +271,6 @@ residuals.gllvmTMB_multi <- function(
     }
   }
   type <- .gllvmTMB_diagnostic_choice(type, "type", allowed_types)
-  nsim <- .gllvmTMB_resolve_nsim(nsim, ndraws)
-  .gllvmTMB_validate_diagnostic_rng(seed, condition_on_RE)
   scale <- .gllvmTMB_diagnostic_choice(scale, "scale", c("normal", "uniform"))
   if (identical(type, "randomized_quantile")) {
     out <- .gllvmTMB_exact_rq_residuals(
@@ -288,6 +294,7 @@ residuals.gllvmTMB_multi <- function(
   out <- .gllvmTMB_simulation_rank_residuals(
     object,
     nsim = nsim,
+    ndraws = ndraws,
     seed = seed,
     trait = trait,
     condition_on_RE = condition_on_RE,
@@ -316,7 +323,8 @@ residuals.gllvmTMB_multi <- function(
   .gllvmTMB_validate_diagnostic_fit(object)
   nsim <- .gllvmTMB_resolve_nsim(nsim, ndraws)
 
-  .gllvmTMB_validate_diagnostic_rng(seed, condition_on_RE)
+  .gllvmTMB_validate_diagnostic_seed(seed, "draws")
+  .gllvmTMB_validate_condition_on_RE(condition_on_RE)
   row_meta <- .gllvmTMB_diagnostic_row_metadata(object)
   keep <- .gllvmTMB_trait_keep(row_meta, trait)
   observed <- as.numeric(object$tmb_data$y)
@@ -364,7 +372,7 @@ residuals.gllvmTMB_multi <- function(
   scale = c("normal", "uniform")
 ) {
   scale <- .gllvmTMB_diagnostic_choice(scale, "scale", c("normal", "uniform"))
-  .gllvmTMB_validate_diagnostic_rng(seed, TRUE)
+  .gllvmTMB_validate_diagnostic_seed(seed, "exact")
   row_meta <- .gllvmTMB_diagnostic_row_metadata(object)
   keep <- .gllvmTMB_trait_keep(row_meta, trait)
   if (!is.null(seed)) {
@@ -959,6 +967,7 @@ residuals.gllvmTMB_multi <- function(
   scale = c("normal", "uniform")
 ) {
   scale <- .gllvmTMB_diagnostic_choice(scale, "scale", c("normal", "uniform"))
+  .gllvmTMB_validate_diagnostic_seed(seed, "rank")
   draws <- .gllvmTMB_predictive_draws(
     object,
     nsim = nsim,
@@ -975,7 +984,8 @@ residuals.gllvmTMB_multi <- function(
       on.exit(suppressWarnings(rm(".Random.seed", envir = globalenv())), add = TRUE)
     }
     # Keep the tie-breaking stream distinct without overflowing R integers.
-    set.seed(if (seed == .Machine$integer.max) 0L else seed + 1L)
+    tie_seed <- seed[[1L]] + 1
+    set.seed(if (tie_seed > .Machine$integer.max) 0L else tie_seed)
   }
 
   observed <- draws$observed
@@ -1543,35 +1553,46 @@ residuals.gllvmTMB_multi <- function(
 }
 
 .gllvmTMB_diagnostic_choice <- function(value, arg, choices) {
-  # Keep match.arg defaults and unambiguous abbreviations.
-  if (identical(value, choices)) return(choices[[1L]])
-  if (is.character(value) && length(value) == 1L && is.null(dim(value)) &&
-      !is.na(value) && nzchar(value)) {
-    index <- pmatch(value, choices)
-    if (!is.na(index)) return(choices[[index]])
+  # match.arg() semantics: NULL or the full default vector give the first choice.
+  tryCatch(
+    match.arg(value, choices),
+    error = function(e) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must be a single supported string.",
+        ">" = "Choose one of {.val {choices}}."
+      ))
+    }
+  )
+}
+
+## `path` says how the seed is used: "exact" calls set.seed(); "draws" goes
+## through simulate(), which leaves an empty seed unused; "rank" also needs
+## seed + 1 for the tie-breaking stream.
+.gllvmTMB_validate_diagnostic_seed <- function(seed, path) {
+  if (is.null(seed) || (path == "draws" && !length(seed))) {
+    return(invisible(TRUE))
   }
-  cli::cli_abort(c(
-    "{.arg {arg}} must be a single supported string.",
-    ">" = "Choose one of {.val {choices}}."
-  ))
-}
-
-.gllvmTMB_diagnostic_integer <- function(x, lower) {
-  is.numeric(x) && length(x) == 1L && is.null(dim(x)) && is.finite(x) &&
-    x >= lower && x <= .Machine$integer.max && x == trunc(x)
-}
-
-.gllvmTMB_validate_diagnostic_rng <- function(seed, condition_on_RE) {
-  if (!is.null(seed) && !.gllvmTMB_diagnostic_integer(seed, -.Machine$integer.max)) {
+  first <- tryCatch(
+    suppressWarnings(as.integer(seed))[1L],
+    error = function(e) NA_integer_
+  )
+  if (is.na(first) || (path == "rank" && !is.numeric(seed) && !is.logical(seed))) {
     cli::cli_abort(c(
-      "{.arg seed} must be a single finite integer in R's integer range or NULL.",
+      "{.arg seed} must be NULL or a value that {.fn set.seed} accepts (a number for simulation-rank residuals).",
       ">" = "Use {.code seed = 1} for reproducible results or leave it NULL."
     ))
   }
-  if (!is.logical(condition_on_RE) || length(condition_on_RE) != 1L ||
-      !is.null(dim(condition_on_RE)) || is.na(condition_on_RE)) {
+  invisible(TRUE)
+}
+
+## simulate() reads `condition_on_RE` with isTRUE(), so refuse only values that
+## ask for TRUE (1, "TRUE", ...) or cannot be read, and would be run as FALSE.
+.gllvmTMB_validate_condition_on_RE <- function(condition_on_RE) {
+  ok <- isTRUE(condition_on_RE) ||
+    all(is.na(condition_on_RE) | as.logical(condition_on_RE) %in% FALSE)
+  if (!ok) {
     cli::cli_abort(c(
-      "{.arg condition_on_RE} must be a single non-missing logical value.",
+      "{.arg condition_on_RE} must be TRUE or FALSE.",
       ">" = "Use TRUE to condition on fitted random effects or FALSE to simulate new ones."
     ))
   }
@@ -1579,7 +1600,11 @@ residuals.gllvmTMB_multi <- function(
 }
 
 .gllvmTMB_validate_max_count <- function(max_count) {
-  if (!is.null(max_count) && !.gllvmTMB_diagnostic_integer(max_count, 0)) {
+  ok <- is.null(max_count) ||
+    ((is.numeric(max_count) || is.logical(max_count)) &&
+      length(max_count) == 1L && is.finite(max_count) && max_count >= 0 &&
+      max_count <= .Machine$integer.max && max_count == floor(max_count))
+  if (!ok) {
     cli::cli_abort(c(
       "{.arg max_count} must be a non-negative integer or NULL.",
       ">" = "Pass a whole number such as {.code max_count = 10}, or leave it NULL to choose the range automatically."
@@ -1590,8 +1615,9 @@ residuals.gllvmTMB_multi <- function(
 
 .gllvmTMB_diagnostic_group <- function(group, row_data) {
   group <- if (is.null(group)) "trait" else group
-  if (!is.character(group) || length(group) != 1L || !is.null(dim(group)) ||
-      is.na(group) || !group %in% names(row_data)) {
+  # A factor would index the metadata by its integer code, and a matrix fails
+  # to index it at all, so ask for a plain string.
+  if (!is.character(group) || length(group) != 1L || !is.null(dim(group)) || !group %in% names(row_data)) {
     cli::cli_abort(c(
       "{.arg group} must name a column in the diagnostic row metadata.",
       ">" = "Pass {.arg group} as one of {.val {names(row_data)}}, or leave it NULL to group by trait."
@@ -1626,19 +1652,13 @@ residuals.gllvmTMB_multi <- function(
 .gllvmTMB_trait_keep <- function(row_meta, trait = NULL) {
   keep <- rep(TRUE, nrow(row_meta))
   if (!is.null(trait)) {
-    # A factor is how a trait column usually arrives, e.g. df$trait[1].
-    if (is.factor(trait)) trait <- as.character(trait)
-    if (!is.character(trait) || !length(trait) || !is.null(dim(trait)) ||
-        anyNA(trait) || any(!nzchar(trimws(trait)))) {
-      cli::cli_abort(c(
-        "{.arg trait} must contain non-empty trait names.",
-        ">" = "Pass a character vector of trait names or leave it NULL for all traits."
-      ))
-    }
+    # Factors and numbers match trait names by their printed value.
+    trait <- as.character(trait)
     unknown <- setdiff(trait, row_meta$trait)
-    if (length(unknown)) {
+    if (!length(trait) || length(unknown)) {
       cli::cli_abort(c(
-        "No rows matched the requested {.arg trait} name(s) {.val {unknown}}.",
+        "No rows matched the requested {.arg trait} filter.",
+        if (length(unknown)) c("x" = "Unknown trait name(s): {.val {unknown}}."),
         ">" = "Pass trait names from {.val {unique(as.character(row_meta$trait))}}."
       ))
     }
@@ -1648,20 +1668,25 @@ residuals.gllvmTMB_multi <- function(
 }
 
 .gllvmTMB_resolve_nsim <- function(nsim = NULL, ndraws = NULL) {
-  if ((!is.null(nsim) && !.gllvmTMB_diagnostic_integer(nsim, 2)) ||
-      (!is.null(ndraws) && !.gllvmTMB_diagnostic_integer(ndraws, 2))) {
+  out <- nsim %||% ndraws %||% 50L
+  # Coercible counts such as "3" or a 1 x 1 matrix are accepted.
+  if (length(out) != 1L ||
+      !isTRUE(suppressWarnings(!is.na(out) && out >= 2L && out == as.integer(out)))) {
     cli::cli_abort(c(
       "{.arg nsim} / {.arg ndraws} must be a single integer >= 2.",
       ">" = "Pass a whole number of at least 2, for example {.code nsim = 50}."
     ))
   }
-  if (!is.null(nsim) && !is.null(ndraws) && nsim != ndraws) {
+  out <- as.integer(out)
+  # Compare without truncating `ndraws`, so 2 and 2.5 do not count as equal.
+  if (!is.null(nsim) && !is.null(ndraws) &&
+      !(length(ndraws) == 1L && isTRUE(ndraws == out))) {
     cli::cli_abort(c(
       "Specify only one of {.arg nsim} or {.arg ndraws}, or give them the same value.",
       ">" = "Drop one of them; {.arg ndraws} is an alias for {.arg nsim}."
     ))
   }
-  as.integer(nsim %||% ndraws %||% 50L)
+  out
 }
 
 .gllvmTMB_sigma_eps_vector <- function(object) {

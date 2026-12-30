@@ -62,7 +62,8 @@ strength, long and `traits(...)` wide data, explicit intercept and bare numeric
 slopes, both bars. PARTIAL: deterministic recovery covers a bounded regime,
 not broad calibration. PLANNED: intervals, non-Gaussian families, simultaneous
 sources, latent coefficient covariance, and spatial coefficients. All current
-`*_slope()` helpers remain warning-free and non-deprecated.
+`*_slope()` helpers remain warning-free and non-deprecated; new code uses the
+`*_coef()` helpers (#1277, Design 130 section 5.1).
 
 ## Required evidence
 

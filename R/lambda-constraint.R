@@ -134,8 +134,9 @@ dep_chol_parity_pins <- function(C) {
 ## Column order for a constraint whose axis order carries no meaning (e.g.
 ## varimax-rotated axes) that best fits the packed lower-triangular frame
 ## (reported, not applied, by suggest_lambda_constraint()):
-## fewest free (NA) entries in the strict upper triangle, where they cannot be
-## estimated, then fewest diagonals pinned at 0. Ties keep the given order.
+## fewest rows left with no estimable loading, then fewest free (NA) entries
+## in the strict upper triangle, where they cannot be estimated, then fewest
+## diagonals pinned at 0. Ties keep the given order.
 .lambda_engine_frame_order <- function(M) {
   K <- ncol(M)
   ident <- seq_len(K)
@@ -144,7 +145,11 @@ dep_chol_parity_pins <- function(C) {
   score <- function(p) {
     Mp <- M[, p, drop = FALSE]
     d <- Mp[cbind(seq_len(n_diag), seq_len(n_diag))]
-    c(sum(is.na(Mp[upper.tri(Mp)])), sum(!is.na(d) & d == 0))
+    c(
+      length(.lambda_unestimable_rows(Mp)),
+      sum(is.na(Mp[upper.tri(Mp)])),
+      sum(!is.na(d) & d == 0)
+    )
   }
   perms <- function(v) {
     if (length(v) <= 1L) return(list(v))
@@ -159,7 +164,9 @@ dep_chol_parity_pins <- function(C) {
   for (p in perms(ident)) {
     s <- score(p)
     if (s[1] < best_score[1] ||
-        (s[1] == best_score[1] && s[2] < best_score[2])) {
+        (s[1] == best_score[1] &&
+         (s[2] < best_score[2] ||
+          (s[2] == best_score[2] && s[3] < best_score[3])))) {
       best <- p
       best_score <- s
     }

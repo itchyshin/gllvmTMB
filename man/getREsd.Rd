@@ -71,7 +71,9 @@ NOT give cross-block or random-vs-fixed covariance (that needs
 For eligible Gaussian fits, the ordinary cell effects are integrated out
 analytically. Their standard errors combine the propagated uncertainty of
 their reconstructed conditional means with their conditional variances.
-This preserves the same first-order uncertainty convention.
+This preserves the same first-order uncertainty convention. They are
+computed when you call \code{getREsd()}, not when the model is fitted, so the call
+can take some seconds for many traits and units.
 Their removed coordinates are not present in the reduced tape's raw joint
 precision; cross-covariances involving these cells also require conditional
 reconstruction, rather than only \code{getJointPrecision = TRUE}.

@@ -45,25 +45,63 @@ bootstrap_ci_lv_effects <- function(fit,
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
+  if (!is.list(fit) || !is.list(fit$report)) {
+    cli::cli_abort(c(
+      "{.arg fit} must retain a fitted model report.",
+      ">" = "Pass the original fitted multivariate model."
+    ))
+  }
   .temporal_assert_no_iid_inference(fit, "bootstrap_ci_lv_effects")
   .gllvmTMB_mspl_assert_inference(fit, "bootstrap_ci_lv_effects")
   B_hat <- fit$report[["B_lv_unit"]]
   if (is.null(B_hat)) {
     cli::cli_abort(c(
       "{.fn bootstrap_ci_lv_effects} needs a predictor-informed latent term.",
-      "i" = "Fit with {.code latent(0 + trait | unit, d = K, lv = ~ x)}."
+      ">" = "Fit with {.code latent(0 + trait | unit, d = K, lv = ~ x)}."
     ))
   }
-  if (!is.numeric(conf) || length(conf) != 1L || is.na(conf) ||
+  if (!is.numeric(conf) || !is.null(dim(conf)) || length(conf) != 1L || is.na(conf) ||
       !is.finite(conf) || conf <= 0 || conf >= 1) {
     cli::cli_abort(c(
       "{.arg conf} must be a single finite number between 0 and 1.",
       ">" = "Choose a confidence level strictly inside (0, 1)."
     ))
   }
+  for (arg in c("n_boot", "n_cores")) {
+    value <- if (arg == "n_boot") n_boot else n_cores
+    if (!is.numeric(value) || !is.null(dim(value)) || length(value) != 1L ||
+        !is.finite(value) || value < 1 || value > .Machine$integer.max ||
+        value != floor(value)) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must be a single positive integer.",
+        ">" = "Supply a whole number between 1 and {(.Machine$integer.max)}."
+      ))
+    }
+  }
   n_boot <- .bootstrap_validate_count(n_boot, "n_boot")
   n_cores <- .bootstrap_validate_count(n_cores, "n_cores")
+  if (!is.null(seed) && (!is.numeric(seed) || !is.null(dim(seed)) ||
+      length(seed) != 1L || !is.finite(seed) || abs(seed) > .Machine$integer.max ||
+      seed != trunc(seed))) {
+    cli::cli_abort(c(
+      "{.arg seed} must be NULL or one finite integer.",
+      ">" = "Use {.code seed = 42L} or leave it unset."
+    ))
+  }
+  if (!is.logical(progress) || !is.null(dim(progress)) ||
+      length(progress) != 1L || is.na(progress)) {
+    cli::cli_abort(c(
+      "{.arg progress} must be TRUE or FALSE.",
+      ">" = "Use {.code progress = FALSE} to suppress progress messages."
+    ))
+  }
   B_hat <- as.matrix(B_hat)
+  if (!is.numeric(B_hat) || !length(B_hat) || any(!is.finite(B_hat))) {
+    cli::cli_abort(c(
+      "The fitted latent effects must be a nonempty finite numeric matrix.",
+      ">" = "Check the fitted model's convergence and latent-effect report."
+    ))
+  }
   n_tr <- nrow(B_hat)
   n_pr <- ncol(B_hat)
   tr_names <- rownames(B_hat) %||% paste0("trait", seq_len(n_tr))
@@ -93,9 +131,20 @@ bootstrap_ci_lv_effects <- function(fit,
   aux <- aux[!vapply(aux, is.null, logical(1))]
 
   .gllvmTMB_local_seed(seed)
-  Y_sim <- simulate(fit, nsim = n_boot)
-  if (!is.matrix(Y_sim) || ncol(Y_sim) != n_boot) {
-    cli::cli_abort("Internal: {.fn simulate} did not return an n x n_boot matrix.")
+  Y_sim <- .bootstrap_lv_simulate(fit, n_boot)
+  if (!is.matrix(Y_sim) || !is.numeric(Y_sim) || ncol(Y_sim) != n_boot ||
+      nrow(Y_sim) < 1L || (!is.null(nrow(fit$data)) && nrow(Y_sim) != nrow(fit$data))) {
+    cli::cli_abort(c(
+      "Internal: {.fn simulate} did not return an n x n_boot matrix.",
+      ">" = "Check that simulation returns one numeric row per fitted data row and one column per replicate."
+    ))
+  }
+  if (any(is.infinite(Y_sim)) || any(is.nan(Y_sim)) ||
+      any(colSums(is.finite(Y_sim)) == 0L)) {
+    cli::cli_abort(c(
+      "Simulated responses must contain finite observations in every replicate.",
+      ">" = "Check the fitted response distribution and missing-data pattern before bootstrapping."
+    ))
   }
 
   na_mat <- matrix(NA_real_, n_tr, n_pr)
@@ -134,7 +183,8 @@ bootstrap_ci_lv_effects <- function(fit,
       return(na_mat)
     }
     b_lv <- tryCatch(as.matrix(out$report[["B_lv_unit"]]), error = function(e) NULL)
-    if (is.null(b_lv) || !all(dim(b_lv) == c(n_tr, n_pr))) {
+    if (!is.matrix(b_lv) || !is.numeric(b_lv) ||
+        !identical(dim(b_lv), c(n_tr, n_pr))) {
       return(na_mat)
     }
     b_lv
@@ -183,4 +233,8 @@ bootstrap_ci_lv_effects <- function(fit,
     }
   }
   do.call(rbind, rows)
+}
+
+.bootstrap_lv_simulate <- function(fit, n_boot) {
+  simulate(fit, nsim = n_boot)
 }

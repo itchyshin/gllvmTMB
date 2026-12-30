@@ -1,5 +1,9 @@
 # gllvmTMB (development version)
 
+* `ordination_uncertainty()` now accepts `method = "aghq_conditional"` on
+  binomial logit and probit AGHQ fits to return posterior latent score means
+  and covariances with fitted parameters held fixed; the default still uses
+  joint precision (#1739).
 * **Faster fits, same model:** simple Gaussian fits, by maximum likelihood or `REML = TRUE`, now use exact second derivatives to search for the optimum. In simulated data with 20 and 40 traits, 200 units and two latent axes, whole default fits with standard errors took a quarter to a sixth of the time with REML, and about half to two thirds with maximum likelihood. This applies to complete, unweighted data with one row per trait and unit and one ordinary `latent()` or `dep()` term as the only covariance term; other fits, and very large ones, are unchanged. Estimates agree up to the optimiser's tolerance. When a small dataset has several local optima, the new search can stop at a different one from before, in either direction; more starts (`n_init`) reduce that risk for both. `gllvmTMBcontrol(gaussian_hessian = FALSE)` gives the earlier search.
 
 * **Changed predictions:** `predict()` with `newdata` now includes the random slopes of `phylo_latent(1 + x | species)` and `animal_latent(1 + x | id)`. Before, it left them out, with a warning, so those predictions should be recomputed. Species not in the fit get no phylogenetic contribution. With `unique = TRUE` the separate companion slope part is still left out, and `predict()` still warns (refs #1138).

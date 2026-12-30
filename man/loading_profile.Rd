@@ -22,7 +22,8 @@ loading_profile(
 \item{entries}{Optional matrix or data.frame of \verb{(i, k)} index
 pairs specifying which Lambda entries to profile. Default \code{NULL}
 profiles every entry that is NOT pinned (i.e. every free entry
-the data informs). Pinned entries are skipped.}
+the data informs), so pinned entries are skipped. An explicit
+selector that names a pinned or engine-fixed entry is an error.}
 
 \item{n_grid}{Integer; number of grid points per entry. Default 11.}
 
@@ -38,7 +39,9 @@ stored on the output for downstream consumers.}
 A data.frame of class \code{profile_loadings} with columns:
 \code{trait}, \code{axis}, \code{i}, \code{k}, \code{profile_value}, \code{objective}
 (the negative log-likelihood evaluated at that value),
-\code{delta_deviance} (= 2 * (objective - min(objective))),
+\code{delta_deviance} (= 2 * (objective - reference), where the reference is
+the fitted model's objective, or the lowest grid objective if a refit
+beats it),
 \code{estimate}, \code{conf_level}. Pinned entries do not appear in the
 output.
 }

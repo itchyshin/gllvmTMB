@@ -20,7 +20,11 @@
 }
 
 ## A mock fit: logLik() is provided by the registered S3 method below.
-.sl_mock_fit <- function(d, ll = -100 - d, converged = 0L, pdh = TRUE) {
+## The default logLik rises by one unit per added axis, as a nested maximum-
+## likelihood fit does, and the gain stays below the penalty for the two
+## extra parameters, so d = 1 remains the AIC and BIC choice. A logLik that
+## fell as rank rose would (correctly) trigger the rank-saturation warning.
+.sl_mock_fit <- function(d, ll = -100 + d, converged = 0L, pdh = TRUE) {
   structure(
     list(d = d, ll = ll, opt = list(convergence = converged),
          sd_report = list(pdHess = pdh)),
@@ -42,7 +46,7 @@ test_that("select_lv() pins its documented defaults", {
   expect_true(identical(fm$d_max, quote(expr = )))
   expect_error(select_lv(.sl_f, .sl_dat), "d_max")
 
-  ## criterion defaults to "bic"; the mock logLik makes d = 1 the BIC minimum.
+  ## criterion defaults to "bic"; the mock logLik gain is smaller than the BIC penalty, so d = 1 is the minimum.
   local_mocked_bindings(
     gllvmTMB = function(formula, ...) .sl_mock_fit(.sl_d_of(formula)),
     .package = "gllvmTMB"

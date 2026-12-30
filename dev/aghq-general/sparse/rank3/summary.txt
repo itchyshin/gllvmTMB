@@ -1,0 +1,8 @@
+ cell   family level scale d p   n planned both fell_back lap_bad aghq_bad lap_zero aghq_zero lap_run aghq_run
+    1 binomial   2.0   1.8 3 8 200      30   30         0       0        0    1.000     0.967       0        0
+    2  poisson   0.3   1.8 3 8 200      30   29         0       0        0    0.897     0.966       0        0
+    3 binomial  20.0   1.0 3 8 200      30   30         0       0        0    0.667     0.633       0        0
+ cell lap_mean aghq_mean    mc_se lap_med aghq_med lap_cor aghq_cor node_fail cpu_ratio                               verdict
+    1  -0.1980   0.08063 0.010080 -0.2027   0.0556  0.1462   0.1270    0.0333       342 AGHQ better: variance and correlation
+    2  -0.0274  -0.00210 0.002687 -0.0421  -0.0144  0.1322   0.1151    0.0345       424              AGHQ better: correlation
+    3  -0.0214  -0.00867 0.000124 -0.0285  -0.0159  0.0854   0.0845    0.0000       132                no material difference

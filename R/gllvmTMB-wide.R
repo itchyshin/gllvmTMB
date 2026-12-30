@@ -48,9 +48,10 @@
 #'   * `numeric(nrow(Y))`: row vector. Each cell `(i, j)` inherits
 #'     `weights[i]` for every column `j`. The common case (per-row sample
 #'     size, per-individual study weight, per-site sampling intensity).
-#'   * `matrix` of `dim(Y)`: per-cell weights. NA cells in `Y` MUST be NA
-#'     in `weights` (the only meaningful alignment); a mismatch errors.
-#'     Use this for meta-analytic / per-cell-uncertainty weighting.
+#'   * `matrix` of `dim(Y)`: per-cell weights. NA cells in `Y` must be NA
+#'     in `weights` (except for a uniform non-NA matrix, which is masked
+#'     like a scalar weight); a mismatch errors. Use this for
+#'     meta-analytic / per-cell-uncertainty weighting.
 #'   * single positive numeric (length 1): broadcast to all cells.
 #'   Disambiguation when `nrow(Y) == ncol(Y)`: `length(dim(weights))`
 #'   decides -- `NULL` (1-d) -> vector, row-broadcast; `c(n, m)` (2-d) ->
@@ -234,6 +235,7 @@ gllvmTMB_wide <- function(
   if (drop_na_cells && anyNA(long_df$value)) {
     keep <- !is.na(long_df$value)
     long_df <- long_df[keep, , drop = FALSE]
+    attr(long_df, "gllvmTMB_all_na_units") <- .empty_factor_levels(long_df$site)
   }
 
   ## Build formula
@@ -261,13 +263,16 @@ gllvmTMB_wide <- function(
 
   fmla <- stats::as.formula(paste("value ~", rhs_text))
 
+  ## gllvmTMB() looks the `weights` expression up in `data` first, so use a
+  ## name that a column of `X` will not share.
+  .gllvmTMB_w_long <- w_long
   gllvmTMB(
     fmla,
     data = long_df,
     unit = "site",
     family = family,
     phylo_vcv = phylo_vcv,
-    weights = w_long,
+    weights = .gllvmTMB_w_long,
     REML = REML,
     ...
   )

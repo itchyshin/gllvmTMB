@@ -1,4 +1,518 @@
-# gllvmTMB 0.8.0
+# gllvmTMB (development version)
+
+* **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
+
+* `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).
+* Parametric bootstrap refits (`bootstrap_Sigma()` and loading CIs) now stop with a clear message on right-censored `censored_poisson()` fits instead of refitting uncensored draws (refs #2177).
+* `gllvmTMB_wide()` now accepts a uniform non-`NA` weight matrix when the wide response matrix contains `NA` entries (refs #2133).
+* `suggest_lambda_constraint(..., convention = "pin_top_one")` now warns that a `+1` anchor adds an extra restriction, and suggested column orders now first minimise the number of rows with no estimable loading (Refs #1585).
+
+* **Faster fits, same model:** simple Gaussian fits, by maximum likelihood or `REML = TRUE`, now use exact second derivatives to search for the optimum. In simulated data with 20 and 40 traits, 200 units and two latent axes, whole default fits with standard errors took a quarter to a sixth of the time with REML, and about half to two thirds with maximum likelihood. This applies to complete, unweighted data with one row per trait and unit and one ordinary `latent()` or `dep()` term as the only covariance term; other fits, and very large ones, are unchanged. Estimates agree up to the optimiser's tolerance. When a small dataset has several local optima, the new search can stop at a different one from before, in either direction; more starts (`n_init`) reduce that risk for both. `gllvmTMBcontrol(gaussian_hessian = FALSE)` gives the earlier search.
+
+* **Faster maximum-likelihood fits:** Gaussian fits no longer work out a standard error for every trait-by-unit effect when the model is fitted. `getREsd(fit, "diag_unit")` works them out when you ask for them, with the same values. That call now takes longer. In simulated data with 40 traits and 200 units, a whole fit with standard errors took 0.8 seconds instead of 9.4.
+
+* **Faster standard errors:** simple Gaussian fits that use the exact search now also use its exact second derivatives for the standard errors. In simulated `REML = TRUE` fits with 40 traits and 200 units, that step took about 0.3 seconds instead of about 6.6; the gain for maximum likelihood is small. Standard errors agree with the earlier ones where the data determine the parameter. For a trait variance estimated at zero, the standard error of its log can differ, and it is not meaningful either way. In some such fits every standard error used to be missing; they are now given.
+
+* **Faster search:** simple Gaussian fits that use the exact search now also use exact formulas for the likelihood and its slope while searching. TMB confirms both at the end; if it cannot, that start is searched again as before. In simulated `REML = TRUE` fits with 40 traits and 200 units, a whole fit took 2.1 seconds instead of 3.8.
+
+* **More starts for small data sets:** simple Gaussian fits that use the exact search and have at most 1000 observations now try 10 starting points by default instead of 3. Small data sets often have several optima, so some fits will reach a higher log-likelihood and give different estimates. `gllvmTMBcontrol(n_init = 3)` gives the previous number of starts.
+
+* **Changed results:** when one column was named for two of `unit`, `unit_obs`, `cluster` and `cluster2`, a term on that column was entered in the model twice. `extract_Sigma()` and related functions could then report only part of the variance, and standard errors could be missing. Each term is now entered once, for the first of those groupings that the column fills. The pair `unit` and `cluster` was already correct. Refit models that used another pair before relying on their variances.
+
+* **Changed predictions:** `predict()` with `newdata` now includes the random slopes of `phylo_latent(1 + x | species)` and `animal_latent(1 + x | id)`. Before, it left them out, with a warning, so those predictions should be recomputed. Species not in the fit get no phylogenetic contribution. With `unique = TRUE` the separate companion slope part is still left out, and `predict()` still warns (refs #1138).
+
+* **Changed results:** a `phylo_vcv` or `phylo_tree` supplied to `compare_dep_vs_two_psi()` or `compare_indep_vs_two_psi()` now replaces the phylogeny stored on the fit, as the help says. A matrix supplied for a fit made with a tree used to be ignored. Older fits without a stored phylogeny used to stop even when one was supplied, and now work.
+
+* **New error:** `latent()` and `dep()` on the `cluster` grouping now stop with a message. Before, `latent()` there was fitted without its loadings, and `dep()`, `latent(unique = FALSE)` and `latent(1 + x | ...)` were left out of the model, all without a message. Refit any such model: use `indep()` on that grouping for separate trait variances, or make it the `unit` grouping for covariance between traits.
+
+* A random-effect or covariance-structure term with a minus sign, such as `- (1 | batch)` or `- latent(...)`, now stops with an error (class `gllvmTMB_subtracted_covstruct`). It used to be added to the model as if written with `+`.
+
+* **New error:** two `latent()` terms on the same grouping, or two `spatial_latent()` terms, now stop with a message. Before, only the first was fitted and the second was ignored without a message, so `latent(..., d = 1) + latent(..., d = 2)` gave the `d = 1` model. Use one term, with `d` set to the total number of latent variables.
+
+* A prior table row that names a `trait` or `kernel` for anything other than `unique_variance` now stops with an error. On loading rows the choice used to be ignored, and the prior was applied to all of them.
+
+* **New error:** a variance term written twice on one grouping now stops with a message. This covers `indep()`, `dep()`, `(1 | group)`, `spatial_indep()` and `spatial_dep()`. Before, only the first `indep()` counted, so `indep(..., common = TRUE) + indep(...)` was fitted with one shared variance. A repeated `(1 | group)` was entered twice, and its two variances could not be told apart. Keep one of the terms and refit.
+
+* `pedigree_to_A()` now stops when an individual ID is missing or empty. A missing ID used to give a relatedness matrix that was wrong, for example with founders related to each other.
+
+* `rotate_loadings()` now works when a trait has all its loadings fixed at zero; it used to stop with an error about infinite or missing values. The rotation, loading-uncertainty and ordination-ellipse helpers also check their inputs and say what is wrong.
+
+* **Corrected iteration count:** `fit$opt$iterations` and `fit$opt$passes_accepted` were twice the true number for fits that use the default optimizer, `nlminb`. Estimates are unchanged.
+
+* `aghq_psi_profile()` (Poisson only) now stops with a clear message, and says what to try, when a fit has non-finite parameters.
+
+* **New check:** `check_gllvmTMB()` now warns when a covariance term has more parameters than any data could determine, in the new `covariance_parameters_*` rows. Four traits with `latent(d = 2)`, for example, have 11 parameters for a covariance matrix with 10 distinct entries. Such fits could pass every earlier check. The covariance matrix can still be used; the separate loadings and unique variances cannot. Kernel, spatial, temporal and random-slope terms are not counted yet.
+
+* `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
+  gllvm was not available while gllvmTMB was being installed. `R CMD check
+  --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method
+  in that case.
+
+* **Wrong results for some category labels, please recompute:** a `multinomial()` response with a colon inside a category label (for example "a:b") was split into the wrong traits when its other categories did not share the part before the last colon. `extract_Sigma()` and `extract_Omega()` with `link_residual = "auto"` then left out the pi^2/6 covariance between such contrasts, and so gave wrong correlations; `extract_cross_correlations()` and `bootstrap_Sigma(what = "cross_corr")` reported one trait as two; and the multinomial row of `check_gllvmTMB()` judged the parts separately. `predict()` and `fitted()` gave the right numbers with a cut label (trait `m:a`, category `b`) for every label with a colon. The model fit itself was right, so there is no need to refit. Data that were expanded by hand into contrast rows, with contrast names that lack the common `<trait>:` part (for example `alpha`, `beta`), were affected in the same way: `extract_Sigma()` gave a residual covariance of 0 between the contrasts and now gives pi^2/6, `extract_cross_correlations()` reported each contrast as a trait, and `check_gllvmTMB()` judged each one separately. All other labels give the same results as before.
+
+* `predict_missing()` now gives the right `original_row` for fits with a `multinomial()` trait. In wide `traits()` data with two or more multinomial columns it could be the row of another unit. In a long family list it could be wrong for the multinomial trait; in any family list, wide or long, it could be wrong for the other traits. The unit and trait columns and the predictions were right, so only results joined back to the data by `original_row` need to be redone. Long data in which `multinomial()` is the only family were not affected. A fit that was saved by an earlier version did not keep the rows: `original_row` is then `NA`, with a warning (class `gllvmTMB_multinomial_original_row_unknown`), and a refit gives it. For data that were expanded by hand, `original_row` is now the row of those expanded data for every trait; it used to be the observation number for the multinomial trait.
+
+* A `multinomial()` trait in data that were expanded into contrast rows by hand (with the columns `.multinom_group_` and `.multinom_L_`) now stops with a clear message (class `gllvmTMB_multinomial_contrast_rows`) when the rows of an observation are not next to each other, a contrast row is missing or repeated, two observations share a number, the response is missing in only part of an observation, the response is not coded 0 and 1, or the rows of an observation differ in unit or in `weights`. Shuffled rows used to crash R, and the other cases could give a wrong likelihood without a warning. With unequal `weights` only the weight of the first contrast row counted, so refit such a model with the weight of each observation repeated on all its contrast rows. `?multinomial` describes these rules. The order of the contrasts within an observation does not matter. `predict(type = "response")` now works for such data when `multinomial()` is the only family; the baseline category is then `NA`, because its label is not known. Data with the original categorical response are not affected.
+
+* A `multinomial()` fit in which two traits would get the same contrast name, for example trait `m` with category "a:b" beside trait `m:a` with category "b", now stops with a message that names the clash.
+
+* **Wrong predictions, please recompute:** `predict()` and `fitted()` ignored `re_form` for fits in which every trait is `multinomial()`. With `re_form = ~0` (or `NA`, `0`, and the alias `re.form`) they returned the prediction with random effects, without a warning, for `type = "link"` and `type = "response"`. They now return the fixed-effects-only prediction. Calls without `re_form`, and models without random effects, give the same numbers as before. The response values are category probabilities with the random effects at zero, not averages over the random effects.
+
+* **Wrong predictions, please recompute:** `predict(type = "response")` and `fitted()` were wrong for a family list that contains `multinomial()`. All rows of the other traits (ordinal, Gaussian, counts, binary) were pooled into one softmax and returned as tiny probabilities, under the name of the first of them. Each of those rows now gets the prediction of its own family, with `category = NA`: the expected category for an ordinal trait, the mean for the others. With `type = "link"` the values were right, but `category` repeated the trait name; it is now `NA` for those rows. These fits also ignored `re_form`; it is now used. The multinomial rows of the default call, the fits themselves, `simulate()` and `residuals()` were not affected, and neither are fits without such a list. `predict_missing(type = "response")` on a fit with a `multinomial()` trait now stops with a message that points to `predict()`; it used to stop with an R error about row numbers.
+
+* **Wrong results, please refit:** `ordinal_probit()` and `ordinal_logit()` fits of wide `traits()` data were wrong when the response columns were factors with different `levels()`. The columns were stacked into one factor with all levels in order of first appearance, and the codes of that factor were fitted. With `a` (levels low, high) and `b` (levels low, mid, high) the order became low, high, mid, so `b` was fitted with high below mid, often without a warning. With unrelated labels, the second column's codes started after the first column's, which left empty categories (this case did warn). Estimates, cutpoints, loadings and log-likelihoods of such fits can all be wrong, for the other traits too when they share a random effect. This affects every release from 0.2.0 to 0.9.3. Each trait is now coded by its own column's levels in their own order. Refit any wide ordinal model whose factor columns do not all have identical `levels()`; if the levels of the shorter column are the first levels of the longer one (1 to 3 beside 1 to 5), the old codes were right. Integer-coded columns, and columns that share one set of levels, were not affected and give the same results as before. In long data the categories are still the `levels()` of the response column, so check their order if that column was made by combining factors with different levels (refs #1397).
+
+* Related changes for factor responses. Ordered-factor columns with different levels now work in `traits()`; they used to stop. A family list of ordinal families with one `multinomial()` now accepts a factor response; it used to stop with an unrelated error, labels such as "1" could crash R, and labels "0" and "1" could return a fit that had not converged, with absurd estimates. The `multinomial()` baseline in such a wide fit is the first level of its own column. A single `multinomial()` fit of `traits()` columns now stops when the columns are factors with different levels, or text, and their observed categories differ; it used to add contrasts for categories that a column never shows. If one category was only not observed, give every column the same `levels()` in the same order and choose a `baseline` that every column has observed; the contrast for the unobserved category is then not estimable. If the sets of categories truly differ, fit separate models, which share no latent term. Integer columns, and columns that declare the same levels, do not stop. An ordinal response given as text such as "low" now stops with a message that asks for a factor with its levels in order; it used to stop with an internal error (refs #1397).
+
+* **Changed interval:** `confint()` with the default `method = "profile"` now gives `NA` for a limit when the profile falls below the fitted objective, by more than 5% of the cutoff, before it reaches the cutoff. It could return a finite limit far from the estimate: -17.8 for an intercept estimated at 0.006 with a Wald standard error of 0.40 in the reported case. The warning (class `gllvmTMB_confint_unbounded`, as before) now gives the reason for each `NA` profile limit: the profile likelihood is flat on that side, the search stopped below the cutoff, or the profile reached a lower objective than the fitted model. It also says that `method = "wald"` limits come from the curvature at the estimate only and stay finite on a flat likelihood. In the reported case, two ordinal traits with one observation per unit and one latent factor, the exact likelihood is flat along a ridge, because an intercept is not identified separately from its loading. `NA` is then the right answer and the finite Wald limits are too narrow. The same rule applies to variance and dispersion parameters profiled through `confint(parm = )` and wherever `tmbprofile_wrapper()` or its bound rule is used: `tmbprofile_wrapper()` itself, `confint_inspect()`, `profile_temporal()`, the profiles and profile intervals for repeatability and phylogenetic signal, and the internal profile interval for variational fits. Only `confint()` states the reason in a warning; `confint_inspect()` now lists `"below_fit"` in `diagnostics`. Limits from profiles that do not fall below the fit are unchanged, and the default method is unchanged (refs #1924).
+
+* An `ordinal_probit()` or `ordinal_logit()` trait whose response is a factor with unused top levels, for example an ordered factor with levels 1 to 5 and no 5, now warns at fit time (class `gllvmTMB_ordinal_unused_top_level`) and names the unused levels, as an empty middle category already did. `check_gllvmTMB()` shows an `ordinal_unused_top_level_<trait>` row with status `WARN`. The fit itself is unchanged: it still uses the largest observed category as K. Integer-coded responses do not say how many categories were intended, so they still give no warning; `?ordinal_probit` says so. In wide `traits()` input each trait is judged on the levels of its own column. If the unused level is not expected, remove it with `droplevels()` on that column, or in long data on the response if no other trait uses the level; otherwise supply integer codes 1 to K or read the warning as information (refs #1397).
+
+* **Changed status:** an `nbinom1()` trait whose estimated dispersion is 0.001 or less is now reported as a boundary fit. `Var(y) = mu * (1 + phi)`, so a dispersion near zero is the Poisson limit: the trait shows no overdispersion beyond what any random effects in the model already carry, and `poisson()` with the same random effects gives essentially the same fit. The data themselves can still be overdispersed. `fit$fit_health$convergence_status` is `"boundary"` and `converged` is `FALSE`; such fits used to be `"converged"`, or `"degenerate"` when the standard error of the dispersion was not finite. `boundary_params` names the trait, `check_gllvmTMB()` gives a `WARN` row `boundary_phi_nbinom1_<trait>` that says to refit the trait with `poisson()`, and `logLik()`, `AIC()` and `BIC()` warn as for other boundary fits. The cut-off is the new `check_gllvmTMB()` argument `phi_nbinom1_floor_thresh`. In a simulation of 7200 trait fits without random effects no fit at or below it gained more than 0.003 log-likelihood units over Poisson, and no trait with a true dispersion of 0.5 or more was flagged at 200 or 1000 units. With a latent term the random effect can take up the overdispersion, so traits with a true dispersion of 0.5 to 2 are flagged fairly often (at 200 units with `latent(d = 1, unique = FALSE)`, 28 of 60 fits of the high-mean trait at 0.5). No other family has its simpler model at a dispersion of zero. Estimates and standard errors do not change (refs #1831).
+
+* The joint species distribution article, the AGHQ Bernoulli article and `?extract_correlations` now call binary results computed with `link_residual = "auto"` liability-scale correlations and communality, the name `?extract_Sigma` and `?extract_repeatability` already use (de Villemereuil et al. 2016, Eq. 24). They used to say latent scale, which in that paper is the scale without the link variance. Wording only; no number changes (refs #1276).
+
+* **Changed results:** the default interval for phylogenetic signal was wrong for fits that combine `phylo_latent(species, d, unique = TRUE)` (or the older `phylo_latent()` plus `phylo_unique()`) with `indep(0 + trait | species)`. `extract_phylo_signal(ci = TRUE)`, `confint(fit, parm = "phylo_signal")` with its default `method = "profile"`, `profile_ci_phylo_signal()` and `profile_phylo_signal()` profiled a ratio that left out the shared phylogenetic variance, so the interval could exclude the reported `H2` (for example 0 to 0.001 for an `H2` of 0.65). Recompute every phylogenetic-signal interval from such a fit that was labelled `"profile"`, or that came from `confint()` without `method = "wald"` or `method = "bootstrap"`. These fits now get the delta-method Wald interval for the reported `H2`, labelled `"wald(numeric)"`, with a message saying so. When such a fit has no usable standard errors the call stops with an error that points to the bootstrap, where it used to return limits. `profile_phylo_signal()` stops with an error of class `gllvmTMB_phylo_signal_profile_unavailable` that points to `confint()`. Point estimates, and intervals asked for with `method = "wald"` or `method = "bootstrap"`, are unchanged. Separately, fits in which `phylo_indep(0 + trait | species)` and `indep(0 + trait | species)` are the only species-level terms now get a profile-likelihood interval and curve, with `H2` held exactly at each candidate value. This holds with or without site-level terms, with `unit` on the species column or not, and with `indep(..., common = TRUE)`. These fits used to get the Wald interval under the profile request, so their default interval changes too. A profile limit that cannot be found is `NA`, with a warning that gives the reason. If a refit shows that the fitted model is not at its maximum, for example because it never left its starting values, all limits are `NA`. With `indep(..., common = TRUE)` the likelihood can have several maxima, and a better solution can still be missed, so limits there are not guaranteed to be exact. With few species, limits from maximum likelihood cover too rarely: in a small simulation with 40 species (339 datasets), 95% intervals held the true value in 79% to 94% of datasets. For Gaussian fits `REML = TRUE` largely repairs this (95% to 98.5% on the same data, from a separate REML likelihood for one trait at a time), and more species help only slowly (see `?profile_ci_phylo_signal`).
+
+* `extract_phylo_signal()` now warns (class `gllvmTMB_phylo_signal_omitted_term`) when the model has a `phylo_scalar()`, `(1 | species)` or species-level random-slope term, because the variance of such a term is not in `H2`. Point estimates are unchanged. No profile interval or curve is given for these fits: the interval is the labelled Wald one.
+
+* `column_coef()`, `phylo_coef()`, `animal_coef()`, `kernel_coef()` and
+  `spatial_coef()` are now the recommended way to give each Gaussian response
+  column its own random intercept or slope. The older `slope()`, `phylo_slope()`,
+  `animal_slope()`, `kernel_slope()` and `spatial_slope()` still work, without a
+  warning. The formula keyword grid article and the help pages show the matching
+  new call for each. Keep `rho = 1` when you replace `phylo_slope()` or
+  `kernel_slope()`, because the new helpers estimate `rho` otherwise. For other
+  families, and for groups that are not the response columns, keep using
+  `phylo_slope()` or `animal_slope()` with a grouping column on the right. The
+  errors for wide `traits()` data now say to write a common fixed slope as
+  `shared(x)` (refs #1277).
+
+* `model.frame()`, `terms()`, `model.matrix()` and `df.residual()` now work on
+  `gllvmTMB()` fits. The frame has one row per response cell the fit used,
+  and holds the fixed effects only: no offset, weights or latent variables.
+  `df.residual()` is `nobs(fit)` minus the number of parameters, a convention
+  that ignores latent variables. Because it is no longer `NULL`, functions such
+  as `lmtest::coeftest()` now use a t test instead of a z test, so their
+  p-values are larger in small samples (refs #1900, refs #1901).
+
+* The message from `extract_Sigma()` about the link residual added to each trait
+  now lists one trait per line. It used to run the list together in one
+  paragraph. The returned values are unchanged (refs #1580).
+
+* Names that contain `{` or `}` no longer break messages. With a trait called
+  `a{b}`, `gllvmTMB()` could stop on a binary response and `extract_Sigma()`
+  could stop when it listed the link residuals, both with the error
+  "object 'b' not found". Other messages that quote a trait, level, column or
+  R error had the same fault. They now print the name as you wrote it.
+
+* When the tree given to `phylo_coef()` misses a trait, the error now names the
+  missing trait. It used to stop with "object 'helper' not found".
+
+* `block_V()` now stops when `sampling_var` contains an infinite value, which
+  used to give `Inf` and `NaN` entries in the covariance matrix. Drop such rows
+  before calling it (refs #2126).
+
+* When a missing fixed covariate stops a temporal `gllvmTMB()` fit, the error
+  now names the covariate and the first affected series and time. Fits that ran
+  before still run (refs #1866).
+
+* The `formula` column of `anova()` now shows the formula given to
+  `gllvmTMB()`, with a rank `d` shown as a number, instead of the fixed effects
+  only. Fits that differ only in rank can now be told apart. When ranks were
+  chosen for you, it shows the formula of the chosen fit, which can be worded
+  differently from yours. The test statistics are unchanged (refs #2011).
+
+* A malformed `pedigree =` in an `animal_*()` term now stops with the pedigree
+  error instead of reporting that `phylo_vcv` is missing. A fit whose
+  relationship matrix comes from another source, such as `phylo_vcv =`, still
+  runs as before (refs #1981).
+
+* The argument checks behind `extract_Gamma()`,
+  `predict_cross_covariance()` and `extract_coevolution_modules()` now say
+  what to pass; the first line of each error is unchanged (refs #1247).
+
+* Some `select_lv()` calls now stop with an error instead of choosing a rank.
+  This happens when the compared ranks were fitted by different methods
+  (Laplace, or quadrature with other nodes or another loading ridge), because
+  their information criteria are not comparable. It is common with binary
+  responses under the default settings. The
+  error lists the method of each rank. You can fit one rank that you choose
+  yourself, compare only the lower ranks that share a method with a smaller
+  `d_max`, or ask for quadrature without a ridge at every rank with
+  `gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)`, which is slow and can fail to
+  converge, above all from rank 3. `gllvmTMBcontrol(aghq = FALSE)` makes every
+  rank a Laplace fit, but on binary responses its loadings can become extremely
+  large, so check them first.
+  `criterion = "bic_sites"`, which `latent(d = "auto")` uses, already stopped on
+  such fits, but told you to check responses and unit identifiers. It now says
+  that the methods differ, or that a loading ridge or prior is the reason. The
+  result has a new element `engines` with the method of each rank.
+
+* **Changed results:** `temporal_indep()`, `temporal_dep()` and `temporal_latent()` terms in a formula now read their arguments as the function signatures say, including by position. Before, an unnamed argument was ignored, so `temporal_indep(0 + trait | series, time = t, "ou")` silently fitted AR1. Earlier fits written with an unnamed `"ou"` were AR1 and should be refitted. An unnamed time column and shortened argument names are now accepted, and an unknown argument now stops the fit instead of being ignored.
+
+* `select_lv()` called on a fitted model, or without `formula`, `data` or `d_max`, now stops with a message that names the argument and shows `select_lv(formula, data, d_max = ...)`. It used to give R's "argument is missing, with no default" (refs #2002).
+
+* `predictive_check(type = "stat_grouped")` now draws each simulated band on its own group. Bands could sit on another group's position when the group order differed from text order, for numeric ids and for factors, including the default grouping by trait when its levels are not alphabetical.
+
+* `bootstrap_Sigma()`, the other refits and `predict_missing(se_route = "boot")` now find objects used in the model formula where the original fit found them, for example `pw` in `I(x^pw)` defined inside your own function. Before, the refits failed, or silently used a same-named object from the global workspace.
+
+* `confint()` now stops with an error for fractional indices in `parm`, such as `"Lambda:1.9,1"`. They used to be cut to whole numbers, giving the interval for another element without a message.
+
+* `chibar2_pvalue()` now returns a finite p-value for very large `q` (1030 or more) instead of `Inf` or `NaN`. Results for ordinary `q` are unchanged.
+
+* `vcov(fit, corr = TRUE)` now gives `NA` in the row and column of a coefficient whose estimated variance is zero or negative. It used to show 1 on the diagonal, with `NaN` elsewhere in the row and a warning (refs #1943).
+
+* Starting values for models with several latent axes now keep every loading when two leading traits have almost identical loadings. This applies to the loading rotation and to the SVD restart; a small nonzero loading could be dropped before. Only starting values are affected.
+
+* `loading_profile()` now stops, with class `gllvmTMB_loading_profile_fixed_entry`, when `entries` names a fixed loading (pinned by `lambda_constraint` or fixed at zero by the model). It used to replace the fixed value with each grid value and so profile a different model. `entries = NULL` still skips fixed loadings.
+
+* Wald intervals for phylogenetic signal are now `NA` when the model cannot be evaluated on either side of an estimate. The derivative used to be taken as zero, which could give a falsely narrow interval. When only one side fails, a one-sided difference is used.
+
+* Hurdle negative binomial (GLLVModels.jl `fit_hurdle_nb_gllvm()`) is recorded as a known parity gap, not a supported mapping: Julia fits one shared NB2 size, `truncated_nbinom2()` fits one per trait, and the Laplace curvature differs. A skipped test, `test-parity-jonly-hurdle-nb-known-gap.R`, carries the reason (#2063).
+
+* A regression test matches GLLVModels.jl's hurdle Poisson fit using separate `binomial()` and `truncated_poisson()` fits. It checks the joint log-likelihood and the shared covariance, and the mapping covers only this case: one latent factor on the positive counts, a separate presence intercept for each trait, and Laplace integration (#2063).
+
+* When a fit has no standard errors, or only non-finite ones, the error from `vcov()`, `confint()`, `extract_communality()`, `extract_repeatability()`, `extract_phylo_signal()` and `suggest_lambda_constraint()` is now headed by a function you can call, not an internal helper such as `.confint_require_sdreport()`. For communality, proportion and phylogenetic-signal Wald intervals on a fit without standard errors, the message now also says to run `standard_errors(fit)` or to use `method = "bootstrap"` (refs #1580).
+
+* **Changed status:** a fit with a variance held exactly at its lower limit of zero now reads `"boundary"` in `fit$fit_health$convergence_status` when the optimiser converged. It used to read `"not_converged"`, because the gradient check counted the positive gradient that such a variance has at a valid optimum. This applies to the Psi variances of the exact two-kernel Gaussian route (`known_sigma_eps = 0`) and to any parameter held by a limit given in `optArgs`. Other variances (phylogenetic, spatial, unit level) are fitted on the log scale, have no limit at zero, and are not affected. The check now uses the gradient projected onto the limits, so `fit_health$max_gradient`, `sanity_multi()` and `check_gllvmTMB()` report that value, and the new `fit_health$active_bounds` names the parameters held by a limit. A parameter on a limit whose gradient points back into the allowed region still counts, so a fit that failed still reads `"not_converged"`. Estimates are unchanged.
+
+* `gllvmTMB()` now gives one warning (class `gllvmTMB_exact_copy_rows`) when rows of the data you supplied are exact copies of another row: the same value in every column, the same weights or trial counts if you gave `weights`, and the same value in every vector that the formula takes from outside the data. For wide `traits()` input the rows compared are the wide rows, before they are stacked, so two rows that agree in one trait and differ in another, or have it missing, are not copies. The copies are still fitted, each as a separate observation, and the warning lists the first rows. Replicated data do not warn: rows that differ in any column, such as a visit number, are not copies, and when any unit and trait holds two different response values, repeated rows are taken as replicates. Some real double entries are therefore not reported: a row entered twice in data that have a row-number column, or in data that also hold replicates. Nothing is checked when `known_V` is given, when a column is a matrix or a list, or when the coordinates of `mesh` are not columns of the data. `select_lv()` gives the warning once for the whole sweep. Functions that refit a fitted model do not repeat it: cross-validation, `loading_profile()`, `suggest_lambda_constraint()` and the two-Psi cross-checks. Estimates are unchanged (refs #1907, #1951).
+
+* `BIC()` and the `bic` column of `select_lv()` now take their sample size from the observed rows that enter the likelihood with positive weight. `nobs()` is unchanged: it counts every observed response, including a row with weight zero, and does not count a masked response. No current fit changes value, because the two counts differ only for an observed row with weight zero, and a fit with such a row on a non-binomial trait is still refused by `logLik()` and `BIC()` as a weighted objective. `aicc` in `select_lv()` keeps `nobs()` (refs #1905).
+
+* Fixed terms wrapped in `I()` that call a function from another package, such as `I(splines::ns(x, 2))`, now work in `gllvmTMB()` formulas. They used to stop with "use of NULL environment is defunct" (refs #1967).
+
+* `confint()` now warns that `link_residual` is ignored without evaluating the extra arguments, so the warning also appears when the value passed would itself fail. The intervals are unchanged (refs #1588).
+
+* When a phylogenetic term's species have the integer labels 1 to n and the tree or matrix has other names, the error now says how to line them up if the data came from `simulate_site_trait(Cphy = )`, where species `i` is row `i` of `Cphy`. `?simulate_site_trait` says the same. Which calls stop is unchanged (refs #1995).
+
+* **Changed results for Gaussian responses in tiny units, please refit:** when a term with one row per observation already takes up the residual (an `indep()` term at the observation level, or the default `latent()` when each unit has one observation per trait), the residual SD is fixed at 1/1000 of the SD of the response. It was never allowed below 1e-6. A Gaussian response with an SD below 1e-3 therefore got a larger residual than intended. With an SD near 1e-5 trait SDs could be a few per cent too small; near 1e-6 they could be far too small, or zero, with wrong correlations. The lower limit is gone for Gaussian traits, and the printed note gives the value used. Lognormal traits keep it, because their residual is on the log scale, so their fits do not change. Other fits do not change either. For a Gaussian response with an SD below 1e-3 every restart is now run twice, first in the units of the response and then in units of its SD, and the best converged restart is kept. This applies to maximum-likelihood fits with that fixed residual SD, only Gaussian traits, the default `nlminb()` optimiser and no bounds or `scale` of your own; `restart_history` marks the second set `"(sd units)"`. Before, some such fits stopped at a worse optimum with a success code or gave an error, and the result could differ between computers. The second set can only raise the log-likelihood, but where it does the estimates change, and these fits take longer. It does not make the result independent of the units: some models, mostly with a phylogenetic or kernel term, reach a higher log-likelihood in tiny units than the same data do at ordinary scale, because they start from different places. Models with a random slope in a `dep()` or `indep()` phylogenetic or spatial term, `phylo_scalar()`, a temporal term, a `latent()` term with `lv =`, or `REML = TRUE` get no second set, and their result can still depend on the units. If the optimiser reports a failure, the fit stops; the error says to divide the response by its SD. In maximum-likelihood fits with only Gaussian traits, a restart whose log-likelihood is higher than the model allows is no longer selected (#2050).
+
+* `betabinomial()` accepts only the logit link. The beta-binomial likelihood uses a logit mean, so `link = "cloglog"` stops in the constructor and, if a family object still carries that link, in `gllvmTMB()`. Both messages name `link = "logit"`. Binomial models can still use cloglog (refs #2052).
+* A covariance keyword written with empty brackets, such as `phylo_indep()`, `spatial_latent()` or `temporal_indep()`, now stops with an error that names the keyword and shows how to write it, instead of "subscript out of bounds". A first argument without a bar, such as `indep(unit)` or `dep(trait)`, is now reported under the keyword you wrote instead of an internal name such as `diag()` or `rr()` (refs #1960).
+
+* `extract_Sigma(level = "spatial")` on a fit with `spatial_indep(common = TRUE)`, `spatial_scalar()` or `spatial_unique()` now stops with a message that names that term and says where the field scale and the range are in `fit$report`, as it already did for `spatial_indep()`. It used to say only that the fit has no `spatial_latent()` term (refs #1934).
+
+* **Changed return value:** when the Hessian is not positive-definite (`pdHess = FALSE`), `confint(method = "wald")` for a parameter named by its `profile_targets()` label, such as `sigma_eps` or `Lambda_B_packed[2]`, now gives `NA` limits with a warning, as the fixed effects already do. It used to return finite limits without a warning. `confint(method = "profile")` for fixed effects and these parameters keeps its numbers and now warns (class `gllvmTMB_profile_nonpd_hessian`) that the fit should be checked (refs #1944).
+
+* **Changed status:** a random-slope fit (`phylo_*()`, `animal_*()` or `spatial_*()` with `1 + x`) that has an estimated correlation beyond 0.995 in absolute value between two of its random coefficients is now reported as a boundary fit: the correlation is named in `fit$fit_health$boundary_params` and `check_gllvmTMB()` gives a `WARN` row. If the optimiser converged, `convergence_status` is `"boundary"`; it used to be `"degenerate"` or `"converged"`. Estimates are unchanged (refs #1831).
+* `simulate_unit_trait()` and `simulate_site_trait()` now stop with a message that names the argument when the requested design has no rows, for example `n_sites = 0`. They used to fail with an unclear base R error (refs #2131).
+
+* `simulate_unit_trait()` now accepts one residual variance per trait in `sigma2_eps` and uses each trait's own value. It used to apply the first value to every trait, while the returned `truth` listed the whole vector. Any length other than 1 or `n_traits` is now an error. Results for a single value are unchanged (refs #2130).
+
+* `simulate_site_trait()` now adds exactly zero spatial effect to a trait whose `sigma2_spa` is zero. It used to add noise with a standard deviation of 1e-4. The random numbers are still drawn, so all other effects keep the same values for a given `seed` (refs #2129).
+
+* `?gllvmTMBcontrol` now says that the BFGS fallback does not help zero-inflated families, and which `fit_health` fields to judge such a fit by (refs #1808, #1330).
+
+* `?gllvmTMB` now describes `weights` correctly for non-binomial rows. They multiply each row's log-likelihood, as in `glmmTMB()`, not as in `lme4::lmer()`. The help no longer suggests `1 / variance` for unequal Gaussian variances, says what `sigma_eps` estimates, and says that with a latent or random term the scale of the weights changes the loadings and variances, so weights should have mean 1. Fits are unchanged (refs #1718).
+
+* **Changed behaviour:** `gllvmTMB()` now stops, with class `gllvmTMB_phylo_insufficient_species`, when a phylogenetic, animal or kernel term is fitted to data with only one species (or individual, or kernel level). The message names the term you wrote. With one level the shared effect is a constant for each trait and cannot be told apart from the trait intercepts, yet the fit used to report convergence (refs #1937).
+* Wald intervals for phylogenetic signal now use the exact chain-rule derivative of the signal instead of a fixed forward step. When a loading and the trait standard deviations were all near zero, the step was as large as the values themselves and the derivative could be wrong by many orders of magnitude, which gave far too wide or missing limits. Limits for ordinary fits can move by about 1e-6. Point estimates, bootstrap intervals and the closed-form two-component intervals are unchanged (refs #2137).
+
+* `Xcoef_fixed` now stops when a name matches more than one fixed-effect column, for example when level `y` of factor `f` and a numeric predictor `fy` both expand to `fy`. The error names the repeated column and asks you to rename one variable. Before, the zero went to the first matching column and the other stayed free, without a message. Calls whose names each match one column are unchanged (refs #2136).
+
+* `tidy(conf.int = TRUE)` with `effects = "cutpoint"` or `"ran_pars"` now returns `conf.low` and `conf.high` columns filled with `NA` and warns that no interval is available. The request used to be ignored without a message. The estimates, and `effects = "fixed"`, are unchanged (refs #2135).
+
+* **Changed return value:** Wald intervals for communality, from `extract_communality(ci = TRUE, method = "wald")` and `confint(parm = "communality:...")`, no longer treat an unavailable link residual as zero. A trait whose residual is `NA`, for example one with Poisson and cloglog binomial rows in an `isdm_sources()` fit, now gets `NA` for the estimate and both limits. An unsupported link stops with the named error from `link_residual_per_trait()`. Before, the interval described a different quantity, often close to 1. `link_residual = "none"` and the phylogenetic tier are unchanged (refs #2134).
+
+* **Changed return value:** a trait with no single link residual now gets `NA` for its variance, correlations and communality also when no trait in the fit has a non-zero residual, as in most `isdm_sources()` fits, where every trait has rows from two families. This applies to `extract_Sigma()`, `extract_Sigma_table()`, `extract_Omega()`, `extract_correlations()`, `extract_communality()`, `bootstrap_Sigma()`, `getResidualCov()`, `getResidualCor()`, the communalities in `summary()` and `gllvmTMB_diagnose()`, and the matching plots, all with the default `link_residual = "auto"`. Before, they warned that they return `NA` but returned the matrix without any link residual, while the Wald communality interval was `NA`. The same applies to a `student()` fit in which every trait has an estimated `df` of 2 or less, where the variance is not defined. For such fits, the default `plot(fit)` and `plot(fit, type = "correlation_ellipse")` draw the latent-scale correlations and say so in a message and in the subtitle. Standardised loadings stop with an error that names the alternative: this affects `plot_rotated_loadings()`, which draws them by default, and the `varimax_threshold` and `wald_retention` conventions of `suggest_lambda_constraint()`. Use `link_residual = "none"` for the latent-scale values, which are the numbers returned before. At the phylogenetic tier, communality intervals leave out the link residual, as before, so they can be finite where the point estimate is `NA`. The fit itself is unchanged (refs #2134).
+
+* `predict(newdata = )` and `forecast_temporal()` now replace an `est` column that is already in `newdata` with the computed values, and say so in a message. Before, `out$est` returned the incoming column: `predict(type = "response")` even applied the inverse link to it, so passing one `predict()` result back as `newdata` gave wrong values without a message (refs #2132).
+
+* `?simulate.gllvmTMB_multi` now says how right-censored `censored_poisson()` rows are simulated: each count is drawn from the uncensored Poisson and capped at the row's limit, so values below the limit are expected. The draws are unchanged (refs #1987).
+
+* **Changed behaviour:** `confint(method = "bootstrap")` on fixed effects, and on a direct variance or dispersion parameter such as `sigma_eps`, now stops with an error of class `gllvmTMB_fixef_bootstrap_not_implemented`. It used to print a note, ignore `nsim` and `seed`, and return the Wald interval. Use `method = "wald"` or `method = "profile"` for these parameters. The bootstrap for covariance matrices, including `parm = "Sigma_unit"`, is unchanged (refs #2073).
+
+* `simulate(fit, n = 2)` now stops with an error that says to use `nsim`, instead of R's "argument 2 matches multiple formal arguments" (refs #2046).
+
+* `simulate()` now returns `NA` on rows whose response was missing and masked under `missing = miss_control(response = "include")`, as `residuals()` already does. It used to draw a value there. Draws on observed rows are unchanged for the same `seed`. `predictive_check()` now leaves those rows out of its density, grouped-statistic and rootogram plots; it used to count them as observed zeros (refs #1941).
+
+* **Changed return value:** when the Hessian is not positive-definite (`pdHess = FALSE`), `summary()`, `vcov()` and `confint(method = "wald")` for fixed effects now give `NA` standard errors, covariances and limits with a warning, as `tidy()` already gave `NA`. They used to return finite numbers that are not reliable. Point estimates and `confint(method = "profile")` are unchanged (refs #2013).
+* `getLV()`, `extract_ordination()` and `ordiplot()` now stop with a clear message when the only latent term in the fit is `spatial_latent()`. Such a fit has spatial fields on the mesh, not a score for each unit. The message points to `extract_Sigma(fit, level = "spatial")` for the cross-trait spatial covariance and to `fit$report$Lambda_spde` for the loadings. Before, the first two returned `NULL` and `ordiplot()` reported "Not enough latent axes". `getLoadings()`, `extract_loadings()`, `extract_latent_scores()` and `ordination_uncertainty()` use the same extractor and stop in the same way. Fits that also have an ordinary `latent()` term are unchanged (refs #1976).
+
+* `gllvmTMBcontrol(REML = TRUE)` now stops with an error that says to pass `REML` to `gllvmTMB()`. It used to be ignored with a general warning about extra arguments, and the model was fitted by ML (refs #1910).
+
+* **Estimates change for some wide formulas.** `traits(...) ~ env` and `traits(...) ~ env + latent(...)` now follow the usual R intercept rule and fit one intercept per trait, the same model as `~ 1 + env`. The same holds for `traits(...) ~ latent(...)`. Before, `~ env` fitted no intercepts and `~ latent(...)` alone fitted one intercept shared by all traits, without a warning, so estimates, log-likelihoods and AIC from such calls differ from earlier versions. Formulas that already start with `1` or `0` are unchanged, and `~ 0 + env`, `~ env - 1` and `~ +0 + env` still fit no trait intercepts. A main effect of a `column_data` field, such as `traits(...) ~ pathway`, now stops as rank-deficient because the trait intercepts already contain it: write `~ 0 + pathway` for one mean per pathway. A wide response-column coefficient formula whose basis has an intercept, such as `traits(...) ~ column_coef(1 + x | trait)`, used to fit one common intercept and now stops, because the trait intercepts duplicate the random ones: the long formula `value ~ 1 + column_coef(1 + x | trait)` fits the earlier model (refs #1757).
+* `fit$report$eta` of an adaptive Gauss-Hermite (AGHQ) fit now includes each unit's latent contribution, so it equals the link-scale `predict(fit)` on the training rows. It used to hold only the fixed-effect part. Estimates, standard errors, log-likelihoods and `predict()` are unchanged. `fit$tmb_obj$report()$eta` still returns the fixed-effect part (refs #1925).
+
+* `extract_Sigma()` and `extract_correlations()` on `engine = "julia"` fits now return `NA` only for the correlations of a trait whose variance is zero or not finite, as TMB fits do. Previously one such trait could make the whole correlation matrix `NA`. The covariances are unchanged (refs #1477).
+* Fits that enter the AGHQ cap-1 stall recovery, including default binomial `latent()` fits sent there by `laplace_auto_refit`, now run faster. The recovery builds one tape that re-reads the quadrature points, instead of rebuilding the tape about `2 * length(par)` times for each gradient. The objective, the convergence rule and the estimates are unchanged (refs #2049).
+* With `missing = miss_control(response = "include")`, `gllvmTMB()` now ignores a missing or infinite weight on a row whose response is `NA`, as the default `"drop"` mode already did. This holds for long and `traits()` data and for every family, including binomial, where `weights` are trial counts; `gllvmTMB_wide()` with binomial trial counts and `NA` responses no longer stops either. A non-finite weight on an observed response is still an error (refs #2051).
+
+* `gllvmTMB()` now stops when every observed response has a weight of zero. Before, such a fit used no data but still reported convergence with an objective of 0. Fits in which only some weights are zero are unchanged (refs #1950).
+
+* `gllvmTMB()` now stops when a model with a `latent()`, `indep()` or `dep()` term on the `unit` factor is given `unit` levels that have no rows in `data`. The error names the levels and suggests `droplevels()`. Before, each such level counted as a unit and appeared in `getLV()` and `ordiplot()` with a score of zero. Models without such a term, units whose responses are all `NA`, and fits with `engine = "julia"` are unchanged (refs #1952).
+
+* `gllvmTMBcontrol(opt = ...)` now stops with an error that names `optArgs` and `optimizer`, instead of "argument 1 matches multiple formal arguments". Calls that worked before are unchanged (refs #1954).
+* **Changed estimate:** for non-Gaussian traits, `getResidualCov()`, `getResidualCor()`, `extract_residual_cov()` and `extract_residual_cor()` now include the per-trait link residual on the diagonal (for example pi^2/3 for a binomial logit trait), as `extract_Sigma()` and `extract_correlations()` do by default. A binomial `latent(d = 1)` fit used to give a correlation matrix of all ones from these functions. Use `extract_Sigma(link_residual = "none")` for the latent-scale matrix. Gaussian fits are unchanged, and so are `extract_Sigma_B()`, `extract_Sigma_W()`, `summary()` and the `sd_global` and `sd_local` rows of `tidy()`, which stay on the latent scale (refs #1980).
+
+* **Changed estimate:** for `ordinal_probit()` and `ordinal_logit()` traits, `predict(type = "response")` and `fitted()` now return the expected category on the 1 to K scale, computed from the fitted cutpoints, with or without `newdata`. They used to return `pnorm(eta)` or `plogis(eta)`, a number between 0 and 1 that is not a category quantity once K > 2. With `se.fit = TRUE` the standard error is the delta-method standard error of the expected category. `type = "link"` and `predict_missing()` are unchanged (refs #1949).
+* `fit$fit_health$convergence_status` is now `"boundary"`, and `converged` is `FALSE`, when an estimated negative-binomial or beta-binomial dispersion, or an estimated Student-t `df`, has run to the ceiling that `check_gllvmTMB()` already warned about, and when a unit-level latent term has only one unit. An objective that underflowed to zero is `"degenerate"`. For `nbinom1()` both ends of the dispersion are flagged: the upper end, and a dispersion near zero, where NB1 becomes Poisson (see the entry on the Poisson limit above). `boundary_params` names the parameters. For fits with any status other than `"converged"`, `logLik()`, and so `AIC()`, `BIC()` and `deviance()`, now warns (class `gllvmTMB_logLik_not_converged`) and still returns the same value; rank selection with `select_lv()` does not repeat the warning for every candidate. When `anova()` tests fixed-effect zeros that the larger model releases, it now withholds the p-value for these newly flagged boundary fits, as it did for other boundary fits. Estimates and standard errors do not change (refs #1908, #1914, #1916, #1924).
+
+* `predict()` and `fitted()` now honour `re.form` (the lme4 and glmmTMB spelling) as an alias of `re_form`, so `re.form = NA` returns population-level predictions. Previously it was ignored with a warning and the conditional predictions were returned. Supplying both spellings to `predict()` or `fitted()` is an error (refs #1911).
+
+* `predict(newdata = )` now keeps the unit and species labels supplied in `newdata` when a level was not in the training data, instead of returning `NA` for them. A message counts the rows with an unseen or missing unit level and says they get population-level predictions (zero unit effect), and the unit tiers are reported as re-added only when at least one row matches a training unit. A column that contains an unseen level is returned as character. The predicted values are unchanged (refs #1946).
+
+* `predict(newdata = )` on a fit with `phylo_latent(..., unique = TRUE)` now adds the shared phylogenetic effect and the per-trait phylogenetic effect one after the other, as the model does, instead of as one pre-summed term. Predictions on the training rows agree with `predict(fit)` to within floating-point rounding, as before; they change only at that level, near 1e-16 (refs #1138).
+
+* `predict(newdata = )` now re-adds the unit-level diagonal random-regression tier (`diag_B_slope`, the per-trait intercept and slope deviations of `unique(1 + x | unit)` and of the default `latent(1 + x | unit, d = K)`) instead of omitting it with a warning. With the shared `rr_B_slope` tier below, a default `latent(1 + x | unit, d = K)` fit now reproduces its fitted linear predictor on training rows to within floating-point rounding. A row whose slope covariate is missing is `NA`, and a row whose unit was not in the training data gets no contribution from the tier; if `newdata` lacks the slope column the tier is still named in the warning (refs #1138).
+
+* `predict(newdata = )` now re-adds the unit-level latent random-regression tier (`rr_B_slope`, from `latent(1 + x | unit, d = K)`) instead of omitting it with a warning. On training rows of a fit with `unique = FALSE` it reproduces the fitted linear predictor to within floating-point rounding. A row whose slope covariate is missing is `NA`, and a row whose unit was not in the training data gets no contribution from the tier; if `newdata` lacks the slope column the tier is still named in the warning (refs #1138).
+* Refusal messages for temporal models in `gllvmTMB()` and in `predict(newdata = )` now name the keyword you wrote (`temporal_indep()`, `temporal_dep()` or `temporal_latent()`) instead of always `temporal_latent()` (refs #1921, #1922).
+
+* A long formula written the wrong way round, such as `0 + trait ~ x`, now stops with an error that says to put the response column on the left of `~`, in `gllvmTMB()` and `screen_gllvmTMB()`. It used to report "All response rows are missing" (refs #2001).
+
+* A namespace-qualified covariance keyword on the formula RHS (for example `gllvmTMB::phylo_latent(...)`) now stops with a message to write the unqualified keyword instead of failing with an opaque `the condition has length > 1` parser error (refs #2056).
+
+* `select_lv(ranks = )`, `gllvmTMB(rank_candidates = )` and `d = "auto"` with structured sources now warn once when an information criterion could not compare every candidate. The warning names the candidates left out and why, and says that the choice is among the remaining candidates only, or that no rank was chosen. Before, the choice was only marked `provisional`, or missing, in the result. The warning also says when the reason is the automatic quadrature refit of `gllvmTMB()`, which is common with binary responses. The chosen ranks and the returned values are unchanged.
+
+* `gllvmTMB(missing = "include")` now stops with a message pointing to `miss_control(response = "include")` instead of "$ operator is invalid for atomic vectors". `missing = NULL` still means the default (refs #1912).
+
+* `gllvmTMB()` now names the wrong argument when a covariance keyword or a family is passed by position after the formula, for example "`unit_obs` must be a single column name", instead of failing with an opaque coercion error (refs #1906).
+
+* `weights = wt` now works in `gllvmTMB()` (long and `traits()` data), `screen_gllvmTMB()` and `ridge_path()` when `wt` is a column of `data`, as in `glmmTMB()`. The expression is evaluated in `data` first, so a column now takes precedence over a variable of the same name in the calling environment (refs #1920, #1940).
+* **Changed return value:** `fitted()` on a native `gllvmTMB()` fit now returns a numeric vector of fitted values in training-data row order, as `stats::fitted()` methods usually do, instead of a data frame. `fitted(fit)$est` no longer works: use `fitted(fit)`, or `predict(fit)` for the table with row identifiers. With `se.fit = TRUE` the standard errors are in the `"se.fit"` attribute. The fitted values and `predict()` are unchanged (refs #1919).
+
+* `getLoadings(rotate = "none")` now prints its rotation hint once per dataset, loading shape and level in an R session, instead of on every call. A second model on the same data with the same loading shape does not repeat the hint, even if its predictors differ. The loadings are unchanged (refs #1953).
+
+* `?gllvmTMBcontrol` now says which gradient `aghq_grad_tol` and `aghq_grad_tol_rel` check: the one with the quadrature points held fixed in the ordinary adaptation loop, and the full AGHQ objective's gradient after a cap-1 stall recovery or in the direct solver. Fits are unchanged (refs #1776).
+
+* Help for `extract_Sigma()`, `extract_repeatability()`, `bootstrap_Sigma()` and `extract_residual_split()` now uses the scale names of de Villemereuil et al. (2016). `link_residual = "none"` gives latent-scale summaries. `link_residual = "auto"` gives liability-scale summaries for binomial, ordinal and multinomial traits; for Poisson, negative binomial, Gamma, Tweedie and Beta traits it adds a distribution-specific variance approximation. No number changes (refs #1276).
+
+* `pedigree_to_A()` and `pedigree_to_Ainv_sparse()` now name how to build a
+  valid three-column pedigree when the input is too narrow, and duplicate-ID
+  refusals from `pedigree_to_A()` name how to fix the table (refs #1247).
+
+* `gllvmTMB_check_consistency()` now checks whether the template can simulate
+  before it checks `n_sim`. The template currently cannot, so every fit gives
+  the "simulation not available" error at once, instead of first asking for a
+  larger `n_sim`. The `n_sim` error names a replicate count larger than the
+  fit's number of fixed parameters, for when simulation is available
+  (refs #1859, #1878).
+
+* The note printed when the default between-unit Psi is skipped no longer names internal parameters (`theta_diag_B[t]`, `s_B`), and it names only the kind of trait that was skipped (for example "2 categorical-contrast traits") instead of listing binary, categorical-contrast and ordinal traits together. A fit that skips more than one kind keeps the combined wording. The warning for an explicit `indep()` on single-observation ordinal traits also drops the internal names. Which traits get a between-unit Psi is unchanged (refs #1580).
+* `engine = "julia"` can now fit NB1 (`nbinom1()`) and per-trait ordinal
+  (`ordinal_logit()`, `ordinal_probit()`) models with fixed-effect covariates,
+  as point fits only. This is opt-in through
+  `control = gllvmTMBcontrol(julia_bridge = TRUE)`. The default is `FALSE`, so
+  existing calls still refuse these fits. In one simulated data set per family,
+  the ordinal log-likelihoods and slopes matched the native TMB fit. The NB1
+  log-likelihood was 0.23 lower than the TMB fit, with one trait's dispersion
+  at the Poisson limit in Julia. Confidence intervals for these fits, and
+  binomial probit or cloglog models with covariates, remain unavailable on the
+  Julia engine (refs #488, #1842).
+* Right-censored `censored_poisson()` rows stay finite when the linear predictor is very negative. The log probability used to underflow there, and the objective and its gradient became `NaN`. Results at ordinary means and for uncensored rows are unchanged (refs #1748).
+
+* `censored_poisson()` now stops when a right-censoring limit is not a finite whole number. A fractional limit such as 2.5 was accepted before, although it is not a possible count. Use the next whole number up instead (refs #1748).
+
+* `compare_loadings()` now reports `NA`, infinite or zero-column loadings with
+  its own messages, and still accepts logical matrices. For communality
+  intervals, `extract_communality()` does the same for an `NA` confidence level
+  and `confint()` for an `NA` or infinite bootstrap `nsim` (refs #2099).
+
+* The message for unavailable Wald intervals on a total covariance from
+  `confint()` now names `dep()` or `latent()` according to that tier's own term,
+  and suggests `profile_ci_total_variance()` only when the tier has a
+  unique-variance part (refs #2014).
+
+* Printing a column subset of an `anova()` table now shows the columns that were
+  kept instead of failing, and says when the row notes on its p-values were
+  dropped (refs #2012).
+
+* `simulate()` now warns when it receives an argument it does not use, such as
+  `family =`, instead of ignoring it silently. The extra argument is not
+  evaluated and the draws are unchanged (refs #2004).
+
+* `predict(newdata = )` and `simulate(newdata = )` now use the fitted random
+  effects when some or all of the unit-level or within-unit diagonal effects
+  are fixed, as for single-trial binomial traits. Before, the values were `NA`
+  when every trait was of that kind. In a mixed-family fit with only some such
+  traits they were wrong for every trait, sometimes with no warning. Please rerun
+  any `newdata` predictions or simulations from such fits. If the fitted
+  effects cannot be read, both functions now stop instead of using zeros
+  (refs #1982).
+
+* Fixed-effect calls written with a namespace, such as `splines::ns(x, 2)` or
+  `stats::poly(x, 2)`, no longer stop with "the condition has length > 1".
+  Unsupported helpers written that way, such as `mgcv::s()` and
+  `survival::strata()`, are refused by name (refs #1966).
+
+* `link_residual_per_trait()` now stops with a named error when a trait uses an unsupported binomial link or a Poisson/Beta family off the log/logit links that define link-residual variance. Supported pairs are unchanged numerically; only the former `NA` or silent logit/log fallback now errors (refs #1864).
+
+* `gllvm_julia_setup()` now starts Julia in one resolved Julia environment
+  that holds GLLVModels.jl, RCall and Suppressor. Unless `julia_project`
+  names one, it builds the environment once per checkout and Julia version
+  under `tools::R_user_dir("gllvmTMB", "cache")`, which needs `julia` on
+  `PATH` or `julia_home`; relying only on JuliaCall to find Julia is now an
+  error. A build that failed is retried at the next setup. Before, Julia
+  started in the default environment and could fail to precompile shared
+  dependencies (for example `UndefVarError: laplacecdf`). On Linux, setup now checks
+  before Julia starts that Julia's own `libunwind` is preloaded. Without
+  the preload R can crash with a segmentation fault, so setup stops and
+  prints the `export LD_PRELOAD=...` line to run before starting R.
+  `options(gllvmTMB.julia_check_libunwind = FALSE)` skips this check.
+  On Linux, Julia processes that R starts for this setup no longer see library
+  folders from `LD_LIBRARY_PATH` that hold a system `libzstd`; with Julia 1.13
+  the build could otherwise fail to unpack the package registry. If the build
+  fails, the error shows the output from the first Julia error and the path of
+  a log file with all of it (refs #2159).
+
+* `gllvm_julia_fit()` now refuses a Gaussian fit when `mask` has any `FALSE`
+  cell, as `gllvmTMB(engine = "julia")` already did. The Julia bridge fixes
+  each trait intercept at its observed mean instead of estimating it jointly,
+  so the result was not the maximum-likelihood fit. Use `engine = "tmb"` for
+  Gaussian data with missing responses. All-`TRUE` masks and masks for other
+  families work as before (#488).
+
+* `aghq_psi_profile()` shows the likelihood cost of fixing one trait's
+  unique variance in a complete unpenalised rank-one Poisson AGHQ fit.
+  Direct integration checked the profiles on three simulated panels.
+  The diagnostic reports likelihood differences without confidence intervals.
+
+
+* A Gaussian `spatial_indep()` fit whose range and field scales never left their
+  starting values, with a likelihood equal to the model without a spatial field,
+  now reports `convergence_status = "not_converged"`. `check_gllvmTMB()` adds a
+  failing `spatial_no_field_plateau` row. Estimates and the log-likelihood do not
+  change. The check covers unweighted ML fits with an identity link in which the
+  spatial field, with separate or shared (`common = TRUE`) trait variances, is
+  the only random effect. It does not detect a poor fit whose spatial scales did
+  move.
+
+* Explicit AGHQ node counts now support a single ordinary rank-one
+  `latent(..., unique = TRUE)` block in complete Poisson log-link panels
+  with at least three traits, unit weights, and unconstrained parameters.
+  Nested quadrature estimates shared loadings and trait-specific variances.
+  Direct integration checks the likelihood on a small example. Standard
+  errors and intervals are unavailable for this experimental point fit.
+
+* Documented a known limitation for `ordinal_probit()` and `ordinal_logit()`: with integer-coded responses, when the highest ordinal category has no observations, K is taken from the largest observed code and no fit-time warning is given (unlike empty intermediate categories). Supply a factor with all its levels to get the warning, and merge unused top categories before fitting (refs #1397).
+
+* `check_gllvmTMB()` and `fit$fit_health` now flag an ordinal fit in which two adjacent cutpoints coincide, for example because an intermediate category was never observed. The flag, `boundary_ordinal_cutpoint`, is raised when a cutpoint log-increment falls below `log(sd_thresh)` (about -9.2), and it also covers the `mi()` cumulative-logit cutpoints. Such fits used to pass every check with an increment standard error near 9500. They now have `fit_health$convergence_status = "boundary"` and `converged = FALSE`, and the `boundary_flags` row shows WARN. Flagged fits are no longer eligible for the automatic warm restart, so estimates can differ slightly when the first optimiser run stopped with a gradient of 0.01 or more. An unobserved top category of an integer-coded response is still not detected (refs #1397).
+
+* `fit$fit_health$pd_hessian`, `sanity_multi()` and `check_gllvmTMB()` no longer report a positive-definite Hessian when TMB returns `pdHess = TRUE` but every fixed-effect variance is non-finite. They now agree with `vcov()` and `confint()`, which already refuse such a fit. These fits are also no longer eligible for the automatic warm restart (refs #1903).
+
+* `suggest_lambda_constraint(convention = "varimax_threshold")` and `"wald_retention"` (the default recommendation of `suggest_lambda_constraints()`) now warn when the suggested matrix leaves a trait with no estimated loading. Those conventions pin in the varimax frame, while `gllvmTMB()` holds loadings above the diagonal at 0, so a trait pinned at 0 on its own axis and left free only on a later axis got no shared loading at all, and the fit still reported `convergence = 0`. The warning names a column order that keeps every loading estimable when one exists. The returned matrix is unchanged. `confirmatory_lambda()` warns in the same case (refs #1585).
+
+* The data-informed svd restart now also runs when `lambda_constraint` fixes some unit-level loadings. It fills only the free loadings, pinned values are unchanged, and it is kept only when it converges to a lower objective, so such fits can now reach a better optimum with different estimates (refs #1585).
+
+* `indep(..., common = TRUE)` and `scalar()` on the `cluster` and `cluster2` slots now estimate one shared trait variance at that grouping. They were previously accepted and then fitted as one variance per trait, so existing fits of this form will give different estimates, a different log-likelihood and fewer degrees of freedom. `extract_Sigma()` returns the shared value on every diagonal entry. Default `indep()` at those slots still estimates a separate variance per trait, and multinomial traits still refuse `common = TRUE` there. For these pooled fits, `confint()` on `Sigma_cluster` or `Sigma_cluster2` returns `NA` for the Wald and profile bounds, because one parameter does not line up with the per-trait diagonal (refs #2083).
+
+* `vcov(fit, corr = TRUE)` returns the correlation matrix of the fixed-effect estimates. The argument was previously ignored and the covariance matrix came back. The default is unchanged, and coefficients held fixed through `Xcoef_fixed` stay `NA`. Variational fits (`integration = "va"`) do not support `corr` and still return the covariance matrix (refs #1943).
+
+# gllvmTMB 0.9.3
+
+* `select_lv()` previews rank comparison across named covariance sources.
+  The rank-selection guide shows the supported model and scoring combinations.
+  An information-criterion choice from an incomplete grid is provisional.
+  Blocked cross-validation requires a finite score for every candidate and fold
+  before it selects a model (#2140).
+
+* Adaptive Gauss–Hermite quadrature (AGHQ) uses a fully adapted gradient
+  for eligible complete rank-two Bernoulli logit panels with unpenalised
+  loadings. It warm-starts the latent mode solve within each optimiser
+  run and retries from zero if the warm solve errors (#2139, #2148).
+  The solver remains experimental. Reported Wald intervals use the
+  package's existing curvature, and inference calibration remains partial.
+
+* `gllvmTMB()` and `select_lv()` now accept crossed named kernels for Poisson,
+  NB1, NB2 and beta-binomial responses with their default links. Each kernel is
+  fixed and uses its own grouping column. Models need trait intercepts and ranks
+  zero or one with trait-specific source variances. Poisson and NB2 accept three
+  or more crossed kernels; NB1 and beta-binomial accept two. NB1, NB2 and
+  beta-binomial rank selection needs complete responses. The rank-selection
+  guide shows one simulated example for each family, so check your own fits and
+  folds before relying on a selected rank.
+
+* `select_lv()` and `gllvmTMB()` (through `rank_candidates`) take four new
+  arguments for rank selection with named covariance sources:
+  `gaussian_restarts`, `count_restarts`, `nb1_restarts` and `site_groups`.
+  The three restart arguments are off by default, so no comparison changes
+  unless you turn one on. Each refits a candidate from extra starting values,
+  using only the training groups of each fold: `gaussian_restarts` for two
+  fixed kernels with Gaussian blocked cross-validation, `count_restarts` for
+  masked repeated NB1 and zero-inflated NB2 blocked cross-validation, and
+  `nb1_restarts` for masked NB1 with two named kernels. `site_groups` gives one
+  site label per row, so `criterion = "bic_sites"` can count sites when the
+  kernels are crossed; `select_lv()` refuses it elsewhere.
+
+* `simulate(newdata = ...)` draws Poisson counts for ordinary latent
+  Poisson fits and matches new-data traits by their fitted labels (#2031).
+
+* The rank-selection article now has one table of the response families,
+  covariance-source layouts and scores that the named-source `select_lv()`
+  accepts in R and in the Julia package GLLVModels.jl, with each unavailable
+  combination marked. It also states that the optional restarts
+  (`gaussian_restarts`, `count_restarts`, `nb1_restarts`, `delta_restarts`) are
+  off by default, that the default can pick a different rank from Julia on the
+  shared count examples and can withhold a winner on simulated Gaussian data,
+  and how far the second-mask comparisons reach. The table also records that R
+  takes COM-Poisson blocked CV for two fixed kernels at one
+  grouping. This table and the restarts change no default.
+
+* The legacy `select_lv()` sweep flags ranks whose likelihood plateaus. Its
+  table gains `logLik_gain`, the increase in `logLik` over the best smaller
+  rank that fitted (`Inf` for the smallest rank; negative when the higher rank
+  fitted worse), and `rank_saturated`, `TRUE` only when a higher rank's
+  `logLik` is within numerical precision of that best smaller-rank value, so
+  the extra axis adds no empirical support. A higher rank that fits clearly
+  worse is not flagged. A saturated rank also raises a new default-on warning
+  of class `gllvmTMB_select_lv_rank_saturated`. Saved results created before this
+  diagnostic can still be printed (refs #1989).
+
+* `select_lv()` and `gllvmTMB()` gain `delta_restarts = TRUE`, an optional
+  training-only restart for masked delta Gamma blocked-CV rank comparisons.
+  It applies to the rank-one phylogenetic, rank-zero ordinary candidate: the
+  default fit competes with two fits started from the lower-rank training
+  fits, and a restart replaces it only if the training log likelihood rises by
+  more than 1e-8. Every attempt is listed in `restart_attempts`. The default is
+  `FALSE` and leaves every score unchanged. The restarts use `nlminb`, so a
+  `control` that sets another optimizer is refused, and the option cannot be
+  combined with `count_restarts`, `nb1_restarts` or `gaussian_restarts`. On the
+  recorded masked fixture the option makes the R and Julia selectors agree on
+  both omission patterns (both select (0,0), largest fold-score gap 0.047).
+
+* Wald intervals for phylogenetic signal include the shared phylogenetic
+  variance in paired latent and diagonal models (#2118).
+  `loading_profile()` references the fitted objective and reports an
+  unavailable bound when the profile grid does not bracket it (#2119).
+
+* Fit recorded cover proportions with `tab(delta)` or `zi_tab(delta)` in
+  native TMB Laplace models. Both accept recorded zeros and ones and provide
+  analytic conditional quantile residuals. `zi_tab()` estimates an extra-zero
+  probability for each trait. That probability can be weakly identified when
+  many zeros are expected under rounding alone. `zitab()` is a
+  compatibility alias.
+
+* `confint()` now offers parametric bootstrap percentile limits for direct Psi variances on complete-data exact-zero paired Gaussian fits. It preserves zero draws and reports failed refits. Coverage remains unverified.
+
+# gllvmTMB 0.9.2
+
+* Summaries of predictor-informed `latent(..., lv = ~ x)` fits show the
+  fitted trait intercept beside the induced slopes or factor contrasts on the
+  response link scale. The native engine and the R-to-Julia bridge use their
+  existing fitted baselines. `extract_lv_effects()` keeps its existing output.
+
+* `confint()` can profile one named Psi variance at a time on the exact paired Gaussian route. It returns the variance-scale limits and a status for each side. The chi-square reference cutoff has not been calibrated for boundary fits.
+
+* `confint()` now provides pointwise Wald intervals for named-kernel covariance and Ψ targets on the exact paired Gaussian route. It withholds bounds for affected Ψ boundary targets and requires a positive-definite fitted Hessian. Interval coverage remains uncalibrated.
+
+# gllvmTMB 0.9.1
+
+* Fix the GCC 16 installation warning when TMB constructs three-dimensional
+  arrays on x86-64 Linux.
+
+# gllvmTMB 0.9.0
+
+* An opt-in prior table now supports Normal and Student-t priors for supported
+  coefficients, Gamma priors for supported natural-scale random-effect SDs,
+  and LKJ priors for supported correlations. Named `unique_variance` targets
+  can use Gamma priors on natural Psi SDs when the native TMB fit route admits
+  them. Unsupported estimator and model combinations, including MSPL Psi
+  priors, are refused explicitly.
+
+* `phylo_*()` bar markers with an omitted `cluster`, as in `phylo_latent(0 + trait | taxon, tree = tree)` or `phylo_unique(1 + x | taxon, tree = tree)`, now group by the column on the right of the bar when it is in `data`, matching an explicit `cluster = "taxon"`. Previously the fit used a placeholder `species` column and checked the tree against that. A bar column missing from `data`, or `phylo_*()` terms that name different columns with `cluster` omitted, stop with a message naming the column or asking for one `cluster`. An explicit `cluster` is unchanged, and `kernel_*()` and `animal_*()` bar forms keep their existing behaviour (refs #1766).
 
 * `estimator = "mspl"` fits with `binomial("cloglog")` no longer stop with "The LA-MSPL objective failed its penalty-off decomposition check" at low prevalence and many units. For a 0 response, the MSPL cloglog kernel held log(1 - p) constant once eta fell below log(1e-4), so the inner Laplace solve could not settle and the objective depended on where that solve started. It now uses log(1 - p) = -exp(eta) for every eta, which is the ML formula. Cloglog MSPL estimates can shift slightly wherever a 0 response has eta below log(1e-4). Logit and probit MSPL fits and all ML fits are unchanged (refs #1020).
 * `simulate()` now stops when the stored per-row binomial trial-count vector length does not match the model rows, and `engine = "julia"` fits refuse a `N` matrix that is not traits x units. Correctly sized trial counts are unchanged (refs #1865).
@@ -11,7 +525,7 @@
 * `family = "gaussian"` with `temporal_latent()` now builds the same family object as `family = gaussian()`. The temporal gate read `family$family` before character names were resolved, so the call stopped with `$ operator is invalid for atomic vectors`. Other single-name character families use that same lookup. `family = gaussian()` and `family = gaussian` are unchanged (refs #1804).
 
 * On the TMB engine, two named Gaussian `kernel_latent(..., unique = TRUE)` terms can retain separate trait-specific diagonals when a known positive observation-error SD is supplied through `known_sigma_eps`, observation weights are positive, and the observed same-trait kernel patterns pass a separation check. Mixed-family and Julia-engine requests are not admitted. Unsupported requests now stop rather than silently dropping a diagonal. This check does not guarantee precise component estimates: known-truth investigations have shown poor recovery in some settings, and interval calibration remains unvalidated. Unconditional simulation and simulation with new data are not yet supported for multiple named kernels; conditional prediction on new data is also unavailable.
-* `temporal_indep()` and `temporal_dep()` parser refusals now name the keyword that was used. The shared temporal parser had been hard-coded as `temporal_latent()`, so a two-trait `temporal_indep()` fit said `temporal_latent() requires at least three traits.` The three-trait rule itself is unchanged (refs #TBD).
+* `temporal_indep()` and `temporal_dep()` parser refusals now name the keyword that was used. The shared temporal parser had been hard-coded as `temporal_latent()`, so a two-trait `temporal_indep()` fit said `temporal_latent() requires at least three traits.` The three-trait rule itself is unchanged.
 
 * `predict(newdata = )` now stops when the fitted `cluster2` column is absent and a `diag_cluster2` random effect would be re-added. It used to return the fixed-effects-only prediction without naming the omission. `re_form = ~0` still returns that fixed-effects prediction (#1788).
 
@@ -24,10 +538,6 @@
 * `predict(newdata = )` now stops when the fitted unit column is absent and unit-level random effects would be re-added. It used to return the fixed-effects-only prediction while reporting that those random effects had been re-added. `re_form = ~0` still returns that fixed-effects prediction, and an unseen level of a unit column that is present is unchanged (#1782).
 * An uncalled family constructor (`family = gaussian`, the function) is now called once at the start of `gllvmTMB()`, before the wide/traits rewrite and before the `temporal_latent()` and response-column-coefficient gates. It used to stop in the multinomial-expansion scan with `cannot coerce type 'closure' to vector of type 'character'`, or later with `object of type 'closure' is not subsettable` on `temporal_latent()`, or with a Gaussian-only refusal on `column_coef()`. `family = gaussian()` is unchanged. `family = "gaussian"` still fits on paths that already accepted a character family. An uncalled `multinomial` is still expanded before the fit. A constructor that cannot be called with its defaults stops with a message asking for `gaussian()` or a character name (#1781).
 
-* The get-started regression scans for issues #1327 and #1328 now read `README.md` and `vignettes/gllvmTMB.Rmd` through the shared package-source resolver, so they run under `R CMD check` instead of skipping when those files are only in `00_pkg_src`. No fitted model, likelihood, or reported number changes (#1778).
-
-* Source scans of `src/`, `R/`, `man/`, and the shipped vignette now find those files when `R CMD check` runs the tests from `*.Rcheck/tests/testthat`, and they stop if a file is missing instead of skipping. No fitted model, likelihood, or reported number changes (#1770).
-
 * The latent-rank documentation regression scan (`test-latent-d-identifiable-range-doc.R`) still checks `vignettes/gllvmTMB.Rmd` under `R CMD check` (that file is in the built tarball) and fails if it is missing. The two pkgdown article sources under `vignettes/articles/` skip with a clear message when they are absent (`.Rbuildignore` excludes that directory from the tarball). The article scan still runs in a source checkout. No assertion was relaxed (#1770).
 * An AGHQ fit whose adaptation loop stalls at cap 1, where every backtracked step of the frozen-node surrogate raises the honest AGHQ objective, now tries to descend that objective before giving up (#1746). The surrogate's gradient leaves out how the adaptation point moves with the parameters. So the measured gap to the honest gradient, a central finite difference of the re-adapted objective, is added to the surrogate. A step is kept only if it lowers the honest objective. The fit is reported `converged` only if the honest gradient meets the unchanged `aghq_grad_tol` / `aghq_grad_tol_rel`. Otherwise it is still reported as stalled, now with the honest gradient. Tolerances, the acceptance rule and the multi-start ranking are unchanged. On the binomial runaway cell used by the runaway-warning tests, the default Laplace auto-refit had converged or stalled depending on round-off: it converged at the usual optimisation level and stalled under the coverage build. It now converges in both, at a point 1.7e-4 lower on the penalised objective, with parameters within 0.006 of the previous fit. Recovery after a cap-1 stall can add up to three capped inner-optimiser runs, each with one central-difference true-gradient evaluation, plus backtracking honest-objective evaluations.
 * `kernel_indep(unit, K = K)` and `kernel_latent(unit, K = K)` now fit when `cluster` is omitted. The grouping column named in the kernel term is used, which is the one-grouping layout in the keyword-grid article. The same rule applies to one bare `kernel_dep()`, `kernel_unique()`, or `kernel_scalar()` term. Previously the fit built a placeholder `species` column and checked `K` against it, and the error named `phylo_vcv` and told you to supply a tree. A `K` that still does not match that grouping names `K` and the grouping column. An explicit `cluster` is unchanged, including the replicated `kernel_latent()` example (`unit = "obs"`, `cluster = "site"`). Two kernel terms that name different grouping columns, with `cluster` omitted, still stop and ask for one `cluster`. Phylogenetic `phylo_*()` checks are unchanged (#1752).
@@ -38,19 +548,6 @@
 * `gllvmTMB()` now refuses `Inf` and `-Inf` in the observed response or in fixed-effect predictors before optimisation, naming the response or design column and giving a next step, instead of failing inside `nlminb`/`TMB` with `NA/NaN/Inf in 'y'` or `foreign function call`. Missing (`NA`) responses are still dropped; `NaN` responses are still treated as missing; the existing `NA in the fixed-effect design matrix` and finite-`weights` checks are unchanged (#1751).
 * An estimated Tweedie power stays inside about 1.000006 and 1.999994. The stored parameter is mapped smoothly onto that interval, so the fit can still move and the gradient does not drop to zero. TMB's density does not match the tweedie package, and then becomes non-finite, once the power gets closer to 1 or 2. A free fit that finishes within 1e-5 of either end warns once (class `gllvmTMB_tweedie_p_boundary`) and names the estimate and that end. If the fitted dispersion is below 0.1, that warning also says TMB's Tweedie density accuracy degrades there. A power fixed with `tweedie(p = ...)` inside that same interval is stored on the same map and comes back unchanged. A fixed power outside the interval, and still strictly between 1 and 2, is kept at the nearer end. The fit warns once (class `gllvmTMB_tweedie_p_clamp`) with the requested power, the power used, and those two ends. Laplace, MSPL and the variational engine use that fixed value. Powers of 1 or below, or of 2 or above, are still refused. In: estimated and fixed powers on the Laplace, MSPL-weight, and variational paths, for dispersion at least 0.1 on the checked grid of means and responses. Partial: dispersion below 0.1, where the series inside TMB's density is truncated and the boundary warning says so (#1365).
 * `logit_p_tweedie` is no longer a logit. A saved value of that parameter, a profile or confidence interval built from it, or a `start_from` fit from before this change is read on the smooth power map and is not the old power `1 + plogis(theta)`.
-
-* The extra `"svd"` start of a default `latent()` fit (#1331) no longer replaces the default start's fit when its lower objective comes with a runaway loading (largest per-trait loading at least 25 times the typical one) that the default fit does not have. On `psych::sat.act` (Gaussian, probit and ordinal-probit traits, `d = 2`) that restart reached an ordinal loading of 25.4 and a Laplace logLik 325 units above the quadrature value, so the returned fit had a logLik of -3831 instead of -4130. The restart history says why the restart was not selected (#1713).
-* `extract_Sigma()` on a `kernel_latent()` tier without `unique = TRUE` now says the kernel tier is latent-only and suggests `kernel_latent(..., unique = TRUE)`; it used to suggest a `phylo_latent()` refit and mention a "phylo-equivalent engine path". `summary()` on a `latent(..., unique = FALSE)` fit prints its latent-only note once per call instead of three times, and the note no longer reads as if `unique = FALSE` were the default (#1580).
-
-* `simulate_site_trait(seed =)` and `simulate_unit_trait(seed =)` restore the caller's random-number state on exit, including on error. A given seed still gives the same simulated data. Tests that draw from the global RNG after a seeded call must set their own seed (#1602).
-
-* VA optimizer polishing retains an already qualified start when a nearly tied candidate fails the existing gradient health rule; the rejected candidate remains in the optimizer record. This does not change the health threshold or establish uncertainty calibration.
-
-* Optional `gllvmTMBcontrol(fixed_effect_priors = ...)` adds normal priors to named fixed intercepts and slopes independently of `loading_ridge`. `fixed_effect_priors()` constructs explicit logit/probit latent-reference scales for already standardized predictors. No fixed-effect prior is added by default. Initial support is ordinary unit-tier `latent()`/`indep()` Gaussian or binomial logit/probit native Laplace models with complete observations. Eligible latent models can request AGHQ; the combined route has a rank-one probit reference check and its interval coverage is unvalidated. Ineligible AGHQ requests can fall back to Laplace with a warning; inspect `fit$aghq$used` and `fit$aghq$converged`. A non-converged AGHQ fit warns. `dep()`, structured sources and other estimators are rejected. Estimates are MAP points with local approximate posterior curvature; profile, bootstrap and prediction-SE intervals remain unavailable. See the worked binary-priors article.
-
-
-* **Default change:** `gllvmTMBcontrol()` now defaults to `n_init = 3` (was 1). A default fit tries the default start, two jittered restarts and, when applicable, an SVD restart, and selects among eligible starts, so default fit time rises and some fits land on a better optimum than before. The extra starts are drawn under a fixed internal seed and do not touch the session random-number stream, so default fits are reproducible and leave `.Random.seed` unchanged. `n_init = 1L` removes the jittered restarts; also set `svd_start = FALSE` when applicable to use a single start. `engine = "julia"` still refuses only an explicit `n_init > 1` (#1331).
-* The `sigma_eps` auto-suppress note no longer names `indep(0 + trait | ...)` when the per-row diagonal is the folded Psi of `latent(..., unique = TRUE)` or a legacy `unique()` term. It now names the grouping and those two forms generically (part of #1580).
 
 * **Default change (#1389, maintainer decision 31 Oct 2026): `gllvmTMB()` now attempts an AGHQ refit automatically when the Laplace-accuracy audit fires.** When the Laplace logLik is more than `laplace_warn_thresh` (default 2) units above the marginal likelihood at the fitted parameters, the model is refitted with 9-node adaptive Gauss-Hermite quadrature (`aghq = 9`). The AGHQ fit is returned only if the refit uses AGHQ and converges; otherwise the Laplace fit is retained. A successful returned refit records provenance in `fit$laplace_auto_refit`. This knowingly reverses the 2026-07-28 decision that AGHQ ships opt-in: an eligible flagged Laplace fit now triggers a refit attempt. The audit's scope is unchanged (Laplace fits whose only random block is the between-unit latent block, `d` 1 to 3, within the work cap), so most fits are unaffected. The refit takes the `aghq = 9` defaults, including the default loading ridge (`tau = 2`), so `logLik()` on it carries the existing penalised-fit warning. **The refit keeps the loading ridge on purpose** (an explicit ridge, `aghq_ridge` or `loading_ridge`, is the documented way to opt out of the refit; the refit itself uses the `aghq = 9` default). `getLoadings()`, `getLV()`, `extract_ordination()`, `extract_loadings()`, `rotate_loadings()` and `ordiplot()` work on the returned fit: it now stores the conditional modes of the unit scores (`fit$aghq$z_B_mode`) and they are read from there, so the scores are modes at the AGHQ-estimated parameters, not quadrature posterior means. Score uncertainty (`ordination_uncertainty()`, `getLV(se = TRUE)`, `ordiplot(ellipse = TRUE)`) is not available on an AGHQ fit and now says so with a classed error; use `laplace_auto_refit = FALSE` for it. Conditional `fitted()`, `predict()`, `residuals()` and `simulate()` use fitted latent modes; they do not average over latent-score uncertainty. To keep the plain Laplace fit, pass `gllvmTMBcontrol(laplace_auto_refit = FALSE)` (the warning is then given as before). The refit is also skipped when `aghq`, `aghq_ridge` or `loading_ridge` is set explicitly, `optimizer_passes > 1`, `warn_runaway = FALSE` or `laplace_warn_thresh = FALSE`; if the AGHQ refit fails or does not converge, the Laplace fit is returned with a message. Bootstrap refits never auto-refit, so replicates keep the estimator of the fit they resample.
 * `gllvmTMB()` now warns at fit time when the Laplace logLik is more than 2 units above the marginal likelihood it approximates, as on a probit two-factor fit that was 67 units too high with every other check passing. It runs the `laplace_accuracy` audit of `check_gllvmTMB()` (same scope: Laplace fits with a between-unit latent block of `d` 1 to 3, same work cap) at the end of the fit. The threshold is `gllvmTMBcontrol(laplace_warn_thresh = 2)`; `FALSE` or `warn_runaway = FALSE` turns it off (#1389).
@@ -77,6 +574,75 @@
 * `engine = "julia"` now stops on `REML = TRUE`, a non-`NULL` `lambda_constraint` and a non-`NULL` `known_V` (class `gllvmTMB_julia_unsupported_arg`) instead of silently ignoring them (#1347).
 * `engine = "julia"` now also stops on `cluster2`, `phylo_vcv`, `phylo_tree`, `mesh` and `missing = miss_control(predictor = "model")` (class `gllvmTMB_julia_unsupported_arg`), and on non-default `d_B`, `d_W`, `init_strategy`, `start_method`, `aghq` and `aghq_ridge` in `gllvmTMBcontrol()` (class `gllvmTMB_julia_unsupported_control`). These were accepted and never reached GLLVModels.jl (#1347).
 * `offset()` now admits a nonzero offset on `binomial(cloglog)` rows (change of support, e.g. `log(area)`), not only on count families and not only inside an integrated `isdm_sources()` fit. `binomial(logit)` and `binomial(probit)` still refuse a nonzero offset (#946).
+* `gllvmTMB_check_consistency()` now stops with a "simulation not available"
+  error when the template cannot simulate new responses (it currently cannot),
+  instead of returning `"information_matrix_singular"`, and stops with an error
+  naming the parameter count when `n_sim` is not larger than it. Its help page
+  now describes `$marginal_bias`, `$joint_p_value` and `estimate` as TMB
+  defines them (#1582).
+* `suggest_lambda_constraint()` and `suggest_lambda_constraints()` gain `unit_obs` to name the within-unit column on the formula path (default `"site_species"`, as in `gllvmTMB()`), and their no-term errors name the level as `"unit"` / `"unit_obs"` (#1587).
+* `check_gllvmTMB()` no longer reports `boundary_flags` as `PASS` "none" while a `boundary_phi_*` dispersion-ceiling row is `WARN`: the summary row now turns `WARN` and names those rows. `print(fit)` also points to `gllvmTMB_diagnose(fit)` when the optimiser did not converge cleanly (#1351).
+* `?compare_dep_vs_two_psi` and `?compare_indep_vs_two_psi` now say a flag means the two fits disagree, not that the paired model failed, and that the default `threshold = 0.10` is not calibrated (#1571).
+* `compare_dep_vs_two_psi()` and `compare_indep_vs_two_psi()` now return `lrt`, a one-row likelihood-ratio test of the paired fit against the refit (`chi2`, `df`, `p_value`, plus both log-likelihoods). The refit contains the paired fit for `dep`; for `indep` the paired fit is the larger model. `rel_disagreement` and `flag` are unchanged and remain descriptive. The chi-square reference is approximate at the boundary (#1571).
+* `compare_dep_vs_two_psi()` and `compare_indep_vs_two_psi()` now also return `boundary`, a list with `joint` and `alt` boundary flags for the paired fit and the refit, and print a note when either fit sits on a boundary: the likelihood-ratio `p_value` is unreliable there even when `pdHess` is `TRUE` (#1732).
+* `loading_profile()` and `loading_ci(method = "profile")` now refit the model
+  they profile: `unit_obs`, `REML` and `control` (including `loading_ridge`)
+  are kept, so a `unit_obs`-tier profile no longer returns an all-`NA` curve and
+  ridged and REML fits are profiled on their own objective. A valid call no
+  longer warns once per loading or prints alias notices, failed refits are
+  reported with the first error, and `level = "B"` / `"W"` are accepted as
+  documented (#1584).
+* `predict()` and `fitted()` no longer return the internal `species = "placeholder"` column on fits without a species/cluster grouping, nor the auto-generated `.family_wide_` column on wide mixed-family fits (#1406).
+
+# gllvmTMB 0.8.0
+
+* `y ~ 0 + trait` now stops with a message naming the factor when that factor has only one level, instead of `contrasts can be applied only to factors with 2 or more levels`. The same data with `y ~ 1` still fits. A trait with two or more levels is unchanged (#1783). `screen_gllvmTMB()` records the same classed warning and flags the fixed-effect design without aborting the screen.
+
+* The get-started regression scans for issues #1327 and #1328 now read `README.md` and `vignettes/gllvmTMB.Rmd` through the shared package-source resolver, so they run under `R CMD check` instead of skipping when those files are only in `00_pkg_src`. No fitted model, likelihood, or reported number changes (#1778).
+
+* Source scans of `src/`, `R/`, `man/`, and the shipped vignette now find those files when `R CMD check` runs the tests from `*.Rcheck/tests/testthat`, and they stop if a file is missing instead of skipping. No fitted model, likelihood, or reported number changes (#1770).
+
+* The latent-rank documentation regression scan (`test-latent-d-identifiable-range-doc.R`) still checks `vignettes/gllvmTMB.Rmd` under `R CMD check` (that file is in the built tarball) and fails if it is missing. The two pkgdown article sources under `vignettes/articles/` skip with a clear message when they are absent (`.Rbuildignore` excludes that directory from the tarball). The article scan still runs in a source checkout. No assertion was relaxed (#1770).
+* An AGHQ fit whose adaptation loop stalls at cap 1, where every backtracked step of the frozen-node surrogate raises the honest AGHQ objective, now tries to descend that objective before giving up (#1746). The surrogate's gradient leaves out how the adaptation point moves with the parameters. So the measured gap to the honest gradient, a central finite difference of the re-adapted objective, is added to the surrogate. A step is kept only if it lowers the honest objective. The fit is reported `converged` only if the honest gradient meets the unchanged `aghq_grad_tol` / `aghq_grad_tol_rel`. Otherwise it is still reported as stalled, now with the honest gradient. Tolerances, the acceptance rule and the multi-start ranking are unchanged. On the binomial runaway cell used by the runaway-warning tests, the default Laplace auto-refit had converged or stalled depending on round-off: it converged at the usual optimisation level and stalled under the coverage build. It now converges in both, at a point 1.7e-4 lower on the penalised objective, with parameters within 0.006 of the previous fit. Recovery after a cap-1 stall can add up to three capped inner-optimiser runs, each with one central-difference true-gradient evaluation, plus backtracking honest-objective evaluations.
+* `latent(..., d = )` now refuses logical values, negative ranks, missing values, vector ranks, and rank symbols or expressions that evaluate to those values, using the same parser message as fractional literals (`d = 0`, `d = 2.9`). Valid whole-number ranks, including variables such as `k <- 2` in the formula environment, are unchanged (#1750).
+* `phylo_latent()`, `animal_latent()`, `kernel_latent()` and `spatial_latent()` apply the same `d` validation during formula desugar (including augmented `phylo_latent()` bars), reusing the #1750 helper (#1762).
+* `make_mesh()` now stops with a dedicated error when some coordinates fall outside the mesh triangulation (for example because `cutoff` is too large), naming how many locations are outside and suggesting a smaller `cutoff` or a larger mesh extent. Hand-assembly hints for malformed `A_st` objects are unchanged (#1753).
+* An estimated Tweedie power stays inside about 1.000006 and 1.999994. The stored parameter is mapped smoothly onto that interval, so the fit can still move and the gradient does not drop to zero. TMB's density does not match the tweedie package, and then becomes non-finite, once the power gets closer to 1 or 2. A free fit that finishes within 1e-5 of either end warns once (class `gllvmTMB_tweedie_p_boundary`) and names the estimate and that end. If the fitted dispersion is below 0.1, that warning also says TMB's Tweedie density accuracy degrades there. A power fixed with `tweedie(p = ...)` inside that same interval is stored on the same map and comes back unchanged. A fixed power outside the interval, and still strictly between 1 and 2, is kept at the nearer end. The fit warns once (class `gllvmTMB_tweedie_p_clamp`) with the requested power, the power used, and those two ends. Laplace, MSPL and the variational engine use that fixed value. Powers of 1 or below, or of 2 or above, are still refused. In: estimated and fixed powers on the Laplace, MSPL-weight, and variational paths, for dispersion at least 0.1 on the checked grid of means and responses. Partial: dispersion below 0.1, where the series inside TMB's density is truncated and the boundary warning says so (#1365).
+* `logit_p_tweedie` is no longer a logit. A saved value of that parameter, a profile or confidence interval built from it, or a `start_from` fit from before this change is read on the smooth power map and is not the old power `1 + plogis(theta)`.
+
+* The extra `"svd"` start of a default `latent()` fit (#1331) no longer replaces the default start's fit when its lower objective comes with a runaway loading (largest per-trait loading at least 25 times the typical one) that the default fit does not have. On `psych::sat.act` (Gaussian, probit and ordinal-probit traits, `d = 2`) that restart reached an ordinal loading of 25.4 and a Laplace logLik 325 units above the quadrature value, so the returned fit had a logLik of -3831 instead of -4130. The restart history says why the restart was not selected (#1713).
+* `extract_Sigma()` on a `kernel_latent()` tier without `unique = TRUE` now says the kernel tier is latent-only and suggests `kernel_latent(..., unique = TRUE)`; it used to suggest a `phylo_latent()` refit and mention a "phylo-equivalent engine path". `summary()` on a `latent(..., unique = FALSE)` fit prints its latent-only note once per call instead of three times, and the note no longer reads as if `unique = FALSE` were the default (#1580).
+
+* `simulate_site_trait(seed =)` and `simulate_unit_trait(seed =)` restore the caller's random-number state on exit, including on error. A given seed still gives the same simulated data. Tests that draw from the global RNG after a seeded call must set their own seed (#1602).
+
+* VA optimizer polishing retains an already qualified start when a nearly tied candidate fails the existing gradient health rule; the rejected candidate remains in the optimizer record. This does not change the health threshold or establish uncertainty calibration.
+
+* Optional `gllvmTMBcontrol(fixed_effect_priors = ...)` adds normal priors to named fixed intercepts and slopes independently of `loading_ridge`. `fixed_effect_priors()` constructs explicit logit/probit latent-reference scales for already standardized predictors. No fixed-effect prior is added by default. Initial support is ordinary unit-tier `latent()`/`indep()` Gaussian or binomial logit/probit native Laplace models with complete observations. Eligible latent models can request AGHQ; the combined route has a rank-one probit reference check and its interval coverage is unvalidated. Ineligible AGHQ requests can fall back to Laplace with a warning; inspect `fit$aghq$used` and `fit$aghq$converged`. A non-converged AGHQ fit warns. `dep()`, structured sources and other estimators are rejected. Estimates are MAP points with local approximate posterior curvature; profile, bootstrap and prediction-SE intervals remain unavailable. See the worked binary-priors article.
+
+
+* **Default change:** `gllvmTMBcontrol()` now defaults to `n_init = 3` (was 1). A default fit tries the default start, two jittered restarts and, when applicable, an SVD restart, and selects among eligible starts, so default fit time rises and some fits land on a better optimum than before. The extra starts are drawn under a fixed internal seed and do not touch the session random-number stream, so default fits are reproducible and leave `.Random.seed` unchanged. `n_init = 1L` removes the jittered restarts; also set `svd_start = FALSE` when applicable to use a single start. `engine = "julia"` still refuses only an explicit `n_init > 1` (#1331).
+* The `sigma_eps` auto-suppress note no longer names `indep(0 + trait | ...)` when the per-row diagonal is the folded Psi of `latent(..., unique = TRUE)` or a legacy `unique()` term. It now names the grouping and those two forms generically (part of #1580).
+
+* **Default change (#1389, maintainer decision 31 Oct 2026): `gllvmTMB()` now attempts an AGHQ refit automatically when the Laplace-accuracy audit fires.** When the Laplace logLik is more than `laplace_warn_thresh` (default 2) units above the marginal likelihood at the fitted parameters, the model is refitted with 9-node adaptive Gauss-Hermite quadrature (`aghq = 9`). The AGHQ fit is returned only if the refit uses AGHQ and converges; otherwise the Laplace fit is retained. A successful returned refit records provenance in `fit$laplace_auto_refit`. This knowingly reverses the 2026-07-28 decision that AGHQ ships opt-in: an eligible flagged Laplace fit now triggers a refit attempt. The audit's scope is unchanged (Laplace fits whose only random block is the between-unit latent block, `d` 1 to 3, within the work cap), so most fits are unaffected. The refit takes the `aghq = 9` defaults, including the default loading ridge (`tau = 2`), so `logLik()` on it carries the existing penalised-fit warning. **The refit keeps the loading ridge on purpose** (an explicit ridge, `aghq_ridge` or `loading_ridge`, is the documented way to opt out of the refit; the refit itself uses the `aghq = 9` default). `getLoadings()`, `getLV()`, `extract_ordination()`, `extract_loadings()`, `rotate_loadings()` and `ordiplot()` work on the returned fit: it now stores the conditional modes of the unit scores (`fit$aghq$z_B_mode`) and they are read from there, so the scores are modes at the AGHQ-estimated parameters, not quadrature posterior means. Score uncertainty (`ordination_uncertainty()`, `getLV(se = TRUE)`, `ordiplot(ellipse = TRUE)`) is not available on an AGHQ fit and now says so with a classed error; use `laplace_auto_refit = FALSE` for it. Conditional `fitted()`, `predict()`, `residuals()` and `simulate()` use fitted latent modes; they do not average over latent-score uncertainty. To keep the plain Laplace fit, pass `gllvmTMBcontrol(laplace_auto_refit = FALSE)` (the warning is then given as before). The refit is also skipped when `aghq`, `aghq_ridge` or `loading_ridge` is set explicitly, `optimizer_passes > 1`, `warn_runaway = FALSE` or `laplace_warn_thresh = FALSE`; if the AGHQ refit fails or does not converge, the Laplace fit is returned with a message. Bootstrap refits never auto-refit, so replicates keep the estimator of the fit they resample.
+* `gllvmTMB()` now warns at fit time when the Laplace logLik is more than 2 units above the marginal likelihood it approximates, as on a probit two-factor fit that was 67 units too high with every other check passing. It runs the `laplace_accuracy` audit of `check_gllvmTMB()` (same scope: Laplace fits with a between-unit latent block of `d` 1 to 3, same work cap) at the end of the fit. The threshold is `gllvmTMBcontrol(laplace_warn_thresh = 2)`; `FALSE` or `warn_runaway = FALSE` turns it off (#1389).
+* `Beta()` fits now stop when an observed response lies within 1e-12 of 0 or 1 (for example `y = 1e-16`), not only at exactly 0 or 1, and the error names the offending rows of `data` (class `gllvmTMB_response_support`). Such values were silently clamped to `[1e-12, 1 - 1e-12]` inside the likelihood. Part of #1485: the clamp itself in the TMB template remains.
+* A phylo keyword `vcv =` that disagrees with the global `phylo_vcv =` now stops with class `gllvmTMB_phylo_vcv_conflict` instead of dropping the in-keyword matrix when the dimensions match (#1372).
+* The default between-unit Psi of `latent(unique = TRUE)` is now kept for a single-trial binary trait whenever some (trait, unit) cell has more than one 0/1 row, as it already was for replicated ordinal traits. Replicated Bernoulli rows identify a per-unit variance. Psi is still skipped when every cell has one row. The skip note now states that condition and no longer points to `indep()`, which cannot be combined with `latent()` (#1591).
+* `confirmatory_lambda()` no longer applies `+1` anchors by default (`anchors = NA`, zeros only). A `+1` anchor is an extra restriction on unit-variance latent axes, not a scale choice; anchors, including `anchors = NULL` auto-picking, are now an explicit opt-in. The `pin_top_one` convention of `suggest_lambda_constraint()` is documented the same way. `check_gllvmTMB()` no longer reports `near_zero_B_loading` / `near_zero_W_loading` for a diagonal loading fixed by `lambda_constraint`. Part of #1585: varimax-frame pins from `suggest_lambda_constraint()` and the svd restart under a mapped `theta_rr_B` remain open.
+* `predict(newdata = )` now re-adds the `cluster2` diagonal tier (`diag_cluster2`), so `predict(fit, newdata = <training rows>)` equals `predict(fit)` exactly on a fit carrying it, instead of omitting it with a warning. The tiers still omitted (`equalto`, the `*_slope` blocks, the phylogenetic and SPDE slope blocks, kernel) are still named in the warning (part of #1138).
+* `extract_repeatability()` (Wald and bootstrap), `bootstrap_Sigma(what = "ICC")` and `extract_ICC_site()` now add the estimated Gaussian (or lognormal) observation residual `sigma_eps^2` to the within-unit variance. With replicate rows inside a `unit_obs` record the reported repeatability was `v_B / (v_B + v_W)` and left measurement error out of the denominator, which inflated it (0.54 / 0.62 / 0.75 against a true 0.3 on the issue's data). Fits with one row per record fix `sigma_eps` near zero and are unchanged (#1569).
+* The refusal for a slope-only term over a grouping column (`indep(0 + x | species)`, `latent(0 + x | species)`, a bare `(0 + x | species)`) no longer says to fit one covariate per term. It now names the route that fits, `animal_slope(x | species, A = A)` or `phylo_slope(x | species, tree = tree)` on a copy of the trait column, and the keyword-grid article documents that idiom (#1161). Phylogeny on the trait covariance `Sigma` is a separate, still open piece.
+* `compare_loadings()` now matches rows by trait name when both matrices have row names (reordering `Lambda_a` to `Lambda_b`) and stops when the two row-name sets differ; unnamed input is still matched by position. `ridge_path()` sorts `tau` before refitting, so its rows and printed table run from the strongest penalty to the weakest, and no longer repeats the `extract_communality()` note once per `tau` (#1590).
+* The once-per-session note for a species-level phylogenetic term plus `indep(0 + trait | species)` at `unit != species` no longer names `phylo_indep(species)` when you wrote `phylo_latent(..., unique = TRUE)`, no longer recommends `indep()` to a call that already uses it, and no longer prints internal slot names (`q_sp`, `p_it + q_it`). With the `unit != cluster` refusal (#1645) and the alt-refit warning rewording (#1679), this completes #1572.
+* `extract_coevolution_modules()` now standardises the within-lineage blocks by the total covariance (shared plus the per-trait `Psi` diagonal) instead of the shared part alone. Standardising by the shared blocks gave singular values of exactly 1 whenever `d` was at most the number of traits per lineage. The singular values are now below 1 for a tier whose `Psi` is estimated above zero (for example `kernel_latent(..., unique = TRUE)`); a latent-only tier still returns 1 and the trait loadings are the informative output. The return documentation and the example say so (#1570).
+* `simulate()` now redraws the SPDE spatial fields of `spatial_indep()`, `spatial_scalar()` and `spatial_latent()` (including its unique companion) from the fitted precision, instead of reusing the fitted field. Simulate-based intervals on those fits no longer rest on a conditional draw that understates between-unit variability. Slope-augmented SPDE fits still fall back to conditional simulation with a warning; the `simulate()` and `bootstrap_Sigma()` documentation no longer lists `phylo_diag` as unredrawn, which it already was. Part of #750 (a coverage study on a structured-Sigma scenario is still open).
+* `vcov()` on a fit with no standard errors no longer suggests `method = "profile"`, which it does not accept. `extract_Sigma(part = "shared")` and `part = "unique"` no longer print that a link residual was added when that residual is only applied to `part = "total"` (#1580).
+* An explicit `indep()` or `diag()` on single-observation ordinal traits is mapped off, with a warning, under the same identifiability gate as the default between-unit Psi. One observation per (trait, unit) cannot separate that diagonal from the fixed threshold scale (#1574).
+* Bootstrap wrappers keep `nsim = 500`. That default no longer warns that it is too small. The warning names `nsim`, and the `profile_ci_total_variance()` hint is shown only when the bootstrap asks for Sigma diagonals. `bootstrap_Sigma()` still warns when `n_boot` is below 999 (#1576).
+* `compare_dep_vs_two_psi()` and `compare_indep_vs_two_psi()` pass the stored phylogeny inside the generated `phylo_*()` keyword. The refit no longer prints the global `phylo_vcv` / `phylo_tree` deprecation (#1568).
+* `engine = "julia"` now stops on `REML = TRUE`, a non-`NULL` `lambda_constraint` and a non-`NULL` `known_V` (class `gllvmTMB_julia_unsupported_arg`) instead of silently ignoring them (#1347).
+* `engine = "julia"` now also stops on `cluster2`, `phylo_vcv`, `phylo_tree`, `mesh` and `missing = miss_control(predictor = "model")` (class `gllvmTMB_julia_unsupported_arg`), and on non-default `d_B`, `d_W`, `init_strategy`, `start_method`, `aghq` and `aghq_ridge` in `gllvmTMBcontrol()` (class `gllvmTMB_julia_unsupported_control`). These were accepted and never reached GLLVModels.jl (#1347).
+* The `gllvmTMB()` offset documentation now states that a nonzero offset is also accepted on the `binomial(cloglog)` arm inside an integrated `isdm_sources()` model (a change of support); no behaviour change (#946).
 * `gllvmTMB_check_consistency()` now stops with a "simulation not available"
   error when the template cannot simulate new responses (it currently cannot),
   instead of returning `"information_matrix_singular"`, and stops with an error

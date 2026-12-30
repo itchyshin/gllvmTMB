@@ -336,22 +336,34 @@ julia_bridge_matrix_to_long <- function(Y) {
   df
 }
 
+## Three correlated traits with real extra variation. In counts without any, the
+## NB dispersion runs to the Poisson limit, and in an evenly spaced positive
+## sequence the Gamma shape runs to infinity; the engine then rightly reports no
+## finite Wald interval for it. Refs #1477.
+julia_dispersed_data <- function() {
+  withr::local_seed(1477L)
+  n <- 120L
+  names <- list(paste0("sp", 1:3), paste0("site", seq_len(n)))
+  eta <- c(0.8, 1.1, 1.4) + outer(c(0.7, 0.6, 0.5), stats::rnorm(n))
+  as_y <- function(x) matrix(x, nrow = 3L, dimnames = names)
+  p <- stats::plogis(eta - 1)
+  list(
+    count = as_y(stats::rnbinom(length(eta), mu = exp(eta), size = 1.2)),
+    beta = as_y(stats::rbeta(length(eta), p * 8, (1 - p) * 8)),
+    gamma = as_y(stats::rgamma(length(eta), shape = 4, rate = 4 / exp(eta))),
+    ## NB1: variance is mu * (1 + 2), so the size is proportional to the mean.
+    ## 60 sites, because the engine took 3 minutes for one fit with all 120.
+    count_nb1 = as_y(
+      stats::rnbinom(length(eta), mu = exp(eta), size = exp(eta) / 2)
+    )[, 1:60]
+  )
+}
+
 julia_grouped_dispersion_cases <- function() {
-  y_count <- matrix(
-    c(1, 3, 2, 4, 5, 2, 3, 6, 4, 7, 5, 8, 2, 1, 4, 3, 5, 6, 7, 4, 8, 6, 9, 7),
-    nrow = 2L,
-    dimnames = list(c("sp1", "sp2"), paste0("site", 1:12))
-  )
-  y_beta <- matrix(
-    seq(0.12, 0.88, length.out = 24L),
-    nrow = 2L,
-    dimnames = dimnames(y_count)
-  )
-  y_gamma <- matrix(
-    seq(0.5, 3.0, length.out = 24L),
-    nrow = 2L,
-    dimnames = dimnames(y_count)
-  )
+  dispersed <- julia_dispersed_data()
+  y_count <- dispersed$count
+  y_beta <- dispersed$beta
+  y_gamma <- dispersed$gamma
   list(
     nb2 = list(
       Y = y_count,
@@ -361,17 +373,17 @@ julia_grouped_dispersion_cases <- function() {
       public = function(x) 1 / sqrt(x),
       phi = function(x) 1 / x,
       native_report = "phi_nbinom2",
-      native_loglik_tolerance = 1e-3
+      native_loglik_tolerance = 1e-6
     ),
     nb1 = list(
-      Y = y_count,
+      Y = dispersed$count_nb1,
       family = nbinom1(),
       engine_family = "nb1",
       parameter = "phi",
       public = identity,
       phi = NULL,
       native_report = "phi_nbinom1",
-      native_loglik_tolerance = 1e-3
+      native_loglik_tolerance = 1e-6
     ),
     beta = list(
       Y = y_beta,
@@ -381,7 +393,7 @@ julia_grouped_dispersion_cases <- function() {
       public = function(x) 1 / sqrt(x),
       phi = NULL,
       native_report = "phi_beta",
-      native_loglik_tolerance = 5e-3
+      native_loglik_tolerance = 1e-6
     ),
     gamma = list(
       Y = y_gamma,
@@ -390,40 +402,27 @@ julia_grouped_dispersion_cases <- function() {
       parameter = "alpha",
       public = function(x) 1 / sqrt(x),
       phi = NULL,
-      native_report = "sigma_eps",
-      native_loglik_tolerance = 1e-3,
-      native_report_length = 1L,
-      expected_group_id = c(1L, 1L)
+      native_report = "phi_gamma",
+      native_loglik_tolerance = 1e-6
     )
   )
 }
 
 julia_response_mask_cases <- function() {
-  y_count <- matrix(
-    c(1, 3, 2, 4, 5, 2, 3, 6, 4, 7, 5, 8, 2, 1, 4, 3, 5, 6, 7, 4, 8, 6, 9, 7),
-    nrow = 2L,
-    dimnames = list(c("sp1", "sp2"), paste0("site", 1:12))
-  )
+  dispersed <- julia_dispersed_data()
+  y_count <- dispersed$count
+  y_beta <- dispersed$beta
+  y_gamma <- dispersed$gamma
   y_binary <- matrix(
     c(0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 0),
     nrow = 2L,
-    dimnames = dimnames(y_count)
-  )
-  y_beta <- matrix(
-    seq(0.12, 0.88, length.out = 24L),
-    nrow = 2L,
-    dimnames = dimnames(y_count)
-  )
-  y_gamma <- matrix(
-    seq(0.5, 3.0, length.out = 24L),
-    nrow = 2L,
-    dimnames = dimnames(y_count)
+    dimnames = list(c("sp1", "sp2"), paste0("site", 1:12))
   )
   y_ordinal <- matrix(
     c(1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4),
     nrow = 2L,
     byrow = TRUE,
-    dimnames = dimnames(y_count)
+    dimnames = list(c("sp1", "sp2"), paste0("site", 1:12))
   )
   list(
     poisson = list(
@@ -445,7 +444,7 @@ julia_response_mask_cases <- function() {
       placeholder = 0
     ),
     nb1 = list(
-      Y = y_count,
+      Y = dispersed$count_nb1,
       family = nbinom1(),
       engine_family = "nb1",
       placeholder = 0
@@ -708,7 +707,12 @@ test_that("Julia bridge capability ledger marks admitted CI rows explicitly", {
   )
   expect_false("lognormal" %in% caps$family)
   expect_equal(caps$family[caps$fit_no_x], caps$family)
-  expect_equal(caps$family[caps$fixed_effect_X], .GLLVM_JULIA_X_FAMILIES)
+  expect_equal(caps$family[caps$fixed_effect_X], .gllvm_julia_x_families_admitted(FALSE))
+  caps_optin <- gllvm_julia_capabilities(julia_bridge = TRUE)
+  expect_equal(
+    caps_optin$family[caps_optin$fixed_effect_X],
+    .GLLVM_JULIA_X_FAMILIES
+  )
   expect_equal(
     caps$family[caps$predictor_informed_lv],
     .GLLVM_JULIA_XLV_FAMILIES
@@ -828,10 +832,10 @@ test_that("Julia bridge capability drift is explicit and gate-labelled", {
   expect_false("cbind_binomial" %in% drift$capability)
 
   future_julia <- julia_caps
-  future_julia$fixed_effect_X[future_julia$family == "nb1"] <- TRUE
+  future_julia$fixed_effect_X[future_julia$family == "binomial_probit"] <- TRUE
   future_drift <- .gllvm_julia_capability_drift(julia_caps = future_julia)
   expect_true(any(
-    future_drift$family == "nb1" &
+    future_drift$family == "binomial_probit" &
       future_drift$capability == "fixed_effect_X" &
       future_drift$status == "unregistered"
   ))
@@ -848,6 +852,41 @@ test_that("Julia bridge capability drift is explicit and gate-labelled", {
       overclaim$direction == "r_broader_than_julia" &
       overclaim$status == "unregistered"
   ))
+})
+
+test_that("the recorded Julia-only bridge gaps are gaps in R and are recognised (#488)", {
+  recorded <- .gllvm_julia_expected_capability_drifts()
+  key <- c("family", "capability", "direction")
+  expect_equal(anyDuplicated(recorded[key]), 0L)
+  expect_true(all(recorded$direction == "julia_broader_than_r"))
+  expect_true(all(
+    is.na(recorded$gate_id) |
+      recorded$gate_id %in% .gllvm_julia_gate_registry()$gate_id
+  ))
+
+  ## An engine that has exactly these extras gives these rows and no others, so
+  ## a gap that R has since closed must be taken off the record.
+  engine <- gllvm_julia_capabilities()
+  for (i in which(recorded$capability != "family")) {
+    engine[[recorded$capability[i]]][engine$family == recorded$family[i]] <- TRUE
+  }
+  extra <- recorded$family[recorded$capability == "family"]
+  new_rows <- engine[rep(1L, length(extra)), ]
+  new_rows$family <- extra
+  drift <- .gllvm_julia_capability_drift(julia_caps = rbind(engine, new_rows))
+  expect_setequal(
+    do.call(paste, drift[key]),
+    do.call(paste, recorded[key])
+  )
+  expect_true(all(drift$status == "gated"))
+
+  ## With the opt-in the nb1 and ordinal point fits are no longer gaps.
+  opt_in <- .gllvm_julia_capability_drift(
+    r_caps = gllvm_julia_capabilities(julia_bridge = TRUE),
+    julia_caps = rbind(engine, new_rows)
+  )
+  expect_equal(nrow(recorded) - nrow(opt_in), 3L)
+  expect_false("fixed_effect_X" %in% opt_in$capability)
 })
 
 test_that("grouped-dispersion bridge payload is trait-labelled and public-scale mapped", {
@@ -1208,6 +1247,55 @@ test_that("Julia bridge covariance and raw ordination accessors are routed narro
   expect_equal(mixed_sigma$Sigma, mixed$Sigma)
 })
 
+test_that("Julia bridge blanks only the degenerate trait's correlations (#1477)", {
+  traits <- c("oak", "maple", "pine")
+  expect_blanked <- function(R, reference) {
+    expected <- .safe_cov2cor(reference, traits)
+    expect_identical(which(is.na(diag(expected))), c(maple = 2L))
+    expect_equal(R, expected, tolerance = 1e-12)
+    expect_true(all(is.na(R["maple", ])) && all(is.na(R[, "maple"])))
+    expect_false(anyNA(R[c("oak", "pine"), c("oak", "pine")]))
+  }
+
+  ## Zero loadings: the shared covariance has a zero variance for one trait.
+  fit <- fake_raw_extractor_julia_fit()
+  fit$loadings[2L, ] <- 0
+  for (link_residual in c("auto", "none")) {
+    out <- suppressMessages(extract_Sigma(fit, link_residual = link_residual))
+    expect_blanked(out$R, tcrossprod(fit$loadings))
+  }
+
+  ## Mixed-family fit: the Gaussian trait has no loading, so its variance is
+  ## zero once the native link-residual no-op is applied.
+  mixed <- fake_raw_extractor_julia_fit(
+    family = c("poisson", "gaussian", "binomial"),
+    include_sigma = TRUE,
+    sigma_diag = c(0.4, 0.2, 0.1)
+  )
+  mixed$loadings[2L, ] <- 0
+  mixed$Sigma <- tcrossprod(mixed$loadings) + diag(c(0.4, 0.2, 0.1))
+  mixed$correlation <- stats::cov2cor(mixed$Sigma)
+  out <- suppressMessages(extract_Sigma(mixed))
+  expect_equal(unname(diag(out$Sigma))[2L], 0)
+  expect_blanked(out$R, out$Sigma)
+
+  ## Retained covariance with a zero or non-finite variance, with and without a
+  ## correlation from the engine (which divides by an infinite variance).
+  for (bad in c(0, Inf, NA)) {
+    retained <- fake_raw_extractor_julia_fit(
+      include_sigma = TRUE,
+      sigma_diag = c(0.4, 0.2, 0.1)
+    )
+    retained$Sigma[2L, 2L] <- bad
+    out <- suppressMessages(extract_Sigma(retained))
+    expect_blanked(out$R, retained$Sigma)
+    D <- sqrt(diag(retained$Sigma))
+    retained$correlation <- retained$Sigma / outer(D, D)
+    out <- suppressMessages(extract_Sigma(retained))
+    expect_blanked(out$R, retained$Sigma)
+  }
+})
+
 test_that("Julia bridge raw extractor payloads preserve labels and fallback calculations", {
   cases <- list(
     reconstructed = fake_raw_extractor_julia_fit(
@@ -1389,6 +1477,11 @@ test_that("Julia bridge exposes Gaussian predictor-informed LV payloads", {
     )
   )
   expect_equal(trait_effects$estimate, as.numeric(fit$lv_effects))
+  sm <- summary(fit)
+  expect_equal(sm$lv_effects$trait_intercept, c(0.1, -0.2, 0.1, -0.2))
+  expect_equal(sm$lv_effects$estimate, trait_effects$estimate)
+  expect_match(paste(capture.output(print(sm)), collapse = "\n"), "trait_intercept")
+  expect_identical(extract_lv_effects(fit, type = "trait_effect"), trait_effects)
   expect_true(all(is.na(trait_effects$std.error)))
   expect_equal(
     unique(trait_effects$uncertainty_status),
@@ -2962,6 +3055,17 @@ test_that("engine = 'julia' keeps unsupported fixed-effect X rows explicit", {
   )
   expect_error(
     gllvmTMB(
+      value ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+      data = df,
+      trait = "trait",
+      unit = "unit",
+      family = binomial(link = "probit"),
+      engine = "julia"
+    ),
+    "GJL-GATE-X-FAMILY"
+  )
+  expect_error(
+    gllvmTMB(
       value ~ trait + x + latent(0 + trait | unit, d = 1),
       data = df,
       trait = "trait",
@@ -2972,6 +3076,173 @@ test_that("engine = 'julia' keeps unsupported fixed-effect X rows explicit", {
     "GJL-GATE-X-DESIGN"
   )
 })
+
+test_that("fixed-effect X for nb1 and ordinal is opt-in via control$julia_bridge (#488 steps 2-3)", {
+  expect_true("nb1" %in% .GLLVM_JULIA_X_FAMILIES)
+  expect_true(all(c("ordinal", "ordinal_probit") %in% .GLLVM_JULIA_X_FAMILIES))
+  caps_off <- gllvm_julia_capabilities()
+  expect_false(caps_off$fixed_effect_X[caps_off$family == "nb1"])
+  expect_false(any(
+    caps_off$fixed_effect_X[caps_off$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  caps_on <- gllvm_julia_capabilities(julia_bridge = TRUE)
+  expect_true(caps_on$fixed_effect_X[caps_on$family == "nb1"])
+  expect_false(caps_on$ci_x_wald[caps_on$family == "nb1"])
+  expect_true(all(
+    caps_on$fixed_effect_X[caps_on$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  expect_false(any(
+    caps_on$ci_x_wald[caps_on$family %in% c("ordinal", "ordinal_probit")]
+  ))
+  expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_probit"])
+  expect_false(caps_on$fixed_effect_X[caps_on$family == "binomial_cloglog"])
+
+  ## The notes column agrees with fixed_effect_X in both ledgers.
+  for (caps in list(caps_off, caps_on)) {
+    one_family <- caps$family != .GLLVM_JULIA_MIXED_FAMILY
+    expect_identical(
+      grepl("fixed-effect X point fits are routed", caps$notes)[one_family],
+      caps$fixed_effect_X[one_family]
+    )
+    expect_identical(
+      grepl("fixed-effect X remains gated", caps$notes)[one_family],
+      !caps$fixed_effect_X[one_family]
+    )
+  }
+  expect_match(
+    caps_on$notes[caps_on$family == "nb1"],
+    "; X-row CI and native parity promotion are follow-ups"
+  )
+})
+
+test_that("engine = 'julia' ordinal_probit with fixed-effect X matches native TMB (#488 step 3)", {
+  skip_if_no_julia()
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
+  p <- 5L
+  n <- 200L
+  set.seed(11)
+  z <- stats::rnorm(n)
+  x <- stats::rnorm(n)
+  lam <- c(0.8, -0.6, 0.5, 0.9, -0.4)
+  b <- c(0.4, -0.3, 0.2, 0.5, 0)
+  eta <- outer(x, b) + outer(z, lam) * 0.7 +
+    matrix(c(0, 0.3, -0.2, 0.1, 0), n, p, byrow = TRUE)
+  lat <- eta + matrix(stats::rnorm(n * p), n, p)
+  y <- 1L + (lat > -0.5) + (lat > 0.5)
+  df <- data.frame(
+    unit = factor(rep(seq_len(n), p)),
+    trait = factor(rep(paste0("t", seq_len(p)), each = n)),
+    x = rep(x, p),
+    value = as.vector(y)
+  )
+  f <- value ~ 0 + trait + x + latent(0 + trait | unit, d = 1, unique = FALSE)
+  args <- list(
+    data = df, trait = "trait", unit = "unit",
+    family = ordinal_probit(), control = ctrl
+  )
+  fit_jl <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "julia")))
+  fit_tmb <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "tmb")))
+  ## Twin evidence (seed 11): logLik -1045.794 vs -1045.794, slope 0.13740 vs
+  ## 0.13740, Sigma max abs diff 1.7e-5. Both fits must pass the converged
+  ## rule before they are compared.
+  expect_true(isTRUE(fit_jl$converged))
+  expect_identical(as.integer(fit_tmb$opt$convergence), 0L)
+  expect_true(isTRUE(fit_tmb$fit_health$pd_hessian))
+  expect_equal(as.numeric(logLik(fit_jl)), as.numeric(logLik(fit_tmb)), tolerance = 1e-3, scale = 1)
+  expect_equal(
+    unname(stats::coef(fit_jl)$gamma),
+    unname(stats::coef(fit_tmb)["x"]),
+    tolerance = 1e-3,
+    scale = 1
+  )
+  S_jl <- suppressMessages(extract_Sigma(fit_jl, level = "unit", part = "shared"))$Sigma
+  S_tmb <- suppressMessages(extract_Sigma(fit_tmb, level = "unit", part = "shared"))$Sigma
+  expect_equal(unname(S_jl), unname(S_tmb), tolerance = 1e-3, scale = 1)
+})
+
+test_that("engine = 'julia' nb1 with fixed-effect X matches native TMB (#488 step 2, opt-in)", {
+  skip_if_no_julia()
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
+  p <- 5L
+  n <- 200L
+  set.seed(21)
+  z <- stats::rnorm(n)
+  x <- stats::rnorm(n)
+  lam <- c(0.6, -0.5, 0.4, 0.7, -0.3)
+  b <- c(0.3, -0.2, 0.2, 0.4, 0)
+  mu <- exp(1 + outer(x, b) + outer(z, lam) * 0.6)
+  phi <- 1.5
+  y <- matrix(stats::rnbinom(n * p, mu = mu, size = mu / phi), n, p)
+  df <- data.frame(
+    unit = factor(rep(seq_len(n), p)),
+    trait = factor(rep(paste0("t", seq_len(p)), each = n)),
+    x = rep(x, p),
+    value = as.vector(y)
+  )
+  f <- value ~ 0 + trait + x + latent(0 + trait | unit, d = 1, unique = FALSE)
+  args <- list(
+    data = df, trait = "trait", unit = "unit",
+    family = nbinom1(), control = ctrl
+  )
+  fit_jl <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "julia")))
+  fit_tmb <- suppressMessages(do.call(gllvmTMB, c(list(f), args, engine = "tmb")))
+  expect_true(isTRUE(fit_jl$converged))
+  expect_identical(as.integer(fit_tmb$opt$convergence), 0L)
+  expect_true(isTRUE(fit_tmb$fit_health$pd_hessian))
+  expect_equal(as.numeric(logLik(fit_jl)), as.numeric(logLik(fit_tmb)), tolerance = 1e-3, scale = 1)
+  expect_equal(
+    unname(stats::coef(fit_jl)$gamma),
+    unname(stats::coef(fit_tmb)["x"]),
+    tolerance = 1e-2,
+    scale = 1
+  )
+})
+
+test_that("control$julia_bridge is a validated flag, default FALSE, and opt-in does not widen other X families (#488 steps 2-3)", {
+  expect_false(gllvmTMBcontrol()$julia_bridge)
+  expect_true(gllvmTMBcontrol(julia_bridge = TRUE)$julia_bridge)
+  expect_true(gllvmTMBcontrol(julia_bridge = 1)$julia_bridge)
+  expect_error(gllvmTMBcontrol(julia_bridge = "yes"), "julia_bridge")
+  expect_error(gllvmTMBcontrol(julia_bridge = NA), "julia_bridge")
+  ## `julia_bridge` is appended after every pre-existing argument, so it cannot
+  ## shift an argument that a caller passes by position.
+  nm <- names(formals(gllvmTMBcontrol))
+  pos <- match("julia_bridge", nm)
+  expect_gt(pos, match("va_polish", nm))
+  expect_identical(
+    nm[match("allow_nongaussian_reml", nm) + 1L],
+    "loading_ridge"
+  )
+  expect_identical(nm[pos + 1:2], c("gaussian_hessian", "..."))
+
+  ## Default: the X-family refusal message does not list the opt-in families.
+  default_set <- .gllvm_julia_x_families_admitted(FALSE)
+  expect_false(any(c("nb1", "ordinal", "ordinal_probit") %in% default_set))
+  expect_identical(
+    .gllvm_julia_x_families_admitted(TRUE),
+    .GLLVM_JULIA_X_FAMILIES
+  )
+
+  ## Opt-in still refuses binomial probit/cloglog + X before Julia is started.
+  df <- make_long()
+  df$x <- stats::rnorm(nrow(df))
+  ctrl <- gllvmTMBcontrol(julia_bridge = TRUE)
+  for (fam in list(binomial(link = "probit"), binomial(link = "cloglog"))) {
+    expect_error(
+      gllvmTMB(
+        value ~ 0 + trait + x + latent(0 + trait | unit, d = 1),
+        data = df,
+        trait = "trait",
+        unit = "unit",
+        family = fam,
+        control = ctrl,
+        engine = "julia"
+      ),
+      "GJL-GATE-X-FAMILY"
+    )
+  }
+})
+
 
 test_that("engine argument is validated by match.arg", {
   df <- make_long()
@@ -2994,11 +3265,14 @@ test_that("live GLLVModels.jl bridge capabilities drift only through registered 
   gllvm_julia_setup()
   engine_caps <- JuliaCall::julia_eval("GLLVModels.bridge_capabilities()")
   drift <- .gllvm_julia_capability_drift(julia_caps = engine_caps)
-  ## The cbind(successes, failures) binomial route is now marshalled and
-  ## parity-tested on both sides, so the R and engine capability surfaces
-  ## agree: no registered drifts remain, and crucially nothing is unregistered.
-  expect_false(any(drift$status == "unregistered"))
-  expect_equal(nrow(drift), 0L)
+  ## Nothing is unregistered, and every recorded gap is still a gap.
+  recorded <- .gllvm_julia_expected_capability_drifts()
+  key <- c("family", "capability", "direction")
+  expect_setequal(
+    do.call(paste, drift[key]),
+    do.call(paste, recorded[key])
+  )
+  expect_true(all(drift$status == "gated"))
   expect_false("cbind_binomial" %in% drift$capability)
 })
 
@@ -3117,21 +3391,14 @@ test_that("gllvm_julia_fit consumes grouped-dispersion payloads from GLLVModels.
     expect_s3_class(fit, "gllvmTMB_julia")
     expect_equal(fit$family, case$engine_family)
     expect_equal(fit$dispersion_parameter, case$parameter)
-    expected_group_id <- case$expected_group_id %||% seq_len(nrow(case$Y))
-    expected_group_names <- if (
-      identical(expected_group_id, seq_len(nrow(case$Y)))
-    ) {
-      rownames(case$Y)
-    } else {
-      paste0("group", seq_along(unique(expected_group_id)))
-    }
     expected_df <- nrow(case$Y) +
       nrow(case$Y) +
-      length(unique(expected_group_id))
-    expect_equal(unname(fit$dispersion_group_id), expected_group_id)
-    expect_length(fit$dispersion_group, length(unique(expected_group_id)))
+      nrow(case$Y)
+    ## One dispersion per trait, Gamma included (GLLVModels.jl PR 2004).
+    expect_equal(unname(fit$dispersion_group_id), seq_len(nrow(case$Y)))
+    expect_length(fit$dispersion_group, nrow(case$Y))
     expect_named(fit$dispersion, rownames(case$Y))
-    expect_named(fit$dispersion_group, expected_group_names)
+    expect_named(fit$dispersion_group, rownames(case$Y))
     expect_named(fit$dispersion_public, rownames(case$Y))
     expect_equal(fit$df, expected_df)
     expect_true(all(is.finite(fit$dispersion)))
@@ -3372,53 +3639,31 @@ test_that("NB1 grouped likelihood matches the native linear-variance kernel at f
   expect_equal(as.numeric(julia_loglik), expected, tolerance = 1e-10)
 })
 
-test_that("engine = 'julia' NB1 no-latent fitted object matches native TMB objective", {
-  skip_if_no_julia()
+test_that("engine = 'julia' refuses an NB1 formula with no latent term (#1562)", {
+  ## R refuses this call before Julia starts, so there is no fit to compare with
+  ## the native one. The gate was added because GLLVModels.jl returned
+  ## loglik = -Inf at rank 0. Put the parity check back if the gate is lifted.
   case <- julia_grouped_dispersion_cases()$nb1
-  df <- julia_bridge_matrix_to_long(case$Y)
-  f <- value ~ 0 + trait
-
-  fit_jl <- gllvmTMB(
-    f,
-    data = df,
-    trait = "trait",
-    unit = "unit",
-    family = case$family,
-    engine = "julia"
-  )
-  fit_tmb <- gllvmTMB(
-    f,
-    data = df,
-    trait = "trait",
-    unit = "unit",
-    family = case$family,
-    engine = "tmb"
-  )
-
-  expect_s3_class(fit_jl, "gllvmTMB_julia")
-  expect_equal(fit_jl$family, "nb1")
-  expect_equal(fit_jl$trait_levels, rownames(case$Y))
-  expect_equal(fit_jl$unit_levels, colnames(case$Y))
-  expect_equal(dim(fit_jl$loadings), c(nrow(case$Y), 0L))
-  expect_equal(unname(fit_jl$dispersion_group_id), seq_len(nrow(case$Y)))
-  expect_named(fit_jl$dispersion, rownames(case$Y))
-  expect_equal(fit_tmb$opt$convergence, 0L)
-  expect_equal(attr(logLik(fit_jl), "df"), attr(logLik(fit_tmb), "df"))
-  expect_equal(
-    as.numeric(logLik(fit_jl)),
-    as.numeric(logLik(fit_tmb)),
-    tolerance = 1e-5
-  )
-  expect_equal(
-    unname(fit_jl$dispersion),
-    unname(fit_tmb$report[[case$native_report]]),
-    tolerance = 1e-3
+  expect_error(
+    gllvmTMB(
+      value ~ 0 + trait,
+      data = julia_bridge_matrix_to_long(case$Y),
+      trait = "trait",
+      unit = "unit",
+      family = case$family,
+      engine = "julia"
+    ),
+    class = "gllvmTMB_julia_no_latent"
   )
 })
 
 test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and keeps native parity scoped", {
   skip_if_no_julia()
-  f <- value ~ 0 + trait + latent(0 + trait | unit, d = 1)
+  ## unique = FALSE: the Julia route fits Lambda Lambda^T only and drops the
+  ## default Psi, so the native fit below must be asked for the same model.
+  ## With the default unique = TRUE, TMB also fits Psi and has two more
+  ## parameters. Refs #1477.
+  f <- value ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE)
   for (case in julia_grouped_dispersion_cases()) {
     df <- julia_bridge_matrix_to_long(case$Y)
     fit_jl <- gllvmTMB(
@@ -3434,12 +3679,12 @@ test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and kee
     expect_equal(fit_jl$dispersion_parameter, case$parameter)
     expect_equal(fit_jl$trait_levels, rownames(case$Y))
     expect_equal(fit_jl$unit_levels, colnames(case$Y))
-    expected_group_id <- case$expected_group_id %||% seq_len(nrow(case$Y))
     expected_df <- nrow(case$Y) +
       nrow(case$Y) +
-      length(unique(expected_group_id))
-    expect_equal(unname(fit_jl$dispersion_group_id), expected_group_id)
-    expect_length(fit_jl$dispersion_group, length(unique(expected_group_id)))
+      nrow(case$Y)
+    ## One dispersion per trait, Gamma included (GLLVModels.jl PR 2004).
+    expect_equal(unname(fit_jl$dispersion_group_id), seq_len(nrow(case$Y)))
+    expect_length(fit_jl$dispersion_group, nrow(case$Y))
     expect_named(fit_jl$dispersion, rownames(case$Y))
     expect_named(fit_jl$dispersion_public, rownames(case$Y))
     expect_equal(attr(logLik(fit_jl), "df"), expected_df)
@@ -3509,17 +3754,24 @@ test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and kee
       rep(0, nrow(case$Y) * (nrow(case$Y) - 1L)),
       tolerance = 1e-8
     )
-    expect_equal(
-      unname(diag(auto_delta)),
-      rep(0, nrow(case$Y)),
-      tolerance = 1e-8
-    )
+    ## The payload carries the link residual for Beta and Gamma; the value is
+    ## compared with the native one below. For NB1 and NB2 GLLVModels.jl returns
+    ## Lambda Lambda^T only, so there "auto" adds nothing, unlike engine = "tmb".
+    if (case$engine_family %in% c("beta", "gamma")) {
+      expect_true(all(diag(auto_delta) > 0))
+    } else {
+      expect_equal(
+        unname(diag(auto_delta)),
+        rep(0, nrow(case$Y)),
+        tolerance = 1e-8
+      )
+    }
     expect_true(isSymmetric(unname(sigma_unit$Sigma)))
     expect_true(all(is.finite(sigma_unit$Sigma)))
     expect_true(all(is.finite(sigma_unit$R)))
     expect_equal(unname(diag(sigma_unit$R)), rep(1, nrow(case$Y)))
-    expect_equal(suppressMessages(getResidualCov(fit_jl)), sigma_unit$Sigma)
-    expect_equal(suppressMessages(getResidualCor(fit_jl)), sigma_unit$R)
+    expect_equal(suppressMessages(getResidualCov(fit_jl)), sigma_auto$Sigma)
+    expect_equal(suppressMessages(getResidualCor(fit_jl)), sigma_auto$R)
     ord <- extract_ordination(fit_jl, level = "unit")
     expect_equal(dim(ord$loadings), c(nrow(case$Y), 1L))
     expect_equal(rownames(ord$loadings), rownames(case$Y))
@@ -3578,10 +3830,7 @@ test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and kee
         engine = "tmb"
       )
       expect_equal(fit_tmb$opt$convergence, 0L)
-      expect_length(
-        fit_tmb$report[[case$native_report]],
-        case$native_report_length %||% nrow(case$Y)
-      )
+      expect_length(fit_tmb$report[[case$native_report]], nrow(case$Y))
       expect_true(all(is.finite(as.numeric(fit_tmb$report[[
         case$native_report
       ]]))))
@@ -3600,8 +3849,15 @@ test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and kee
           unname(fit_tmb$opt$par[names(fit_tmb$opt$par) == "b_fix"]),
           tolerance = 1e-3
         )
+        ## LV loading columns are identified only up to sign. Align each
+        ## Julia column to the TMB reference (inner-product sign) before
+        ## the equality; the 1e-3 tolerance is unchanged. Refs #1477.
+        jl_loadings_aligned <- .procrustes_align_lambda(
+          as.matrix(fit_jl$loadings),
+          as.matrix(fit_tmb$report$Lambda_B)
+        )
         expect_equal(
-          unname(as.numeric(fit_jl$loadings)),
+          unname(as.numeric(jl_loadings_aligned)),
           unname(as.numeric(fit_tmb$report$Lambda_B)),
           tolerance = 1e-3
         )
@@ -3610,12 +3866,24 @@ test_that("engine = 'julia' main dispatch routes grouped-dispersion rows and kee
           unname(fit_tmb$report[[case$native_report]]),
           tolerance = 1e-3
         )
-      } else if (identical(case$engine_family, "gamma")) {
+      } else {
+        ## NB2, Beta and Gamma: the native report is on the engine's own scale.
         expect_equal(
-          unname(fit_jl$dispersion_public),
-          rep(as.numeric(fit_tmb$report[[case$native_report]]), nrow(case$Y)),
+          unname(fit_jl$dispersion),
+          unname(fit_tmb$report[[case$native_report]]),
           tolerance = 1e-3
         )
+      }
+      sigma_native <- suppressMessages(extract_Sigma(
+        fit_tmb,
+        level = "unit",
+        link_residual = "none"
+      ))
+      expect_equal(sigma_unit$Sigma, sigma_native$Sigma, tolerance = 1e-3)
+      if (case$engine_family %in% c("beta", "gamma")) {
+        native_auto <- suppressMessages(extract_Sigma(fit_tmb, level = "unit"))
+        expect_equal(sigma_auto$Sigma, native_auto$Sigma, tolerance = 1e-3)
+        expect_equal(sigma_auto$R, native_auto$R, tolerance = 1e-3)
       }
     }
   }
@@ -3891,15 +4159,20 @@ test_that("gllvm_julia_fit routes no-X CI payloads from GLLVModels.jl", {
       ),
       family = poisson()
     ),
+    ## One factor behind all four traits: without one, the fitted loadings are
+    ## zero up to rounding and their Wald standard errors do not exist.
     binomial = list(
       Y = matrix(
         stats::rbinom(
-          4L * 50L,
+          4L * 200L,
           size = 1L,
-          prob = rep(c(0.25, 0.4, 0.6, 0.75), each = 50L)
+          prob = stats::plogis(
+            c(-0.8, -0.3, 0.3, 0.8) +
+              outer(c(1, 0.8, 0.9, 0.7), stats::rnorm(200L))
+          )
         ),
         nrow = 4L,
-        dimnames = list(paste0("sp", 1:4), paste0("site", 1:50))
+        dimnames = list(paste0("sp", 1:4), paste0("site", 1:200))
       ),
       family = binomial()
     )

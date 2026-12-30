@@ -16,7 +16,8 @@ extract_latent_scores(x, level = c("unit", "unit_obs"))
 \value{
 An n-by-K numeric matrix with unit row names and \code{"LV1"},
 \code{"LV2"}, … column names; \code{NULL} when no reduced-rank term exists at the
-requested level.
+requested level. A fit whose only latent term is \code{\link[=spatial_latent]{spatial_latent()}} is an
+error, as in \code{\link[=extract_ordination]{extract_ordination()}}.
 }
 \description{
 Returns unit-tier (or within-unit) latent random-effect scores as an

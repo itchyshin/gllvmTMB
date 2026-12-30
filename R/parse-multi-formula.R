@@ -4,12 +4,66 @@
 
 .gllvmTMB_formula_function_heads <- function(expr) {
   if (!is.call(expr)) return(character())
-  head <- as.character(expr[[1L]])
+  ## For a namespace-qualified head (`pkg::fn`) the function name is `fn`, so
+  ## `mgcv::s()` and `survival::strata()` meet the same refusals as `s()` and
+  ## `strata()`, and a package name such as `cluster` is not read as a helper.
+  head <- expr[[1L]]
+  if (is.call(head) && as.character(head[[1L]])[[1L]] %in% c("::", ":::")) {
+    head <- head[[3L]]
+  }
+  head <- as.character(head)
   nested <- unlist(
     lapply(as.list(expr)[-1L], .gllvmTMB_formula_function_heads),
     use.names = FALSE
   )
   unique(c(head, nested))
+}
+
+## The symbol in `gllvmTMB::symbol`, or NULL. Another package's prefix does not
+## count: base::diag() is not a covariance keyword.
+.gllvmTMB_namespace_qualified_symbol <- function(head) {
+  if (!is.call(head)) return(NULL)
+  op <- head[[1L]]
+  if (!(is.name(op) && as.character(op) %in% c("::", ":::"))) return(NULL)
+  if (length(head) < 3L || !identical(as.character(head[[2L]]), "gllvmTMB")) return(NULL)
+  sym <- head[[3L]]
+  if (is.name(sym)) as.character(sym) else NULL
+}
+
+.gllvmTMB_abort_namespaced_covstruct_call <- function(e) {
+  ns_fn <- .gllvmTMB_namespace_qualified_symbol(e[[1L]])
+  ## scalar() is a keyword too, but the shared traits() list leaves it out.
+  if (!is.null(ns_fn) && ns_fn %in% c(.traits_covstruct_keywords, "scalar")) {
+    cli::cli_abort(c(
+      "Covariance keywords must not be namespace-qualified in the formula.",
+      "x" = "Found {.code {deparse(e)}}.",
+      ">" = "Write {.code {ns_fn}(...)} without the {.code gllvmTMB::} prefix; qualification inside arguments is still fine."
+    ), class = "gllvmTMB_namespaced_covstruct_keyword")
+  }
+  invisible(TRUE)
+}
+
+.gllvmTMB_reject_namespaced_covstruct_keywords <- function(e) {
+  if (!is.call(e)) return(invisible(NULL))
+  .gllvmTMB_abort_namespaced_covstruct_call(e)
+  fn <- as.character(e[[1L]])
+  if (length(fn) == 1L && fn %in% c("+")) {
+    for (i in seq_along(e)[-1L]) .gllvmTMB_reject_namespaced_covstruct_keywords(e[[i]])
+    return(invisible(NULL))
+  }
+  if (length(fn) == 1L && fn %in% c("-")) {
+    if (length(e) == 3L) {
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[3L]])
+    } else {
+      .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+    }
+    return(invisible(NULL))
+  }
+  if (length(fn) == 1L && fn == "(" && length(e) == 2L) {
+    .gllvmTMB_reject_namespaced_covstruct_keywords(e[[2L]])
+  }
+  invisible(NULL)
 }
 
 .gllvmTMB_reject_unsupported_formula_helpers <- function(expr) {
@@ -81,9 +135,20 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
   ## must never reach model.matrix().
   offset_expr <- NULL
 
+  abort_subtracted_covstruct <- function(e) {
+    cli::cli_abort(c(
+      "A subtracted random-effect or covariance-structure term is not supported.",
+      "x" = "Found {.code {deparse(e)}}.",
+      ">" = "Use {.code +} to include the term, or omit it entirely."
+    ), class = "gllvmTMB_subtracted_covstruct")
+  }
+
   walk <- function(e, sign = 1L) {
     if (is.call(e)) {
-      fn <- as.character(e[[1L]])
+      .gllvmTMB_abort_namespaced_covstruct_call(e)
+      ## Only a bare-symbol head names an operator or covstruct keyword; a
+      ## `pkg::fn` head is itself a call (#1966).
+      fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
       if (fn %in% c("+")) {
         for (i in seq_along(e)[-1L]) walk(e[[i]], sign)
         return(invisible())
@@ -99,6 +164,7 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       }
       if (fn %in% c("rr", "diag", "propto", "equalto", "spde", "phylo_rr",
                     "phylo_slope")) {
+        if (sign < 0) abort_subtracted_covstruct(e)
         cs <- parse_covstruct_call(e, fn, eval_env = formula_env,
           trait_col = trait_col)
         covstructs[[length(covstructs) + 1L]] <<- cs
@@ -111,6 +177,7 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       ## are not yet supported — see ?re_int.
       if (fn == "(" && length(e) == 2L && is.call(e[[2L]])
           && identical(e[[2L]][[1L]], as.name("|"))) {
+        if (sign < 0) abort_subtracted_covstruct(e)
         cs <- parse_re_int_call(e[[2L]], trait_col = trait_col)
         covstructs[[length(covstructs) + 1L]] <<- cs
         return(invisible())
@@ -220,18 +287,15 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       }
     }
   }
+  ## Build the fixed formula from the call itself, without turning it into text
+  ## and back (#1967), and in the user's formula environment so downstream
+  ## fixed-effect evaluation resolves variables in the caller's frame rather
+  ## than the parser's (#688).
   fixed <- if (is.null(lhs)) {
-    stats::reformulate(deparse(fixed_rhs))
+    stats::as.formula(call("~", fixed_rhs), env = formula_env)
   } else {
-    fmla <- call("~", lhs, fixed_rhs)
-    ## `deparse()` can wrap a long programmatic formula.  `as.formula()`
-    ## expects one string, rather than the wrapped character vector.
-    eval(call("as.formula", paste(deparse(fmla), collapse = " ")))
+    stats::as.formula(call("~", lhs, fixed_rhs), env = formula_env)
   }
-  ## reformulate()/as.formula() attach the parser's environment; restore the
-  ## user's formula environment so downstream fixed-effect evaluation resolves
-  ## variables in the caller's frame rather than the parser's (#688).
-  environment(fixed) <- formula_env
   ## The raw RHS (mi() wrapper intact) is needed by the missing-predictor layer
   ## to verify that mi() appears only as a simple additive term.
   mi_rhs <- rhs
@@ -244,6 +308,21 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
     mi_rhs = mi_rhs,
     offset_expr = offset_expr
   )
+}
+
+## `pedigree = ped` is rewritten to `gllvmTMB::pedigree_to_Ainv_sparse(ped)`.
+.gllvm_is_pedigree_to_ainv_call <- function(expr) {
+  is.call(expr) &&
+    identical(expr[[1L]], quote(gllvmTMB::pedigree_to_Ainv_sparse))
+}
+
+## Raise the first pedigree error kept by parse_covstruct_call(). The fit calls
+## this only when nothing else supplies the relationship matrix (#1981).
+.gllvm_raise_pedigree_error <- function(covstructs) {
+  for (cs in covstructs) {
+    if (!is.null(cs$extra$.pedigree_error)) stop(cs$extra$.pedigree_error)
+  }
+  invisible(NULL)
 }
 
 #' Parse a single covstruct call expression
@@ -282,8 +361,16 @@ parse_covstruct_call <- function(e, fn, eval_env = parent.frame(),
     extra_names <- names(extra_args)
     for (i in seq_along(extra_args)) {
       nm <- if (is.null(extra_names) || nchar(extra_names[i]) == 0L) NULL else extra_names[i]
-      val <- tryCatch(eval(extra_args[[i]], envir = eval_env),
-                      error = function(err) extra_args[[i]])
+      val <- tryCatch(
+        eval(extra_args[[i]], envir = eval_env),
+        error = function(err) {
+          ## Keep a pedigree error for the fit, which may not need this matrix.
+          if (.gllvm_is_pedigree_to_ainv_call(extra_args[[i]])) {
+            extra$.pedigree_error <<- err
+          }
+          extra_args[[i]]
+        }
+      )
       if (is.null(nm)) {
         ## Positional — for rr() this is the rank d
         if (fn == "rr") nm <- "d"
@@ -338,14 +425,14 @@ parse_re_int_call <- function(bar, trait_col = "trait") {
     ## Point at a route that actually fits, mirroring the #1196 branching
     ## used for the sibling *_indep/*_latent/*_dep slope-LHS guard
     ## (R/brms-sugar.R): grouping by the trait column itself is the
-    ## response-column slope grammar; grouping by an ordinary column with
+    ## response-column coefficient helpers; grouping by an ordinary column with
     ## a single intercept+slope LHS is the augmented latent()/unique()
     ## random-regression grammar; anything else has no supported route.
     rhs_is_trait <- is.name(cov_group) && as.character(cov_group) %in% c(trait_col, "trait")
     is_single_slope <- .gllvmTMB_lhs_form(cov_lhs, trait_col = trait_col)$lhs_form %in%
       c("wide_intercept_slope", "long_intercept_slope")
     next_step <- if (rhs_is_trait) {
-      "Use the response-column slope grammar instead: {.fn slope}, {.fn phylo_slope}, or {.fn animal_slope}, e.g. {.code phylo_slope(x | trait, tree = tree)}."
+      "Use a response-column coefficient helper instead: {.fn column_coef}, {.fn phylo_coef}, or {.fn animal_coef}, e.g. {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}."
     } else if (is_single_slope) {
       "Use {.code latent(1 + x | {deparse(cov_group)}, d = K)} instead."
     } else if (!is.null(slope_only_cov <- .slope_only_covariate(cov_lhs, trait_col))) {

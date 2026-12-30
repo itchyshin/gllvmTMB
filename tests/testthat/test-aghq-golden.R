@@ -274,14 +274,8 @@ test_that("the golden gate cannot lie in either direction", {
 ## because here AGHQ is doing non-trivial work and is asserted to (correctly)
 ## agree with Laplace anyway, rather than being unable to disagree at all.
 ##
-## POISSON REQUIRES unique = FALSE. AGHQ Stage 1a is loadings-only: the
-## template hard-errors on s_B ("use_aghq Stage 1a is loadings-only (no
-## s_B)", src/gllvmTMB.cpp:2480) whenever use_diag_B == 1, i.e. whenever the
-## default Psi (unique = TRUE) is active. Single-trial Bernoulli and
-## multinomial fits escape this only because auto_psi_B (R/fit-multi.R,
-## ~4683) pins Psi off automatically for those two families specifically;
-## poisson has no such carve-out, so an AGHQ poisson fit must ask for
-## unique = FALSE explicitly, as the formula below does.
+## This fixture exercises the loadings-only Stage 1a route. The separate
+## nested Poisson tests exercise a free diagonal Psi block.
 test_that("GOLDEN 3 [null control, poisson]: a fully-active AGHQ k = 9 fit agrees with Laplace to a tight tolerance", {
   skip_on_cran()
   dat <- .golden_poisson_data()

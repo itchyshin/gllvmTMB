@@ -1,0 +1,66 @@
+Attempts
+ cell   family d p   n  engine attempts errors not_converged used_quadrature any_zero_sd better_start_found start_checked median_s  max_s
+    1  poisson 1 5 100 laplace        1      0             0               0           0                  0             0     1.17   1.17
+    2  poisson 2 8 100 laplace        1      0             0               0           1                  0             0     2.79   2.79
+    3 binomial 1 5 100 laplace        1      0             0               0           1                  0             0     1.57   1.57
+    4 binomial 2 8 100 laplace        1      0             0               0           1                  0             0     3.84   3.84
+    5  poisson 2 8 300 laplace        1      0             0               0           0                  0             0     7.85   7.85
+    1  poisson 1 5 100  nested        1      0             0               1           0                  0             0    25.96  25.96
+    2  poisson 2 8 100  nested        1      0             0               1           1                  0             1    63.86  63.86
+    3 binomial 1 5 100  nested        1      0             0               1           0                  0             1     5.78   5.78
+    4 binomial 2 8 100  nested        1      0             0               1           1                  0             1    59.92  59.92
+    5  poisson 2 8 300  nested        1      0             0               1           0                  0             1   156.99 156.99
+
+Paired comparison, paired (mean, Monte Carlo SE of the paired difference in brackets)
+var_bias     cell 1  n   1  laplace  0.1386  nested  0.1536  difference   0.0150 (NA)
+var_bias     cell 2  n   1  laplace  0.2587  nested  0.2852  difference   0.0265 (NA)
+var_bias     cell 3  n   1  laplace -0.2688  nested -0.2369  difference   0.0320 (NA)
+var_bias     cell 4  n   1  laplace  0.0681  nested  0.1035  difference   0.0354 (NA)
+var_bias     cell 5  n   1  laplace -0.0358  nested -0.0199  difference   0.0159 (NA)
+shared_bias  cell 1  n   1  laplace  0.1176  nested  0.1250  difference   0.0074 (NA)
+shared_bias  cell 2  n   1  laplace  0.2405  nested  0.2574  difference   0.0169 (NA)
+shared_bias  cell 3  n   1  laplace -0.0984  nested -0.0961  difference   0.0023 (NA)
+shared_bias  cell 4  n   1  laplace  0.0341  nested  0.0383  difference   0.0042 (NA)
+shared_bias  cell 5  n   1  laplace -0.0314  nested -0.0213  difference   0.0101 (NA)
+unique_bias  cell 1  n   1  laplace -0.0480  nested -0.0464  difference   0.0016 (NA)
+unique_bias  cell 2  n   1  laplace -0.0077  nested -0.0021  difference   0.0056 (NA)
+unique_bias  cell 3  n   1  laplace -0.0524  nested -0.0329  difference   0.0195 (NA)
+unique_bias  cell 4  n   1  laplace -0.0318  nested -0.0119  difference   0.0199 (NA)
+unique_bias  cell 5  n   1  laplace -0.0084  nested -0.0054  difference   0.0030 (NA)
+cor_rmse     cell 1  n   1  laplace  0.1021  nested  0.1018  difference  -0.0003 (NA)
+cor_rmse     cell 2  n   1  laplace  0.1464  nested  0.1489  difference   0.0025 (NA)
+cor_rmse     cell 3  n   1  laplace  0.2168  nested  0.2098  difference  -0.0070 (NA)
+cor_rmse     cell 4  n   1  laplace  0.1050  nested  0.1030  difference  -0.0021 (NA)
+cor_rmse     cell 5  n   1  laplace  0.0422  nested  0.0463  difference   0.0041 (NA)
+sigma_rmse   cell 1  n   1  laplace  0.1236  nested  0.1303  difference   0.0067 (NA)
+sigma_rmse   cell 2  n   1  laplace  0.2329  nested  0.2462  difference   0.0133 (NA)
+sigma_rmse   cell 3  n   1  laplace  0.1321  nested  0.1275  difference  -0.0046 (NA)
+sigma_rmse   cell 4  n   1  laplace  0.1314  nested  0.1334  difference   0.0020 (NA)
+sigma_rmse   cell 5  n   1  laplace  0.0469  nested  0.0454  difference  -0.0015 (NA)
+
+Paired comparison, converged (mean, Monte Carlo SE of the paired difference in brackets)
+var_bias     cell 1  n   1  laplace  0.1386  nested  0.1536  difference   0.0150 (NA)
+var_bias     cell 2  n   1  laplace  0.2587  nested  0.2852  difference   0.0265 (NA)
+var_bias     cell 3  n   1  laplace -0.2688  nested -0.2369  difference   0.0320 (NA)
+var_bias     cell 4  n   1  laplace  0.0681  nested  0.1035  difference   0.0354 (NA)
+var_bias     cell 5  n   1  laplace -0.0358  nested -0.0199  difference   0.0159 (NA)
+shared_bias  cell 1  n   1  laplace  0.1176  nested  0.1250  difference   0.0074 (NA)
+shared_bias  cell 2  n   1  laplace  0.2405  nested  0.2574  difference   0.0169 (NA)
+shared_bias  cell 3  n   1  laplace -0.0984  nested -0.0961  difference   0.0023 (NA)
+shared_bias  cell 4  n   1  laplace  0.0341  nested  0.0383  difference   0.0042 (NA)
+shared_bias  cell 5  n   1  laplace -0.0314  nested -0.0213  difference   0.0101 (NA)
+unique_bias  cell 1  n   1  laplace -0.0480  nested -0.0464  difference   0.0016 (NA)
+unique_bias  cell 2  n   1  laplace -0.0077  nested -0.0021  difference   0.0056 (NA)
+unique_bias  cell 3  n   1  laplace -0.0524  nested -0.0329  difference   0.0195 (NA)
+unique_bias  cell 4  n   1  laplace -0.0318  nested -0.0119  difference   0.0199 (NA)
+unique_bias  cell 5  n   1  laplace -0.0084  nested -0.0054  difference   0.0030 (NA)
+cor_rmse     cell 1  n   1  laplace  0.1021  nested  0.1018  difference  -0.0003 (NA)
+cor_rmse     cell 2  n   1  laplace  0.1464  nested  0.1489  difference   0.0025 (NA)
+cor_rmse     cell 3  n   1  laplace  0.2168  nested  0.2098  difference  -0.0070 (NA)
+cor_rmse     cell 4  n   1  laplace  0.1050  nested  0.1030  difference  -0.0021 (NA)
+cor_rmse     cell 5  n   1  laplace  0.0422  nested  0.0463  difference   0.0041 (NA)
+sigma_rmse   cell 1  n   1  laplace  0.1236  nested  0.1303  difference   0.0067 (NA)
+sigma_rmse   cell 2  n   1  laplace  0.2329  nested  0.2462  difference   0.0133 (NA)
+sigma_rmse   cell 3  n   1  laplace  0.1321  nested  0.1275  difference  -0.0046 (NA)
+sigma_rmse   cell 4  n   1  laplace  0.1314  nested  0.1334  difference   0.0020 (NA)
+sigma_rmse   cell 5  n   1  laplace  0.0469  nested  0.0454  difference  -0.0015 (NA)

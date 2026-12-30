@@ -78,10 +78,15 @@ matrices of bootstrap draws are returned as \verb{$draws}. Default
 \item{link_residual}{How to treat family-specific link-implicit
 residual variance when extracting \code{Sigma}, \code{R}, \code{communality}, and
 \code{ICC}.
-\code{"auto"} (default) matches \code{\link[=extract_Sigma]{extract_Sigma()}} and adds the
-family/link residual to non-Gaussian trait diagonals; \code{"none"}
-returns the fitted model covariance without link residuals. Use \code{"none"}
-when validating against a DGP target defined as
+\code{"auto"} (default) matches \code{\link[=extract_Sigma]{extract_Sigma()}} and adds
+\eqn{\sigma^2_d} to non-Gaussian trait diagonals. For binomial, ordinal
+and multinomial traits this gives the marginal \strong{liability-scale} summary
+(de Villemereuil et al. 2016, Eq. 24); for Poisson, negative binomial,
+Gamma, Tweedie and Beta traits \eqn{\sigma^2_d} is a distribution-specific
+variance approximation.
+\code{"none"} returns the fitted \strong{latent-scale} covariance without link
+residuals (\eqn{\Lambda\Lambda^\top + \Psi}; Eq. 4). Use \code{"none"} when
+validating against a DGP target defined as
 \eqn{\Lambda\Lambda^\top + \Psi}.}
 }
 \value{
@@ -167,9 +172,10 @@ which is what makes these intervals span between-unit variability.
 CIs reflect parametric simulate-refit variability, not a
 Bayesian posterior distribution for variance components.
 \item \strong{Intervals are too narrow when the simulator cannot redraw a
-tier.} Redraw is not implemented for every random-effect tier —
-notably the slope-augmented SPDE spatial blocks. The phylogenetic,
-diagonal phylogenetic and plain SPDE spatial tiers are redrawn.
+tier.} Redraw is not implemented for every random-effect tier. The
+phylogenetic, diagonal phylogenetic and SPDE spatial tiers (with or
+without slopes) are redrawn. \code{level} has no spatial entry, so this
+function returns no intervals for a spatial covariance itself.
 For a fit using an unhandled tier, \code{\link[=simulate.gllvmTMB_multi]{simulate.gllvmTMB_multi()}} falls back
 to reusing the fitted random-effect modes and emits a one-shot
 warning. That fallback understates between-unit variability, so the

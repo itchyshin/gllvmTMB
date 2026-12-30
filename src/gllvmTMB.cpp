@@ -25,6 +25,8 @@
 
 #define TMB_LIB_INIT R_init_gllvmTMB
 #include "lane_b_jeffreys_maxvol_atomic_v8.h"
+#include "gllvmTMB_tab.h"
+#include "gllvmTMB_compoisson_rank.h"
 #include "../inst/include/gllvmTMB/detail/column_prior.hpp"
 
 // Independently implemented standard lower-triangular factor-loading unpack.
@@ -88,6 +90,34 @@ Type gll_one_minus_exp_neg(Type x)
   Type x_direct = CppAD::CondExpLt(x, cut, cut, x);
   Type direct = Type(1) - exp(-x_direct);
   return CppAD::CondExpLt(x, cut, series, direct);
+}
+
+// log P(Y >= C) for an integer censoring limit C >= 1 and mean exp(log_mu).
+// Equals log(pgamma(mu, C, 1)) on the Poisson-gamma identity. pgamma itself
+// underflows once C * log_mu is very negative and log() of that underflow is
+// NaN on the tape (#1748), so it is used only for mu >= C + 1. Below that the
+// upper tail is P(Y = C), on the log scale, times the positive series
+//   1 + mu/(C+1) + mu^2/((C+1)(C+2)) + ...
+// CppAD evaluates both CondExp branches, so each gets a mean clamped to its
+// own side of the switch and stays finite. The switch is not at C because the
+// Hessian of pgamma(mu, 1, 1) is NaN at mu = 1 (eta = 0, a common start).
+// The number of terms must come from C alone: a bound that reads mu is frozen
+// at the value mu had when the tape was built. Near the switch, where the
+// series is slowest, the first omitted term is below exp(-45).
+template <class Type>
+Type gll_log_pois_survival(Type log_mu, Type C)
+{
+  Type mu = exp(log_mu);
+  Type cut = C + Type(1.0);
+  Type mu_lo = CppAD::CondExpLt(mu, cut, mu, cut);
+  Type mu_hi = CppAD::CondExpLt(mu, cut, cut, mu);
+  int j_max = 40 + static_cast<int>(std::ceil(10.0 * std::sqrt(asDouble(C))));
+  Type series = Type(1.0);
+  for (int j = j_max; j >= 1; --j)
+    series = Type(1.0) + series * mu_lo / (C + Type(j));
+  Type lower = C * log_mu - mu_lo - lgamma(C + Type(1.0)) + log(series);
+  Type upper = log(pgamma(mu_hi, C, Type(1.0)));
+  return CppAD::CondExpLt(mu, cut, lower, upper);
 }
 
 // Gamma log-density in the mean-shape parametrisation (E(y) = mu = exp(eta),
@@ -458,6 +488,24 @@ Type gll_log1m_capped_tanh2(Type x)
 }
 
 #include "gllvmTMB_cloglog.h"
+
+// Keep GCC 16's x86-64 optimizer from specializing Eigen's dynamic
+// dimension copy to a three-element allocation. A packet holds four ints,
+// and GCC can warn about an aligned load in the skipped packet loop.
+template <class Type>
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && __GNUC__ == 16
+__attribute__((noipa))
+#endif
+static tmbutils::array<Type> make_3d_array(const tmbutils::vector<int>& dimensions) {
+  return tmbutils::array<Type>(dimensions);
+}
+
+template <class Type>
+static tmbutils::array<Type> make_3d_array(int rows, int columns, int slices) {
+  tmbutils::vector<int> dimensions(3);
+  dimensions << rows, columns, slices;
+  return make_3d_array<Type>(dimensions);
+}
 
 // log Phi(x) as a TMB atomic (#1362). Value from R's pnorm(log.p = TRUE), exact
 // in both tails to double precision; the derivative is the inverse Mills ratio
@@ -897,6 +945,15 @@ Type objective_function<Type>::operator()()
 {
   using namespace density;
 
+  if (!Rf_isNull(getListElement(TMB_OBJECTIVE_PTR->data, "compoisson_rank_objective"))) {
+    DATA_INTEGER(compoisson_rank_objective);
+    if (compoisson_rank_objective != 1) {
+      error("Invalid internal COM-Poisson objective selector");
+    }
+    return gll_compoisson_rank_objective(this);
+  }
+
+
   // -------- DATA --------------------------------------------------------
   DATA_VECTOR(y);                  // long-format response (n_obs)
   DATA_IVECTOR(is_y_observed);     // 1 = response observed, 0 = missing (n_obs).
@@ -998,6 +1055,12 @@ Type objective_function<Type>::operator()()
       error("gllvmTMB_multi: integrate_gaussian_diag_B must be 0 or 1");
     integrate_gaussian_diag_B = static_cast<int>(flag);
   }
+  // Standard errors of the reconstructed cell means are costly (one per trait
+  // and unit), so new R fits leave them to getREsd(). Absent = report them.
+  SEXP cell_mean_se_flag = getListElement(
+    TMB_OBJECTIVE_PTR->data, "report_cell_mean_se");
+  bool report_cell_mean_se = Rf_isNull(cell_mean_se_flag) ||
+    Rf_asReal(cell_mean_se_flag) != 0.0;
   // Per-trait mask (length n_traits): 1 = this trait's between-unit Psi was
   // pinned off by the R-side identifiability gate (single-trial binary /
   // categorical traits), 0 = free. A pinned trait has s_B(t,.) fixed at 0 and
@@ -1164,6 +1227,12 @@ Type objective_function<Type>::operator()()
   // invlogit(eta) for presence and mu_pos = exp(eta) for the positive
   // continuous part. A future release may decouple the two predictors.
   DATA_IVECTOR(family_id_vec);
+  vector<Type> tab_delta;
+  if (!Rf_isNull(getListElement(TMB_OBJECTIVE_PTR->data, "tab_delta"))) {
+    tab_delta = asVector<Type>(getListElement(TMB_OBJECTIVE_PTR->data, "tab_delta"));
+    if (tab_delta.size() != n_traits)
+      error("gllvmTMB: invalid TAB threshold payload");
+  }
 
   // link_id_vec is length n_obs (matched to family_id_vec). Currently
   // only the binomial family (fid 1) is link-flexible; for other
@@ -1275,9 +1344,9 @@ Type objective_function<Type>::operator()()
   // only for two or more named kernel_* tiers; the one-name path stays in the
   // phylo-equivalent block above for KER-02 byte-equivalence.
   DATA_INTEGER(n_kernel_tiers);
-  DATA_INTEGER(n_kernel_levels);
+  DATA_INTEGER(n_kernel_levels);     // shared level count or precision array capacity
   DATA_INTEGER(max_kernel_rank);
-  DATA_IVECTOR(kernel_group_id);      // n_obs, 0-indexed row in each K_r
+  DATA_IVECTOR(kernel_group_id);      // 0-based, shared n_obs or n_obs per tier
   DATA_IVECTOR(kernel_rank);          // rank per tier
   DATA_IVECTOR(kernel_has_latent);    // 1 when Lambda_r / g_r is active
   DATA_IVECTOR(kernel_has_diag);      // 1 when Psi_r is active
@@ -2567,16 +2636,50 @@ Type objective_function<Type>::operator()()
   }
 
   // -------- Generic dense multi-kernel tiers (Design 65 C3.1) --------------
-  array<Type> Lambda_kernel(n_traits, std::max(max_kernel_rank, 1),
-                            std::max(n_kernel_tiers, 1));
-  array<Type> Sigma_kernel(n_traits, n_traits, std::max(n_kernel_tiers, 1));
+  array<Type> Lambda_kernel =
+    make_3d_array<Type>(n_traits, std::max(max_kernel_rank, 1),
+                        std::max(n_kernel_tiers, 1));
+  array<Type> Sigma_kernel =
+    make_3d_array<Type>(n_traits, n_traits,
+                        std::max(n_kernel_tiers, 1));
   matrix<Type> sd_kernel_diag(n_traits, std::max(n_kernel_tiers, 1));
   Lambda_kernel.setZero();
   Sigma_kernel.setZero();
   sd_kernel_diag.setZero();
+  bool kernel_has_source_groups = false;
+  vector<int> kernel_levels_by_tier;
   if (n_kernel_tiers > 0) {
-    if (kernel_group_id.size() != y.size())
+    // The optional counts select the internal crossed kernel layout. Each
+    // tier uses its leading precision block and its own column of row IDs.
+    SEXP source_levels = getListElement(
+      TMB_OBJECTIVE_PTR->data, "kernel_levels_by_tier");
+    kernel_has_source_groups = !Rf_isNull(source_levels);
+    if (kernel_has_source_groups) {
+      if (use_exact_pair_marginal == 1)
+        error("gllvmTMB_multi: exact paired marginal requires shared kernel groups");
+      if (!(Rf_isInteger(source_levels) || Rf_isReal(source_levels)) ||
+          Rf_length(source_levels) != n_kernel_tiers ||
+          kernel_group_id.size() != y.size() * n_kernel_tiers)
+        error("gllvmTMB_multi: invalid source-specific kernel group metadata");
+      vector<double> counts = asVector<double>(source_levels);
+      kernel_levels_by_tier.resize(n_kernel_tiers);
+      for (int r = 0; r < n_kernel_tiers; r++) {
+        if (!(counts(r) >= 1 && counts(r) <= n_kernel_levels &&
+              counts(r) == std::floor(counts(r))))
+          error("gllvmTMB_multi: invalid source-specific kernel level count");
+        kernel_levels_by_tier(r) = static_cast<int>(counts(r));
+      }
+      if (family_id_vec.size() != y.size() || link_id_vec.size() != y.size())
+        error("gllvmTMB_multi: invalid crossed kernel response metadata");
+      for (int o = 0; o < y.size(); o++) {
+        if ((family_id_vec(o) != 0 && family_id_vec(o) != 2 && family_id_vec(o) != 5 &&
+             family_id_vec(o) != 8 && family_id_vec(o) != 15) ||
+            family_id_vec(o) != family_id_vec(0) || link_id_vec(o) != 0)
+          error("gllvmTMB_multi: source-specific kernel groups require a single supported family with its default link");
+      }
+    } else if (kernel_group_id.size() != y.size()) {
       error("gllvmTMB_multi: kernel_group_id must have length n_obs");
+    }
     if (kernel_rank.size() != n_kernel_tiers ||
         kernel_has_latent.size() != n_kernel_tiers ||
         kernel_has_diag.size() != n_kernel_tiers ||
@@ -2607,49 +2710,56 @@ Type objective_function<Type>::operator()()
     int expected_diag = 0;
     for (int r = 0; r < n_kernel_tiers; r++) {
       int rank = kernel_rank(r);
-      if (rank < 1 || rank > n_traits)
+      int n_levels = kernel_has_source_groups ? kernel_levels_by_tier(r) : n_kernel_levels;
+      if (rank < 0 || rank > n_traits)
         error("gllvmTMB_multi: invalid kernel rank");
-      int len_theta = n_traits * rank - rank * (rank - 1) / 2;
-      if (kernel_has_latent(r) != 1)
-        error("gllvmTMB_multi: multi-kernel first wave requires latent tiers");
+      if (kernel_has_latent(r) != (rank > 0 ? 1 : 0) ||
+          (rank == 0 && (kernel_has_diag(r) != 1 || use_exact_pair_marginal == 1)))
+        error("gllvmTMB_multi: inconsistent latent or diagonal kernel tier");
       if (use_exact_pair_marginal != 1 && kernel_g_offset(r) != expected_g)
         error("gllvmTMB_multi: kernel_g_offset mismatch");
-      if (theta_pos + len_theta > theta_rr_kernel.size())
-        error("gllvmTMB_multi: theta_rr_kernel has wrong length");
+      if (rank > 0) {
+        int len_theta = n_traits * rank - rank * (rank - 1) / 2;
+        if (theta_pos + len_theta > theta_rr_kernel.size())
+          error("gllvmTMB_multi: theta_rr_kernel has wrong length");
 
-      vector<Type> theta_r = theta_rr_kernel.segment(theta_pos, len_theta);
-      theta_pos += len_theta;
-      if (use_exact_pair_marginal != 1)
-        expected_g += n_kernel_levels * rank;
-      matrix<Type> loading_r =
-        gll_unpack_rr_loadings(theta_r, n_traits, rank);
-      for (int j = 0; j < rank; j++) {
-        for (int i = 0; i < n_traits; i++) {
-          Lambda_kernel(i, j, r) = loading_r(i, j);
+        vector<Type> theta_r = theta_rr_kernel.segment(theta_pos, len_theta);
+        theta_pos += len_theta;
+        if (use_exact_pair_marginal != 1) {
+          expected_g += n_levels * rank;
+          if (expected_g > g_kernel.size())
+            error("gllvmTMB_multi: g_kernel has wrong length");
         }
-      }
-      for (int i = 0; i < n_traits; i++) {
-        for (int j = 0; j < n_traits; j++) {
-          Type s = 0;
-          for (int k = 0; k < rank; k++)
-            s += Lambda_kernel(i, k, r) * Lambda_kernel(j, k, r);
-          Sigma_kernel(i, j, r) = s;
-        }
-      }
-
-      if (use_exact_pair_marginal != 1) {
-        int goff = kernel_g_offset(r);
-        for (int k = 0; k < rank; k++) {
-          Type quad = 0;
-          for (int i = 0; i < n_kernel_levels; i++) {
-            Type gi = g_kernel(goff + i * rank + k);
-            for (int j = 0; j < n_kernel_levels; j++) {
-              Type gj = g_kernel(goff + j * rank + k);
-              quad += gi * Ainv_kernel(r, i, j) * gj;
-            }
+        matrix<Type> loading_r =
+          gll_unpack_rr_loadings(theta_r, n_traits, rank);
+        for (int j = 0; j < rank; j++) {
+          for (int i = 0; i < n_traits; i++) {
+            Lambda_kernel(i, j, r) = loading_r(i, j);
           }
-          nll += Type(0.5) * (Type(n_kernel_levels) * log(2.0 * M_PI)
-                              + log_det_A_kernel(r) + quad);
+        }
+        for (int i = 0; i < n_traits; i++) {
+          for (int j = 0; j < n_traits; j++) {
+            Type s = 0;
+            for (int k = 0; k < rank; k++)
+              s += Lambda_kernel(i, k, r) * Lambda_kernel(j, k, r);
+            Sigma_kernel(i, j, r) = s;
+          }
+        }
+
+        if (use_exact_pair_marginal != 1) {
+          int goff = kernel_g_offset(r);
+          for (int k = 0; k < rank; k++) {
+            Type quad = 0;
+            for (int i = 0; i < n_levels; i++) {
+              Type gi = g_kernel(goff + i * rank + k);
+              for (int j = 0; j < n_levels; j++) {
+                Type gj = g_kernel(goff + j * rank + k);
+                quad += gi * Ainv_kernel(r, i, j) * gj;
+              }
+            }
+            nll += Type(0.5) * (Type(n_levels) * log(2.0 * M_PI)
+                                + log_det_A_kernel(r) + quad);
+          }
         }
       }
 
@@ -2668,21 +2778,24 @@ Type objective_function<Type>::operator()()
             error("gllvmTMB_multi: kernel Psi offset mismatch");
           int lsoff = kernel_logsd_offset(r);
           int doff = kernel_diag_offset(r);
+          expected_logsd += n_traits;
+          expected_diag += n_levels * n_traits;
+          if (expected_logsd > log_sd_kernel_diag.size() ||
+              expected_diag > g_kernel_diag.size())
+            error("gllvmTMB_multi: kernel Psi parameters have wrong length");
           for (int t = 0; t < n_traits; t++) {
             sd_kernel_diag(t, r) = exp(log_sd_kernel_diag(lsoff + t));
             Type quad = 0;
-            for (int i = 0; i < n_kernel_levels; i++) {
+            for (int i = 0; i < n_levels; i++) {
               Type gi = g_kernel_diag(doff + i * n_traits + t);
-              for (int j = 0; j < n_kernel_levels; j++) {
+              for (int j = 0; j < n_levels; j++) {
                 Type gj = g_kernel_diag(doff + j * n_traits + t);
                 quad += gi * Ainv_kernel(r, i, j) * gj;
               }
             }
-            nll += Type(0.5) * (Type(n_kernel_levels) * log(2.0 * M_PI)
+            nll += Type(0.5) * (Type(n_levels) * log(2.0 * M_PI)
                                 + log_det_A_kernel(r) + quad);
           }
-          expected_logsd += n_traits;
-          expected_diag += n_kernel_levels * n_traits;
         }
       }
     }
@@ -2952,8 +3065,9 @@ Type objective_function<Type>::operator()()
   // no cross-column (intercept-slope) term: the cross-column covariance
   // blocks are exactly zero (the Sec. 5.3 "block-diagonal across LHS columns"
   // semantics). Lambda_phy_slope is REPORTed per column for extraction.
-  array<Type> Lambda_phy_slope(n_traits, std::max(d_phy_slope, 1),
-                               std::max(n_lhs_cols_lat, 1));
+  array<Type> Lambda_phy_slope =
+    make_3d_array<Type>(n_traits, std::max(d_phy_slope, 1),
+                        std::max(n_lhs_cols_lat, 1));
   Lambda_phy_slope.setZero();
   if (use_phylo_latent_slope == 1) {
     if (n_lhs_cols_lat < 1 || n_lhs_cols_lat > 2)
@@ -3294,8 +3408,9 @@ Type objective_function<Type>::operator()()
   // LHS-column axis. No cross-column (intercept-slope) term. This is the
   // phylo_latent slope block with the species-indexed score replaced by the
   // shared mesh field, and Ainv_phy_rr replaced by GMRF(Q_base).
-  array<Type> Lambda_spde_slope(n_traits, std::max(d_spde_slope, 1),
-                                std::max(n_lhs_cols_spde_lat, 1));
+  array<Type> Lambda_spde_slope =
+    make_3d_array<Type>(n_traits, std::max(d_spde_slope, 1),
+                        std::max(n_lhs_cols_spde_lat, 1));
   Lambda_spde_slope.setZero();
   if (use_spde_latent_slope == 1) {
     if (n_lhs_cols_spde_lat < 1 || n_lhs_cols_spde_lat > 2)
@@ -3440,8 +3555,9 @@ Type objective_function<Type>::operator()()
   // spatial_latent slope: project each shared field column g_spde_slope[ ,f,k]
   // once. A_g_spde_slope(o, f, k) = (A_proj * g_spde_slope.col(f, k))(o). eta
   // gets sum_k Z_spde_lat(o,k) * sum_f Lambda_k(t(o),f) * A_g_spde_slope(o,f,k).
-  array<Type> A_g_spde_slope(y.size(), std::max(d_spde_slope, 1),
-                             std::max(n_lhs_cols_spde_lat, 1));
+  array<Type> A_g_spde_slope =
+    make_3d_array<Type>(y.size(), std::max(d_spde_slope, 1),
+                        std::max(n_lhs_cols_spde_lat, 1));
   A_g_spde_slope.setZero();
   if (use_spde_latent_slope == 1) {
     for (int kcol = 0; kcol < n_lhs_cols_spde_lat; kcol++) {
@@ -3572,10 +3688,11 @@ Type objective_function<Type>::operator()()
       eta(o) += exp(log_sd_phy_diag(t)) * score;
     }
     if (n_kernel_tiers > 0 && use_exact_pair_marginal != 1) {
-      int kid = kernel_group_id(o);
-      if (kid < 0 || kid >= n_kernel_levels)
-        error("gllvmTMB_multi: kernel_group_id out of range");
       for (int r = 0; r < n_kernel_tiers; r++) {
+        int kid = kernel_group_id(kernel_has_source_groups ? o + y.size() * r : o);
+        int n_levels = kernel_has_source_groups ? kernel_levels_by_tier(r) : n_kernel_levels;
+        if (kid < 0 || kid >= n_levels)
+          error("gllvmTMB_multi: kernel_group_id out of range");
         int rank = kernel_rank(r);
         int goff = kernel_g_offset(r);
         Type contrib = 0;
@@ -3768,6 +3885,28 @@ Type objective_function<Type>::operator()()
               + (a_b - Type(1.0)) * log(y(o))
               + (b_b - Type(1.0)) * log(Type(1.0) - y(o));
       ll += ld;
+    } else if (fid == 22 || fid == 23) {
+      if (tab_delta.size() == 0)
+        error("gllvmTMB: missing cover rounding threshold");
+      int t = trait_id(o);
+      Type phi = gll_tab_precision(log_phi_beta(t));
+      Type a = invlogit(eta_o) * phi;
+      Type b = invlogit(-eta_o) * phi;
+      Type delta = tab_delta(t);
+      bool zero = asDouble(y(o)) == 0.0;
+      Type log_base;
+      if (zero)
+        log_base = gll_tab_log_beta(delta, a, b);
+      else if (asDouble(y(o)) == 1.0)
+        log_base = gll_tab_log_beta(delta, b, a);
+      else
+        log_base = dbeta(y(o), a, b, true);
+      if (fid == 23) {
+        log_base += gll_log1m_inv_logit(logit_zi(t));
+        if (zero)
+          log_base = logspace_add(gll_log_inv_logit(logit_zi(t)), log_base);
+      }
+      ll += log_base;
     } else if (fid == 8) {
       // Beta-binomial family (Hilbe 2014; Bolker 2008).
       // mu = invlogit(eta), a = mu phi, b = (1 - mu) phi:
@@ -4046,14 +4185,12 @@ Type objective_function<Type>::operator()()
       //     is UNUSED on this branch (R sets it equal to C by convention).
       // Right-censored log-density via the Poisson-Gamma duality:
       //   log P(Y >= C | mu) = log pgamma(mu, shape = C, scale = 1)
-      // (the lower-tail regularized incomplete gamma at mu; TMB's pgamma
-      // is AD-differentiable through the D_incpl_gamma_shape atomic, so no
-      // hand-coded score/weight is needed here, unlike the Julia oracle's
-      // custom Newton core).
+      // evaluated by gll_log_pois_survival so the left tail stays finite
+      // (#1748). Uncensored rows stay on the eta-scale Poisson density.
       Type mu = exp(eta_o);
       Type C  = cens_limit(o);
       if (C > Type(0.0)) {
-        ll += log(pgamma(mu, C, Type(1.0)));
+        ll += gll_log_pois_survival(eta_o, C);
       } else {
         // Uncensored row: dpois(y, mu, log=T) on the eta scale (#1603).
         ll += y(o) * eta_o - mu - lgamma(y(o) + Type(1.0));
@@ -4208,9 +4345,9 @@ Type objective_function<Type>::operator()()
   // per-node standard-normal log prior log N(z_ij; 0, I). Precomputed once so
   // the observation loop (which visits each site's rows repeatedly) does not
   // redo the d x d solve per row.
-  array<Type> aghq_z((use_aghq == 1) ? n_sites : 1,
-                     aghq_n_node,
-                     (use_aghq == 1) ? std::max(aghq_d, 1) : 1);
+  array<Type> aghq_z =
+    make_3d_array<Type>((use_aghq == 1) ? n_sites : 1, aghq_n_node,
+                        (use_aghq == 1) ? std::max(aghq_d, 1) : 1);
   matrix<Type> aghq_site_ll((use_aghq == 1) ? n_sites : 1, aghq_n_node);
   aghq_z.setZero();
   aghq_site_ll.setZero();
@@ -4255,6 +4392,27 @@ Type objective_function<Type>::operator()()
         error("gllvmTMB_multi: use_aghq does not yet support multinomial rows");
       if (site_id(o) < 0 || site_id(o) >= n_sites)
         error("gllvmTMB_multi: site_id out of range under use_aghq");
+    }
+    // Optional live adaptation (#2049). Absent on every ordinary tape, so
+    // those tapes stay constant-data and bit-identical. When the flag is 1,
+    // DATA_UPDATE re-reads the three adaptation arrays on each forward sweep.
+    // Values may change; shapes may not. Do not branch on the values.
+    int aghq_live_adapt = 0;
+    SEXP aghq_live_flag = getListElement(
+      TMB_OBJECTIVE_PTR->data, "aghq_live_adapt");
+    if (!Rf_isNull(aghq_live_flag)) {
+      if (Rf_length(aghq_live_flag) != 1 ||
+          !(Rf_isInteger(aghq_live_flag) || Rf_isReal(aghq_live_flag)))
+        error("gllvmTMB_multi: aghq_live_adapt must be scalar 0 or 1");
+      double live_flag = Rf_asReal(aghq_live_flag);
+      if (!(live_flag == 0.0 || live_flag == 1.0))
+        error("gllvmTMB_multi: aghq_live_adapt must be 0 or 1");
+      aghq_live_adapt = static_cast<int>(live_flag);
+    }
+    if (aghq_live_adapt == 1) {
+      DATA_UPDATE(aghq_mode);
+      DATA_UPDATE(aghq_Lt);
+      DATA_UPDATE(aghq_logdet);
     }
     Type half_log_2pi = Type(0.5) * log(Type(2.0) * M_PI);
     for (int s = 0; s < n_sites; s++) {
@@ -4362,6 +4520,7 @@ Type objective_function<Type>::operator()()
           woodbury_rank < 1 || woodbury_rank > n_exact)
         error("gllvmTMB_multi: exact paired-kernel Woodbury factor dimensions are invalid");
 
+      int factor_rows = exact_woodbury_rotated_factor.dim[2];
       matrix<Type> core(woodbury_rank, woodbury_rank);
       core.setIdentity();
       vector<Type> core_score(woodbury_rank);
@@ -4373,7 +4532,8 @@ Type objective_function<Type>::operator()()
         if (n_t < 1 || n_t > exact_woodbury_trait_rows.cols() ||
             n_t > exact_woodbury_eigenvalues.cols() ||
             n_t > exact_woodbury_eigenvectors.dim[1] ||
-            n_t > exact_woodbury_eigenvectors.dim[2])
+            n_t > exact_woodbury_eigenvectors.dim[2] ||
+            n_t > factor_rows)
           error("gllvmTMB_multi: invalid exact paired-kernel trait block size");
         matrix<Type> G(n_t, woodbury_rank);
         vector<Type> z(n_t);
@@ -4395,7 +4555,11 @@ Type objective_function<Type>::operator()()
           for (int r = 0; r < n_kernel_tiers; r++) {
             int rank = kernel_rank(r);
             for (int a = 0; a < n_kernel_levels; a++) {
-              Type rotated_factor = exact_woodbury_rotated_factor(r, t, j, a);
+              // Match R's column-major array layout without creating the
+              // temporary Eigen index vector used by TMB's 4D accessor.
+              int factor_offset = r + n_kernel_tiers *
+                (t + n_traits * (j + factor_rows * a));
+              Type rotated_factor = exact_woodbury_rotated_factor(factor_offset);
               for (int k = 0; k < rank; k++) {
                 G(j, col_offset_trait + a * rank + k) =
                   rotated_factor * Lambda_kernel(t, k, r) * inv_sqrt_delta;
@@ -4951,7 +5115,7 @@ Type objective_function<Type>::operator()()
       eta(o) += s_B_conditional_mean(t, s);
     }
     REPORT(s_B_conditional_mean);
-    ADREPORT(s_B_conditional_mean);
+    if (report_cell_mean_se) ADREPORT(s_B_conditional_mean);
     REPORT(s_B_conditional_variance);
   }
   REPORT(eta);
@@ -4967,6 +5131,10 @@ Type objective_function<Type>::operator()()
     p_tweedie(i) = gll_tweedie_p(logit_p_tweedie(i));
   }
   vector<Type> phi_beta = exp(log_phi_beta);
+  for (int t = 0; t < tab_delta.size(); ++t) {
+    if (R_FINITE(asDouble(tab_delta(t))))
+      phi_beta(t) = gll_tab_precision(log_phi_beta(t));
+  }
   vector<Type> phi_betabinom = exp(log_phi_betabinom);
   REPORT(phi_nbinom2);
   REPORT(phi_nbinom1);

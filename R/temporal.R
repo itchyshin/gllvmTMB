@@ -106,6 +106,55 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
     replicate = substitute(replicate))
 }
 
+## Match a raw marker call against the public constructor's signature, so a
+## positional marker argument binds exactly as it does when the constructor is
+## called (temporal_indep(f, time = t, "ou") sets structure).  Reading the
+## unevaluated call by name only would silently ignore positional arguments.
+.temporal_match_marker <- function(marker, marker_name) {
+  constructor <- switch(marker_name,
+    temporal_indep = temporal_indep,
+    temporal_dep = temporal_dep,
+    temporal_latent = temporal_latent
+  )
+  tryCatch(
+    match.call(constructor, marker, expand.dots = FALSE),
+    error = function(e) {
+      detail <- conditionMessage(e)
+      .temporal_abort(c(
+        "{.fn {marker_name}} was called with arguments that do not match its signature.",
+        "x" = "{detail}"
+      ))
+    }
+  )
+}
+
+## Called only once the fixed-effect design of a temporal fit is known to hold
+## NA, which stops the fit in any case. Names the covariates behind the first
+## such row and its series and time (#1866). Returns quietly when no covariate
+## is itself missing there, so that the general error is reported.
+.temporal_abort_missing_covariate <- function(X_fix, mf, data, temporal,
+                                              mi_vars = character(0)) {
+  i <- which(rowSums(is.na(X_fix)) > 0L)[[1L]]
+  ## Rows are the variables, columns the terms left in the model.
+  used <- attr(stats::terms(mf), "factors")
+  used <- intersect(rownames(used)[rowSums(used) > 0L], names(mf))
+  ## A predictor declared with mi() is modelled, not missing.
+  used <- setdiff(used, mi_vars)
+  is_missing <- vapply(
+    used, function(v) anyNA(as.matrix(mf[[v]])[i, ]), logical(1L)
+  )
+  term <- used[is_missing]
+  if (!length(term)) return(invisible(NULL))
+  series <- as.character(data[[temporal$series_col]][[i]])
+  time <- data[[temporal$time_col]][[i]]
+  .temporal_abort(c(
+    "Covariate{?s} {.field {term}} {?has/have} missing values and cannot be used in a temporal fit.",
+    "i" = "First affected point: series {.val {series}}, time {.val {time}}.",
+    ">" = "Fill the missing values, or remove every trait row at each affected series and time.",
+    ">" = "Or declare a missing predictor with {.code mi()} under {.code missing = miss_control(predictor = \"model\")}."
+  ), class = "gllvmTMB_temporal_missing_covariate")
+}
+
 .parse_temporal_latent_formula <- function(formula, data, trait_col = "trait") {
   rhs <- formula[[length(formula)]]
   marker <- NULL
@@ -130,6 +179,15 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
   if (n_marker != 1L) {
     .temporal_abort("Only one temporal covariance term is supported in a model.")
   }
+  if (length(marker) < 2L) {
+    example <- paste0(marker_name, "(0 + ", trait_col, " | series, time = occasion)")
+    .temporal_abort(c(
+      "{.fn {marker_name}} requires a covariance specification.",
+      "i" = "You wrote {.code {marker_name}()} with no formula argument.",
+      ">" = "Use {.code {example}}, with the names of your own columns."
+    ))
+  }
+  marker <- .temporal_match_marker(marker, marker_name)
 
   ## Version 1 has one temporal intercept block only.  Do this check while
   ## the public marker is still present, so no later covariance desugaring can

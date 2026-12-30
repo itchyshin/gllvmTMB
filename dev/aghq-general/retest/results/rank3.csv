@@ -1,0 +1,5 @@
+"binomial","new","nested","1300.9754613032",TRUE,TRUE,2.10411599255167e-09,7,1218.147
+"binomial","old","nested","1300.9754613032",TRUE,TRUE,2.10411599255167e-09,4,797.031
+"family","engine","route","objective","converged","agree","spread","n_starts","seconds"
+"poisson","new","nested","1323.0472329042",TRUE,TRUE,1.42633780342294e-08,7,1547.441
+"poisson","old","nested","1323.0472329042",TRUE,TRUE,6.70752342557535e-09,4,1137.946

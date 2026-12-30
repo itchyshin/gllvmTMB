@@ -141,8 +141,9 @@ screen_control <- function(
 #'   covariance-structure grouping column is used when available.
 #' @param trait Trait column for long data. Wide [traits()] calls create
 #'   this column internally.
-#' @param weights Optional weights vector, with the same binomial trial-count
-#'   semantics as [gllvmTMB()] for long-format binomial fits.
+#' @param weights Optional weights vector, or an expression evaluated in
+#'   `data`, with the same binomial trial-count semantics as [gllvmTMB()] for
+#'   long-format binomial fits.
 #' @param missing Missing-data control; defaults to [miss_control()].
 #' @param Xcoef_fixed Optional named structural-zero fixed-effect constraints,
 #'   normalized against the expanded fixed-effect columns as in [gllvmTMB()].
@@ -267,6 +268,12 @@ screen_gllvmTMB <- function(
     }
   }
 
+  ## Resolve `weights = column` from `data` before any rewrite (same NSE as gllvmTMB).
+  mc <- match.call(expand.dots = FALSE)
+  if (!is.null(mc$weights)) {
+    weights <- .gllvmTMB_eval_weights_call_arg(mc, data, parent.frame())
+  }
+
   prep <- .screen_prepare_formula_data(
     formula = formula,
     data = data,
@@ -278,7 +285,9 @@ screen_gllvmTMB <- function(
   if (!is.null(prep$fixed_one_level_factor)) {
     cnd <- prep$fixed_one_level_factor
     cli::cli_warn(
-      c(cnd$message, if (length(cnd$body)) unname(cnd$body)),
+      .gllvmTMB_cli_escape(
+        c(cnd$message, if (length(cnd$body)) unname(cnd$body))
+      ),
       class = "gllvmTMB_one_level_factor"
     )
   }
@@ -555,7 +564,8 @@ print.gllvmTMB_screen <- function(x, ...) {
     fixed_formula = parsed$fixed,
     data = data,
     weights = weights,
-    missing = missing
+    missing = missing,
+    trait_col = trait
   )
   data <- observed_response$data
   weights <- normalise_weights(

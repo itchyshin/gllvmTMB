@@ -50,7 +50,8 @@
 #' @param entries Optional matrix or data.frame of `(i, k)` index
 #'   pairs specifying which Lambda entries to profile. Default `NULL`
 #'   profiles every entry that is NOT pinned (i.e. every free entry
-#'   the data informs). Pinned entries are skipped.
+#'   the data informs), so pinned entries are skipped. An explicit
+#'   selector that names a pinned or engine-fixed entry is an error.
 #' @param n_grid Integer; number of grid points per entry. Default 11.
 #' @param grid_extent Numeric; total grid width as a multiple of a
 #'   robust scale estimate of the loading (default 6 — i.e. estimate
@@ -62,7 +63,9 @@
 #' @return A data.frame of class `profile_loadings` with columns:
 #'   `trait`, `axis`, `i`, `k`, `profile_value`, `objective`
 #'   (the negative log-likelihood evaluated at that value),
-#'   `delta_deviance` (= 2 * (objective - min(objective))),
+#'   `delta_deviance` (= 2 * (objective - reference), where the reference is
+#'   the fitted model's objective, or the lowest grid objective if a refit
+#'   beats it),
 #'   `estimate`, `conf_level`. Pinned entries do not appear in the
 #'   output.
 #'
@@ -154,6 +157,22 @@ loading_profile <- function(fit,
       cli::cli_abort("{.arg entries} must be a 2-column matrix or data.frame of (i, k).")
     free_idx <- as.matrix(entries[, 1:2, drop = FALSE])
     storage.mode(free_idx) <- "integer"
+    ## An explicit selector must name a free loading. Refitting a pinned or
+    ## engine-fixed entry would replace its constraint with each grid value
+    ## and profile a different model.
+    in_range <- !is.na(free_idx[, 1L]) & !is.na(free_idx[, 2L]) &
+      free_idx[, 1L] >= 1L & free_idx[, 1L] <= n_traits &
+      free_idx[, 2L] >= 1L & free_idx[, 2L] <= K
+    hit <- rep(FALSE, nrow(free_idx))
+    hit[in_range] <- is_pinned[free_idx[in_range, , drop = FALSE]]
+    if (any(hit)) {
+      bad <- paste0("(", free_idx[hit, 1L], ", ", free_idx[hit, 2L], ")")
+      cli::cli_abort(c(
+        "{.arg entries} selects {length(bad)} fixed loading{?s}: {bad}.",
+        "i" = "Fixed loadings (pinned by {.code lambda_constraint} or the engine's upper-triangle zeros) have nothing to profile.",
+        ">" = "Drop those rows from {.arg entries}, or leave {.arg entries} as {.code NULL} to profile every free loading."
+      ), class = "gllvmTMB_loading_profile_fixed_entry")
+    }
   }
   if (nrow(free_idx) == 0L)
     cli::cli_abort("No free entries to profile.")
@@ -178,6 +197,7 @@ loading_profile <- function(fit,
   ## correlation and SPDE mesh (#594, #1584, #1393). Only lambda_constraint
   ## changes per grid point.
   refit_args <- .bootstrap_refit_args(fit, "loading_profile")
+  refit_args$control <- .gllvmTMB_match_starts(refit_args$control, fit)
 
   ## A ridged fit minimises the likelihood plus 0.5 * sum(theta^2) / tau^2 over
   ## its FREE ordinary loadings. The held loading is not free in a refit, so
@@ -221,9 +241,10 @@ loading_profile <- function(fit,
     call_args <- c(list(formula = full_formula, data = fit$data), refit_args)
     call_args$lambda_constraint <- lc_test
     ## The rebuilt formula uses the rr()/diag() keywords; the notices about
-    ## them are about syntax the caller did not write.
+    ## them are about syntax the caller did not write. The fit being profiled
+    ## has already warned about exact copies of rows.
     fit_test <- tryCatch(
-      suppressMessages(do.call(gllvmTMB, call_args)),
+      .gllvmTMB_no_copy_warning(suppressMessages(do.call(gllvmTMB, call_args))),
       error = function(e) e
     )
     if (inherits(fit_test, "error"))
@@ -240,6 +261,14 @@ loading_profile <- function(fit,
     }
     -as.numeric(stats::logLik(fit_test))    # NEGATIVE logLik (objective)
   }
+
+  ## The fitted model's own objective, on the same scale the worker returns:
+  ## the penalised optimisation NLL for a ridged fit, else -logLik.
+  fit_obj <- tryCatch({
+    v <- if (ridged) fit$objective_components$optimization_nll
+         else -as.numeric(stats::logLik(fit))
+    if (length(v) == 1L && is.finite(v)) as.numeric(v) else NA_real_
+  }, error = function(e) NA_real_)
 
   ## Build curve for each entry
   out_list <- vector("list", nrow(free_idx))
@@ -262,6 +291,12 @@ loading_profile <- function(fit,
       ))
     }
     obj_min <- if (all(is.na(obj))) NA_real_ else min(obj, na.rm = TRUE)
+    ## Measure the curve from the fitted objective, not from the lowest
+    ## sampled grid point: a grid that skips the estimate (e.g. an even
+    ## n_grid) would otherwise shift every deviance down. If a refit beats
+    ## the fit's own objective, fall back to that lower value so deviances
+    ## stay non-negative.
+    obj_ref <- if (is.finite(fit_obj)) min(fit_obj, obj_min, na.rm = TRUE) else obj_min
     out_list[[r]] <- data.frame(
       trait          = trait_names[i],
       axis           = axis_names[k],
@@ -269,7 +304,7 @@ loading_profile <- function(fit,
       k              = k,
       profile_value  = pv,
       objective      = obj,
-      delta_deviance = 2 * (obj - obj_min),
+      delta_deviance = 2 * (obj - obj_ref),
       estimate       = est,
       conf_level     = conf_level,
       stringsAsFactors = FALSE
@@ -342,7 +377,9 @@ loading_profile <- function(fit,
       if (lo + 1L > length(pv)) NA_real_ else {
         x0 <- pv[lo]; x1 <- pv[lo + 1L]
         y0 <- dv[lo]; y1 <- dv[lo + 1L]
-        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0)
+        ## Interpolate only across a true crossing: the inner point must
+        ## sit at or below the cutoff, else the grid is too coarse here.
+        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0 || y1 > cutoff)
           NA_real_
         else x0 + (cutoff - y0) * (x1 - x0) / (y1 - y0)
       }
@@ -352,7 +389,7 @@ loading_profile <- function(fit,
       if (hi - 1L < 1L) NA_real_ else {
         x0 <- pv[hi - 1L]; x1 <- pv[hi]
         y0 <- dv[hi - 1L]; y1 <- dv[hi]
-        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0)
+        if (!is.finite(y0) || !is.finite(y1) || y1 - y0 == 0 || y0 > cutoff)
           NA_real_
         else x0 + (cutoff - y0) * (x1 - x0) / (y1 - y0)
       }

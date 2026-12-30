@@ -92,7 +92,7 @@ test_that("default Bernoulli grammar reaches the same unpenalised AGHQ fit", {
   expect_equal(auto$opt$par, mirror$opt$par, tolerance = 1e-9)
 })
 
-test_that("a free automatic Psi remains outside AGHQ Stage 1a", {
+test_that("rank-two Poisson with free Psi remains outside AGHQ", {
   skip_on_cran()
   set.seed(19L)
   n <- 30L
@@ -100,7 +100,7 @@ test_that("a free automatic Psi remains outside AGHQ Stage 1a", {
   colnames(Y) <- paste0("sp", 1:3)
   df <- as.data.frame(Y)
   df$site <- factor(seq_len(n))
-  fml <- traits(sp1, sp2, sp3) ~ 1 + latent(1 | site, d = 1)
+  fml <- traits(sp1, sp2, sp3) ~ 1 + latent(1 | site, d = 2)
 
   rlang::reset_warning_verbosity("gllvmTMB-aghq-ineligible")
   expect_warning(

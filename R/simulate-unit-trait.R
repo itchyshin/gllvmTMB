@@ -43,7 +43,8 @@
 #' @param psi_W Optional length-`n_traits` vector of trait-specific
 #'   within-unit (observation-level) variances --
 #'   `\boldsymbol\Psi_W = diag(psi_W)`.
-#' @param sigma2_eps Row-level residual variance. Default 0.5.
+#' @param sigma2_eps Row-level residual variance: one value for all traits, or
+#'   one value per trait (length `n_traits`). Default 0.5.
 #' @param seed Optional RNG seed. The caller's random-number state is restored on exit.
 #' @param ... Reserved for future extensions; currently ignored.
 #'
@@ -88,9 +89,21 @@ simulate_unit_trait <- function(n_units        = 50L,
                                 ...) {
   .gllvmTMB_local_seed(seed)
 
+  .check_design_count(n_units, "n_units")
+  .check_design_count(n_obs_per_unit, "n_obs_per_unit")
+  .check_design_count(n_traits, "n_traits")
   n_units        <- as.integer(n_units)
   n_obs_per_unit <- as.integer(n_obs_per_unit)
   n_traits       <- as.integer(n_traits)
+
+  if (!length(sigma2_eps) %in% c(1L, n_traits)) {
+    cli::cli_abort(c(
+      "{.arg sigma2_eps} must have length 1 or {n_traits} (one value per trait).",
+      "x" = "Got length {length(sigma2_eps)}.",
+      ">" = "Pass one variance for all traits, or one per trait."
+    ))
+  }
+  sd_eps <- rep_len(sqrt(sigma2_eps), n_traits)
 
   ## ---- Truth defaults ------------------------------------------------------
   if (is.null(alpha)) alpha <- stats::rnorm(n_traits, mean = 0, sd = 1)
@@ -129,7 +142,7 @@ simulate_unit_trait <- function(n_units        = 50L,
       for (t in seq_len(n_traits)) {
         eta <- alpha[t] + b_mat[u, t] + w_uot[t]
         ## Gaussian response only at this stage.
-        y <- eta + stats::rnorm(1, sd = sqrt(sigma2_eps))
+        y <- eta + stats::rnorm(1, sd = sd_eps[t])
         rows[[length(rows) + 1L]] <- data.frame(
           unit             = u,
           observation      = o,
@@ -161,4 +174,15 @@ simulate_unit_trait <- function(n_units        = 50L,
   )
   list(data  = dat,
        truth = truth)
+}
+
+## Refuse a simulation design that would have no rows (#2131).
+.check_design_count <- function(n, arg) {
+  if (isTRUE(n < 1)) {
+    cli::cli_abort(c(
+      "{.arg {arg}} must be at least 1.",
+      "x" = "Got {n}, which gives a data set with no rows.",
+      ">" = "Set {.arg {arg}} to a whole number of 1 or more."
+    ), call = rlang::caller_env())
+  }
 }

@@ -351,7 +351,9 @@
   rank <- ncol(loadings)
   if (rank == 0L) return(list(loadings = loadings, scores = scores))
   block <- loadings[seq_len(rank), seq_len(rank), drop = FALSE]
-  qr_block <- qr(t(block))
+  ## tol = 0 disables LINPACK column moves: the packer below assumes the
+  ## rotated block is lower-triangular in the original trait order.
+  qr_block <- qr(t(block), tol = 0)
   q <- qr.Q(qr_block, complete = TRUE)
   loadings <- loadings %*% q
   scores <- scores %*% q
@@ -553,7 +555,9 @@
   ## Rotate so the top rank x rank block of Lambda is lower triangular with a
   ## positive diagonal (the packed layout of `gll_unpack_rr_loadings()`); the
   ## scores take the same orthogonal rotation, so Lambda %*% t(Z) is unchanged.
-  Q <- qr.Q(qr(t(L[seq_len(rank), , drop = FALSE])))
+  ## tol = 0 disables LINPACK column moves, as in
+  ## .gllvmTMB_lower_triangular_rotation(): the packing below needs trait order.
+  Q <- qr.Q(qr(t(L[seq_len(rank), , drop = FALSE]), tol = 0))
   L <- L %*% Q
   Z <- Z %*% Q
   sgn <- sign(diag(L[seq_len(rank), , drop = FALSE]))
@@ -607,6 +611,17 @@
   denom <- max(denom[is.finite(denom) & denom > 0], -Inf)
   if (!is.finite(denom)) return(NA_real_)
   max(vals) / denom
+}
+
+## Full packed theta from the free (optimised) entries of a mapped parameter:
+## mapped-off slots keep `theta_fixed`. Identity when there is no map.
+.gllvmTMB_theta_unmap <- function(theta_free, map, theta_fixed) {
+  if (is.null(map)) return(theta_free)
+  out <- theta_fixed
+  lev <- as.integer(map)
+  ok <- !is.na(lev)
+  out[ok] <- theta_free[lev[ok]]
+  out
 }
 
 ## #1713: should the svd restart be refused because its loading ran away and

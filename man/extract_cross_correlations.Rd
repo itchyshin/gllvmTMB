@@ -92,6 +92,30 @@ baseline category; magnitude in [0, 1].
 contrast correlations, labelled by category-vs-baseline.
 }
 }
+\section{How the intervals performed in one simulation}{
+
+We simulated a three-category trait with one other trait, 5 observations per
+unit, 50 to 500 units and 500 data sets per setting, and built nominal 95\%
+intervals. Bootstrap intervals used 200 refits and were run at 50 and 150
+units only.
+
+With a Gaussian partner, coverage for \code{multiple_r} was 92 to 100\% for
+\code{"wald"} and 92 to 95\% for \code{"bootstrap"}.
+
+With a binomial (logit) partner and a true \code{multiple_r} of 0.8, coverage was
+72 to 93\% for \code{"wald"} and 72 to 89\% for \code{"bootstrap"}, and it fell as units
+were added. The estimates were about 0.02 to 0.03 too low and more units did
+not remove this bias. Its cause is not known. At 0.2 and 0.5 with a binomial
+partner, \code{"bootstrap"} coverage was 87 to 95\%.
+
+For weak correlations \code{"wald"} intervals were wider than needed. For
+\code{contrast_r} in the settings with \code{multiple_r} of 0.8, \code{"wald"} coverage was
+80 to 94\%.
+
+In the binomial settings the underlying latent multiple correlation was 1
+throughout, so other designs may behave differently.
+}
+
 \examples{
 ## Simulate 120 animals, each watched on three occasions. On each occasion
 ## we record a body-condition score (continuous) and the behaviour seen

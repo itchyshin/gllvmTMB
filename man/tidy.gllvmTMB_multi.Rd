@@ -22,7 +22,9 @@ fits with no \code{ordinal_probit()} / \code{ordinal_logit()} traits. (Earlier
 releases lumped the cutpoints into \code{"ran_pars"} as a categorisation
 hack — see \emph{NEWS}.)}
 
-\item{conf.int}{Whether to add \code{conf.low} / \code{conf.high} columns.}
+\item{conf.int}{Whether to add \code{conf.low} / \code{conf.high} columns. Limits
+are computed for \code{effects = "fixed"} only; for \code{"ran_pars"} and
+\code{"cutpoint"} both columns are \code{NA}, with a warning.}
 
 \item{conf.level}{Confidence level in (0, 1). Default 0.95.}
 

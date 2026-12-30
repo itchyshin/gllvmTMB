@@ -100,6 +100,8 @@ test_that("phylo_dep is not diagnosed as a rotation-ambiguous latent fit", {
 })
 
 test_that("getLoadings(rotate = 'none') emits the informational message", {
+  gllvmTMB:::.gllvmTMB_reset_rotation_hints()
+  on.exit(gllvmTMB:::.gllvmTMB_reset_rotation_hints(), add = TRUE)
   set.seed(1)
   s <- simulate_site_trait(
     n_sites = 40,
@@ -119,6 +121,60 @@ test_that("getLoadings(rotate = 'none') emits the informational message", {
     getLoadings(fit, level = "unit", rotate = "none"),
     regexp = "rotation"
   )
+})
+
+test_that("getLoadings(rotate = 'none') emits rotation hint at most once per level", {
+  gllvmTMB:::.gllvmTMB_reset_rotation_hints()
+  on.exit(gllvmTMB:::.gllvmTMB_reset_rotation_hints(), add = TRUE)
+  set.seed(1)
+  sim <- simulate_unit_trait(
+    n_units = 25L, n_obs_per_unit = 2L, n_traits = 4L,
+    Lambda_B = matrix(0.5, 4, 2), psi_B = rep(0.2, 4)
+  )
+  fit <- gllvmTMB(
+    value ~ 0 + trait + latent(0 + trait | unit, d = 2, unique = TRUE),
+    data = sim$data, trait = "trait", unit = "unit"
+  )
+  msgs <- character()
+  withCallingHandlers(
+    {
+      getLoadings(fit, rotate = "none")
+      getLoadings(fit, rotate = "none")
+      extract_loadings(fit, rotate = "none")
+    },
+    message = function(m) {
+      msgs <<- c(msgs, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_length(msgs, 1L)
+
+  gllvmTMB:::.gllvmTMB_reset_rotation_hints()
+  fit2 <- gllvmTMB(
+    value ~ 0 + trait + latent(0 + trait | unit, d = 2, unique = TRUE),
+    data = sim$data, trait = "trait", unit = "unit"
+  )
+  fits <- list(fit2)
+  msgs2 <- character()
+  withCallingHandlers(
+    {
+      getLoadings(fits[[1]], rotate = "none")
+      getLoadings(fits[[1]], rotate = "none")
+    },
+    message = function(m) {
+      msgs2 <<- c(msgs2, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_length(msgs2, 1L)
+
+  ## A handler that exits on the message (no return to getLoadings()) still
+  ## counts as having shown the hint.
+  gllvmTMB:::.gllvmTMB_reset_rotation_hints()
+  caught <- tryCatch(getLoadings(fit, rotate = "none"),
+                     message = function(m) conditionMessage(m))
+  expect_match(caught, "only up to rotation", fixed = TRUE)
+  expect_no_message(getLoadings(fit, rotate = "none"))
 })
 
 test_that("getLoadings(rotate = 'varimax') does NOT emit the message", {

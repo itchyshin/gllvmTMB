@@ -25,7 +25,9 @@ p-values).}
 }
 \value{
 A \code{data.frame} of class \code{c("anova.gllvmTMB_multi", "data.frame")}
-with columns \code{model}, \code{formula}, \code{d} (latent rank, \code{NA} if not
+with columns \code{model}, \code{formula} (the formula given to \code{\link[=gllvmTMB]{gllvmTMB()}}, with
+a rank \code{d} shown as a number; fixed effects only for a fit saved by an
+earlier version), \code{d} (latent rank, \code{NA} if not
 applicable), \code{npar}, \code{logLik}, \code{deviance}, \code{df} (parameter-count
 change from the previous row), \code{LRT}, \code{test} (method actually used, or
 \code{"refused"}), and \code{p.value}. An attribute \code{"note"} carries a per-row
@@ -55,6 +57,16 @@ parameter count. It also refuses (per-step, in the returned table's
 pair that changes more than the latent rank \code{d} by more than one
 dimension, or that changes both the fixed effects and the rank in the
 same step -- compare those in separate steps instead.
+}
+
+\section{Releasing a fixed zero}{
+A reduced model can set a slope to zero with \code{Xcoef_fixed}. Fit the
+larger model with the same design, data, rank and integration settings,
+releasing only the fixed zeros of interest. This comparison requires
+default optimiser arguments and unconstrained loadings. Check that the
+larger model attains at least the reduced log likelihood. A failed fit,
+boundary flag or non-positive-definite Hessian can prevent calculation
+of the chi-square p-value. Inspect the note and compare alternative starts.
 }
 
 \section{The rank-step chi-bar-square is an approximation}{

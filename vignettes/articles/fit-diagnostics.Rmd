@@ -417,7 +417,8 @@ metadata into ordinary data frames for reports and articles.
 | Poisson | Exact family-CDF residual | Established |
 | NB2 | Exact family-CDF residual | Established |
 | NB1 | Exact family-CDF residual, same route | Implemented, shallower evidence |
-| Every other family | No exact residual: the row is retained with `status = "unsupported_family"` and `residual = NA`; request `type = "simulation_rank"` explicitly for a simulation-based check | Simulation-based route available, not exact |
+| TAB and ZITAB | Exact family-CDF residual with randomization at recorded endpoints | See the [percentage-cover tutorial](percentage-cover.html) for `tab()` and `zi_tab()` |
+| Other families | See [the residuals reference](../reference/residuals.gllvmTMB_multi.html) for current family support. Rows with no analytic residual carry `status = "unsupported_family"` and `residual = NA`. | Use `type = "simulation_rank"` for families that support simulation |
 | Missing response / non-finite observed value | No residual computed | Row retained with an explicit `status`, never silently dropped |
 
 ```{r residual-table}

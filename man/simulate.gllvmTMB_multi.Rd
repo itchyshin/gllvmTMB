@@ -10,7 +10,8 @@
   seed = NULL,
   newdata = NULL,
   condition_on_RE = FALSE,
-  ...
+  ...,
+  n = NULL
 )
 }
 \arguments{
@@ -32,15 +33,15 @@ covariance — the unconditional simulation appropriate for
 parametric bootstrap. Redraw is currently implemented for the
 \code{rr_B}, \code{diag_B}, \code{rr_W}, \code{diag_W}, \code{propto}, \code{lv_B}, \code{phylo_rr},
 \code{phylo_diag}, \code{diag_species}, the SPDE spatial fields of
-\code{spatial_indep()}, \code{spatial_scalar()} and \code{spatial_latent()}, and the
-native temporal tier. A temporal fit redraws its
+\code{spatial_unique()}, \code{spatial_indep()}, \code{spatial_scalar()},
+\code{spatial_dep()}, \code{spatial_latent()} (with or without a slope) and
+\code{spatial_slope()}, and the native temporal tier. A temporal fit redraws its
 recursive temporal state together with every supported ordinary/source
 tier; it does not retain fitted ordinary modes in an unconditional draw.
 
-\strong{Not every tier is covered.} The slope-augmented SPDE spatial forms
-(for example \code{spatial_indep(1 + x | coords)}) fall back to conditional
-simulation and emit a one-shot warning naming the unhandled
-tiers. Because conditional simulation reuses the fitted random-
+\strong{Not every tier is covered.} A tier that cannot be redrawn makes the
+draw fall back to conditional simulation, with a one-shot warning naming
+the unhandled tiers. Because conditional simulation reuses the fitted random-
 effect modes rather than redrawing them, it understates
 between-unit variability: intervals derived from it (for example
 via \code{\link[=bootstrap_Sigma]{bootstrap_Sigma()}}) are \strong{too narrow} and should not be read
@@ -54,7 +55,13 @@ the stored latent modes at the fitted parameters. Forced to
 \code{TRUE} when \code{newdata} is supplied (RE modes for unseen levels
 cannot be redrawn).}
 
-\item{...}{Currently unused.}
+\item{...}{Unused. Anything passed here (for example \code{family}) is ignored with
+a warning of class \code{gllvmTMB_simulate_unused_arg}; \code{simulate()} always uses
+the family fitted to each row.}
+
+\item{n}{Must not be used. A bare \verb{n =} argument partially matches both
+\code{nsim} and \code{newdata} in R; supplying it triggers a classed error that
+names \code{nsim} as the supported spelling.}
 }
 \value{
 A matrix of dimension \verb{n_obs x nsim} (or \verb{nrow(newdata) x nsim}
@@ -68,9 +75,19 @@ tweedie, which has no exact draw implemented; its rows (and any other
 unrecognised family) are returned as \code{NA_real_}, together with a
 warning naming the affected \code{family_id} values — never a
 Gaussian-on-link-scale substitute, and never silent. The \code{newdata}
-path (predictions on unseen data) still falls back to a
-Gaussian-on-link-scale draw for every family, with its own warning;
-family-aware \code{newdata} simulation is not yet implemented.
+path uses the same family-aware draw when each row's family and link
+can be resolved. Otherwise it falls back to a Gaussian-on-link-scale
+draw with a warning on the first fallback in the session.
+
+Rows whose response was missing and masked under
+\code{missing = miss_control(response = "include")} are \code{NA} in every draw,
+as in \code{\link[=residuals.gllvmTMB_multi]{residuals.gllvmTMB_multi()}}. Use \code{\link[=predict.gllvmTMB_multi]{predict.gllvmTMB_multi()}} for
+fitted values on those rows.
+
+On right-censored rows of a \code{\link[=censored_poisson]{censored_poisson()}} fit, each count is drawn
+from the uncensored Poisson distribution and then capped at that row's
+censoring limit. A value below the limit is therefore expected, and means
+that the new count was not censored.
 }
 \description{
 Draws \code{nsim} new response vectors from a fitted model. By default

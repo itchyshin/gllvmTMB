@@ -36,11 +36,12 @@ default) or \code{"unit_obs"} (within-unit). Deprecated aliases \code{"B"} and
 entry to 0, i.e. \code{M[i, j] = 0} for \code{j > i}. Removes the
 rotational ambiguity completely. Pins \code{K(K-1)/2} entries.}
 \item{\code{"pin_top_one"}}{Single-anchor convention: \code{M[1, 1] = 1},
-rest \code{NA}. Opt-in only, and not a scale choice: the latent axes
-already have unit variance, so the \code{+1} is an extra restriction
-that removes a free parameter and can bias the other loadings and
-unique variances (a worse log-likelihood that no check flags,
-#1585). It also does NOT remove rotational ambiguity.}
+rest \code{NA}. Opt-in only; emits a warning when chosen. A \code{+1} anchor
+is an extra restriction, not a scale choice: the latent axes already
+have unit variance, so pinning a loading at 1 removes a free
+parameter and can bias the other loadings and unique variances (a
+worse log-likelihood that no check flags). It also does NOT remove
+rotational ambiguity.}
 \item{\code{"none"}}{All-\code{NA} matrix -- no pins. Useful if you plan to
 rotate the fitted loadings after fitting instead.}
 }}
@@ -86,7 +87,11 @@ A list with components:
 \describe{
 \item{\code{constraint}}{A \verb{T x K} matrix with \code{NA} in free entries and
 0 (or 1, for \code{"pin_top_one"}) in pinned entries. Has trait names
-as rownames and \verb{"f1", ..., "fK"} as colnames.}
+as rownames and \verb{"f1", ..., "fK"} as colnames. For
+\code{"varimax_threshold"} and \code{"wald_retention"} the columns keep the
+varimax axis order. \code{\link[=gllvmTMB]{gllvmTMB()}} holds entries above the diagonal at
+0, so a warning names any trait left with no estimable loading and,
+when one exists, a column order that keeps every loading estimable.}
 \item{\code{convention}}{The chosen convention.}
 \item{\code{d}}{The number of factors \code{K}.}
 \item{\code{n_pins}}{Number of pinned entries.}

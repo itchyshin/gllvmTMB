@@ -78,6 +78,30 @@ test_that("public IID column_coef fits and has a coefficient extractor", {
   expect_equal(got$R, stats::cov2cor(got$Sigma), tolerance = 1e-12)
 })
 
+test_that("a wide coefficient intercept needs a common fixed mean (#1757)", {
+  fx <- .make_public_column_coef_fixture()
+  expect_error(
+    .fit_public_iid_coef(
+      fx$wide,
+      traits(t1, t2, t3, t4, t5) ~ column_coef(1 + x | trait)
+    ), class = "gllvmTMB_column_coef_fixed_overlap"
+  )
+  ## The long form named in NEWS and the wide common mean are the same model.
+  long_fit <- .fit_public_iid_coef(
+    fx$long, value ~ 1 + column_coef(1 + x | trait)
+  )
+  wide_fit <- .fit_public_iid_coef(
+    fx$wide,
+    traits(t1, t2, t3, t4, t5) ~ 0 + shared(1) + column_coef(1 + x | trait)
+  )
+  expect_equal(ncol(long_fit$X_fix), 1L)
+  expect_equal(ncol(wide_fit$X_fix), 1L)
+  expect_equal(
+    as.numeric(stats::logLik(wide_fit)), as.numeric(stats::logLik(long_fit)),
+    tolerance = 1e-8
+  )
+})
+
 test_that("public IID column_coef has matched long and wide entry points", {
   fx <- .make_public_column_coef_fixture(n_traits = 3L)
   long_fit <- .fit_public_iid_coef(

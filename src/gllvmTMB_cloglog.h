@@ -21,16 +21,20 @@ Type gll_log_cloglog_p(Type eta)
   // CppAD::CondExp evaluates both branches.  Therefore every branch uses an
   // evaluation argument bounded to the range in which its arithmetic stays
   // finite, while the selected left branch retains the original eta and slope.
-  const Type left_cut = Type(-20.0);
+  // Below this cutoff, subtraction in 1 - exp(-lambda) loses enough
+  // precision to distort the observed curvature. The omitted series terms
+  // are below double precision throughout the selected range.
+  const Type left_cut = Type(-5.0);
   // 700 sits just below the double-precision exp() overflow boundary.  It is
   // an evaluation-only cap, so every representable ordinary tail (including
   // eta = 40) retains its exact binomial failure contribution and derivative.
   const Type right_cut = Type(700.0);
   Type eta_left = CppAD::CondExpGt(eta, left_cut, left_cut, eta);
   Type lambda_left = exp(eta_left);
-  Type left_series = Type(1.0) - lambda_left / Type(2.0) +
-    lambda_left * lambda_left / Type(6.0) -
-    lambda_left * lambda_left * lambda_left / Type(24.0);
+  Type left_series = Type(1.0) + lambda_left * (-Type(1.0) / Type(2.0) +
+    lambda_left * (Type(1.0) / Type(6.0) + lambda_left * (-Type(1.0) / Type(24.0) +
+    lambda_left * (Type(1.0) / Type(120.0) + lambda_left * (-Type(1.0) / Type(720.0) +
+    lambda_left / Type(5040.0))))));
   Type left = eta_left + log(left_series);
 
   Type eta_mid = gll_cloglog_clamp(eta, left_cut, right_cut);

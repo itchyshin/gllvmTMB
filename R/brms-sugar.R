@@ -629,7 +629,9 @@ meta <- function(value, sampling_var) {
 #'
 #' @param formula `0 + trait | g` style formula (LHS is the response
 #'   factor, typically `0 + trait`; RHS is the grouping factor).
-#' @param d Integer; number of latent factors. The hard guard only requires
+#' @param d Number of latent factors, or `"auto"` to compare ranks for a
+#'   single ordinary `latent()` term. Write one `latent()` term for each
+#'   grouping; a second one stops with an error. The numeric rank guard only requires
 #'   `d <= n_traits` (the number of traits), but that is not the limit of what
 #'   the data can identify. With the default `unique = TRUE`, each unit-trait
 #'   cell observed once, and \eqn{T} traits, the covariance
@@ -645,6 +647,15 @@ meta <- function(value, sampling_var) {
 #'   flag only the symptoms (boundary \eqn{\psi}, weak axes) after the fit.
 #'   The rule is a necessary count, not a recovery guarantee. Replication
 #'   within a unit, or `unique = FALSE`, changes the count.
+#'   `d = "auto"` uses [select_lv()] with `criterion = "bic_sites"` over
+#'   `1:min(5, p - 1)`, where `p` is the number of traits. It requires at
+#'   least two traits and a formula without additional latent or temporal
+#'   terms. The exploratory comparison is recorded in `fit$select_lv`.
+#'   Intervals from the returned fit are conditional on the selected rank.
+#'   The search stops with an error when the ranks were fitted by different
+#'   methods, or, with the default `bic_sites` criterion, with a ridge.
+#'   Both are common with binary responses under the default settings.
+#'   [select_lv()] explains what you can do.
 #' @param unique Logical; `TRUE` (default) auto-includes the diagonal
 #'   trait-specific \eqn{\boldsymbol\Psi} companion
 #'   (\eqn{\boldsymbol\Sigma = \boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}).
@@ -914,6 +925,18 @@ phylo_latent <- function(
 #' fits. It is compatibility behaviour, not the teaching API; new code puts
 #' the resolved response-column factor on the RHS.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column in Gaussian data, new code should use
+#' [phylo_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `phylo_coef(0 + x | trait, tree = tree, rho = 1)`.
+#' The same call also replaces this helper when the right side is a grouping
+#' column that copies the response-column labels. There is no such form for other
+#' grouping columns, or for non-Gaussian data, which this helper fits only with a
+#' grouping column on the right side.
+#' Extract the new fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only `x1 + ... + xP | trait` or `|| trait` formula.
 #' @param tree An `ape::phylo` object whose tip labels match the resolved
 #'   response-column levels. **Canonical.**
@@ -923,8 +946,8 @@ phylo_latent <- function(
 #' @param Ainv A labelled response-column precision matrix (inverse of `A`).
 #'   Sparse inputs are preserved.
 #' @return A formula marker; never evaluated.
-#' @seealso [slope()], [animal_slope()], [kernel_slope()], [spatial_slope()],
-#'   [phylo_dep()], [phylo_indep()], [extract_Sigma()].
+#' @seealso [phylo_coef()], [slope()], [animal_slope()], [kernel_slope()],
+#'   [spatial_slope()], [phylo_dep()], [phylo_indep()], [extract_Sigma()].
 #' @examples
 #' if (requireNamespace("ape", quietly = TRUE)) {
 #'   set.seed(1); tree <- ape::rcoal(6); tree$tip.label <- paste0("sp", 1:6)
@@ -978,12 +1001,20 @@ phylo_slope <- function(
 #' responses, transformed/factor bases, and a random intercept inside this
 #' term are not supported in this release.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column in Gaussian data, new code should use
+#' [column_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `column_coef(0 + x | trait)`.
+#' Extract the new fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right, for
 #'   example `x | trait` or `x1 + x2 || trait`.
 #' @return A formula marker; never evaluated.
-#' @seealso [phylo_slope()], [animal_slope()], [kernel_slope()], [spatial_slope()],
-#'   [extract_Sigma()].
+#' @seealso [column_coef()], [phylo_slope()], [animal_slope()],
+#'   [kernel_slope()], [spatial_slope()], [extract_Sigma()].
 #' @examples
 #' set.seed(1)
 #' dat <- expand.grid(unit = factor(1:20), trait = factor(paste0("sp", 1:8)))
@@ -1023,13 +1054,22 @@ slope <- function(formula) {
 #' non-Gaussian responses, transformed/factor bases, and a random intercept
 #' inside this term are not supported in this release.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column in Gaussian data, new code should use
+#' [kernel_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `kernel_coef(0 + x | trait, K = K, rho = 1)`.
+#' Extract the new fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right.
 #' @param K A labelled positive-definite covariance matrix for the response
 #'   columns.
 #' @param name A non-empty label retained in extractor source metadata.
 #' @return A formula marker; never evaluated.
-#' @seealso [slope()], [phylo_slope()], [animal_slope()], [extract_Sigma()].
+#' @seealso [kernel_coef()], [slope()], [phylo_slope()], [animal_slope()],
+#'   [extract_Sigma()].
 #' @examples
 #' set.seed(1)
 #' dat <- expand.grid(unit = factor(1:20), trait = factor(paste0("sp", 1:8)))
@@ -1082,14 +1122,22 @@ kernel_slope <- function(formula, K, name = "kernel") {
 #' in this release. Coordinate units are used as supplied; use an
 #' equal-distance projection and document the unit.
 #'
+#' ## In new code
+#'
+#' For one coefficient per response column in Gaussian data, new code should use
+#' [spatial_coef()], which also fits random intercepts and accepts wide data. It
+#' gives the same model as this helper when written as
+#' `spatial_coef(0 + x | trait, mesh = mesh)`.
+#' Extract the new fit with `level = "column_coef"`.
+#'
 #' @param formula A slope-only bar formula with bare numeric predictor names
 #'   on the left and the resolved response-column factor on the right.
 #' @param mesh A labelled `gllvmTMBmesh` built with [make_mesh()] and a
 #'   non-`NULL` `id_col` matching the resolved `trait =` column name. Its
 #'   retained row labels must match the response-column levels exactly.
 #' @return A formula marker; never evaluated.
-#' @seealso [make_mesh()], [slope()], [phylo_slope()], [kernel_slope()],
-#'   [extract_Sigma()].
+#' @seealso [spatial_coef()], [make_mesh()], [slope()], [phylo_slope()],
+#'   [kernel_slope()], [extract_Sigma()].
 #' @examples
 #' if (requireNamespace("fmesher", quietly = TRUE)) {
 #' column_locations <- data.frame(
@@ -1475,7 +1523,7 @@ spatial_scalar <- function(formula, coords = NULL, mesh = NULL) {
 #' @param formula `0 + trait | coords` style formula (LHS is the trait
 #'   factor `0 + trait`; RHS is the `coords` placeholder symbol).
 #' @param d Integer; number of spatial latent factors (rank K). Defaults
-#'   to 1.
+#'   to 1. A formula can have one `spatial_latent()` term.
 #' @param unique Logical; include a per-trait unique spatial diagonal
 #'   companion. `FALSE` preserves the old low-rank-only
 #'   `spatial_latent()` path; `TRUE` fits the total spatial covariance
@@ -2641,15 +2689,16 @@ spatial_dep <- function(formula, coords = NULL, mesh = NULL, rho = 1) {
 ## The signpost shared by `.assert_no_augmented_lhs()` and
 ## `parse_re_int_call()` for a slope-only LHS (#1161).
 .slope_only_next_step <- function(covariate) {
-  paste0(
-    "To let the slope of {.code ", covariate, "} vary across species, copy the trait column ",
+  ## Format here, where `covariate` is a value, and return finished text.
+  .gllvmTMB_cli_escape(cli::format_inline(
+    "To let the slope of {.code {covariate}} vary across species, copy the trait column ",
     "into a grouping column (e.g. {.code dat$species <- dat$trait}) and use ",
-    "{.code animal_slope(", covariate, " | species, A = A)} or ",
-    "{.code phylo_slope(", covariate, " | species, tree = tree)}. ",
+    "{.code animal_slope({covariate} | species, A = A)} or ",
+    "{.code phylo_slope({covariate} | species, tree = tree)}. ",
     "The levels of that column must match the labels of {.code A} or the tree tips; ",
     "an identity {.code A} gives plain partial pooling. ",
     "See the keyword grid article, section {.emph Slope variation by species}."
-  )
+  ))
 }
 
 ## Design 07 Stage 2.5 (May 2026): fail-loud guard against augmented LHS
@@ -2665,6 +2714,73 @@ spatial_dep <- function(formula, coords = NULL, mesh = NULL, rho = 1) {
 ## byte-identical objectives (677.4103) and identical T x d_B Lambda_hat
 ## instead of 2T x d_B. Engine collapsed at fit time without warning.
 ##
+## Fail loud when a covariance keyword has no usable formula argument (issue
+## #1960): empty brackets used to reach `e[[2L]]` in the rewriter ("subscript
+## out of bounds"), and a missing bar was reported by the parser under the
+## internal name (`diag()`, `rr()`, `spde()`, `phylo_slope()`). Runs on the
+## formula as the user typed it, before any keyword is renamed. Only additive
+## terms are walked, so `unique()` inside another call is left alone.
+.assert_covstruct_args <- function(rhs, trait_col = "trait") {
+  if (!is.call(rhs) || !is.name(rhs[[1L]])) {
+    return(invisible(NULL))
+  }
+  fn <- as.character(rhs[[1L]])
+  if (fn %in% c("+", "-", "(")) {
+    for (i in seq_along(rhs)[-1L]) {
+      .assert_covstruct_args(rhs[[i]], trait_col)
+    }
+    return(invisible(NULL))
+  }
+  bar <- paste0("0 + ", trait_col, " | ")
+  args <- switch(
+    fn,
+    indep = , dep = , scalar = , unique = paste0(bar, "unit"),
+    phylo_indep = , phylo_dep = paste0(bar, "species, vcv = V"),
+    phylo = paste0(bar, "species, mode = \"indep\", vcv = V"),
+    phylo_latent = "species, d = 1, vcv = V",
+    phylo_scalar = , phylo_unique = "species, vcv = V",
+    phylo_slope = "x | species, vcv = V",
+    animal_slope = "x | id, A = A",
+    spatial_indep = , spatial_dep = , spatial_scalar = ,
+    spatial_unique = paste0(bar, "coords, mesh = mesh"),
+    spatial_latent = paste0(bar, "coords, d = 1, mesh = mesh"),
+    NULL
+  )
+  if (is.null(args)) {
+    return(invisible(NULL))
+  }
+  .assert_covstruct_bar_arg(fn, rhs, args)
+}
+
+## `args` is an example argument list for the hint. Some keywords also accept a
+## bare grouping column, so the bar is required only for those that do not.
+.assert_covstruct_bar_arg <- function(fn, e, args) {
+  example <- paste0(fn, "(", args, ")")
+  use <- "Use {.code {example}}, with the names of your own columns and objects."
+  if (length(e) < 2L) {
+    cli::cli_abort(c(
+      "{.fn {fn}} requires a covariance specification.",
+      "i" = "You wrote {.code {fn}()} with no formula argument.",
+      ">" = use
+    ))
+  }
+  needs_bar <- fn %in% c(
+    "indep", "dep", "scalar", "unique", "phylo_slope", "animal_slope"
+  )
+  has_bar <- is.call(e[[2L]]) &&
+    (identical(e[[2L]][[1L]], as.name("|")) ||
+       identical(e[[2L]][[1L]], as.name("||")))
+  if (needs_bar && !has_bar) {
+    written <- paste(deparse(e), collapse = " ")
+    cli::cli_abort(c(
+      "The first argument of {.fn {fn}} must have the form {.code lhs | group}.",
+      "i" = "You wrote {.code {written}}.",
+      ">" = use
+    ))
+  }
+  invisible(NULL)
+}
+
 ## Contract: `e` is the user's call (e.g. `latent(<bar>, d = 1)`); `fn`
 ## is the keyword name. If the first arg of `e` is an lme4 bar with LHS
 ## anything other than `1` or `0 + trait`, abort with a Stage-3 redirect.
@@ -2732,7 +2848,7 @@ spatial_dep <- function(formula, coords = NULL, mesh = NULL, rho = 1) {
   is_single_slope <- .gllvmTMB_lhs_form(lhs, trait_col = trait_col)$lhs_form %in%
     c("wide_intercept_slope", "long_intercept_slope")
   next_step <- if (rhs_is_trait) {
-    "Use the response-column slope grammar instead: {.fn slope}, {.fn phylo_slope}, or {.fn animal_slope}, e.g. {.code phylo_slope(x | trait, tree = tree)}."
+    "Use a response-column coefficient helper instead: {.fn column_coef}, {.fn phylo_coef}, or {.fn animal_coef}, e.g. {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}."
   } else if (is_spatial) {
     "There is no supported route for more than one slope covariate here; fit separate models, one covariate per {.fn {fn}} term."
   } else if (is_single_slope) {
@@ -5055,7 +5171,7 @@ rewrite_canonical_aliases <- function(
           species_is_trait <- is.symbol(species_arg) &&
             as.character(species_arg) %in% c(trait_col, "trait")
           phylo_indep_next_step <- if (species_is_trait) {
-            "Use the response-column slope grammar instead: {.fn slope}, {.fn phylo_slope}, or {.fn animal_slope}, e.g. {.code phylo_slope(x | trait, tree = tree)}."
+            "Use a response-column coefficient helper instead: {.fn column_coef}, {.fn phylo_coef}, or {.fn animal_coef}, e.g. {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}."
           } else {
             "Use the group-axis slope grammar instead, e.g. {.code phylo_slope(x | {deparse(species_arg)}, tree = tree)}; {.code phylo_indep(0 + trait | species)} remains the per-trait phylogenetic variance fit."
           }
@@ -5473,6 +5589,7 @@ desugar_brms_sugar <- function(
   ## one-shot soft warnings. Done before any rewriting so we see what the
   ## user actually typed.
   scan_for_deprecated(formula[[length(formula)]])
+  .assert_covstruct_args(formula[[length(formula)]], trait_col = trait_col)
 
   ## ---- Pass 1: rewrite canonical aliases (latent / unique / phylo_latent
   ## / phylo_scalar / spatial / meta_V / meta_known_V) to engine-internal names.

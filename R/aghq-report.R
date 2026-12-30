@@ -7,39 +7,103 @@
 ## fit that predates AGHQ entirely, `fit$aghq` is simply absent (NULL).
 ## Every helper below treats NULL and `used = FALSE` identically: "Laplace".
 
+## The fields every `fit$aghq` carries, on every route and on the Laplace fit.
+## A route may add its own fields after these. `converged` is NA where the
+## route does not measure it; `ridge_tau` is Inf when there is no ridge.
+## Double brackets throughout: `$` would partly match `k` to `kernel`.
+.aghq_core_info <- function(info) {
+  info <- info %||% list()
+  used <- isTRUE(info[["used"]])
+  core <- list(
+    used = used,
+    k = info[["k"]] %||% NA_integer_,
+    route = info[["route"]] %||% if (used) "template" else "none",
+    blocks = info[["blocks"]] %||% character(0),
+    ridge_tau = info[["ridge_tau"]] %||% Inf,
+    penalised = isTRUE(info[["penalised"]]),
+    optimizer = info[["optimizer"]] %||% NA_character_,
+    converged = info[["converged"]] %||% NA,
+    stop_reason = info[["stop_reason"]] %||% NA_character_,
+    reason = info[["reason"]] %||% NA_character_,
+    n_starts = info[["n_starts"]] %||% NA_integer_,
+    start_used = info[["start_used"]] %||% NA_integer_
+  )
+  c(core, info[setdiff(names(info), names(core))])
+}
+
+## The route of a stored AGHQ fit, also for a fit saved before `route` existed.
+.aghq_route <- function(fit) {
+  info <- fit$aghq
+  if (is.null(info) || !isTRUE(info[["used"]])) return("none")
+  route <- info[["route"]]
+  if (!is.null(route)) return(route)
+  if (isTRUE(info[["nested_general"]])) "nested"
+  else if (isTRUE(info[["nested_poisson"]])) "poisson_rank1"
+  else "template"
+}
+
+## A convergence record the route itself measured, or NULL. The rank-one
+## Poisson route sets `converged` to TRUE by construction, so it has none.
+.aghq_measured_record <- function(fit) {
+  info <- fit$aghq
+  if (!isTRUE(info[["used"]]) || identical(.aghq_route(fit), "poisson_rank1")) {
+    return(NULL)
+  }
+  converged <- info[["converged"]]
+  if (length(converged) != 1L || is.na(converged)) return(NULL)
+  list(converged = isTRUE(converged),
+       stop_reason = as.character(info[["stop_reason"]] %||% NA_character_)[1L])
+}
+
+## What the starts of a nested fit say about each other; "" on other routes.
+.aghq_starts_note <- function(info) {
+  if (!"starts_agree" %in% names(info)) return("")
+  agree <- info[["starts_agree"]]
+  if (isTRUE(agree)) {
+    "; all reached the same objective, which does not rule out another optimum"
+  } else if (isFALSE(agree)) {
+    sprintf("; at least one stopped %.2g worse in log-likelihood, and the best was kept",
+            info[["start_spread"]] %||% NA_real_)
+  } else {
+    "; whether other starts agree is not known (one start ran, or some failed)"
+  }
+}
+
+## How many unique SDs sit at zero, out of how many; NULL without unique SDs.
+.aghq_unique_sd_at_zero <- function(fit) {
+  par <- fit$opt$par
+  index <- which(names(par) == "theta_diag_B")
+  if (!length(index)) return(NULL)
+  n_zero <- fit$aghq[["n_boundary"]] %||% sum(exp(par[index]) < 1e-4)
+  c(zero = as.integer(n_zero), total = length(index))
+}
+
 ## A short human-readable label for the engine that produced `fit`. Used by
 ## print.gllvmTMB_multi(), summary.gllvmTMB_multi() (both in
-## R/methods-gllvmTMB.R) and attached to the logLik() object so AIC()/BIC()
-## can detect a cross-engine comparison.
-##
-## Deliberately reads only `fit$aghq$used`, `$k`, and `$reason` -- not
-## `$blocks`/`$passes`/`$mode_shift` -- because those are provenance detail
-## for `gllvmTMB_diagnose()`, not the one-line summary this label is for.
+## R/methods-gllvmTMB.R), anova() and attached to the logLik() object so
+## AIC()/BIC() can detect a cross-engine comparison. It names the route
+## (what the quadrature covers) and the loading ridge when there is one.
 .aghq_engine_label <- function(fit) {
   info <- fit$aghq
   if (is.null(info) || !isTRUE(info$used)) {
     return("Laplace")
   }
-  k <- info$k
-  ## The node count isn't a separate field in `fit$aghq`; it's embedded in
-  ## `$reason`'s "d = <d>, k = <k>, <nodes> node(s)" clause (R/fit-multi.R,
-  ## the `aghq_info <- list(... reason = sprintf("quadrature on z_B (d = %d, k
-  ## = %d, %d node%s); ...")` assignment). Parse it rather than recompute k^d,
-  ## since d is not itself stored on `fit$aghq` either.
-  n_nodes <- NA_integer_
-  reason <- info$reason
-  if (is.character(reason) && length(reason) == 1L) {
-    m <- regmatches(reason, regexpr("[0-9]+(?=\\s*nodes?\\b)", reason, perl = TRUE))
-    if (length(m) == 1L && nzchar(m)) {
-      n_nodes <- suppressWarnings(as.integer(m))
-    }
-  }
-  if (!is.null(k) && !is.na(k) && !is.na(n_nodes)) {
-    sprintf("AGHQ (k = %d, %d nodes)", as.integer(k), n_nodes)
-  } else if (!is.null(k) && !is.na(k)) {
-    sprintf("AGHQ (k = %d)", as.integer(k))
+  k <- info[["k"]]
+  what <- if (.aghq_route(fit) %in% c("nested", "poisson_rank1")) {
+    "free unique variances"
   } else {
-    "AGHQ"
+    "loadings only"
+  }
+  tau <- info[["ridge_tau"]]
+  ridge <- if (is.numeric(tau) && length(tau) == 1L && is.finite(tau) && tau > 0) {
+    sprintf(", ridge tau = %s", format(tau))
+  } else {
+    ""
+  }
+  if (!is.null(k) && !is.na(k)) {
+    sprintf("AGHQ (k = %d, %s%s)", as.integer(k), what, ridge)
+  } else {
+    sprintf("AGHQ (%s%s)", what, ridge)
   }
 }
 
@@ -90,10 +154,7 @@
     ), class = "gllvmTMB_mspl_model_comparison_unsupported")
   }
   pen <- vapply(objs[is_fit], function(f) {
-    tau <- f$aghq$ridge_tau
-    !is.null(f$fixed_effect_priors) || !is.null(f$kernel_psi_sd_prior) ||
-      isTRUE(f$aghq$penalised) ||
-      (is.numeric(tau) && length(tau) == 1L && is.finite(tau) && tau > 0)
+    .gllvmTMB_has_penalty(f)
   }, logical(1L))
   if (!any(pen)) {
     return(invisible(NULL))
@@ -149,10 +210,11 @@
 ## ever TRUE for the single-block `rr_B`-only fits this gap applies to, so
 ## no further structural check is needed.
 ##
-## `predict()` and conditional `simulate()` now reconstruct their own
-## predictors from the final stored modes. Other consumers of `report$eta`
-## must still account for this gap. The legacy warning helper remains below
-## for existing internal callers and its characterization tests.
+## `predict()` and conditional `simulate()` reconstruct the training-row
+## predictor from the final stored modes. After fitting, `gllvmTMB_multi_fit()`
+## rewrites the stored `fit$report$eta` onto that same conditional scale so
+## in-sample `predict()`, residuals, and other `report$eta` consumers agree
+## (#1925). A raw `obj$report()` on the AGHQ tape is still base-only.
 # Recover the conditional modes at the final AGHQ parameter estimate.  The
 # final quadrature tape stores them as units by axes; some newer fit objects
 # also carry the transposed form explicitly for ordination extractors.
@@ -174,8 +236,9 @@
 
 .aghq_conditional_training_eta <- function(object) {
   eta <- as.numeric(object$report$eta)
-  if (!isTRUE(object$aghq$used)) return(eta)
+  if (!isTRUE(object$aghq$used) || isTRUE(object$aghq$nested_poisson)) return(eta)
   mode <- .aghq_conditional_modes(object)
+  if (isTRUE(object$aghq$report_eta_includes_z_B)) return(eta)
   site <- object$tmb_data$site_id + 1L
   trait <- object$tmb_data$trait_id + 1L
   loadings <- object$report$Lambda_B
@@ -190,8 +253,35 @@
   eta + rowSums(loadings[trait, , drop = FALSE] * mode[site, , drop = FALSE])
 }
 
+## Align stored `report$eta` with the training-row conditional predictor that
+## `predict()` and `.aghq_conditional_training_eta()` use (#1925). Idempotent.
+## A report taken from the tape again, for example at perturbed parameters, is
+## base-only: reset `aghq$report_eta_includes_z_B` when storing one. The nested
+## Poisson route already reports the full predictor. Invalid modes must not
+## lose a finished fit, so they leave the base-only predictor with a warning.
+.aghq_sync_report_training_eta <- function(fit) {
+  if (!isTRUE(fit$aghq$used) || isTRUE(fit$aghq$nested_poisson) ||
+      isTRUE(fit$aghq$report_eta_includes_z_B)) {
+    return(fit)
+  }
+  eta <- tryCatch(
+    .aghq_conditional_training_eta(fit),
+    gllvmTMB_aghq_modes_unavailable = function(e) NULL
+  )
+  if (is.null(eta)) {
+    cli::cli_warn(c(
+      "This AGHQ fit has no valid latent modes, so {.code fit$report$eta} omits the between-unit latent contribution.",
+      ">" = "Refit the model, or use {.code predict(fit, re_form = ~0)} for fixed-effects-only predictions."
+    ), class = "gllvmTMB_aghq_report_eta_base_only")
+    return(fit)
+  }
+  fit$report$eta <- eta
+  fit$aghq$report_eta_includes_z_B <- TRUE
+  fit
+}
+
 .aghq_warn_re_gap <- function(object, fn_label) {
-  if (!isTRUE(object$aghq$used)) {
+  if (!isTRUE(object$aghq$used) || isTRUE(object$aghq$nested_poisson)) {
     return(invisible(NULL))
   }
   cli::cli_warn(c(
@@ -291,11 +381,32 @@ AIC.gllvmTMB_multi <- function(object, ..., k = 2) {
 #' @rdname gllvmTMB_multi-methods
 #' @export
 BIC.gllvmTMB_multi <- function(object, ...) {
-  .gllvmTMB_check_weighted_objective(c(list(object), list(...)), "BIC")
-  .aghq_check_engine_consistency(c(list(object), list(...)))
-  .aghq_check_penalised(c(list(object), list(...)), "BIC")
-  .gllvmTMB_check_reml_comparability(c(list(object), list(...)), "BIC")
-  NextMethod()
+  objs <- c(list(object), list(...))
+  .gllvmTMB_check_weighted_objective(objs, "BIC")
+  .aghq_check_engine_consistency(objs)
+  .aghq_check_penalised(objs, "BIC")
+  .gllvmTMB_check_reml_comparability(objs, "BIC")
+  out <- NextMethod()
+  ## `stats::BIC()` takes n from the `nobs` attribute of logLik(), which counts
+  ## every observed response. The BIC penalty counts only the rows that enter
+  ## the likelihood with positive weight (#1905), so a fit where the two counts
+  ## differ has its value moved from log(nobs) to log(that count). Where they
+  ## agree the value from `stats::BIC()` is returned untouched.
+  for (i in seq_along(objs)) {
+    fit <- objs[[i]]
+    if (!inherits(fit, "gllvmTMB_multi")) next
+    n_bic <- .gllvmTMB_bic_n(fit)
+    n_all <- stats::nobs(fit)
+    if (isTRUE(n_bic == n_all)) next
+    df <- attr(suppressWarnings(stats::logLik(fit)), "df")
+    shift <- df * (log(n_bic) - log(n_all))
+    if (is.data.frame(out)) {
+      out$BIC[i] <- out$BIC[i] + shift
+    } else {
+      out <- out + shift
+    }
+  }
+  out
 }
 
 ## ---------------------------------------------------------------------
@@ -401,15 +512,13 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   }
 
   pen <- vapply(objs, function(f) {
-    tau <- f$aghq$ridge_tau %||% Inf
-    isTRUE(f$aghq$penalised) ||
-      (is.numeric(tau) && length(tau) == 1L && is.finite(tau) && tau > 0)
+    .gllvmTMB_has_penalty(f)
   }, logical(1L))
   if (any(pen)) {
     cli::cli_abort(c(
-      "{.fn anova} is not defined when any compared fit used a loading ridge ({.arg aghq_ridge}).",
-      "i" = "A ridge makes the reported likelihood a value at a penalised (MAP) point, not at its own maximum -- see {.fn logLik}'s penalised-fit warning.",
-      ">" = "Refit with {.code aghq_ridge = Inf} for every model before a likelihood-ratio comparison."
+      "{.fn anova} is not defined when any compared fit used a prior or penalty.",
+      "i" = "The reported unpenalised log-likelihood is evaluated at a penalised (MAP) point, not at its own maximum.",
+      ">" = "Refit every model without loading ridges or priors before a likelihood-ratio comparison."
     ), class = "gllvmTMB_anova_not_comparable")
   }
 
@@ -440,6 +549,45 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   invisible(NULL)
 }
 
+## The formula as the user wrote it, for anova()'s `formula` column. A rank
+## given as a variable (`d = K`) or chosen by `d = "auto"` is shown by its value,
+## because fits that differ only in rank would otherwise look the same (#2011).
+## An object spliced into the formula, such as a whole matrix, is shown as `...`.
+.gllvmTMB_formula_text <- function(formula, auto_d = NULL) {
+  env <- environment(formula)
+  show <- function(e) {
+    if (!is.call(e)) {
+      plain <- is.name(e) || is.null(e) ||
+        (is.atomic(e) && length(e) == 1L && !is.object(e))
+      return(if (plain) e else quote(...))
+    }
+    ## An inline function is shown as written; its argument list is not a call.
+    if (identical(e[[1L]], quote(`function`))) return(e)
+    arg_names <- names(e) %||% rep("", length(e))
+    for (i in seq_along(e)[-1L]) {
+      ## An empty argument, as in x[, 1], has nothing to show.
+      if (identical(e[[i]], quote(expr = ))) next
+      if (identical(arg_names[[i]], "d")) {
+        d <- tryCatch(eval(e[[i]], envir = env), error = function(err) NULL)
+        if (identical(d, "auto")) d <- auto_d
+        if (is.numeric(d) && length(d) == 1L) e[[i]] <- as.numeric(d)
+      }
+      e[i] <- list(show(e[[i]]))
+    }
+    e
+  }
+  tryCatch(
+    paste(trimws(deparse(show(formula), width.cutoff = 500L)), collapse = " "),
+    error = function(err) NULL
+  )
+}
+
+## `fit$formula` holds the fixed effects only. It is the fallback for a fit
+## without the user's formula, such as one saved by an earlier version.
+.gllvmTMB_anova_formula_display <- function(fit) {
+  fit$user_formula_text %||% paste(deparse(fit$formula), collapse = " ")
+}
+
 ## Classify one adjacent pair (already ordered by ascending npar) as an
 ## interior fixed-effect step, a single-dimension rank step, or a compound
 ## step this implementation refuses. Returns a list describing the step;
@@ -453,6 +601,25 @@ BIC.gllvmTMB_multi <- function(object, ...) {
   same_d <- isTRUE(identical(d_prev, d_curr))
   rank_step <- !is.na(d_prev) && !is.na(d_curr) && (d_curr - d_prev) >= 1L
 
+  # Xcoef_fixed pins structural zeros without removing design columns.
+  # Only a strict release of pins on an otherwise identical model is nested.
+  pinned <- prev$Xcoef_fixed$terms
+  retained <- curr$Xcoef_fixed$terms
+  if (!same_xfix && (length(pinned) || length(retained))) return(list(kind = "compound"))
+  if (same_xfix && !setequal(pinned, retained)) {
+    if (!all(retained %in% pinned)) return(list(kind = "not_nested"))
+    left <- prev$tmb_map
+    right <- curr$tmb_map
+    left$b_fix <- right$b_fix <- NULL
+    if (same_use && same_d && identical(prev$tmb_data, curr$tmb_data) &&
+        is.null(prev$lambda_constraint) && is.null(curr$lambda_constraint) &&
+        !length(prev$control$optArgs) && !length(curr$control$optArgs) &&
+        identical(left, right) && !is.null(prev$tmb_data$X_fix) &&
+        length(curr$opt$par) - length(prev$opt$par) == length(pinned) - length(retained)) {
+      return(list(kind = "released"))
+    }
+    return(list(kind = "compound"))
+  }
   if (!xfix_nested) {
     return(list(kind = "not_nested"))
   }
@@ -500,6 +667,15 @@ BIC.gllvmTMB_multi <- function(object, ...) {
 #' dimension, or that changes both the fixed effects and the rank in the
 #' same step -- compare those in separate steps instead.
 #'
+#' # Releasing a fixed zero
+#' A reduced model can set a slope to zero with `Xcoef_fixed`. Fit the
+#' larger model with the same design, data, rank and integration settings,
+#' releasing only the fixed zeros of interest. This comparison requires
+#' default optimiser arguments and unconstrained loadings. Check that the
+#' larger model attains at least the reduced log likelihood. A failed fit,
+#' boundary flag or non-positive-definite Hessian can prevent calculation
+#' of the chi-square p-value. Inspect the note and compare alternative starts.
+#'
 #' # The rank-step chi-bar-square is an approximation
 #' The Self & Liang (1987) chi-bar-square mixture ([chibar2_pvalue()]) is
 #' derived for `q` INDEPENDENT scalar boundary variance components with
@@ -516,7 +692,9 @@ BIC.gllvmTMB_multi <- function(object, ...) {
 #' aid, not as a generally calibrated hypothesis test.
 #'
 #' @return A `data.frame` of class `c("anova.gllvmTMB_multi", "data.frame")`
-#'   with columns `model`, `formula`, `d` (latent rank, `NA` if not
+#'   with columns `model`, `formula` (the formula given to [gllvmTMB()], with
+#'   a rank `d` shown as a number; fixed effects only for a fit saved by an
+#'   earlier version), `d` (latent rank, `NA` if not
 #'   applicable), `npar`, `logLik`, `deviance`, `df` (parameter-count
 #'   change from the previous row), `LRT`, `test` (method actually used, or
 #'   `"refused"`), and `p.value`. An attribute `"note"` carries a per-row
@@ -567,6 +745,28 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
         "i" = "Model {i - 1}'s fixed effects are not a subset of model {i}'s.",
         ">" = "Compare only fits whose fixed-effect formulas nest."
       ), class = "gllvmTMB_anova_not_comparable")
+    } else if (identical(step$kind, "released")) {
+      pair <- objs[c(i - 1L, i)]
+      reliable <- vapply(pair, function(f) {
+        if (isTRUE(f$aghq$used)) isTRUE(f$aghq$converged) else isTRUE(f$opt$convergence == 0)
+      }, logical(1))
+      boundary <- vapply(pair, function(f) {
+        isFALSE(f$sd_report$pdHess) || isFALSE(f$fit_health$pd_hessian) ||
+          NROW(f$fit_health$boundary_params) > 0L
+      }, logical(1))
+      if (!all(reliable) || !is.finite(lrt_v[i]) || lrt_v[i] < 0) {
+        method_v[i] <- "refused"
+        note_v[i] <- "Check convergence and refit from alternative starts. The larger model must attain at least the reduced likelihood."
+      } else if (test == "none") {
+        method_v[i] <- "none"
+      } else if (any(boundary)) {
+        method_v[i] <- "refused"
+        note_v[i] <- "A boundary estimate or a non-positive-definite Hessian makes the chi-square reference unreliable. Inspect fit_health before interpreting this statistic."
+      } else {
+        method_v[i] <- "chisq"
+        pvalue_v[i] <- stats::pchisq(lrt_v[i], df_diff[i], lower.tail = FALSE)
+        note_v[i] <- "Released fixed-effect zeros. The asymptotic chi-square reference requires regular estimates. Check loading warnings."
+      }
     } else if (identical(step$kind, "compound")) {
       method_v[i] <- "refused"
       note_v[i] <- paste(
@@ -630,7 +830,7 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
 
   out <- data.frame(
     model = paste0("Model ", seq_len(n_rows)),
-    formula = vapply(objs, function(f) paste(deparse(f$formula), collapse = " "), character(1L)),
+    formula = vapply(objs, .gllvmTMB_anova_formula_display, character(1L)),
     d = d_B_v,
     npar = npar_v,
     logLik = loglik_v,
@@ -653,9 +853,23 @@ anova.gllvmTMB_multi <- function(object, ..., test = c("chibar", "chisq", "none"
 #' @export
 print.anova.gllvmTMB_multi <- function(x, digits = 4, ...) {
   cat("Likelihood-ratio comparison of gllvmTMB fits\n\n")
-  show <- as.data.frame(x)[, c("model", "d", "npar", "logLik", "deviance", "df", "LRT", "test", "p.value")]
+  full_cols <- c(
+    "model", "d", "npar", "logLik", "deviance", "df", "LRT", "test", "p.value"
+  )
+  ## A full table prints its standard columns (not `formula`). A table that
+  ## has lost some of them prints whatever the user kept.
+  show <- as.data.frame(x)
+  if (all(full_cols %in% names(show))) show <- show[, full_cols, drop = FALSE]
   print(show, row.names = FALSE, digits = digits)
   notes <- attr(x, "note")
+  ## Selecting columns drops the "note" attribute, and with it the caveats.
+  if (is.null(notes) && "p.value" %in% names(show) && any(!is.na(show$p.value))) {
+    cat("\n", paste(strwrap(paste(
+      "Row notes, including any approximation caveat on these p-values, were",
+      "dropped when columns were selected. Print the full anova() table to see",
+      "them."
+    )), collapse = "\n"), "\n", sep = "")
+  }
   has_notes <- !is.na(notes)
   if (any(has_notes)) {
     cat("\nNotes:\n")

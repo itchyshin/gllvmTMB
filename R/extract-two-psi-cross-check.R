@@ -108,7 +108,7 @@
 #'
 #' @keywords internal
 #' @noRd
-.refit_inputs <- function(fit_two_psi) {
+.refit_inputs <- function(fit_two_psi, phylo_vcv = NULL, phylo_tree = NULL) {
   .structured_rho_refit_assert(fit_two_psi, "two-Psi comparison")
   if (!inherits(fit_two_psi, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit_two_psi)
@@ -120,11 +120,11 @@
       ">" = "Refit with both terms before calling the cross-check."
     ))
   }
-  ## phylo_vcv / phylo_tree are stored on the fit (R/fit-multi.R after
-  ## Phase C). Older fits that lack them must be supplied via the
-  ## `phylo_vcv` argument of the diagnostic; we surface a clear error.
-  phylo_vcv <- fit_two_psi$phylo_vcv
-  phylo_tree <- fit_two_psi$phylo_tree
+  ## An explicit matrix or tree replaces the entire stored phylogeny.
+  if (is.null(phylo_vcv) && is.null(phylo_tree)) {
+    phylo_vcv <- fit_two_psi$phylo_vcv
+    phylo_tree <- fit_two_psi$phylo_tree
+  }
   if (is.null(phylo_vcv) && is.null(phylo_tree)) {
     cli::cli_abort(c(
       "Could not find {.code phylo_vcv} or {.code phylo_tree} on the fit object.",
@@ -341,7 +341,8 @@
   if (!is.null(inputs$unit_obs) && inputs$unit_obs %in% all.vars(alt_form)) {
     call_args$unit_obs <- inputs$unit_obs
   }
-  tryCatch(do.call(gllvmTMB, call_args), error = function(e) {
+  ## The two-Psi fit has already warned about exact copies of rows.
+  tryCatch(.gllvmTMB_no_copy_warning(do.call(gllvmTMB, call_args)), error = function(e) {
     cli::cli_warn(c(
       "Refit under {.code {kind}} covstruct failed: {.val {conditionMessage(e)}}.",
       "i" = "The cross-check returns {.code NULL} for this side. The refit may have failed because of a layout or data restriction as well as numerical trouble, so read the message above before drawing a conclusion; this is not a clean disagreement."
@@ -675,13 +676,7 @@ compare_dep_vs_two_psi <- function(
   phylo_vcv = NULL,
   phylo_tree = NULL
 ) {
-  inputs <- .refit_inputs(fit_two_psi)
-  if (!is.null(phylo_vcv)) {
-    inputs$phylo_vcv <- phylo_vcv
-  }
-  if (!is.null(phylo_tree)) {
-    inputs$phylo_tree <- phylo_tree
-  }
+  inputs <- .refit_inputs(fit_two_psi, phylo_vcv, phylo_tree)
 
   ## The `dep(0 + trait | cluster)` refit registers at the unit tier, so it
   ## needs `unit == cluster` (#1572). Refuse the layout up front instead of
@@ -892,13 +887,7 @@ compare_indep_vs_two_psi <- function(
   phylo_vcv = NULL,
   phylo_tree = NULL
 ) {
-  inputs <- .refit_inputs(fit_two_psi)
-  if (!is.null(phylo_vcv)) {
-    inputs$phylo_vcv <- phylo_vcv
-  }
-  if (!is.null(phylo_tree)) {
-    inputs$phylo_tree <- phylo_tree
-  }
+  inputs <- .refit_inputs(fit_two_psi, phylo_vcv, phylo_tree)
 
   joint_full <- .joint_two_psi_sigmas(fit_two_psi)
   joint_diag_phy <- .diag_named(joint_full$Sigma_phy)

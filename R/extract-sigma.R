@@ -112,6 +112,61 @@
 ## Returns a numeric vector of length n_traits, one entry per trait. A trait
 ## with multiple families or links is not reduced to a modal shortcut: its
 ## residual variance is returned as NA with a warning.
+.link_residual_unsupported_link <- function(trait, family_label, link_label) {
+  cli::cli_abort(c(
+    "{family_label} link-residual variance is not defined for link {.val {link_label}}.",
+    "i" = "Trait {.val {trait}} uses this family/link pair.",
+    ">" = "Use a supported link for link-residual summaries, or set {.code link_residual = \"none\"}."
+  ), class = "gllvmTMB_link_residual_unsupported_link")
+}
+
+.link_residual_trait_link_name <- function(fid, lid) {
+  lid <- as.integer(lid[[1L]])
+  if (fid == 1L) {
+    nm <- .gllvmTMB_mspl_link_name(lid)
+    if (!is.na(nm)) {
+      return(nm)
+    }
+  }
+  if (fid %in% c(2L, 4L, 5L, 6L, 10L, 11L, 15L) && identical(lid, 0L)) {
+    return("log")
+  }
+  if (fid %in% c(7L, 8L) && identical(lid, 0L)) {
+    return("logit")
+  }
+  nm <- .gllvmTMB_mspl_link_name(lid)
+  if (!is.na(nm)) {
+    return(nm)
+  }
+  paste0("link_id ", lid)
+}
+
+.link_residual_assert_log_link <- function(trait, family_label, lids_rows) {
+  lids_t <- unique(lids_rows)
+  if (length(lids_t) == 1L && identical(as.integer(lids_t), 0L)) {
+    return(invisible(NULL))
+  }
+  link_label <- if (length(lids_t) == 1L) {
+    .link_residual_trait_link_name(2L, lids_t)
+  } else {
+    "multiple links"
+  }
+  .link_residual_unsupported_link(trait, family_label, link_label)
+}
+
+.link_residual_assert_logit_link <- function(trait, family_label, lids_rows) {
+  lids_t <- unique(lids_rows)
+  if (length(lids_t) == 1L && identical(as.integer(lids_t), 0L)) {
+    return(invisible(NULL))
+  }
+  link_label <- if (length(lids_t) == 1L) {
+    .link_residual_trait_link_name(7L, lids_t)
+  } else {
+    "multiple links"
+  }
+  .link_residual_unsupported_link(trait, family_label, link_label)
+}
+
 link_residual_per_trait <- function(fit) {
   trait_names <- levels(fit$data[[fit$trait_col]])
   Tn <- length(trait_names)
@@ -173,15 +228,22 @@ link_residual_per_trait <- function(fit) {
         out[t] <- NA_real_
         next
       }
-      out[t] <- switch(
-        as.character(lid_t),
-        "0" = pi^2 / 3, # logit
-        "1" = 1, # probit
-        "2" = pi^2 / 6, # cloglog
-        NA_real_
-      )
+      if (lid_t == 0L) {
+        out[t] <- pi^2 / 3 # logit
+      } else if (lid_t == 1L) {
+        out[t] <- 1 # probit
+      } else if (lid_t == 2L) {
+        out[t] <- pi^2 / 6 # cloglog
+      } else {
+        .link_residual_unsupported_link(
+          trait_names[t],
+          "Binomial",
+          .link_residual_trait_link_name(1L, lid_t)
+        )
+      }
     } else if (fid == 2L) {
       # poisson, log link
+      .link_residual_assert_log_link(trait_names[t], "Poisson", lids[rows_t])
       ## Lognormal-Poisson approximation: sigma2_d = log(1 + 1 / mu_t).
       ## Use exp(eta) averaged across the trait's rows as the per-trait
       ## fitted mean. (Nakagawa & Schielzeth 2010, Table 2.)
@@ -233,6 +295,7 @@ link_residual_per_trait <- function(fit) {
       }
     } else if (fid == 7L) {
       # Beta, logit link
+      .link_residual_assert_logit_link(trait_names[t], "Beta", lids[rows_t])
       ## Delta-method residual variance for logit(Y) under a Beta(a, b)
       ## response with a = mu*phi, b = (1-mu)*phi: Var(logit Y) =
       ## trigamma(a) + trigamma(b). Smithson & Verkuilen 2006 Eq. 9.
@@ -258,6 +321,9 @@ link_residual_per_trait <- function(fit) {
       }
     } else if (fid == 8L) {
       # beta-binomial, logit link
+      .link_residual_assert_logit_link(
+        trait_names[t], "Beta-binomial", lids[rows_t]
+      )
       ## On the logit-link latent scale, beta-binomial decomposes into the
       ## binomial-logit baseline pi^2 / 3 (Nakagawa & Schielzeth 2010) plus
       ## the Beta(a, b) overdispersion residual trigamma(a) + trigamma(b)
@@ -468,6 +534,60 @@ link_residual_per_trait <- function(fit) {
   out
 }
 
+## TRUE when the per-trait link residual changes diag(Sigma). NA counts: an
+## unavailable residual makes that diagonal entry NA, also when no other trait
+## has a non-zero residual (#2134).
+.has_link_residual <- function(x) anyNA(x) || any(x != 0)
+
+## Which pseudo-traits belong to one `multinomial()` trait, and what they are
+## called. expand_multinomial_response() names them "<base>:<category>", and
+## both parts may contain ":", so the label alone does not say where to cut.
+## Pseudo-traits are one block when they share a `multinom_group_id`, that is an
+## observation. The category is cut off with the labels the fit recorded
+## (`categories`, baseline first). A fit to data that were already expanded has
+## none; there the common part of the block's labels up to a colon is the base.
+## Without a group id (or a common part) the cut is at the last colon.
+## Returns vectors along `trait_names`; `block` is 0 for other traits.
+.multinomial_blocks <- function(trait_names, tmb_data, categories = NULL) {
+  K1 <- tmb_data$multinom_K_per_trait
+  base <- sub(":[^:]*$", "", trait_names)
+  category <- sub("^.*:", "", trait_names)
+  block <- integer(length(trait_names))
+  is_mn <- !is.na(K1) & K1 > 0L
+  if (length(K1) != length(trait_names) || !any(is_mn)) {
+    return(list(block = block, base = base, category = category))
+  }
+  block[is_mn] <- match(base[is_mn], unique(base[is_mn]))
+  gid <- tmb_data$multinom_group_id
+  tid <- tmb_data$trait_id
+  if (is.null(gid) || length(gid) != length(tid)) {
+    return(list(block = block, base = base, category = category))
+  }
+  by_group <- split(as.integer(tid) + 1L, ifelse(gid < 0L, NA, gid))
+  members <- unique(lapply(unname(by_group), unique))
+  members <- members[order(lengths(members))]   # a complete observation wins
+  for (b in seq_along(members)) {
+    idx <- members[[b]]                 # category order
+    block[idx] <- b
+    lab <- trait_names[idx]
+    suffix <- paste0(":", categories[-1L])
+    if (length(suffix) == length(idx) && all(endsWith(lab, suffix))) {
+      base[idx] <- substr(lab, 1L, nchar(lab) - nchar(suffix))
+      category[idx] <- categories[-1L]
+    } else if (length(idx) > 1L) {
+      cuts <- gregexpr(":", lab[1L], fixed = TRUE)[[1L]]
+      common <- cuts[cuts > 0L & vapply(cuts, function(k) {
+        all(startsWith(lab, substr(lab[1L], 1L, k)))
+      }, logical(1))]
+      if (length(common) > 0L) {
+        base[idx] <- substr(lab[1L], 1L, max(common) - 1L)
+        category[idx] <- substring(lab, max(common) + 1L)
+      }
+    }
+  }
+  list(block = block, base = base, category = category)
+}
+
 ## Off-diagonal block of the multinomial softmax link residual.
 ##
 ## A `multinomial()` trait over K categories is fitted as K-1 baseline-category
@@ -483,7 +603,13 @@ link_residual_per_trait <- function(fit) {
 ## tier-agnostic -- extract_Sigma() adds it to whatever tier Sigma it builds --
 ## and multi-block safe (two multinomial traits couple only within their own
 ## block; a normal/Gaussian trait contributes nothing and receives no coupling).
-.multinomial_link_residual_offdiag <- function(trait_names, multinom_K_per_trait) {
+## `block` comes from .multinomial_blocks(); by default it is read off the labels.
+.multinomial_link_residual_offdiag <- function(
+  trait_names, multinom_K_per_trait,
+  block = .multinomial_blocks(
+    trait_names, list(multinom_K_per_trait = multinom_K_per_trait)
+  )$block
+) {
   Tn <- length(trait_names)
   M <- matrix(0, Tn, Tn, dimnames = list(trait_names, trait_names))
   if (is.null(multinom_K_per_trait) || length(multinom_K_per_trait) != Tn ||
@@ -491,11 +617,9 @@ link_residual_per_trait <- function(fit) {
     return(M)
   }
   is_mn <- multinom_K_per_trait > 0L
-  ## Group pseudo-traits into blocks by their shared "<base>:" prefix. Each base
-  ## is one multinomial trait; its members are that trait's K-1 contrasts.
-  base <- sub(":[^:]*$", "", trait_names)
-  for (b in unique(base[is_mn])) {
-    idx <- which(is_mn & base == b)
+  ## Each block is one multinomial trait; its members are its K-1 contrasts.
+  for (b in unique(block[is_mn])) {
+    idx <- which(is_mn & block == b)
     if (length(idx) < 2L) next          # K = 2 (single contrast) has no coupling
     M[idx, idx] <- pi^2 / 6
     M[cbind(idx, idx)] <- 0             # off-diagonal only; diagonal is pi^2/3 elsewhere
@@ -526,19 +650,26 @@ link_residual_per_trait <- function(fit) {
 #' \eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top} component. Calling
 #' `extract_Sigma(fit, level, part = "total")` then returns just the shared
 #' component. This is useful for an intentionally loadings-only target. It should
-#' not be described as a full latent-liability covariance unless the relevant
-#' family/link residual is also included. Whether the diagonal is incomplete
-#' depends on the estimand and response family.
+#' not be described as a full liability-scale covariance (binomial, ordinal and
+#' multinomial traits) unless the link residual is also included
+#' (`link_residual = "auto"`). Without that addition,
+#' `part = "total"` is the **latent-scale** fitted covariance
+#' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} only).
+#' Whether the diagonal is incomplete depends on the estimand and response
+#' family.
 #'
 #' For Gaussian / lognormal / Gamma fits this function emits an advisory note
 #' when a reduced-rank tier has no Psi component. Use the ordinary
 #' `latent(..., unique = TRUE)` default for
 #' \eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}.
 #'
-#' For non-Gaussian families (binomial, Poisson, Gamma) the latent-scale
-#' residual variance has a closed-form approximation that should be added
-#' to the diagonal of \eqn{\boldsymbol\Sigma} -- see the `link_residual`
-#' argument below.
+#' For non-Gaussian families a family/link-implicit residual variance has a
+#' closed form or an approximation that `link_residual = "auto"` adds to the
+#' diagonal of \eqn{\boldsymbol\Sigma}. For binomial, ordinal and multinomial
+#' traits this gives the **liability scale** of de Villemereuil, Schielzeth,
+#' Nakagawa and Morrissey (2016, Eq. 24). For Poisson, negative binomial, Gamma,
+#' Tweedie and Beta traits it adds a distribution-specific variance approximation
+#' instead; see the `link_residual` argument below.
 #'
 #' ## The `part` argument
 #'
@@ -582,11 +713,20 @@ link_residual_per_trait <- function(fit) {
 #'
 #' ## Family-aware link residuals
 #'
-#' For non-Gaussian responses each row carries an implicit observation-level
-#' residual on the latent (link) scale. Adding it to the per-trait diagonal
-#' of \eqn{\boldsymbol\Sigma} defines one family-specific latent-scale convention.
-#' It can make the denominator explicit, but it does not make different response
-#' families directly commensurate without additional scientific assumptions.
+#' For non-Gaussian responses `link_residual = "auto"` adds a per-trait variance
+#' \eqn{\sigma^2_d} to the diagonal of \eqn{\boldsymbol\Sigma}. What the sum means
+#' depends on the family. For binomial, ordinal and multinomial traits
+#' \eqn{\sigma^2_d} is a constant fixed by the link, and the result is the
+#' marginal **liability-scale** covariance (de Villemereuil et al. 2016, Eq. 24).
+#' For Poisson, negative binomial, Gamma, Tweedie and Beta traits
+#' \eqn{\sigma^2_d} is a distribution-specific variance approximation on the link
+#' scale that depends on the fitted mean, the dispersion or both; the result is
+#' not a liability scale. Beta-binomial and delta traits add both kinds of term.
+#' `"none"` leaves the fitted **latent-scale** covariance
+#' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi} without
+#' \eqn{\sigma^2_d}; their Eq. 4). Adding \eqn{\sigma^2_d} can make the
+#' denominator explicit, but it does not make different response families
+#' directly commensurate without additional scientific assumptions.
 #'
 #' Per-family formulas (Nakagawa & Schielzeth 2010; Nakagawa, Johnson &
 #' Schielzeth 2017):
@@ -621,7 +761,9 @@ link_residual_per_trait <- function(fit) {
 #' \eqn{(\pi^2/6)(\mathbf{I}+\mathbf{J})} block is added to the multinomial
 #' trait's \eqn{(K-1)}-contrast block of \eqn{\boldsymbol\Sigma} (the diagonal
 #' \eqn{\pi^2/3} entry-by-entry with the other families, the \eqn{\pi^2/6}
-#' off-diagonal as a block); `"none"` returns the latent-scale V unchanged. The
+#' off-diagonal as a block); `"none"` returns the latent-scale covariance
+#' (\eqn{\boldsymbol\Lambda\boldsymbol\Lambda^\top + \boldsymbol\Psi}) without
+#' link-implicit \eqn{\sigma^2_d}. The
 #' addition is tier-agnostic -- it applies to whichever tier \eqn{\boldsymbol\Sigma}
 #' is requested (`level = "phy"`, a spatial or kernel tier, or an ordinary latent
 #' term) -- and it makes the categorical block commensurable with any single-scale
@@ -677,14 +819,21 @@ link_residual_per_trait <- function(fit) {
 #'   is an alias for `"unique"` (the per-trait residual Psi diagonal, now
 #'   folded into `latent()` by default).
 #' @param link_residual For non-Gaussian fits. `"auto"` (default) adds a
-#'   per-trait link-specific implicit residual variance to the diagonal of
-#'   `Sigma`, giving the marginal latent-scale interpretation; in mixed-
-#'   family fits each unambiguous trait gets the residual implied by its family/link
-#'   (see "Family-aware link residuals" below for the full table).
-#'   `"none"` returns the fitted model covariance without link-residual additions
-#'   (\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top + \boldsymbol\Psi} where a
-#'   latent decomposition is present). For Gaussian or lognormal-only fits this
-#'   argument is effectively a no-op (their implied \eqn{\sigma^2_d = 0}).
+#'   per-trait link-specific implicit residual variance \eqn{\sigma^2_d} to the
+#'   diagonal of `Sigma`. For binomial, ordinal and multinomial traits this gives
+#'   the marginal **liability-scale** interpretation (de Villemereuil et al. 2016,
+#'   Eq. 24); for Poisson, negative binomial, Gamma, Tweedie and Beta traits it
+#'   adds a distribution-specific variance approximation. In mixed-family fits each
+#'   unambiguous trait gets the residual implied by its family/link (see
+#'   "Family-aware link residuals" below for the full table). `"none"` returns
+#'   the fitted model covariance on the **latent scale** without
+#'   link-residual additions (\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^\top +
+#'   \boldsymbol\Psi} where a latent decomposition is present; Eq. 4). For
+#'   Gaussian or lognormal-only fits this argument is effectively a no-op (their
+#'   implied \eqn{\sigma^2_d = 0}). A trait whose rows come from more than one
+#'   family, such as a count and a detection source in [isdm_sources()], has no
+#'   single link residual: `"auto"` then gives `NA` for its variance and
+#'   correlations, with a warning. Use `"none"` for such fits.
 #' @param .skip_warn Internal flag (default `FALSE`). When `TRUE`,
 #'   suppresses the once-per-session deprecation message that the
 #'   internal `.normalise_level()` helper emits for legacy `level`
@@ -767,6 +916,20 @@ link_residual_per_trait <- function(fit) {
 #'   the full unstructured block with `level = "spde_dep"` and `part = "dep"`.
 #'   These SPDE matrices are on the fitted field-covariance scale; the returned
 #'   note records the marginal-scale conversion.
+#'
+#'   Intercept-only `spatial_indep(0 + trait | coords)` at the default
+#'   `rho = 1` fits independent per-trait SPDE fields without a cross-trait
+#'   `Sigma` matrix; `extract_Sigma(level = "spatial")` refuses and names the
+#'   fitted `spatial_indep()` term, pointing to `exp(-fit$report$log_tau_spde)`
+#'   for the per-trait field scales (`log_tau_spde` is the log of a
+#'   precision-type parameter, so larger values mean a smaller field) and
+#'   `fit$report$kappa` for the inverse range (practical range is
+#'   `sqrt(8) / kappa`). The marginal field SD is approximately
+#'   `exp(-log_tau_spde) / (sqrt(4 * pi) * kappa)`. With a spatial source
+#'   strength (fixed `rho < 1` or estimated `rho = NULL`), which needs a
+#'   location column after the bar, as in
+#'   `spatial_indep(0 + trait | location, rho = 0.5)`, `level = "spatial"`
+#'   does return a diagonal `Sigma`, with `source_strength`.
 #'
 #'   For an ordinary individual-level random-regression fit with
 #'   `latent(1 + x | unit, d = K)`, `indep(1 + x | unit)`, or their long-form
@@ -1732,15 +1895,46 @@ extract_Sigma <- function(
       class = "gllvmTMB_Sigma_phy_slope"
     ))
   } else if (identical(level, "spde")) {
+    ## spatial_indep(), its `common = TRUE` form (also spatial_scalar()) and
+    ## spatial_unique() are all per-trait fields with no loading matrix (#1934).
+    spde_indep_intercept <- isTRUE(fit$use$spde) &&
+      !isTRUE(fit$use$spatial_latent)
     rho_indep <- identical(fit$source_strength$source,"spatial") &&
       isTRUE(fit$tmb_data$spde_lv_k==0L)
+    if (spde_indep_intercept && !rho_indep) {
+      common <- isTRUE(fit$use$spatial_scalar)
+      term <- if (common) {
+        "{.code spatial_indep(common = TRUE)} (also written {.fn spatial_scalar})"
+      } else if (isTRUE(fit$use$spatial_indep)) {
+        "{.fn spatial_indep}"
+      } else {
+        "{.fn spatial_unique}"
+      }
+      cli::cli_abort(c(
+        paste0("Fit has intercept-only ", term, " at {.code rho = 1} but not {.fn spatial_latent} -- nothing to extract at {.code level = \"spatial\"}."),
+        "i" = paste0(
+          "For this term, the per-trait field scale is {.code exp(-fit$report$log_tau_spde)} ",
+          "(a larger {.code log_tau_spde} means a smaller field) and the inverse range is ",
+          "{.code fit$report$kappa} (practical range is {.code sqrt(8) / fit$report$kappa}). ",
+          "The marginal field SD is approximately ",
+          "{.code exp(-fit$report$log_tau_spde) / (sqrt(4 * pi) * fit$report$kappa)}."
+        ),
+        if (common) {
+          c("i" = "All traits share one field scale, so {.code fit$report$log_tau_spde} repeats one value for every trait.")
+        },
+        "i" = paste0(
+          "For a {.code spatial_indep(1 + x | coords)} slope fit, ",
+          "{.code extract_Sigma(fit, level = \"spatial\")} returns the slope covariance."
+        )
+      ))
+    }
     if (!isTRUE(fit$use$spatial_latent) && !rho_indep) {
       cli::cli_abort(
         "Fit has no {.code spatial_latent()} term -- nothing to extract at level {.val spde}."
       )
     }
-    L <- if(rho_indep) NULL else fit$report$Lambda_spde
-    if(rho_indep) {
+    L <- if (rho_indep) NULL else fit$report$Lambda_spde
+    if (rho_indep) {
       pars <- fit$tmb_obj$env$parList(par=fit$tmb_obj$env$last.par.best)
       S <- exp(-2*pars$log_tau_spde)
       names(S) <- trait_names
@@ -1850,10 +2044,9 @@ extract_Sigma <- function(
   names(link_resid_per_trait) <- trait_names
   if (link_residual == "auto") {
     link_resid_per_trait <- link_residual_per_trait(fit)
-    nonzero <- link_resid_per_trait != 0
     ## Only part = "total" adds this residual. part = "shared" / "unique"
     ## used to print the note anyway (#1580).
-    if (identical(part, "total") && any(nonzero, na.rm = TRUE)) {
+    if (identical(part, "total") && .has_link_residual(link_resid_per_trait)) {
       ## Map family_id back to a label for the report.
       fam_lookup <- function(fid) {
         switch(
@@ -1939,7 +2132,7 @@ extract_Sigma <- function(
   } else {
     ## "total": LLt + diag(Psi) + (optional) per-trait link-implicit residual
     Sigma <- LLt + diag(Sd, nrow = T)
-    if (any(link_resid_per_trait != 0, na.rm = TRUE)) {
+    if (.has_link_residual(link_resid_per_trait)) {
       diag(Sigma) <- diag(Sigma) + link_resid_per_trait
     }
     ## Multinomial off-diagonal coupling: the per-trait path above adds the
@@ -1948,7 +2141,8 @@ extract_Sigma <- function(
     ## added residual is (pi^2/6)(I + J). Only under link_residual = "auto".
     if (link_residual == "auto") {
       mn_off <- .multinomial_link_residual_offdiag(
-        trait_names, fit$tmb_data$multinom_K_per_trait
+        trait_names, fit$tmb_data$multinom_K_per_trait,
+        .multinomial_blocks(trait_names, fit$tmb_data)$block
       )
       if (any(mn_off != 0)) {
         Sigma <- Sigma + mn_off
@@ -1979,7 +2173,11 @@ extract_Sigma <- function(
   }
   ## Surface notes via cli at most once
   for (msg in notes) {
-    cli::cli_inform(msg)
+    ## cli reflows newlines, so give it each list line as its own bullet
+    lines <- strsplit(.gllvmTMB_cli_escape(msg), "\n", fixed = TRUE)[[1L]]
+    items <- sub("^ *- ", "", lines[-1L])
+    names(items) <- rep("*", length(items))
+    cli::cli_inform(c(lines[1L], items))
   }
 
   out
@@ -2107,7 +2305,10 @@ extract_Gamma <- function(
       !nzchar(level) ||
       is.na(level)
   ) {
-    cli::cli_abort("{.arg level} must be one non-empty character string.")
+    cli::cli_abort(c(
+      "{.arg level} must be one non-empty character string.",
+      ">" = "Pass the name of one fitted covariance tier: the {.arg name} given to a {.fn kernel_*} term, {.code level = \"phy\"} for {.fn phylo_latent}, or {.code level = \"unit\"} for {.fn latent} on the {.arg unit} column."
+    ))
   }
   row_traits <- .gamma_trait_arg(row_traits, "row_traits")
   col_traits <- .gamma_trait_arg(col_traits, "col_traits")
@@ -2272,7 +2473,10 @@ predict_cross_covariance <- function(
       !nzchar(level) ||
       is.na(level)
   ) {
-    cli::cli_abort("{.arg level} must be one non-empty character string.")
+    cli::cli_abort(c(
+      "{.arg level} must be one non-empty character string.",
+      ">" = "Pass the name of one fitted {.fn kernel_*} tier, for example {.code level = \"cross\"}."
+    ))
   }
 
   level <- .kernel_level_resolve_alias(fit, level)
@@ -2445,14 +2649,16 @@ predict_cross_covariance <- function(
     K <- as.matrix(K)
   }
   if (!is.matrix(K) || !is.numeric(K)) {
-    cli::cli_abort(
-      "The stored {.arg K} for level {.val {level}} is not a numeric matrix."
-    )
+    cli::cli_abort(c(
+      "The stored {.arg K} for level {.val {level}} is not a numeric matrix.",
+      ">" = "Refit with {.arg K} supplied to {.fn kernel_*} as a numeric matrix."
+    ))
   }
   if (is.null(rownames(K)) || is.null(colnames(K))) {
-    cli::cli_abort(
-      "The stored {.arg K} for level {.val {level}} must have row and column names."
-    )
+    cli::cli_abort(c(
+      "The stored {.arg K} for level {.val {level}} must have row and column names.",
+      ">" = "Refit with {.arg K} supplied to {.fn kernel_*} with {.code rownames(K)} and {.code colnames(K)} set to the group levels."
+    ))
   }
   K
 }
@@ -2462,10 +2668,16 @@ predict_cross_covariance <- function(
     x <- as.character(x)
   }
   if (!is.character(x) || length(x) == 0L || anyNA(x) || any(!nzchar(x))) {
-    cli::cli_abort("{.arg {arg}} must be a non-empty character vector.")
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a non-empty character vector.",
+      ">" = "Pass the level names as a character vector, for example {.code c(\"a\", \"b\")}."
+    ))
   }
   if (anyDuplicated(x)) {
-    cli::cli_abort("{.arg {arg}} must not contain duplicate names.")
+    cli::cli_abort(c(
+      "{.arg {arg}} must not contain duplicate names.",
+      ">" = "Pass each level name once, for example with {.fn unique}."
+    ))
   }
   x
 }
@@ -2525,16 +2737,25 @@ predict_cross_covariance <- function(
 
 .gamma_trait_arg <- function(x, arg) {
   if (missing(x) || is.null(x)) {
-    cli::cli_abort("{.arg {arg}} must be a non-empty character vector.")
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a non-empty character vector.",
+      ">" = "Pass the trait names as a character vector, for example {.code levels(fit$data[[fit$trait_col]])[1:2]}."
+    ))
   }
   if (is.factor(x)) {
     x <- as.character(x)
   }
   if (!is.character(x) || length(x) == 0L || anyNA(x) || any(!nzchar(x))) {
-    cli::cli_abort("{.arg {arg}} must be a non-empty character vector.")
+    cli::cli_abort(c(
+      "{.arg {arg}} must be a non-empty character vector.",
+      ">" = "Pass the trait names as a character vector, for example {.code levels(fit$data[[fit$trait_col]])[1:2]}."
+    ))
   }
   if (anyDuplicated(x)) {
-    cli::cli_abort("{.arg {arg}} must not contain duplicate trait names.")
+    cli::cli_abort(c(
+      "{.arg {arg}} must not contain duplicate trait names.",
+      ">" = "Pass each trait name once, for example with {.fn unique}."
+    ))
   }
   x
 }
@@ -2733,7 +2954,10 @@ extract_coevolution_modules <- function(
       !nzchar(level) ||
       is.na(level)
   ) {
-    cli::cli_abort("{.arg level} must be one non-empty character string.")
+    cli::cli_abort(c(
+      "{.arg level} must be one non-empty character string.",
+      ">" = "Pass the name of one fitted covariance tier: the {.arg name} given to a {.fn kernel_*} term, {.code level = \"phy\"} for {.fn phylo_latent}, or {.code level = \"unit\"} for {.fn latent} on the {.arg unit} column."
+    ))
   }
   row_traits <- .gamma_trait_arg(row_traits, "row_traits")
   col_traits <- .gamma_trait_arg(col_traits, "col_traits")
@@ -2744,12 +2968,18 @@ extract_coevolution_modules <- function(
         n_modules < 1 ||
         n_modules != as.integer(n_modules)
     ) {
-      cli::cli_abort("{.arg n_modules} must be a positive integer.")
+      cli::cli_abort(c(
+        "{.arg n_modules} must be a positive integer.",
+        ">" = "Pass a whole number of at least 1, for example {.code n_modules = 2}, or leave it {.code NULL}."
+      ))
     }
     n_modules <- as.integer(n_modules)
   }
   if (!is.numeric(tol) || length(tol) != 1L || is.na(tol) || tol <= 0) {
-    cli::cli_abort("{.arg tol} must be one positive number.")
+    cli::cli_abort(c(
+      "{.arg tol} must be one positive number.",
+      ">" = "Pass a single small positive value, for example {.code tol = 1e-8}."
+    ))
   }
 
   ## Total covariance (shared + Psi): the within-lineage blocks are

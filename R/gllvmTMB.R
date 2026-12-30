@@ -43,13 +43,10 @@
 #' * `dep` — the **full unstructured** mode: \eqn{\boldsymbol\Sigma}
 #'   is free with \eqn{T(T+1)/2} parameters via a Cholesky factor.
 #'
-#' The five Gaussian long-format response-column slope helpers are [slope()],
-#' [phylo_slope()], [animal_slope()], [kernel_slope()], and [spatial_slope()].
-#' Their RHS is the resolved response-column factor, so they are not extra
-#' grid modes. Plus [meta_V()] (known-V meta-analytic; [meta_known_V()] is a
-#' deprecated alias), and the engine-internal `propto()` /
-#' `equalto()` covstructs (used by the canonical keywords above; not
-#' typically called directly). See the
+#' [meta_V()] (known-V meta-analytic; [meta_known_V()] is a deprecated alias)
+#' and the engine-internal `propto()` / `equalto()` covstructs (used by the
+#' canonical keywords above; not typically called directly) are not grid modes.
+#' See the
 #' [formula keyword grid article](https://itchyshin.github.io/gllvmTMB/articles/api-keyword-grid.html)
 #' for a one-paragraph tour of each cell.
 #'
@@ -63,6 +60,13 @@
 #' mesh with `rho = 1`. All five support Gaussian point models in long and
 #' `traits(...)` wide form. Non-Gaussian coefficient models, spatial IID
 #' mixtures, and interval inference remain unavailable.
+#'
+#' The older helpers [slope()], [phylo_slope()], [animal_slope()],
+#' [kernel_slope()], and [spatial_slope()] still work. With the response-column
+#' factor on the right side, as in `slope(x | trait)`, they fit slopes only, to
+#' Gaussian long-format data; there, new code uses the coefficient helpers.
+#' With another grouping column on the right side, [phylo_slope()] and
+#' [animal_slope()] also take non-Gaussian and `traits(...)` wide data.
 #'
 #' @param formula A glmmTMB-style formula, e.g.
 #'   `value ~ 0 + trait + (0 + trait):env_temp + (0 + trait):env_precip`.
@@ -114,6 +118,8 @@
 #'   Joined fields are available to fixed effects but cannot be coefficient
 #'   bases, grouping columns, or covariance sources. In wide input, key this
 #'   table by the synthetic column name `trait` and omit the `trait` argument.
+#'   A main effect of such a field needs `0 +`, as in
+#'   `traits(...) ~ 0 + pathway`, because trait intercepts already contain it.
 #' @param trait Name of the column holding the trait factor (the
 #'   "trait" dimension of the unit × trait response matrix). Default
 #'   `"trait"`.
@@ -153,7 +159,8 @@
 #'   correlation, the slot still functions as a regular crossed/nested
 #'   third grouping (e.g. `cluster = "population"` for 3-level
 #'   personality data, `cluster = "study"` for multi-study
-#'   meta-analysis). Default `NULL`, which resolves to `"species"`. For
+#'   meta-analysis). An ordinary term on this grouping can only be
+#'   `indep()`; [latent()] and [dep()] there stop with an error. Default `NULL`, which resolves to `"species"`. For
 #'   datasets with no third grouping the column may be absent from `data`
 #'   entirely (with or without passing `cluster`); the engine will
 #'   synthesise a placeholder. When `cluster` is omitted and one
@@ -163,6 +170,13 @@
 #'   when it is not written first, as in `kernel_indep(K = K, unit = g)`.
 #'   An explicit `cluster` is unchanged,
 #'   including the replicated kernel example that passes `cluster = "site"`.
+#'   For `phylo_latent()`, `phylo_unique()`, `phylo_scalar()`, `phylo_indep()`,
+#'   and `phylo_dep()` with `cluster` omitted, the column on the right of a
+#'   bar is used when it is in `data`, as in
+#'   `phylo_latent(0 + trait | taxon, tree = tree)` or
+#'   `phylo_unique(1 + x | taxon, vcv = V)`. That matches an explicit
+#'   `cluster = "taxon"`. `kernel_*()` and `animal_*()` bar forms are slopes
+#'   and do not adopt `cluster`.
 #'   If supplied but no covariance keyword uses
 #'   that column, [gllvmTMB()] warns; omit the argument or use the column in
 #'   the intended covariance keyword.
@@ -202,7 +216,7 @@
 #'   [ordinal_probit()] and [ordinal_logit()] (the gllvmTMB-native ordinal
 #'   threshold families with sigma_d fixed exactly -- 1 for probit,
 #'   pi^2/3 for logit; no delta-method approximation),
-#'   `lognormal()` (log link), `Gamma(link = "log")`,
+#'   `lognormal()` (log link), `Gamma(link = "log")`, `exponential()` (log link),
 #'   `nbinom2()` (NB2 negative binomial; log link),
 #'   `nbinom1()` (NB1 negative binomial; log link),
 #'   `tweedie()` (compound Poisson-Gamma; log link),
@@ -235,15 +249,26 @@
 #'   positive integer responses (y >= 1). The delta families fit one
 #'   log-dispersion of the *positive* component per trait
 #'   (sigma_lognormal or phi_gamma).
-#' @param weights Optional numeric vector of length `nrow(data)`. Family-
-#'   conditional semantics (lme4 / glmmTMB convention):
+#' @param weights Optional numeric vector of length `nrow(data)`, or an
+#'   expression evaluated in `data` (for example `weights = wt` when `wt` is a
+#'   column). A column of `data` takes precedence over a variable of the same
+#'   name in the calling environment. Family-conditional semantics
+#'   (glmmTMB convention):
 #'   * For **non-binomial** families, `weights` is interpreted as per-
 #'     observation likelihood multipliers — each row's log-likelihood
 #'     contribution is multiplied by `weights[i]`. This matches the
-#'     `weights` argument of `lme4::lmer()`, `glmmTMB::glmmTMB()` and
-#'     `stats::glm()`. Use this for relative-abundance weighting
-#'     (`sqrt(p_si)`), inverse-variance weighting (`1 / var_i` for
-#'     heteroscedastic Gaussian fits), or to down-weight outliers.
+#'     `weights` argument of `glmmTMB::glmmTMB()`. Use this for
+#'     relative-abundance weighting (`sqrt(p_si)`) or to down-weight
+#'     outliers.
+#'     These are not precision weights: do not pass `1 / var_i` to handle
+#'     unequal Gaussian residual variances. For Gaussian rows without
+#'     latent or random terms, `sigma_eps^2` is the weighted mean of the
+#'     squared residuals, `sum(w * r^2) / sum(w)`, not the residual
+#'     variance of an observation with weight 1.
+#'     With any latent or random term, the overall scale of the weights
+#'     changes the estimated loadings and variances, because the weights
+#'     multiply the data term but not the random-effect term. Scale the
+#'     weights to mean 1.
 #'     Must be non-negative and finite; `weights[i] = 0` zeroes that
 #'     row's contribution to the joint NLL.
 #'     Non-unit likelihood weights define a weighted estimating objective,
@@ -357,7 +382,8 @@
 #'   `engine = "julia"`, which aborts (class `gllvmTMB_julia_unsupported_arg`).
 #' @param Xcoef_fixed Optional named numeric vector of fixed-effect
 #'   coefficient constraints. Names must match the expanded fixed-effect
-#'   design columns (`fit$X_fix_names`); values must currently be `0`,
+#'   design columns (`fit$X_fix_names`), and each must match only one column;
+#'   values must currently be `0`,
 #'   pinning those coefficients exactly at structural zero. Use this when a
 #'   predictor is meaningful for some responses but should be fixed at zero
 #'   for others. Native TMB fits use a parameter map; admitted
@@ -420,10 +446,48 @@
 #'   MSPL does not activate automatically after a separation warning and never
 #'   changes the default ML fit.
 #'
+#' @param rank_candidates Optional named list of candidate rank vectors for a
+#'   wide `traits()` formula. Use the source names documented in [select_lv()].
+#'   The full grid is compared and omitted sources keep their formula ranks.
+#' @param rank_criterion Required with `rank_candidates`. Choose `"aic"`,
+#'   `"bic"`, `"bic_sites"`, or `"blocked_cv"`. The returned fit stores the comparison in
+#'   `fit$select_lv`. An unsuccessful grid raises an error with its comparison
+#'   in the `rank_selection` field.
+#' @param gaussian_restarts Enable bounded training-only restarts for
+#'   supported two-kernel Gaussian blocked-CV rank comparisons. See [select_lv()].
+#' @param count_restarts Enable bounded training-only restarts for supported
+#'   masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+#'   For NB1, the restart applies to the joint rank-one candidate on two
+#'   named kernels. For zero-inflated NB2, use a rank-one relationship
+#'   kernel and a rank-zero ordinary group effect on the same grouping.
+#'   Inspect the restart attempts alongside the fold scores. An ineligible
+#'   required fold withholds the selected fit.
+#' @param delta_restarts Enable one bounded training-only restart for the
+#'   rank-one phylogenetic, rank-zero ordinary candidate of a masked delta
+#'   Gamma blocked-CV comparison. Off by default. Each training fold keeps the
+#'   native fit and adds two fits started from the lower-rank training fits. The
+#'   attempt with the highest eligible training likelihood is used. The result
+#'   records every attempt in `restart_attempts`. It cannot be combined with
+#'   `count_restarts`, `nb1_restarts` or `gaussian_restarts`. See [select_lv()].
+#' @param nb1_restarts For supported NB1 blocked CV rank selection, use the
+#'   training-only optimizer restart policy described in [select_lv()].
+#'   If `d = "auto"` generates a wider grid, use `rank_candidates` to
+#'   supply ranks zero or one for both kernel terms.
+#' @param max_candidates Maximum candidate grid size. Automatic structured and
+#'   positional searches default to 100 candidates.
+#' @param site_groups Site labels for crossed-kernel rank selection with
+#'   `rank_criterion = "bic_sites"`. Supply one label per input row.
+#' @param rank_folds Required with `rank_criterion = "blocked_cv"`. Supply one
+#'   fold label per input row, with all measurements of a group in one fold.
+#'   See [select_lv()] for supported models and the held-block score.
 #' @return A `gllvmTMB` object. Every native fit, with or without
 #'   covariance-structure terms in the formula, has class
 #'   `c("gllvmTMB_multi", "gllvmTMB")`. `integration = "va"` returns class
 #'   `c("gllvmTMB_va", "gllvmTMB")` instead.
+#'   Rank selection with [hurdle_poisson()], [hurdle_nbinom2()] or [delta_beta()] returns a
+#'   dedicated hurdle fit with the occurrence estimates and native
+#'   fit for the positive responses. The [delta_beta()] result exposes
+#'   the native Beta model in `positive_fit`.
 #'   S3 methods are registered on the **subclasses**, not on bare
 #'   `gllvmTMB`: for a multi-trait fit (`gllvmTMB_multi`), `tidy()`,
 #'   `predict()`, `summary()`, `confint()` and `logLik()` are available, and
@@ -480,6 +544,24 @@
 #' that paper does not validate those extensions.
 #'
 #' @details
+#' With a single ordinary [latent()] term, `d = "auto"` calls [select_lv()]
+#' to compare ranks from one to `min(5, p - 1)` for `p` traits. It uses
+#' BIC with the number of observed units and returns the selected fit.
+#' It stops with an error when the ranks were fitted by different methods,
+#' or, with the default `bic_sites` criterion, with a ridge. Both are common
+#' with binary responses under the default settings. [select_lv()] explains
+#' what you can do.
+#' Inspect its comparison in `fit$select_lv`. Intervals are conditional
+#' on the selected rank. This workflow is exploratory.
+#' `rank_criterion` can also override BIC for ordinary or structured automatic fits.
+#' With `rank_candidates`, a wide `traits()` formula can compare several
+#' covariance ranks with an explicit criterion. Give each
+#' `d = "auto"` term a candidate vector and set fixed ranks in the formula.
+#' For AIC and BIC, a warning names the candidates that could not be
+#' compared and why; see [select_lv()].
+#' For blocked cross-validation, pass `rank_criterion = "blocked_cv"` and
+#' `rank_folds`. The comparison in `fit$select_lv` includes the fold scores.
+#'
 #' `gllvmTMB()` parses the glmmTMB-style formula, converts wide
 #' [traits()] input to the same internal stacked-trait representation as
 #' explicit long data, and dispatches to the underlying TMB template.
@@ -736,8 +818,8 @@
 #' # Exact zero observation error with two named dense kernels.
 #' # Here the simulated covariance is entirely represented by the two kernel
 #' # tiers, each with a shared loading and trait-specific Psi variances.
-#' set.seed(19)
-#' n_kernel <- 12L
+#' set.seed(7)
+#' n_kernel <- 30L
 #' unit_id <- paste0("u", seq_len(n_kernel))
 #' K_phy <- 0.65 ^ abs(outer(seq_len(n_kernel), seq_len(n_kernel), "-"))
 #' K_tip <- diag(n_kernel)
@@ -814,9 +896,20 @@ gllvmTMB <- function(
   species = NULL,
   estimator = c("ml", "mspl"),
   column_data = NULL,
-  known_sigma_eps = NULL
+  known_sigma_eps = NULL,
+  rank_candidates = NULL,
+  rank_criterion = NULL,
+  rank_folds = NULL,
+  max_candidates = NULL,
+  nb1_restarts = FALSE, count_restarts = FALSE, gaussian_restarts = FALSE,
+  site_groups = NULL, delta_restarts = FALSE
 ) {
+  .lv_validate_gaussian_restarts(gaussian_restarts)
+  .lv_validate_count_restarts(count_restarts, nb1_restarts)
+  .lv_validate_delta_restarts(delta_restarts, count_restarts, nb1_restarts)
   # deprecated alias for `cluster`
+
+  .gllvmTMB_check_top_level_call_slots(data, trait, unit, unit_obs, cluster)
 
   ## ---- Resolve optional slot defaults ------------------------------------
   ## `unit_obs` and `cluster` are OPTIONAL grouping slots: most callers have
@@ -846,9 +939,39 @@ gllvmTMB <- function(
   ## `temporal_latent`). The scan in `expand_multinomial_response()`
   ## stays as a no-op on an already-resolved family (#1781).
   family <- .gllvmTMB_resolve_family_constructors(family)
+  family_objects <- if (inherits(family, "family")) list(family) else family
+  is_rank_compoisson <- function(x) inherits(x, "gllvmTMB_compoisson_rank_family")
+  if (is.list(family_objects) && any(vapply(family_objects, is_rank_compoisson, logical(1L)))) {
+    if (!is_rank_compoisson(family) || is.null(rank_candidates)) {
+      cli::cli_abort(c(
+        "The COM-Poisson family uses the named blocked rank selection route.",
+        ">" = "Supply a single {.fn COMPoisson} family, named {.arg rank_candidates}, and {.code rank_criterion = 'blocked_cv'}."
+      ), class = "gllvmTMB_rank_selection_bad_args")
+    }
+  }
+  uses_hurdle <- is.list(family_objects) &&
+    any(vapply(family_objects, .lv_is_hurdle_rank_family, logical(1L)))
+  if (uses_hurdle && (is.null(rank_candidates) || !.lv_is_hurdle_rank_family(family))) {
+    constructor <- if (.lv_is_hurdle_rank_family(family)) family$family else "hurdle rank selection"
+    cli::cli_abort(c(
+      "{.code {constructor}} requires a single family with {.arg rank_candidates} and {.arg rank_criterion}.",
+      ">" = "Pass one hurdle family directly, with named rank candidates such as {.code list(phy = 0:1, tip = 0:1)} and {.code rank_criterion = \"bic\"}."
+    ),
+      class = "gllvmTMB_rank_selection_bad_args"
+    )
+  }
+  uses_cover_family <- is.list(family_objects) && any(vapply(
+    family_objects,
+    function(f) is.list(f) && isTRUE(f$family %in% c("tab", "zitab")),
+    logical(1)
+  ))
+  uses_exponential <- is.list(family_objects) &&
+    any(vapply(family_objects, inherits, logical(1), what = "gllvmTMB_exponential"))
 
   estimator_missing <- missing(estimator)
   estimator <- match.arg(estimator)
+  if (is.null(missing)) missing <- miss_control()
+  .gllvmTMB_assert_miss_control(missing)
 
   if (!is.logical(REML) || length(REML) != 1L || is.na(REML)) {
     cli::cli_abort(c(
@@ -859,6 +982,24 @@ gllvmTMB <- function(
   ## engine = "julia" routes through the experimental GLLVModels.jl bridge fitting
   ## path via JuliaCall; "tmb" (default) keeps the native TMB engine below.
   engine <- match.arg(engine)
+  if (uses_cover_family &&
+      (!identical(engine, "tmb") || !identical(estimator, "ml") ||
+       !identical(control$integration %||% "laplace", "laplace") ||
+       !identical(control$aghq %||% FALSE, FALSE) || isTRUE(REML))) {
+    cli::cli_abort(c(
+      "The cover families require native TMB maximum likelihood with Laplace integration.",
+      ">" = "Use {.code engine = \"tmb\"}, {.code estimator = \"ml\"}, and Laplace integration."
+    ))
+  }
+  if (uses_exponential &&
+      (!identical(engine, "tmb") || !identical(estimator, "ml") ||
+       !identical(control$integration %||% "laplace", "laplace") ||
+       !isFALSE(control$aghq %||% FALSE) || isTRUE(REML))) {
+    cli::cli_abort(c(
+      "Exponential responses require native TMB maximum likelihood with Laplace integration.",
+      ">" = "Set {.code engine = \"tmb\"}, {.code estimator = \"ml\"}, and {.code REML = FALSE}, with {.code gllvmTMBcontrol(integration = \"laplace\", aghq = FALSE)}."
+    ))
+  }
   if (!is.null(known_sigma_eps) &&
       (!is.numeric(known_sigma_eps) || length(known_sigma_eps) != 1L ||
        !is.finite(known_sigma_eps) || known_sigma_eps < 0)) {
@@ -873,9 +1014,28 @@ gllvmTMB <- function(
       ">" = "Set {.code engine = \"tmb\"}, or omit {.arg known_sigma_eps}."
     ))
   }
+  ## Keep the caller's pre-adapter controls so update() can replay the exact
+  ## original prior rows without feeding derived fixed-effect controls back
+  ## through the prior-table adapter.
+  prior_table_replay_control <- if (!is.null(control$prior_table)) {
+    control
+  } else {
+    NULL
+  }
+  control <- .gllvmTMB_adapt_prior_table(control)
+  .gllvmTMB_guard_exact_zero_priors(control, known_sigma_eps)
+  if (!is.null(control$prior_table) && !identical(engine, "tmb")) {
+    cli::cli_abort(c(
+      "The generalized prior table currently requires the native TMB engine.",
+      ">" = "Use {.code engine = \"tmb\"}, or omit {.arg priors}."
+    ), class = "gllvmTMB_prior_table_unsupported_engine")
+  }
   .gllvmTMB_fixed_prior_route(control$fixed_effect_priors, engine, estimator, REML, control)
   .gllvmTMB_kernel_psi_sd_prior_route(
     control$kernel_psi_sd_prior, engine, estimator, REML, control
+  )
+  .gllvmTMB_residual_sd_prior_route(
+    control$residual_sd_prior, engine, estimator, REML, control
   )
   if (identical(engine, "julia") &&
       (control$optimizer_passes %||% 1L) > 1L) {
@@ -923,6 +1083,8 @@ gllvmTMB <- function(
       ), class = "gllvmTMB_julia_unsupported_control")
     }
   }
+  ## Kept for anova()'s `formula` column; `formula` itself is rewritten below.
+  user_formula <- formula
   structured_rho_capture <- .parse_structured_rho_formula(formula, trait_col = trait, strip = FALSE)
   if (!is.null(control$fixed_effect_priors) && !is.null(structured_rho_capture$spec)) {
     cli::cli_abort(c("Fixed-effect priors do not yet support structured source attenuation.",
@@ -1020,6 +1182,13 @@ gllvmTMB <- function(
       ">" = "Use {.code ci_method = 'none'} and inspect prior sensitivity."
     ), class = "gllvmTMB_kernel_psi_prior_inference_unsupported")
   }
+  if (!is.null(control$residual_sd_prior) && !identical(ci_method, "none")) {
+    cli::cli_abort(c(
+      "{.arg ci_method} is not validated for prior-table residual-SD fits.",
+      "i" = "The fit reports a MAP estimate and local approximate posterior curvature only.",
+      ">" = "Use {.code ci_method = 'none'} and inspect prior sensitivity."
+    ), class = "gllvmTMB_prior_table_residual_sd_inference_unsupported")
+  }
   ci_defaults <- identical(ci_method, "none") &&
     is.numeric(ci_level) &&
     length(ci_level) == 1L &&
@@ -1035,6 +1204,107 @@ gllvmTMB <- function(
       "{.arg ci_method}, {.arg ci_level}, {.arg ci_nboot}, and {.arg ci_seed} are currently fit-time controls only for {.code engine = \"julia\"}.",
       ">" = "For native {.code engine = \"tmb\"} fits, fit the model first and call {.fn confint} with the desired method."
     ))
+  }
+
+  ## Resolve `weights = column` from `data` before the formal is used (glmmTMB).
+  mc <- match.call(expand.dots = FALSE)
+  if (!is.null(mc$weights)) {
+    weights <- .gllvmTMB_eval_weights_call_arg(mc, data, parent.frame())
+  }
+
+  automatic_structured <- FALSE
+  if (is.null(rank_candidates) && inherits(formula, "formula") &&
+      length(formula) == 3L && is.call(formula[[2L]]) &&
+      identical(formula[[2L]][[1L]], quote(traits))) {
+    ntraits <- length(formula[[2L]]) - 1L
+    auto_terms <- tryCatch(.lv_rank_terms(formula, ntraits, TRUE),
+                           error = function(e) NULL)
+    if (length(auto_terms) > 1L ||
+        (length(auto_terms) == 1L && names(auto_terms) != "tip")) {
+      generated <- .lv_auto_rank_candidates(auto_terms, formula, ntraits)
+      if (length(generated)) {
+        if ((nb1_restarts || count_restarts) && any(vapply(generated, function(rank) any(rank > 1L), logical(1L)))) {
+          stop("The automatic rank grid includes a rank above one. ",
+               if (count_restarts) {
+                 "With count_restarts, supply rank_candidates of zero or one for both terms: two kernel_latent() terms for NB1, or phylo_latent() and latent() for zero-inflated NB2."
+               } else {
+                 "With nb1_restarts, supply rank_candidates of zero or one for both NB1 kernel terms."
+               }, call. = FALSE)
+        }
+        if (delta_restarts && any(vapply(generated, function(rank) any(rank > 1L), logical(1L)))) {
+          stop("The automatic rank grid includes a rank above one. Supply rank_candidates of zero or one for both delta Gamma terms.",
+               call. = FALSE)
+        }
+        automatic_structured <- TRUE
+        rank_candidates <- generated
+        rank_criterion <- rank_criterion %||% "bic"
+      }
+    }
+  }
+
+  if ((nb1_restarts || count_restarts) && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
+    stop(if (count_restarts) "count_restarts" else "nb1_restarts",
+         " requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  if (delta_restarts && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
+    stop("delta_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  if (gaussian_restarts && (is.null(rank_candidates) || !identical(rank_criterion, "blocked_cv"))) {
+    stop("gaussian_restarts requires candidate ranks with blocked CV.", call. = FALSE)
+  }
+  if (!is.null(site_groups) && is.null(rank_candidates)) {
+    stop("site_groups requires structured candidate ranks.", call. = FALSE)
+  }
+  # The named selector needs the user's wide formula and response columns.
+  if (!is.null(rank_candidates) || !is.null(rank_folds)) {
+    if (is.null(rank_candidates) || !is.character(rank_criterion) ||
+        length(rank_criterion) != 1L || !rank_criterion %in% c("aic", "bic", "bic_sites", "blocked_cv")) {
+      cli::cli_abort(
+        "Supply {.arg rank_candidates} and choose {.arg rank_criterion} from {.val {c('aic', 'bic', 'bic_sites', 'blocked_cv')}}.",
+        class = "gllvmTMB_rank_selection_bad_args"
+      )
+    }
+    if (xor(rank_criterion == "blocked_cv", !is.null(rank_folds))) {
+      cli::cli_abort(c(
+        "{.arg rank_folds} is required with {.val blocked_cv} and unavailable for information criteria.",
+        ">" = "Supply one fold label per row for blocked CV, or omit {.arg rank_folds} for AIC or BIC."
+      ), class = "gllvmTMB_rank_selection_bad_args")
+    }
+    if (!identical(engine, "tmb") || !identical(estimator, "ml") || isTRUE(REML) || !is.null(weights)) {
+      cli::cli_abort(c(
+        "{.arg rank_candidates} requires unweighted native TMB maximum likelihood.",
+        ">" = "Set {.code engine = 'tmb'}, {.code estimator = 'ml'}, and {.code REML = FALSE}, and omit {.arg weights}."
+      ), class = "gllvmTMB_rank_selection_bad_args")
+    }
+    assertthat::assert_that(is.data.frame(data))
+    unit <- .gllvmTMB_resolve_unit_alias(unit, site)
+    if (is.null(unit) && !automatic_structured && !is.null(names(rank_candidates)) &&
+        "site" %in% names(data)) {
+      unit <- .gllvmTMB_resolve_unit_staged(unit, data)
+    }
+    forwarded <- setdiff(names(as.list(match.call())[-1L]),
+                         c("formula", "data", "unit", "site", "family", "REML", "engine",
+                           "estimator", "weights", "rank_candidates", "rank_criterion", "rank_folds", "max_candidates",
+                           "nb1_restarts", "count_restarts", "gaussian_restarts", "site_groups",
+                           "delta_restarts"))
+    selector_args <- c(list(formula = formula, data = data, unit = unit, family = family,
+                            ranks = rank_candidates, criterion = rank_criterion, folds = rank_folds,
+                            nb1_restarts = nb1_restarts, count_restarts = count_restarts,
+                            gaussian_restarts = gaussian_restarts, site_groups = site_groups,
+                            delta_restarts = delta_restarts,
+                            max_candidates = max_candidates %||% if (automatic_structured) 100L),
+                       mget(forwarded, envir = environment(), inherits = FALSE))
+    selection <- do.call(select_lv, selector_args)
+    fit <- selection$selected_fit
+    selection$selected_fit <- NULL
+    if (is.null(fit)) {
+      cli::cli_abort(c(
+        "Rank selection returned no model fit.",
+        ">" = "Inspect the condition's {.field rank_selection} field for the candidate table and diagnostics."
+      ), class = "gllvmTMB_rank_selection_no_fit", rank_selection = selection)
+    }
+    fit$select_lv <- selection
+    return(fit)
   }
 
   ## ---- Normalise lambda_constraint element names (B -> unit, W -> unit_obs).
@@ -1063,7 +1333,8 @@ gllvmTMB <- function(
       cli::cli_abort(c(
         "Response-column slope helpers currently require long-format data.",
         "i" = "The slope term is indexed by the explicit response-column factor in the long data.",
-        ">" = "Pivot to one row per (unit, trait) observation, then use {.code value ~ 0 + trait + slope(x | trait)} or the corresponding fixed-source helper."
+        ">" = "Use a coefficient helper, which accepts wide data: {.code column_coef(0 + x | trait)} is the same model as {.code slope(x | trait)}. Or pivot to one row per (unit, trait) observation.",
+        "i" = "With a coefficient helper, write a common fixed slope in wide data as {.code shared(x)}; a plain {.code x} gives each response column its own fixed slope."
       ), class = "gllvmTMB_column_slope_wide_unsupported")
     }
     .call_wide <- match.call()
@@ -1108,6 +1379,7 @@ gllvmTMB <- function(
         rewrite, family, family_long
       )
     }
+    rewrite$data_long <- .traits_ordinal_codes(rewrite, data, family)
     attr(
       rewrite$data_long,
       ".gllvmTMB_traits_n_dropped_response"
@@ -1118,6 +1390,15 @@ gllvmTMB <- function(
       rewrite$data_long,
       ".gllvmTMB_traits_source_row"
     ) <- rewrite$source_row
+    ## Units that have a row in the wide data but no stacked cell (#1952).
+    wide_unit <- unit %||% site %||% "site"
+    all_na_units <- setdiff(
+      .empty_factor_levels(rewrite$data_long[[wide_unit]]),
+      .empty_factor_levels(data[[wide_unit]])
+    )
+    if (length(all_na_units)) {
+      attr(rewrite$data_long, "gllvmTMB_all_na_units") <- all_na_units
+    }
     recurse_args <- list(
       formula = rewrite$formula_long,
       data = rewrite$data_long,
@@ -1144,7 +1425,9 @@ gllvmTMB <- function(
       ci_nboot = ci_nboot,
       ci_seed = ci_seed,
       site = site,
-      species = species
+      species = species,
+      rank_criterion = rank_criterion,
+      max_candidates = max_candidates
     )
     ## Keep genuinely omitted / NULL optional slots omitted in the recursive
     ## long-format call. Otherwise their resolved defaults would incorrectly
@@ -1155,12 +1438,23 @@ gllvmTMB <- function(
     ## load-bearing for the legacy REML route: passing the default "ml"
     ## explicitly would turn an omitted estimator into an API conflict.
     if (!estimator_missing) recurse_args$estimator <- estimator
-    fit <- do.call(gllvmTMB, recurse_args)
+    ## Exact copies are judged on the wide rows the user supplied, weights
+    ## included, before the stacked fit. The stacked rows are not checked: two
+    ## wide rows can agree in one trait and differ in another.
+    .gllvmTMB_warn_exact_copy_rows(
+      formula, data, trait, wide_unit, unit_obs, cluster,
+      weights = weights, known_V = known_V, response = rewrite$trait_cols,
+      mesh = mesh
+    )
+    fit <- .gllvmTMB_no_copy_warning(do.call(gllvmTMB, recurse_args))
     ## Round-trip metadata: print method shows the wide form by default
     ## for readability; users who want to see the engine-level long form
     ## inspect fit$call_long_format directly.
     fit$call_wide <- .call_wide
     fit$call_long_format <- rewrite$formula_long
+    fit$user_formula_text <- .gllvmTMB_formula_text(
+      user_formula, auto_d = fit$select_lv$selected_d
+    )
     fit$traits_meta <- list(
       trait_cols = rewrite$trait_cols,
       n_dropped = rewrite$n_dropped,
@@ -1184,23 +1478,7 @@ gllvmTMB <- function(
   ## framing makes `unit` the more natural name (rows index *units* —
   ## sites, individuals, species, papers); `site` is now a deprecated
   ## alias that emits a one-shot soft warning and is forwarded to `unit`.
-  if (!is.null(site)) {
-    if (!missing(unit) && !is.null(unit)) {
-      cli::cli_abort(
-        "Pass either {.arg unit} or {.arg site}, not both. {.arg site} is the deprecated alias."
-      )
-    }
-    cli::cli_inform(
-      c(
-        "!" = "{.arg site = ...} is a deprecated alias; use {.arg unit = ...} instead.",
-        "i" = "{.code gllvmTMB(unit = {.val {site}}, ...)}",
-        ">" = "Internally, both names map to the same between-unit grouping factor."
-      ),
-      .frequency = "once",
-      .frequency_id = "gllvmTMB-site-deprecation"
-    )
-    unit <- site
-  }
+  unit <- .gllvmTMB_resolve_unit_alias(unit, site)
   ## #1196: `unit` has no default -- every dataset has its own natural
   ## sampling-unit column (site, individual, paper, ...) and guessing one
   ## silently risks fitting the wrong grouping. Mirrors the `unit_obs` /
@@ -1248,23 +1526,109 @@ gllvmTMB <- function(
   ## `cluster`.
   species <- cluster
 
+  # Route the ordinary automatic rank before building the engine formula.
+  # Wide input reaches this point through its normal long-format recursion.
+  auto <- .gllvmTMB_scan_auto_d(formula)
+  if (length(auto$invalid_latent_d)) {
+    cli::cli_abort(c(
+      "{.arg d} in {.fn latent} must be a whole number >= 1 or the string {.val auto}.",
+      "x" = "Found {.val {auto$invalid_latent_d}}.",
+      ">" = "Set a positive integer such as {.code d = 1} for a fixed rank."
+    ), class = "gllvmTMB_latent_d_invalid")
+  }
+  if (auto$latent_auto > 1L) {
+    cli::cli_abort(c(
+      "Only one ordinary {.fn latent} term can use {.code d = 'auto'}.",
+      ">" = "Set numeric ranks on the latent terms to fit this formula."
+    ), class = "gllvmTMB_auto_d_multiple")
+  }
+  if (length(auto$other_auto)) {
+    cli::cli_abort(c(
+      "{.code d = 'auto'} is only supported on the ordinary {.fn latent} term.",
+      "x" = "Found it on {.fn {unique(auto$other_auto)}}.",
+      ">" = "Set numeric ranks on the indicated terms."
+    ), class = "gllvmTMB_auto_d_unsupported_term")
+  }
+  if (!is.null(rank_criterion) &&
+      (auto$latent_auto != 1L || length(rank_criterion) != 1L ||
+       !rank_criterion %in% c("aic", "bic", "bic_sites"))) {
+    cli::cli_abort("Supply {.arg rank_candidates} or use {.code d = 'auto'} with AIC or BIC.",
+                   class = "gllvmTMB_rank_selection_bad_args")
+  }
+  if (auto$latent_auto == 1L) {
+    if (auto$total_latent > 1L || length(auto$source_latent_found) || auto$temporal_found) {
+      cli::cli_abort(c(
+        "{.code d = 'auto'} needs exactly one {.fn latent} term and no structured latent or temporal terms.",
+        ">" = "Set fixed numeric ranks on the latent terms to fit this formula."
+      ), class = "gllvmTMB_auto_d_unsupported_formula")
+    }
+    n_traits <- length(unique(stats::na.omit(data[[trait]])))
+    if (n_traits < 1L) {
+      cli::cli_abort(c(
+        "{.code d = 'auto'} needs a trait column with observed levels.",
+        ">" = "Pass the name of the measured trait column as {.arg trait}, or give a wide {.fn traits} response."
+      ), class = "gllvmTMB_auto_d_no_traits")
+    }
+    d_max <- min(5L, n_traits - 1L)
+    if (d_max < 1L) {
+      cli::cli_abort(c(
+        "{.code d = 'auto'} requires at least two traits.",
+        ">" = "Supply at least two measured traits to compare ranks, or remove the latent term for a single-trait fit."
+      ), class = "gllvmTMB_auto_d_dmax_too_small")
+    }
+    if (!is.null(max_candidates) &&
+        (!is.numeric(max_candidates) || length(max_candidates) != 1L ||
+         is.na(max_candidates) || max_candidates < d_max ||
+         (is.finite(max_candidates) && max_candidates != floor(max_candidates)))) {
+      stop("max_candidates must permit the ", d_max, " ranks in the ordinary auto search.",
+           call. = FALSE)
+    }
+    selector_args <- list(formula = formula, data = data, d_max = d_max, criterion = rank_criterion %||% "bic_sites",
+                          trait = trait, unit = unit, cluster2 = cluster2, family = family,
+                          weights = weights, REML = REML, mesh = mesh, phylo_vcv = phylo_vcv,
+                          phylo_tree = phylo_tree, known_V = known_V, known_sigma_eps = known_sigma_eps,
+                          lambda_constraint = lambda_constraint, Xcoef_fixed = Xcoef_fixed,
+                          control = control, missing = missing, impute = impute, silent = silent,
+                          engine = engine, ci_method = ci_method, ci_level = ci_level,
+                          ci_nboot = ci_nboot, ci_seed = ci_seed, column_data = column_data)
+    if (unit_obs_supplied) selector_args$unit_obs <- unit_obs
+    if (cluster_supplied || species_alias_supplied) selector_args$cluster <- cluster
+    if (!estimator_missing) selector_args$estimator <- estimator
+    selection <- do.call(select_lv, selector_args)
+    fit <- selection$selected_fit
+    selection$selected_fit <- NULL
+    selection$fits <- NULL
+    fit$select_lv <- selection
+    cli::cli_inform(
+      "{.code latent(d = 'auto')}: chose d = {selection$selected_d} by {selection$criterion} over d = 1:{d_max}. Intervals are conditional on the chosen d. See {.code fit$select_lv}."
+    )
+    return(fit)
+  }
+
+  ## Rows that are exact copies of another row are fitted, with one warning for
+  ## the whole fit (in place of the refusals of #1907 and #1951).
+  .gllvmTMB_warn_exact_copy_rows(
+    formula, data, trait, unit, unit_obs, cluster,
+    weights = weights, known_V = known_V, mesh = mesh
+  )
+
   ## #1752: a documented one-grouping kernel call names its own grouping
   ## (`kernel_indep(unit, K = K)`) and does not pass `cluster`. The dense
   ## kernel reuses the cluster slot, so an omitted cluster must be that
   ## grouping. Otherwise the default `"species"` column is a placeholder
   ## and `K` is checked as if it were a phylogenetic VCV. An explicit
   ## `cluster` (the replicated `?kernel_latent` example) is left alone.
-  if (!cluster_supplied && !species_alias_supplied && is.data.frame(data)) {
+  if (((!cluster_supplied && !species_alias_supplied) || identical(engine, "julia")) &&
+      is.data.frame(data)) {
     kernel_groups <- .gllvmTMB_kernel_bare_groups(formula)
-    if (nrow(kernel_groups) > 0L) {
-      groups <- unique(kernel_groups$group)
-      if (length(groups) > 1L) {
-        cli::cli_abort(c(
-          "The {.fn kernel_*} terms name more than one grouping column ({.val {groups}}), and {.arg cluster} was not given.",
-          "i" = "{.arg K} is aligned to one grouping column.",
-          ">" = "Pass {.arg cluster} equal to the column whose levels match {.code rownames(K)}. Different kernel groupings in one fit are not supported."
-        ), class = "gllvmTMB_kernel_grouping")
-      }
+    groups <- unique(kernel_groups$group)
+    if (length(groups) > 1L && identical(engine, "julia")) {
+      cli::cli_abort(c(
+        "Named kernels on different grouping columns require the native TMB engine.",
+        ">" = "Use {.code engine = 'tmb'}. Supply a fixed positive {.arg known_sigma_eps} only for Gaussian responses."
+      ), class = "gllvmTMB_crossed_kernel_unsupported")
+    }
+    if (length(groups) == 1L && !cluster_supplied && !species_alias_supplied) {
       group <- groups[[1L]]
       if (!group %in% names(data)) {
         cli::cli_abort(c(
@@ -1305,6 +1669,8 @@ gllvmTMB <- function(
 
   ## #1766: omitted `cluster` on phylo_* adopts the species column named in the
   ## keyword (sibling of #1752 / #1765). Kernel and animal resolution run first.
+  ## Bar-form markers (`phylo_latent(0 + trait | taxon, ...)`) use the RHS of
+  ## the bar via `.gllvmTMB_phylo_bare_groups(..., bar_fallback = TRUE)`.
   if (!cluster_supplied && !species_alias_supplied && is.data.frame(data)) {
     phylo_groups <- .gllvmTMB_phylo_bare_groups(formula)
     if (nrow(phylo_groups) > 0L) {
@@ -1392,6 +1758,9 @@ gllvmTMB <- function(
   if (!is.factor(data[[trait]])) {
     data[[trait]] <- factor(data[[trait]])
   }
+  ## Levels of each wide traits() column (NULL for long data). Read before the
+  ## steps below, which can rebuild `data` and lose the attribute.
+  trait_levels <- attr(data, ".gllvmTMB_trait_levels", exact = TRUE)
   inherited_column_vars <- attr(data, "gllvmTMB_column_vars") %||% character()
   prepared_column_data <- .column_data_prepare(
     column_data = column_data,
@@ -1463,6 +1832,7 @@ gllvmTMB <- function(
       unwrap = TRUE
     )
   }
+  .column_data_assert_not_trait_aliased(formula, trait, column_vars)
   column_coef_spec <- .parse_column_coef_formula(
     formula = formula,
     trait_col = trait,
@@ -1486,14 +1856,15 @@ gllvmTMB <- function(
   temporal_capture <- .parse_temporal_latent_formula(formula, data, trait_col = trait)
   temporal_spec <- temporal_capture$spec
   if (isTRUE(temporal_spec$active)) {
+    temporal_fn <- paste0("temporal_", temporal_spec$mode)
     if (!identical(engine, "tmb") || isTRUE(REML) || !identical(estimator, "ml") ||
         !identical(family$family, "gaussian") || !identical(family$link, "identity")) {
-      cli::cli_abort(c("{.fn temporal_latent} currently requires the native Gaussian identity-link ML route.", ">" = "Use the Gaussian identity-link ML temporal workflow."))
+      cli::cli_abort(c("{.fn {temporal_fn}} currently requires the native Gaussian identity-link ML route.", ">" = "Use the Gaussian identity-link ML temporal workflow."))
     }
     if (!identical(control$integration %||% "laplace", "laplace") ||
         !isFALSE(control$aghq %||% FALSE)) {
       cli::cli_abort(c(
-        "{.fn temporal_latent} currently requires native TMB Laplace integration.",
+        "{.fn {temporal_fn}} currently requires native TMB Laplace integration.",
         "i" = "Variational integration and adaptive Gauss-Hermite quadrature have iid latent-score algorithms.",
         ">" = "Use {.code gllvmTMBcontrol(integration = \"laplace\", aghq = FALSE)}."
       ))
@@ -1502,7 +1873,7 @@ gllvmTMB <- function(
         !is.null(phylo_tree) || !is.null(column_coef_spec) ||
         !is.null(structured_rho_capture$spec)) {
       cli::cli_abort(c(
-        "{.fn temporal_latent} cannot be combined with another covariance provider in this version.",
+        "{.fn {temporal_fn}} cannot be combined with another covariance provider in this version.",
         ">" = "Use one temporal intercept block with fixed effects only."
       ))
     }
@@ -1539,9 +1910,13 @@ gllvmTMB <- function(
   ## Expand a multinomial() response into K-1 category-contrast pseudo-trait
   ## rows BEFORE desugar/parse so the ordinary trait grammar builds the
   ## per-category fixed-effect design. No-op for non-multinomial families.
-  .mn_expand <- expand_multinomial_response(formula, data, family, trait_col = trait)
+  .mn_expand <- expand_multinomial_response(
+    formula, data, family, trait_col = trait, trait_levels = trait_levels
+  )
   data   <- .mn_expand$data
   family <- .mn_expand$family
+  trait_levels <- .mn_expand$trait_levels %||% trait_levels
+  .assert_ordinal_order_known(formula, data, family)
 
   ## ---- Desugar brms-style sugar (phylo / gr / meta) ---------------------
   if (!is.null(column_coef_spec)) {
@@ -1565,6 +1940,9 @@ gllvmTMB <- function(
       .column_coef_rewrite_estimated_phylo(formula[[3L]], column_coef_spec)
     }
   }
+  ## Keep the keywords as written: desugaring maps them onto shared engine
+  ## terms, and a refusal must name the one the user typed (#1937).
+  structured_keywords <- .structured_keywords_written(formula)
   formula <- desugar_brms_sugar(
     formula,
     trait_col = trait,
@@ -1599,6 +1977,7 @@ gllvmTMB <- function(
   ## spatial = "off"; that path is removed in 0.2.0 because the
   ## single-response sdmTMB() engine is no longer bundled.
   parsed <- parse_multi_formula(formula, trait_col = trait)
+  parsed$structured_keywords <- structured_keywords
   if (isTRUE(temporal_spec$active)) {
     has_stable_unit_component <- any(vapply(parsed$covstructs, function(cs) {
       identical(all.vars(cs$group), site)
@@ -1681,7 +2060,7 @@ gllvmTMB <- function(
       cli::cli_abort(c(
         "A random-effect grouping column is identical to {.arg trait = {.val {trait}}}.",
         "i" = "{.field {colliding_group_cols}} takes exactly the same values as {.var {trait}}, so its random effect collides with the fixed per-trait intercepts.",
-        ">" = "Use the response-column slope grammar instead (e.g. {.code slope(x | trait)}, {.code phylo_slope(x | trait, tree = tree)}), or group by a different column."
+        ">" = "Use a response-column coefficient helper instead (e.g. {.code column_coef(0 + x | trait)}, {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}), or group by a different column."
       ))
     }
   }
@@ -1708,9 +2087,12 @@ gllvmTMB <- function(
     fixed_formula = parsed$fixed,
     data = data,
     weights = weights,
-    missing = missing
+    missing = missing,
+    trait_col = trait
   )
   data <- observed_response$data
+  ## Kept on the fit's data so that a refit of `fit$data` sees them too.
+  attr(data, ".gllvmTMB_trait_levels") <- trait_levels
   weights <- observed_response$weights
   weights <- normalise_weights(
     weights = weights,
@@ -1780,9 +2162,20 @@ gllvmTMB <- function(
       ci_level       = ci_level,
       ci_nboot       = ci_nboot,
       ci_seed        = ci_seed,
+      julia_bridge   = isTRUE(control$julia_bridge),
       call           = match.call()
     ))
   }
+  ## Refuse unit levels that were already empty in the supplied data (#1952).
+  ## Any level still empty here lost its rows because every response is NA.
+  ## Only a latent() / indep() / dep() term on the unit gives such a level a
+  ## score, so a model without one (for example phylogenetic terms only, with
+  ## the levels taken from the tree) is left alone.
+  has_unit_tier <- any(vapply(parsed$covstructs, function(cs) {
+    cs$kind %in% c("rr", "diag") && identical(deparse(cs$group), site)
+  }, logical(1)))
+  if (has_unit_tier) .abort_empty_unit_levels(data_original, site)
+  attr(data, "gllvmTMB_all_na_units") <- .empty_factor_levels(data[[site]])
   fit_once <- function(.control) gllvmTMB_multi_fit(
     parsed,
     data,
@@ -1834,7 +2227,7 @@ gllvmTMB <- function(
   ## is refitted with 9-node AGHQ and THAT fit is returned. Default on; opt out
   ## with `gllvmTMBcontrol(laplace_auto_refit = FALSE)`.
   .la_audit <- NULL
-  if (.gllvmTMB_laplace_auto_refit_eligible(control, .fit)) {
+  if (!uses_exponential && .gllvmTMB_laplace_auto_refit_eligible(control, .fit)) {
     .la_audit <- tryCatch(.gllvmTMB_laplace_accuracy(.fit),
                           error = function(e) NULL)
     .refit <- .gllvmTMB_laplace_auto_refit(.fit, .la_audit, fit_once, control)
@@ -1871,6 +2264,9 @@ gllvmTMB <- function(
   ## probabilities from the K-1 pseudo-trait rows.
   if (isTRUE(.mn_expand$expanded)) {
     .fit$multinomial_meta <- .mn_expand[c("K", "categories", "baseline")]
+    ## Row before the expansion, for predict_missing(); NULL when the caller
+    ## supplied data that were already expanded.
+    .fit$multinomial_meta$source_row <- .mn_expand$source_row
   }
   ## The variational route is built inside gllvmTMB_multi_fit(), which cannot
   ## see the user's call. Attach it here, where match.call() is the call the
@@ -1882,6 +2278,12 @@ gllvmTMB <- function(
     .fit$temporal <- temporal_spec
     .fit$call <- match.call()
   }
+  if (!is.null(control$prior_table)) {
+    .fit$prior_table <- control$prior_table
+    .fit$prior_table_resolved <- control$prior_table_resolved
+    .fit$prior_table_replay_control <- prior_table_replay_control
+    if (is.null(.fit$call)) .fit$call <- match.call()
+  }
   ## Arc 1A: record resolved integration / criterion / kernel / penalty-eval.
   ## `estimator = "ml"` + `integration = "va"` stays accepted; this only labels
   ## the public ML tag as coarse. Do not reject.
@@ -1890,15 +2292,42 @@ gllvmTMB <- function(
     estimator = estimator,
     reml = REML
   )
+  loading_ridge_active <- (isTRUE(control$loading_ridge_explicit) ||
+    isTRUE(control$aghq_ridge_explicit)) &&
+    is.numeric(control$aghq_ridge) && length(control$aghq_ridge) == 1L &&
+    is.finite(control$aghq_ridge)
+  has_residual_sd_prior <- !is.null(.fit$residual_sd_prior)
   if (!is.null(.fit$fixed_effect_priors) ||
-      !is.null(.fit$kernel_psi_sd_prior)) {
+      !is.null(.fit$kernel_psi_sd_prior) || has_residual_sd_prior) {
     .fit$estimator <- "MAP"
-    .fit$estimator_provenance$criterion_id <- if (!is.null(.fit$kernel_psi_sd_prior)) {
-      "laplace_plus_kernel_psi_sd_prior"
-    } else if (isTRUE(.fit$aghq$used)) {
-      "aghq_plus_normal_priors"
+    if (!is.null(.fit$kernel_psi_sd_prior)) {
+      .fit$estimator_provenance$criterion_id <- "laplace_plus_kernel_psi_sd_prior"
     } else {
-      "laplace_plus_normal_priors"
+      prior_spec <- .fit$fixed_effect_priors$specification %||% NULL
+      prior_types <- if (!is.null(prior_spec) && "distribution" %in% names(prior_spec)) {
+        unique(prior_spec$distribution)
+      } else if (!is.null(prior_spec)) "normal" else character()
+      prior_label <- if (!length(prior_types) && has_residual_sd_prior) {
+        "gamma_residual_sd_prior"
+      } else if (identical(prior_types, "normal")) {
+        "normal_priors"
+      } else if (identical(prior_types, "student_t")) {
+        "student_t_priors"
+      } else if (identical(prior_types, "ridge")) {
+        "fixed_effect_ridge_penalty"
+      } else if (all(prior_types %in% c("normal", "student_t"))) {
+        "mixed_coefficient_priors"
+      } else {
+        "mixed_coefficient_penalties"
+      }
+      if (has_residual_sd_prior && length(prior_types)) {
+        prior_label <- paste0(prior_label, "_and_gamma_residual_sd_prior")
+      }
+      if (loading_ridge_active) {
+        prior_label <- paste0(prior_label, "_and_loading_ridge")
+      }
+      prefix <- if (isTRUE(.fit$aghq$used)) "aghq_plus_" else "laplace_plus_"
+      .fit$estimator_provenance$criterion_id <- paste0(prefix, prior_label)
     }
     ## The fixed-effect prior is applied in R; penalty_eval_id describes the
     ## TMB tape and must not be confused with the MSPL penalty-on tape. Keep the
@@ -1907,12 +2336,31 @@ gllvmTMB <- function(
       !is.null(.fit$fixed_effect_priors)
     .fit$estimator_provenance$kernel_psi_sd_prior_applied <-
       !is.null(.fit$kernel_psi_sd_prior)
+    if (has_residual_sd_prior) {
+      .fit$estimator_provenance$residual_sd_prior_applied <- TRUE
+    }
     .fit$estimator_provenance$public_estimator <- "MAP"
     .fit$estimator_provenance$notes <- sub(
       "public label ML is coarse: this fit uses AGHQ, not Laplace",
       "MAP fit uses AGHQ; integration is recorded separately",
       .fit$estimator_provenance$notes, fixed = TRUE
     )
+  }
+  if (loading_ridge_active) {
+    .fit$estimator <- "MAP"
+    .fit$estimator_provenance$loading_ridge_applied <- TRUE
+    .fit$estimator_provenance$public_estimator <- "MAP"
+    if (is.null(.fit$fixed_effect_priors)) {
+      prefix <- if (isTRUE(.fit$aghq$used)) "aghq_plus_" else "laplace_plus_"
+      .fit$estimator_provenance$criterion_id <- paste0(
+        prefix,
+        if (has_residual_sd_prior) {
+          "gamma_residual_sd_prior_and_loading_ridge"
+        } else {
+          "loading_ridge"
+        }
+      )
+    }
   }
   ## WARN ON AN IMPLAUSIBLE LOADING SCALE -- because the failure is COMMON and SILENT.
   ##
@@ -1989,6 +2437,7 @@ gllvmTMB <- function(
       ), .frequency = "once", .frequency_id = "gllvmTMB-multinomial-degeneracy")
     }
   }
+  .fit$user_formula_text <- .gllvmTMB_formula_text(user_formula)
   .fit
 }
 
@@ -2214,7 +2663,7 @@ gllvmTMB <- function(
     called <- tryCatch(f(), error = function(e) e)
     if (inherits(called, "error") || !inherits(called, "family")) {
       detail <- if (inherits(called, "error")) {
-        conditionMessage(called)
+        .gllvmTMB_cli_escape(conditionMessage(called))
       } else {
         "the constructor did not return a family object"
       }
@@ -2244,7 +2693,12 @@ gllvmTMB <- function(
 ## `0 + trait + (0 + trait):x` grammar then builds the (K-1) per-category
 ## baseline-category logits, and the softmax likelihood (fid 16) is evaluated
 ## once per observation-group in the TMB engine. Tier 1: fixed-effects only.
-expand_multinomial_response <- function(formula, data, family, trait_col) {
+##
+## `trait_levels` holds the own levels of each wide traits() factor column, or
+## NULL. The stacked factor has the union of those levels, in an order that
+## need not be the order of any one column.
+expand_multinomial_response <- function(formula, data, family, trait_col,
+                                        trait_levels = NULL) {
   ## A single family object is itself a list, so test the class FIRST; only a
   ## bare list-of-families (mixed-family API) is treated as a list.
   ## Constructors are called first so `family = multinomial` is still expanded
@@ -2344,8 +2798,11 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     ## group-uniform masking under "include", whole-group removal under
     ## "drop". The C++ anchor gate (is_anchor && is_y_observed) then skips
     ## the grouped softmax density exactly once per masked observation.
-    yf <- droplevels(if (is.factor(data[[resp]])) data[[resp]][mn_rows]
-                     else factor(data[[resp]][mn_rows]))
+    if (!identical(attr(trait_levels, "response"), resp)) trait_levels <- NULL
+    yf <- data[[resp]][mn_rows]
+    yf <- droplevels(if (!is.null(trait_levels[[mn_trait]])) {
+      factor(as.character(yf), levels = trait_levels[[mn_trait]])
+    } else if (is.factor(yf)) yf else factor(yf))
     if (!is.null(requested_baseline)) {
       requested_baseline <- as.character(requested_baseline)
       if (!(requested_baseline %in% levels(yf))) {
@@ -2366,6 +2823,27 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     L <- K - 1L
     yint <- as.integer(yf)
     other <- data[-mn_rows, , drop = FALSE]
+    ## The indicator rows are numeric, so a factor response must be coded here.
+    ## rbind() would otherwise put 0 and 1 into the factor as unknown levels.
+    if (is.factor(data[[resp]])) {
+      if (!all(.gllvmTMB_family_names(fams[-mn_pos]) %in% .gllvmTMB_ordinal_families)) {
+        cli::cli_abort(c(
+          "The response {.field {resp}} is a factor column, which would be fitted as its integer level codes.",
+          "x" = "Only {.fn ordinal_probit}, {.fn ordinal_logit} and {.fn multinomial} traits take a factor response.",
+          ">" = "Use a numeric response column, with integer codes for the categorical traits."
+        ), class = "gllvmTMB_factor_response_unsupported")
+      }
+      other[[resp]] <- .ordinal_codes_by_trait(
+        other[[resp]], other[[trait_col]], trait_levels
+      )
+      if (is.null(trait_levels)) {
+        other_traits <- unique(as.character(other[[trait_col]]))
+        trait_levels <- stats::setNames(
+          rep(list(levels(data[[resp]])), length(other_traits)), other_traits
+        )
+        attr(trait_levels, "response") <- resp
+      }
+    }
     ## Tag off-family rows (rep() keeps the columns present even if nrow == 0, so
     ## the later rbind never column-mismatches).
     other[[trait_col]] <- as.character(other[[trait_col]])
@@ -2381,10 +2859,15 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
     mn_new[[".multinom_L_"]]     <- as.integer(L)
     other_lvls <- setdiff(unique(as.character(data[[trait_col]])), mn_trait)
     ps_levels  <- paste0(mn_trait, ":", cats[-1L])
+    .multinomial_check_contrast_names(
+      c(other_lvls, ps_levels), c(other_lvls, rep(mn_trait, L))
+    )
     combined <- rbind(other, mn_new)
     combined[[trait_col]] <- factor(as.character(combined[[trait_col]]),
                                     levels = c(other_lvls, ps_levels))
     rownames(combined) <- NULL
+    ## Row of `data` that each expanded row comes from.
+    source_row <- c(setdiff(seq_len(nrow(data)), mn_rows), mn_rows[rep_idx])
     ## Family list keyed by the trait column: carry the multinomial entry
     ## through to each of its K-1 contrast pseudo-traits so the list matches
     ## the expanded trait levels one-to-one.
@@ -2403,8 +2886,8 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
       attr(new_fam, "family_var") <- trait_col
       family <- new_fam
     }
-    return(list(data = combined,
-                family = family, expanded = TRUE,
+    return(list(data = combined, trait_levels = trait_levels,
+                family = family, expanded = TRUE, source_row = source_row,
                 K = K, categories = cats, baseline = cats[1L]))
   }
   ## The user-requested reference category, if any (multinomial(baseline=)).
@@ -2425,6 +2908,24 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   ## src/gllvmTMB.cpp). A category observed ONLY in NA cells drops out of
   ## levels() the same way under both policies, so include == drop holds.
   yf   <- droplevels(if (is.factor(y_raw)) y_raw else factor(y_raw))
+  ## Every trait gets the same K - 1 contrasts. Wide columns with different
+  ## categories would get contrasts, or a baseline, that they never show.
+  if (identical(resp, ".y_wide_") &&
+      (is.character(y_raw) || identical(attr(trait_levels, "response"), resp))) {
+    seen <- lapply(split(as.character(yf), as.character(data[[trait_col]])),
+                   function(y) sort(unique(y)))
+    differs <- which(!vapply(seen, setequal, logical(1L), seen[[1L]]))
+    if (length(differs)) {
+      cli::cli_abort(c(
+        "{.fn multinomial}: the {.fn traits} columns do not have the same categories.",
+        "x" = "{.field {names(seen)[[1L]]}} has {.val {seen[[1L]]}}.",
+        "x" = "{.field {names(seen)[[differs[[1L]]]]}} has {.val {seen[[differs[[1L]]]]}}.",
+        ">" = "If the columns share one set of categories and one was only not observed, make each column a factor with the same {.fn levels} in the same order.",
+        "i" = "The contrast for the unobserved category is then not estimable, so choose a {.arg baseline} that every column has observed.",
+        "i" = "If the sets of categories truly differ, fit the columns in separate models; the models then share no latent term."
+      ), class = "gllvmTMB_multinomial_trait_categories")
+    }
+  }
   cats <- levels(yf)
   K    <- length(cats)
   if (K < 3L) {
@@ -2456,6 +2957,7 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   orig_trait  <- as.character(data[[trait_col]])[idx]
   orig_levels <- unique(as.character(data[[trait_col]]))
   ps_levels   <- unlist(lapply(orig_levels, function(ol) paste0(ol, ":", cats[-1L])))
+  .multinomial_check_contrast_names(ps_levels, rep(orig_levels, each = L))
   new[[trait_col]] <- factor(paste0(orig_trait, ":", cats[contrast + 1L]),
                              levels = ps_levels)
   new[[resp]] <- as.numeric(yint[idx] == (contrast + 1L))   # 0/1 one-hot indicator
@@ -2463,11 +2965,68 @@ expand_multinomial_response <- function(formula, data, family, trait_col) {
   new[[".multinom_L_"]]     <- as.integer(L)                # K-1, per multinomial row
   rownames(new) <- NULL
   list(data = new, family = multinomial(baseline = requested_baseline),
-       expanded = TRUE, K = K, categories = cats, baseline = cats[1L])
+       expanded = TRUE, source_row = idx,
+       K = K, categories = cats, baseline = cats[1L])
+}
+
+## Two traits must not get the same "<trait>:<category>" name. `traits` is the
+## user's trait behind each of `names`.
+.multinomial_check_contrast_names <- function(names, traits) {
+  clash <- names[duplicated(names)]
+  if (length(clash) > 0L) {
+    clash <- clash[[1L]]
+    from <- unique(traits[names == clash])
+    cli::cli_abort(c(
+      "Two traits would get the same name {.val {clash}}.",
+      "x" = "{.fn multinomial} names its contrasts {.val <trait>:<category>}, and that name fits the traits {.val {from}}.",
+      ">" = "Rename one of these traits or the category, for example without the colon."
+    ), class = "gllvmTMB_multinomial_name_clash", call = NULL)
+  }
+  invisible(NULL)
+}
+
+## Guess a response-column name for long-format formula hints, never the trait
+## column itself.
+.gllvmTMB_suggest_long_response_col <- function(data, trait_col = "trait") {
+  preferred <- c("value", "y", "response")
+  hit <- setdiff(intersect(preferred, names(data)), c(trait_col, "trait"))
+  if (length(hit) > 0L) return(hit[[1L]])
+  num_cols <- names(data)[vapply(
+    data,
+    function(x) is.numeric(x) || is.integer(x),
+    logical(1L)
+  )]
+  num_cols <- setdiff(num_cols, c(trait_col, "trait"))
+  if (length(num_cols) > 0L) return(num_cols[[1L]])
+  "response"
+}
+
+.gllvmTMB_abort_all_response_rows_missing <- function(
+    fixed_formula, data, trait_col = "trait") {
+  lhs <- if (length(fixed_formula) >= 2L) fixed_formula[[2L]] else NULL
+  if (!is.null(lhs) && .is_zero_plus_trait(lhs, trait_col = trait_col)) {
+    ## Backtick names such as `my value` so the suggested formula parses.
+    as_code <- function(x) deparse(as.name(x), backtick = TRUE)
+    resp_col <- as_code(
+      .gllvmTMB_suggest_long_response_col(data, trait_col = trait_col)
+    )
+    trait_col <- as_code(trait_col)
+    fml_txt <- paste(deparse(fixed_formula), collapse = " ")
+    cli::cli_abort(c(
+      "Long-format {.fn gllvmTMB} formulas need a {.emph response} column on the left of {.code ~}, not {.code 0 + {trait_col}}.",
+      "i" = "You wrote {.code {fml_txt}}. The per-row response lives in a numeric column (often {.field value}); {.code 0 + {trait_col}} belongs on the right-hand side as the per-trait intercept block.",
+      ">" = "Rewrite as {.code {resp_col} ~ 0 + {trait_col} + ...}, with your response column name in place of {.field {resp_col}} if it differs."
+    ), class = "gllvmTMB_reversed_long_formula")
+  }
+  cli::cli_abort(c(
+    "All response rows are missing.",
+    ">" = "Check the response column was read correctly; at least one observed value is required to fit a model."
+  ))
 }
 
 drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
-                                       missing = miss_control()) {
+                                       missing = miss_control(),
+                                       trait_col = "trait") {
   mf <- stats::model.frame(
     fixed_formula,
     data = data,
@@ -2498,10 +3057,25 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
   ## likelihood is gated by is_y_observed so the row contributes nothing.
   if (identical(missing$response, "include")) {
     if (!any(!response_missing)) {
-      cli::cli_abort(c(
-        "All response rows are missing.",
-        ">" = "Check the response column was read correctly; at least one observed value is required to fit a model."
-      ))
+      .gllvmTMB_abort_all_response_rows_missing(
+        fixed_formula, data, trait_col = trait_col
+      )
+    }
+    ## Include keeps the NA-response rows, so a non-finite weight on one of
+    ## them used to reach .validate_observed_weights and was reported as an
+    ## observed cell (#2051). Drop mode never validates those rows. Replace
+    ## only the non-finite weights on missing-response rows; an NA weight on
+    ## an observed row is left in place and still aborts. The value is 1, not
+    ## 0, so that it is also a valid binomial trial count and leaves unit
+    ## weights unit; the row itself is masked out of the likelihood.
+    if (!is.null(weights) && is.null(dim(weights)) &&
+        is.numeric(weights) && length(weights) == n_row &&
+        any(response_missing)) {
+      bad <- response_missing & !is.finite(weights)
+      if (any(bad)) {
+        weights <- as.numeric(weights)
+        weights[bad] <- 1
+      }
     }
     return(list(
       data = data,
@@ -2526,10 +3100,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 
   keep <- !response_missing
   if (!any(keep)) {
-    cli::cli_abort(c(
-      "All response rows are missing.",
-      ">" = "Check the response column was read correctly; at least one observed value is required to fit a model."
-    ))
+    .gllvmTMB_abort_all_response_rows_missing(
+      fixed_formula, data, trait_col = trait_col
+    )
   }
 
   if (!is.null(weights)) {
@@ -2592,6 +3165,13 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   reduces the risk of settling on a suboptimal solution. Default
 #'   3 (the default start and two jittered restarts, plus the `svd_start`
 #'   restart when that applies); `n_init = 1L` restores a single start.
+#'   Fits that use the exact search of `gaussian_hessian` and have at most 1000
+#'   observations use 10 starts instead, unless you give `n_init`, `start_from`
+#'   or `start_method`: small data sets often have several optima. Ten starts
+#'   can still miss the best one, so with few units (about 30 or fewer) try
+#'   `n_init = 20` and check that the log-likelihood does not improve.
+#'   The default can differ between two models of the same data, so set the
+#'   same `n_init` in both before a likelihood-ratio test or an AIC comparison.
 #'   Increase to 5–10 for two-level rr models, and to check any fit whose
 #'   log-likelihood will be compared: a single start can stop at a lower
 #'   local optimum while reporting `convergence = 0`, a positive-definite
@@ -2599,6 +3179,10 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   are drawn under a fixed internal seed, so the same data and model
 #'   give the same restarts, and the fit does not change or depend on the
 #'   session random-number stream (`.Random.seed`).
+#'   For some maximum-likelihood Gaussian fits to a response with an SD below
+#'   1e-3 every restart is run a second time in units of that SD
+#'   (`restart_history` adds `"(sd units)"` to its label), also with
+#'   `n_init = 1L`.
 #' @param svd_start Logical. If `TRUE` (default), a fit with an ordinary
 #'   `latent()` block is also optimised from a second, data-informed start
 #'   whose loadings and latent scores come from one singular value
@@ -2807,6 +3391,40 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   random part must be a single ordinary `latent()` block on the unit tier.
 #'   Check `fit$aghq$used` and `fit$aghq$converged`; a non-converged AGHQ fit
 #'   warns that its estimates may be unreliable.
+#'   The route that runs depends on the model; `fit$aghq$route` names it
+#'   (`"template"`, `"bernoulli_rank2"`, `"poisson_rank1"` or `"nested"`, and
+#'   `"none"` for a Laplace fit). Only a node count you type selects the last
+#'   two: `"auto"` and `TRUE` never do.
+#'   On the `"nested"` route, `fit$aghq$starts_agree` says whether the starting
+#'   points tried reached the same log-likelihood (`NA`: not known). `TRUE` does
+#'   not show that no better optimum exists.
+#'
+#'   \tabular{llllllll}{
+#'     Route \tab Families \tab Ranks \tab Traits at least \tab Unique variances \tab Ridge \tab Standard errors \tab Nodes at least \cr
+#'     loadings only \tab families the gate admits \tab 1 or more \tab none \tab none (`unique = FALSE`) \tab `aghq_ridge`, default 2 \tab Wald, nodes held fixed \tab 2 \cr
+#'     rank-two Bernoulli \tab one trial, logit \tab 2 \tab none \tab none (`unique = FALSE`) \tab `aghq_ridge = Inf` only \tab Wald, nodes held fixed \tab 4 \cr
+#'     rank-one Poisson \tab Poisson, log \tab 1 \tab 3 \tab free \tab `aghq_ridge`, default 2 \tab none \tab 2 \cr
+#'     nested \tab Poisson (log) ranks 2 to 3; binomial (logit, 2 or more trials) ranks 1 to 3 \tab 1 to 3 \tab 3, 5, 6 for ranks 1, 2, 3 \tab free \tab none \tab none \tab 9 \cr
+#'   }
+#'
+#'   The two free-variance routes need a single ordinary `latent()` block with
+#'   its default unique variances, at most one record per site and trait, unit
+#'   weights, and unconstrained parameters. Only Poisson with two factors may
+#'   have missing cells, as absent rows or `NA`. A missing cell means that the
+#'   trait was not recorded at that site. If it was looked for and not found,
+#'   the count is zero and needs its own row. Two factors also need enough
+#'   pairs of traits recorded together; the Laplace fit is returned, with the
+#'   reason, when there are too few. They return point estimates only:
+#'   standard errors and intervals are unavailable (the estimates, covariances,
+#'   correlations and predictions remain usable), and recovery evidence is
+#'   limited to small simulated panels. The nested route refuses a finite
+#'   ridge and returns the Laplace fit with a warning. On both free-variance
+#'   routes, predictions, scores and [getLV()] are conditional modes at the
+#'   AGHQ estimates (the joint mode of the scores and unique effects), not
+#'   posterior means.
+#'   The nested route is slow: rank three took 2 to 7 minutes on panels of 25
+#'   to 80 sites, and typically 30 to 65 minutes with 200 sites and eight
+#'   traits.
 #' @param aghq_iter_cap Optimiser iteration budget for the first adaptation
 #'   pass. Default `1L`. Later passes escalate when continuation is enabled.
 #' @param aghq_n_adapt Maximum number of adaptation passes. Default `400L`.
@@ -2814,8 +3432,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   `Inf` disables it. Default `2`. Naming a numeric value explicitly also
 #'   makes the `Laplace + ridge` control reachable without quadrature.
 #'   The default does not penalise an ordinary Laplace fit unless the caller
-#'   explicitly names `aghq_ridge`. AGHQ itself is opt-in, but once enabled it
-#'   uses the default `tau = 2` penalised MAP route unless `Inf` is requested.
+#'   explicitly names `aghq_ridge`. AGHQ itself is opt-in. Once enabled, the
+#'   loadings-only and rank-one Poisson routes use the default `tau = 2`
+#'   penalised MAP fit unless `Inf` is requested. The nested route applies no
+#'   ridge, and a finite ridge named explicitly sends that model back to
+#'   Laplace (see `aghq`). `fit$aghq$ridge_tau` is `Inf` when there is none.
 #'   `"auto"` is an **opt-in experimental** route for pure single-trial
 #'   Bernoulli models with one ordinary unit-tier `latent()` block. It uses an
 #'   unpenalised 9-node multi-start AGHQ pilot, then
@@ -2846,14 +3467,43 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   rank-one probit example. `dep()`, Julia, MSPL, REML and VA are rejected. Estimates are MAP points; inverse penalized curvature is local
 #'   approximate posterior covariance, not calibrated sampling uncertainty.
 #'   Profile intervals, bootstrap intervals and prediction SEs are withheld.
+#' @param priors Optional unified prior table with `prior`, `class`, and `coef`
+#'   character columns. `class = "fixef"` targets one exact response fixed-effect
+#'   coefficient (`dpar = "mu"`, `scale = "link"`) and supports
+#'   `normal(mean, sd)`, `student_t(location, scale, df)`, or the compatibility
+#'   penalty `ridge(lambda)`. A single `class = "loading"` row supports only the
+#'   existing blanket loading ridge, expressed as `ridge(lambda)`, `coef =
+#'   "all"`, and `scale = "loading_coef"`; it does not select named loading
+#'   coefficients. `class = "residual_sd"` admits one row
+#'   `gamma(mean, shape)` targeting `dpar = "sigma"`,
+#'   `coef = "(Intercept)"`, and `scale = "natural_sd"`. It is currently
+#'   limited to complete, unit-weight Gaussian fits with one estimated
+#'   intercept-only residual SD under native TMB ML Laplace. The normalized
+#'   Gamma density is on natural sigma and adds no log-sigma Jacobian; shape
+#'   must exceed one. `class = "unique_variance"` also admits
+#'   `gamma(mean, shape)` on a named kernel's trait-specific Psi SD, selected by
+#'   `trait`, `kernel`, and `scale = "natural_sd"`; it requires a fitted
+#'   `kernel_latent(..., unique = TRUE)` component. Its normalized density is
+#'   on `sqrt(Psi[t,t])`, with no log-SD Jacobian. Fixed-effect, residual-SD,
+#'   and unique-variance rows can be combined when their model-specific route
+#'   constraints are met. Other group, block, response, latent-score,
+#'   random-effect SD, correlation, and non-mean distributional targets are
+#'   unsupported. The table cannot be combined with `fixed_effect_priors` for
+#'   the same fixed targets or with a legacy loading-ridge control for the
+#'   loading target. The original and resolved rows are retained in
+#'   `fit$prior_table` and `fit$prior_table_resolved`. `update()` is supported
+#'   for prior-table fits and replays the stored rows exactly. Other ordinary
+#'   fits must be refit from their formula and data. Normal, Student-t and Gamma
+#'   densities retain their normalizing constants; ridge rows reproduce the
+#'   existing unnormalized quadratic penalty.
 #' @param kernel_psi_sd_prior Optional data frame with `kernel`, `trait`,
 #'   and `scale` columns. Each row applies an independent half-normal prior
 #'   with density on the natural standard deviation `sqrt(Psi[t,t])` for the
 #'   named kernel and trait. The positive `scale` is expressed in response
 #'   units. The density is evaluated with respect to the natural SD, so the
 #'   objective uses `sigma = exp(log_sigma)` without an additional log-SD
-#'   Jacobian. This prior is opt-in and cannot be combined with
-#'   `fixed_effect_priors` or a loading penalty (`loading_ridge` or a finite
+#'   Jacobian. This prior is opt-in and may be combined with fixed-effect
+#'   priors, but not a loading penalty (`loading_ridge` or a finite
 #'   `aghq_ridge`). It changes neither the default fit nor the loading penalty.
 #'   Omitted kernel and trait pairs remain unpenalized. The half-normal density
 #'   has its mode at zero and does not prevent near-zero estimates; treat it as
@@ -2925,22 +3575,42 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param aghq_shift_tol,aghq_grad_tol,aghq_f_tol Convergence tolerances for the
 #'   adaptation loop: the quadrature-point shift, the gradient at the adaptation
 #'   point, and the change in objective. Defaults `1e-4`, `1e-4`, `1e-9`.
+#'   In the ordinary adaptation loop, `aghq_grad_tol` and `aghq_grad_tol_rel`
+#'   are checked against the gradient with the quadrature points held fixed;
+#'   the gradient of the full AGHQ objective can be larger. Two stops use the
+#'   full objective's gradient instead: recovery after a cap-1 stall, and the
+#'   direct solver (stop reason containing "fully adapted").
 #' @param aghq_grad_tol_rel Relative gradient tolerance, tested as
 #'   `max|grad| / max(1, |objective|)`. Default `1e-6`. The gradient of a
 #'   likelihood summed over many observations grows with the sample, so the
 #'   absolute `aghq_grad_tol` on its own becomes unreachable at scale. The two are
 #'   combined with `OR`, so this can only ever admit more fits as converged, never
-#'   fewer; set it to `0` to test the absolute tolerance only. Read
-#'   `fit$aghq$converged` for the verdict — **not** `fit$opt$convergence`, which
-#'   on the quadrature path records the optimiser's per-pass iteration cap and so
-#'   reports a limit even on a healthy fit.
+#'   fewer. Set it to `0` to test the absolute tolerance only. Check
+#'   `fit$aghq$converged` and `fit$aghq$stop_reason`. A capped inner
+#'   optimiser can report an iteration limit even after the outer loop converges.
+#'   For complete Bernoulli logit panels with two latent dimensions, unit
+#'   weights, unconstrained loadings, no priors, `aghq_ridge = Inf` and at
+#'   least four nodes per dimension, the default multistart schedule can
+#'   optimise the adaptive likelihood directly. The solver tries `nlminb`
+#'   and can restart with BFGS. When a starting loading exceeds eight in
+#'   absolute value, the direct solver rescales the starting loadings to a
+#'   maximum absolute value of one and clips starting coefficients to
+#'   `[-4, 4]`. The fitted values remain unrestricted.
+#'   A stop reason containing "fully adapted"
+#'   means `fit$aghq$grad_max` includes node movement. The reporting tape
+#'   holds nodes fixed, so its derivatives can differ. Check loading warnings
+#'   and compare quadrature orders before interpreting rare-species effects.
 #' @param aghq_multistart If `TRUE` (default), the quadrature is run from two
 #'   starting points — the Laplace optimum and a data-driven alternative that uses
 #'   no knowledge of the truth — and the fit with the better final objective is
 #'   kept. `FALSE` uses the Laplace warm start only, reproducing the behaviour of
 #'   earlier versions. The extra start costs one additional adaptation run, and
 #'   exists because the Laplace optimum is sometimes itself a runaway that the
-#'   quadrature would otherwise inherit.
+#'   quadrature would otherwise inherit. The `"nested"` route runs seven
+#'   starts: the Laplace optimum, two variations of it, a fixed pattern and three
+#'   with random loadings. The random ones are the same in every call and do not
+#'   touch the session's random-number stream. On that route a start that ends with a
+#'   unique SD near zero is refitted once from a larger value, also with `FALSE`.
 #' @param aghq_escalate_patience Number of accepted passes before the iteration
 #'   cap is escalated. Default `3L`.
 #' @param aghq_rho_min Minimum trust-region-style acceptance ratio for a pass.
@@ -2948,7 +3618,26 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' @param allow_nongaussian_reml Permit `REML = TRUE` for non-Gaussian families.
 #'   Default `FALSE`; the restricted likelihood is defined by a Gaussian
 #'   marginalisation, so this is an escape hatch, not an endorsement.
-#' @param ... Reserved for future use. Currently ignored with a warning.
+#' @param julia_bridge If `TRUE`, `engine = "julia"` also accepts NB1 and
+#'   per-trait ordinal models with fixed-effect covariates. These are
+#'   experimental point fits without confidence intervals. The default `FALSE`
+#'   refuses them. Ignored when `engine = "tmb"`.
+#' @param gaussian_hessian If `TRUE` (default), simple Gaussian fits, by
+#'   maximum likelihood or `REML = TRUE`, are optimised with exact second
+#'   derivatives, which takes far fewer steps. When that search is used, the
+#'   standard errors use the same exact derivatives instead of finite
+#'   differences. The model and its likelihood do not change. It applies to a complete, unweighted Gaussian response with one
+#'   row per trait and unit, whose only covariance term is an ordinary
+#'   `latent()` or `dep()`, fitted with the `"nlminb"` optimiser and no prior,
+#'   penalty, fixed loading, bound or scaling. Every other fit, and a very large
+#'   one, ignores it. When a model
+#'   has several local optima, the two searches can stop at different ones;
+#'   `FALSE` gives the search of earlier versions. `fit$opt$gaussian_hessian` is
+#'   `"used"`, or `"fallback"` when the ordinary search had to take over, and
+#'   absent when the exact derivatives do not apply.
+#' @param ... Reserved for future use. Currently ignored with a warning,
+#'   except that `REML = TRUE` is an error: pass `REML` to [gllvmTMB()].
+#' @param opt Not a setting. Supplying it is an error that points to `optArgs`.
 #'
 #' @return A `gllvmTMBcontrol` list.
 #'
@@ -2963,6 +3652,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' 2. If that fails to converge cleanly, switch the optimiser to
 #'    `optim` with `BFGS`:
 #'    `gllvmTMBcontrol(optimizer = "optim", optArgs = list(method = "BFGS"))`.
+#'    This fallback does not help zero-inflated families. Judge such a fit by
+#'    `fit$fit_health$convergence_status`, `max_gradient` and
+#'    `min_random_curvature` (a large gradient or a curvature near zero means
+#'    the fit is not a maximum), not by `converged` alone, which is also
+#'    `FALSE` for a sound fit with a parameter at its boundary.
 #' 3. `start_method = list(method = "res", jitter.sd = 0.2)` is
 #'    **soft-deprecated as of 0.6.0** and warns once per session. It still
 #'    fits: it decomposes the fixed-effect residual matrix into starting
@@ -3054,6 +3748,17 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #' gllvmTMBcontrol(aghq_ridge = "auto")
 #' # The same fixed loading MAP penalty, named independently of integration.
 #' gllvmTMBcontrol(loading_ridge = 2)
+#'
+#' \donttest{
+#' # Nested AGHQ: binomial, rank one, free unique variances (a node count is needed).
+#' set.seed(1); z <- rnorm(60)
+#' d <- data.frame(site = factor(rep(1:60, 5)), trait = factor(rep(1:5, each = 60)))
+#' d$y <- rbinom(300, 8, plogis(c(1, -1, 0.8, 0.5, -0.6)[d$trait] * z[d$site]))
+#' fit <- gllvmTMB(cbind(y, 8 - y) ~ 0 + trait + latent(0 + trait | site, d = 1),
+#'   data = d, family = binomial(), unit = "site",
+#'   control = gllvmTMBcontrol(aghq = 9, se = FALSE))
+#' fit$aghq$route
+#' }
 #'
 #' # A half-normal prior on selected named-kernel Psi SDs. The scale is in
 #' # response units; each row selects one kernel and trait.
@@ -3209,8 +3914,24 @@ gllvmTMBcontrol <- function(
   optimizer_passes = 1L,
   svd_start = TRUE,
   va_polish = TRUE,
-  ...
+  priors = NULL,
+  ## Appended after every pre-existing argument so that adding it does not
+  ## shift the position of any argument a caller may pass positionally.
+  julia_bridge = FALSE,
+  gaussian_hessian = TRUE,
+  ...,
+  ## Not a setting. R matches `opt =` to several arguments and stops before
+  ## the body runs, so the misspelling of `optArgs` gets its own name after
+  ## the dots, where it can be refused with a useful message (#1954).
+  opt
 ) {
+  if (!missing(opt)) {
+    cli::cli_abort(c(
+      "{.arg opt} is not a setting of {.fn gllvmTMBcontrol}.",
+      "i" = "Pass native optimiser settings through {.arg optArgs}, and choose the solver with {.arg optimizer} ({.val nlminb} or {.val optim}).",
+      ">" = "For example: {.code gllvmTMBcontrol(optArgs = list(control = list(iter.max = 200, eval.max = 250)))}."
+    ), class = "gllvmTMB_control_opt_typo")
+  }
   ## Did the CALLER name `aghq_ridge`, or is this the package default? The
   ## distinction is load-bearing and must be captured before any other
   ## statement can touch the promise.
@@ -3290,6 +4011,8 @@ gllvmTMBcontrol <- function(
   allow_nongaussian_reml <- .gllvmTMB_as_flag(
     allow_nongaussian_reml, "allow_nongaussian_reml"
   )
+  julia_bridge <- .gllvmTMB_as_flag(julia_bridge, "julia_bridge")
+  gaussian_hessian <- .gllvmTMB_as_flag(gaussian_hessian, "gaussian_hessian")
   aghq_iter_cap <- .gllvmTMB_as_count(aghq_iter_cap, "aghq_iter_cap")
   aghq_n_adapt <- .gllvmTMB_as_count(aghq_n_adapt, "aghq_n_adapt")
   aghq_escalate_patience <- .gllvmTMB_as_count(
@@ -3392,12 +4115,18 @@ gllvmTMBcontrol <- function(
       ">" = "Use {.code init_jitter = 0} to disable jitter between restarts."
     ))
   }
+  if (isTRUE(list(...)[["REML"]])) {
+    cli::cli_abort(c(
+      "{.arg REML} is not an argument of {.fn gllvmTMBcontrol}.",
+      ">" = "Pass it to {.fn gllvmTMB} directly: {.code gllvmTMB(..., REML = TRUE)}."
+    ), class = "gllvmTMB_control_reml")
+  }
   if (...length() > 0L) {
     cli::cli_warn(
       "Extra arguments to {.fun gllvmTMBcontrol} are ignored in this version."
     )
   }
-  list(
+  control <- list(
     d_B = d_B,
     d_W = d_W,
     spde_mode = spde_mode,
@@ -3440,8 +4169,237 @@ gllvmTMBcontrol <- function(
     warn_runaway = warn_runaway,
     laplace_warn_thresh = laplace_warn_thresh,
     laplace_auto_refit = laplace_auto_refit,
-    allow_nongaussian_reml = allow_nongaussian_reml
+    allow_nongaussian_reml = allow_nongaussian_reml,
+    julia_bridge = julia_bridge,
+    gaussian_hessian = gaussian_hessian
   )
+  if (!is.null(priors)) {
+    control$prior_table <- priors
+    control$prior_table_resolved <- NULL
+  }
+  control
+}
+
+.gllvmTMB_resolve_unit_alias <- function(unit, site) {
+  if (is.null(site)) return(unit)
+  if (!is.null(unit)) {
+    cli::cli_abort("Pass either {.arg unit} or {.arg site}, not both. {.arg site} is the deprecated alias.")
+  }
+  cli::cli_inform(
+    c(
+      "!" = "{.arg site = ...} is a deprecated alias; use {.arg unit = ...} instead.",
+      "i" = "{.code gllvmTMB(unit = {.val {site}}, ...)}",
+      ">" = "Internally, both names map to the same between-unit grouping factor."
+    ),
+    .frequency = "once",
+    .frequency_id = "gllvmTMB-site-deprecation"
+  )
+  site
+}
+
+## Rows of the data the user supplied that are exact copies of an earlier row:
+## the same value in every column, and the same weights. Returns their row
+## numbers. `response` names the response columns; wide `traits()` input passes
+## its trait columns, and the rows compared are then the wide rows.
+##
+## Ordinary replicated data must come back empty. Replicates share a unit and a
+## trait and can share a response value by chance (counts, binary responses,
+## rounded measurements). Two rules keep them out. A column that tells two rows
+## apart (a visit or sample number, say) means they are not copies, whether or
+## not the model uses it. And copies are reported only when they are the only
+## repeats in the data: if any unit and trait, with the same predictor values,
+## holds two different response values, the data are replicated by design and
+## nothing is reported. Rows with a missing response are left out (wide rows
+## with every trait missing).
+##
+## Nothing is reported where the rows cannot be compared in full: a matrix or
+## list column, weights that are not one value (or one row) per row of the
+## data, a `known_V`, which gives each row its own sampling variance, or a mesh
+## whose coordinates are not columns of the data.
+##
+## The formula can also use vectors that are not columns of the data (trial
+## counts, an offset or a predictor in the workspace). Those with one value per
+## row are compared like the columns the model does not use.
+##
+## Cost: the rows are grouped one column at a time and only rows that still
+## have a partner go on to the next column, so data without repeats are done
+## after the unit and trait columns.
+.gllvmTMB_exact_copy_rows <- function(formula, data, trait, unit,
+                                      unit_obs = NULL, cluster = NULL,
+                                      weights = NULL, known_V = NULL,
+                                      response = NULL, mesh = NULL) {
+  if (!inherits(formula, "formula") || length(formula) < 3L ||
+      !is.data.frame(data) || nrow(data) < 2L || !is.null(known_V)) {
+    return(integer(0))
+  }
+  if (is.list(mesh) && !all(mesh$xy_cols %in% names(data))) {
+    return(integer(0))
+  }
+  n <- nrow(data)
+  wide <- !is.null(response)
+  outside <- lapply(
+    setdiff(all.vars(formula), names(data)), get0,
+    envir = environment(formula) %||% globalenv()
+  )
+  outside <- outside[vapply(outside, NROW, integer(1L)) == n]
+  response <- intersect(c(response, all.vars(formula[[2L]])), names(data))
+  groupings <- intersect(c(unit, trait, unit_obs, cluster), names(data))
+  key <- setdiff(
+    c(groupings, intersect(names(data), all.vars(formula))), response
+  )
+  if (!length(response) || !length(key)) return(integer(0))
+  weight_columns <- if (is.null(weights)) {
+    list()
+  } else if (is.numeric(weights) && is.null(dim(weights)) && length(weights) == n) {
+    list(weights)
+  } else if (is.numeric(weights) && is.matrix(weights) && nrow(weights) == n) {
+    lapply(seq_len(ncol(weights)), function(j) weights[, j])
+  } else {
+    return(integer(0))
+  }
+  ## Split the groups `id` of `rows` by one more column. Values are matched as
+  ## they are, not as text. A group is numbered by its first member, so `id`
+  ## must not exceed `length(rows)`; `with_partner()` renumbers after it drops
+  ## rows.
+  split_by <- function(id, x, rows) {
+    if (!is.atomic(x) || !is.null(dim(x)) || length(x) != n) {
+      stop("column cannot be compared row by row")
+    }
+    x <- if (is.factor(x)) as.integer(x)[rows] else x[rows]
+    both <- as.numeric(id) + (match(x, x) - 1) * length(rows)
+    match(both, both)
+  }
+  tryCatch({
+    seen <- !is.na(data[response])
+    rows <- unname(which(
+      if (wide) rowSums(seen) > 0L else rowSums(seen) == ncol(seen)
+    ))
+    id <- rep.int(1L, length(rows))
+    with_partner <- function() {
+      keep <- duplicated(id) | duplicated(id, fromLast = TRUE)
+      rows <<- rows[keep]
+      id <<- match(id[keep], id[keep])
+      length(rows) > 0L
+    }
+    ## Rows that share unit, trait and predictors with another row.
+    for (column in key) {
+      id <- split_by(id, data[[column]], rows)
+      if (!with_partner()) return(integer(0))
+    }
+    ## Two such rows with different responses: replicated data.
+    for (column in response) {
+      split <- split_by(id, data[[column]], rows)
+      if (!identical(split, id)) return(integer(0))
+    }
+    ## The remaining rows agree in the model's columns. Copies also agree in
+    ## every other column and in the weights.
+    others <- c(
+      unname(as.list(data)[setdiff(names(data), c(key, response))]),
+      outside,
+      weight_columns
+    )
+    for (x in others) {
+      id <- split_by(id, x, rows)
+      if (!with_partner()) return(integer(0))
+    }
+    rows[duplicated(id)]
+  }, error = function(e) integer(0))
+}
+
+## The `state` of the call that is refitting the same data (see
+## `.gllvmTMB_copy_warning_once()`), or NULL for a single fit.
+.gllvmTMB_copy_check <- new.env(parent = emptyenv())
+
+.gllvmTMB_warn_exact_copy_rows <- function(formula, data, trait, unit,
+                                           unit_obs = NULL, cluster = NULL,
+                                           weights = NULL, known_V = NULL,
+                                           response = NULL, mesh = NULL) {
+  ## One warning for each call the user makes: once a fit of a sweep has
+  ## warned, the later fits of the same data skip the check, as do refits of a
+  ## fit that has already been checked.
+  state <- .gllvmTMB_copy_check$state
+  if (isTRUE(state$seen)) return(invisible(NULL))
+  rows <- .gllvmTMB_exact_copy_rows(
+    formula, data, trait, unit, unit_obs, cluster,
+    weights = weights, known_V = known_V, response = response, mesh = mesh
+  )
+  if (!length(rows)) return(invisible(NULL))
+  if (!is.null(state)) state$seen <- TRUE
+  n <- length(rows)
+  shown <- utils::head(rows, 5L)
+  ## Plain text, so that cli does not read the row numbers as a quantity.
+  what <- if (n == 1L) {
+    "1 row of {.arg data} is an exact copy"
+  } else {
+    paste(n, "rows of {.arg data} are exact copies")
+  }
+  where <- paste0(
+    if (n == 1L) "Row " else "Rows ",
+    paste(shown, collapse = ", "),
+    if (n > length(shown)) paste0(" and ", n - length(shown), " more") else ""
+  )
+  cli::cli_warn(c(
+    paste0(
+      what, " of another row: the same value in every column",
+      if (is.null(weights)) "" else ", and the same {.arg weights}", "."
+    ),
+    "i" = "Each copy is fitted as a separate observation, so a row entered twice counts twice.",
+    "i" = paste0(where, "."),
+    ">" = "Remove the copies if rows were entered twice. If they are separate measurements that happen to agree, keep them and ignore this warning."
+  ), class = "gllvmTMB_exact_copy_rows")
+  invisible(NULL)
+}
+
+## Evaluate `expr`, a call that fits the same data again (one rank of a sweep,
+## one candidate of a selection). After the first warning about exact copies
+## of rows, the later fits skip the check, so the user gets at most one
+## warning. `state` is an environment made once for the whole sweep. A sweep
+## inside another sweep shares the outer state.
+.gllvmTMB_copy_warning_once <- function(expr, state) {
+  outer <- .gllvmTMB_copy_check$state
+  .gllvmTMB_copy_check$state <-
+    if (isTRUE(state$seen) || is.null(outer)) state else outer
+  on.exit(.gllvmTMB_copy_check$state <- outer, add = TRUE)
+  expr
+}
+
+## Evaluate `expr`, a refit of data that have already been checked (a fit the
+## user holds, a fold of it, or the stacked form of wide data): no check and
+## no warning.
+.gllvmTMB_no_copy_warning <- function(expr) {
+  .gllvmTMB_copy_warning_once(
+    expr, list2env(list(seen = TRUE), parent = emptyenv())
+  )
+}
+
+## Catch covariance keywords or family objects passed as positional arguments
+## after the formula (common tutorial mistake). Without this, a family object
+## lands in {.arg unit_obs} and {.code unit_obs %in% names(data)} coerces a
+## length-12 logical vector (#1906). Names the arguments that are wrong.
+.gllvmTMB_check_top_level_call_slots <- function(data, trait, unit, unit_obs, cluster) {
+  is_name <- function(x) is.character(x) && length(x) == 1L && !is.na(x)
+  bad <- c(
+    trait = !is_name(trait),
+    unit = !is.null(unit) && !is_name(unit),
+    unit_obs = !is.null(unit_obs) && !is_name(unit_obs),
+    cluster = !is.null(cluster) && !is_name(cluster)
+  )
+  bad <- names(bad)[bad]
+  bad_data <- !is.data.frame(data)
+  if (!bad_data && length(bad) == 0L) {
+    return(invisible(NULL))
+  }
+  problems <- c(
+    if (bad_data) "{.arg data} must be a {.cls data.frame}.",
+    sprintf("{.arg %s} must be a single column name.", bad)
+  )
+  cli::cli_abort(c(
+    problems[[1L]],
+    stats::setNames(problems[-1L], rep("x", length(problems) - 1L)),
+    "i" = "Covariance keywords such as {.code indep()}, {.code latent()} and {.code dep()} belong inside {.arg formula}, and {.arg data} and {.arg family} are safest as named arguments.",
+    "i" = "Expected call shape: {.code gllvmTMB(value ~ 0 + trait + latent(0 + trait | unit, d = K), data = df, unit = \"unit\", family = gaussian())}.",
+    ">" = "Move any positional terms after the formula onto the right-hand side of {.arg formula}."
+  ), class = "gllvmTMB_misplaced_covstruct")
 }
 
 ## #1196 staged-rollout resolver for `unit` (2026-09-02 full-suite
@@ -3556,6 +4514,23 @@ gllvmTMBcontrol <- function(
     "i" = "{.code aghq = FALSE} uses the Laplace approximation (the current default).",
     "i" = "{.code aghq = \"auto\"} lets the package choose the node count.",
     ">" = "Pass {.code aghq = 9} for a fixed 9-node rule per latent dimension, or omit {.arg aghq} for the default."
+  ))
+}
+
+## Refuse a `missing =` value that is not a list, such as the bare string
+## "include", before `missing$response` fails on it (#1912).
+.gllvmTMB_assert_miss_control <- function(missing) {
+  if (is.list(missing)) {
+    return(invisible(missing))
+  }
+  hint <- if (identical(missing, "drop") || identical(missing, "include")) {
+    "Use {.code missing = miss_control(response = {.val {missing}})} rather than {.code missing = {.val {missing}}}."
+  } else {
+    "For example, {.code missing = miss_control(response = \"include\")}."
+  }
+  cli::cli_abort(c(
+    "{.arg missing} must be the output of {.fn miss_control}.",
+    ">" = hint
   ))
 }
 

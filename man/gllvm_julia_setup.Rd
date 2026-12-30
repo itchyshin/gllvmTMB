@@ -6,7 +6,8 @@
 \usage{
 gllvm_julia_setup(
   jl_path = .gllvm_julia_project_path(),
-  julia_home = getOption("gllvmTMB.julia_home", Sys.getenv("JULIA_HOME", ""))
+  julia_home = getOption("gllvmTMB.julia_home", Sys.getenv("JULIA_HOME", "")),
+  julia_project = getOption("gllvmTMB.julia_project", "")
 )
 }
 \arguments{
@@ -16,11 +17,32 @@ gllvm_julia_setup(
 compatibility aliases.}
 
 \item{julia_home}{Julia \code{bin} directory (default: option \code{gllvmTMB.julia_home}
-or env \code{JULIA_HOME}; if unset, JuliaCall auto-discovers).}
+or env \code{JULIA_HOME}; if unset, \code{julia} must be on \code{PATH}, unless
+\code{julia_project} is given).}
+
+\item{julia_project}{A resolved Julia environment that already holds
+GLLVModels, RCall and Suppressor (default: option
+\code{gllvmTMB.julia_project}). If empty, gllvmTMB builds and manages one.}
 }
 \value{
 Invisibly \code{TRUE} once ready.
 }
 \description{
-Set up JuliaCall and load the GLLVModels.jl engine (once per R session).
+Julia is started in one resolved Julia environment that holds GLLVModels.jl
+(developed from \code{jl_path}) together with RCall and Suppressor, the packages
+JuliaCall loads. Unless \code{julia_project} names such an environment, the first
+call builds one under \code{tools::R_user_dir("gllvmTMB", "cache")} (this runs
+Julia once and can take several minutes) and reuses it afterwards. Building
+needs \code{julia} on \code{PATH} or \code{julia_home}. Each Julia version has its own
+environment. It is rebuilt when the last build did not finish or when the
+checkout's \code{Project.toml} is newer than the last complete build.
+Starting Julia in the default environment and switching to the checkout later
+can fail to precompile shared dependencies.
+}
+\details{
+On Linux, Julia's own \code{libunwind} must be preloaded into R, or R crashes when
+Julia starts. \code{LD_PRELOAD} cannot be set once R is running, so before
+starting Julia this function checks for the preload and, if it is missing,
+stops with the exact \verb{export LD_PRELOAD=...} line to run before starting R.
+Set \code{options(gllvmTMB.julia_check_libunwind = FALSE)} to skip the check.
 }

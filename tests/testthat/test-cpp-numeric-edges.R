@@ -563,7 +563,7 @@ test_that("NB2 kernel is accurate just above the old log1p cut points (#1488)", 
   for (n in c(1, 10, 100, 1000)) {
     size <- n / 1.01e-4
     mu <- 10 * n
-    df <- df0[1:6, ]
+    df <- droplevels(df0[1:6, ]) # unused unit levels are refused (#1952)
     df$value <- n
     fit_n <- .edge_fit(df, nbinom2())
     obj_n <- fit_n$tmb_obj

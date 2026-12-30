@@ -52,7 +52,14 @@
     rhs <- call("+", rhs, call("offset", fit$offset_expr))
   }
   lhs <- fit$formula[[2L]]
-  stats::as.formula(paste(deparse(call("~", lhs, rhs)), collapse = " "))
+  ## Re-attach the environment the model was fitted in: as.formula() would
+  ## otherwise bind this helper's frame, and a term that refers to an object
+  ## held only in environment(fit$formula) (for example I(x^power)) could not
+  ## be resolved on refit.
+  stats::as.formula(
+    paste(deparse(call("~", lhs, rhs)), collapse = " "),
+    env = environment(fit$formula) %||% parent.frame()
+  )
 }
 
 .bootstrap_validate_count <- function(x, arg) {
@@ -268,7 +275,20 @@
     estimator = NULL,
     ## Already joined into `fit$data` when the model was fitted.
     column_data = NULL,
-    known_sigma_eps = fit$known_sigma_eps
+    known_sigma_eps = fit$known_sigma_eps,
+    ## The reconstructed formula carries the selected ranks. Bootstrap
+    ## refits condition on those ranks and omit another grid comparison.
+    rank_candidates = NULL,
+    rank_criterion = NULL,
+    rank_folds = NULL,
+    max_candidates = NULL,
+    ## These act only while ranks are compared, and gllvmTMB() refuses them
+    ## without candidate ranks.
+    nb1_restarts = NULL,
+    count_restarts = NULL,
+    gaussian_restarts = NULL,
+    delta_restarts = NULL,
+    site_groups = NULL
   )
 }
 
@@ -407,10 +427,15 @@
 #' @param link_residual How to treat family-specific link-implicit
 #'   residual variance when extracting `Sigma`, `R`, `communality`, and
 #'   `ICC`.
-#'   `"auto"` (default) matches [extract_Sigma()] and adds the
-#'   family/link residual to non-Gaussian trait diagonals; `"none"`
-#'   returns the fitted model covariance without link residuals. Use `"none"`
-#'   when validating against a DGP target defined as
+#'   `"auto"` (default) matches [extract_Sigma()] and adds
+#'   \eqn{\sigma^2_d} to non-Gaussian trait diagonals. For binomial, ordinal
+#'   and multinomial traits this gives the marginal **liability-scale** summary
+#'   (de Villemereuil et al. 2016, Eq. 24); for Poisson, negative binomial,
+#'   Gamma, Tweedie and Beta traits \eqn{\sigma^2_d} is a distribution-specific
+#'   variance approximation.
+#'   `"none"` returns the fitted **latent-scale** covariance without link
+#'   residuals (\eqn{\Lambda\Lambda^\top + \Psi}; Eq. 4). Use `"none"` when
+#'   validating against a DGP target defined as
 #'   \eqn{\Lambda\Lambda^\top + \Psi}.
 #'
 #' @return A list with components:
@@ -444,9 +469,10 @@
 #'     CIs reflect parametric simulate-refit variability, not a
 #'     Bayesian posterior distribution for variance components.
 #'   \item **Intervals are too narrow when the simulator cannot redraw a
-#'     tier.** Redraw is not implemented for every random-effect tier —
-#'     notably the slope-augmented SPDE spatial blocks. The phylogenetic,
-#'     diagonal phylogenetic and plain SPDE spatial tiers are redrawn.
+#'     tier.** Redraw is not implemented for every random-effect tier. The
+#'     phylogenetic, diagonal phylogenetic and SPDE spatial tiers (with or
+#'     without slopes) are redrawn. `level` has no spatial entry, so this
+#'     function returns no intervals for a spatial covariance itself.
 #'     For a fit using an unhandled tier, [simulate.gllvmTMB_multi()] falls back
 #'     to reusing the fitted random-effect modes and emits a one-shot
 #'     warning. That fallback understates between-unit variability, so the
@@ -641,6 +667,9 @@ bootstrap_Sigma <- function(
       attr(failed, "reason") <- reason
       return(failed)
     }
+    ## The refit sees expanded data, so it has no category labels of its own;
+    ## with them it names a multinomial trait as the point estimate does.
+    out$multinomial_meta <- fit$multinomial_meta
     extract_fn(out, level = level, what = what, link_residual = link_residual)
   }
 
@@ -711,11 +740,21 @@ bootstrap_Sigma <- function(
   ## Matrix summaries (`Sigma_*`, `R_*`) carry no `n_effective`, so their
   ## attrition went unreported (#1393): for them, count the refits that
   ## produced the summary at all.
+  ##
+  ## An entry whose point estimate is NA (no defined link residual) is NA in
+  ## every refit too. That is not attrition, so it is left out.
   thin_report <- vapply(
     names(point_est),
     function(nm) {
+      known <- is.finite(unlist(point_est[[nm]]))
+      if (!any(known)) {
+        return(NA_real_)
+      }
       ne <- ci$n_effective[[nm]]
       if (!is.null(ne) && length(ne)) {
+        if (length(ne) == length(known)) {
+          ne <- ne[known]
+        }
         return(min(ne, na.rm = TRUE) / n_boot)
       }
       sum(vapply(draws, function(d) any(is.finite(d[[nm]])), logical(1))) /

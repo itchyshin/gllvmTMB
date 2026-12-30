@@ -19,7 +19,8 @@
 #' @param se.fit Return the fitted-parameter conditional predictive standard
 #'   deviation.
 #' @return `newdata`, in its input row order, with `est` on the Gaussian
-#'   identity-link scale and, when requested, `se.fit`.
+#'   identity-link scale and, when requested, `se.fit`. An `est` column
+#'   already in `newdata` is replaced, with a message.
 #' @examples
 #' d <- expand.grid(series = c("a", "b"), occasion = 1:3,
 #'   trait = c("t1", "t2", "t3"), KEEP.OUT.ATTRS = FALSE)
@@ -126,7 +127,9 @@ forecast_temporal <- function(object, newdata, se.fit = FALSE) {
   if (is.null(chol_observed)) .temporal_abort("The fitted temporal response covariance was not positive definite for forecasting.")
   solved <- backsolve(chol_observed, forwardsolve(t(chol_observed), cbind(residual, cross_covariance)))
   estimate <- as.numeric(eta_fixed_new + crossprod(cross_covariance, solved[, 1L]))
-  out <- data.frame(nd, est = estimate, check.names = FALSE)
+  out <- data.frame(
+    .gllvmTMB_drop_newdata_est(nd), est = estimate, check.names = FALSE
+  )
   if (isTRUE(se.fit)) {
     variance <- diag(future_covariance - crossprod(cross_covariance, solved[, -1L, drop = FALSE]))
     if (any(variance < -1e-8)) .temporal_abort("The temporal forecast produced a negative conditional variance.")

@@ -1187,13 +1187,13 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   if (!any(eligible)) {
     cli::cli_abort(c(
       "No {.code d} in 1:{d_max} produced a converged, positive-definite-Hessian fit.",
-      "i" = paste(failed, collapse = "; ")
+      "i" = .gllvmTMB_cli_escape(paste(failed, collapse = "; "))
     ), class = "gllvmTMB_select_lv_no_eligible_fit")
   }
   if (length(failed) > 0L) {
     cli::cli_warn(c(
       "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
-      stats::setNames(failed, rep("i", length(failed)))
+      stats::setNames(.gllvmTMB_cli_escape(failed), rep("i", length(failed)))
     ), class = "gllvmTMB_select_lv_some_failed")
   }
   engines <- vapply(fits, function(f) {

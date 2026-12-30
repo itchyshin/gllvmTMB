@@ -36,6 +36,20 @@ extract_call_name <- function(call_element, max_width = 80) {
   text
 }
 
+#' Make user text safe to paste into a cli message
+#'
+#' cli reads `{` and `}` in a message as code, so a trait called `a{b}` stops
+#' the call with "object 'b' not found". Pass trait names, levels, column names
+#' and `conditionMessage()` text through this function before pasting them into
+#' a message. Text that belongs inside markup must be interpolated as a value
+#' instead, as in `"{.val {trait}}"`, because an unpaired brace breaks the
+#' markup even when it is doubled. Interpolated values must not be escaped.
+#' @keywords internal
+#' @noRd
+.gllvmTMB_cli_escape <- function(x) {
+  gsub("([{}])", "\\1\\1", x)
+}
+
 #' Is the {ggplot2} package installed?
 #' @keywords internal
 #' @noRd

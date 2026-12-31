@@ -371,10 +371,17 @@
 #' confirmed non-positive-definite Hessian can retain computed scores
 #' but is ineligible. A Hessian whose smallest eigenvalue is negative
 #' only within numerical precision is not treated as confirmed
-#' non-positive-definite, so the chosen rank does not depend on row
-#' order. If standard errors were disabled, Hessian status
+#' non-positive-definite. If standard errors were disabled, Hessian status
 #' is `NA` and eligibility depends on the other checks. The sweep errors
 #' when no fit is eligible or all eligible scores are unavailable.
+#'
+#' The Hessian flag can be unstable. When a trait-specific standard
+#' deviation is estimated close to zero, the likelihood is nearly flat in
+#' that direction, and rounding, the order of the rows or the computer can
+#' decide the flag. The tolerance above removes some of these changes, not
+#' necessarily all, so the chosen rank, or whether any rank is eligible,
+#' can still change. Check `table$pd_hessian` and `table$converged` before
+#' relying on the choice.
 #'
 #' With `ranks`, a common grouping column can be inferred from the formula.
 #' Supply `unit` through `...` when the formula does not determine one.
@@ -1198,13 +1205,13 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   if (!any(eligible)) {
     cli::cli_abort(c(
       "No {.code d} in 1:{d_max} produced a converged, positive-definite-Hessian fit.",
-      "i" = paste(failed, collapse = "; ")
+      "i" = .gllvmTMB_cli_escape(paste(failed, collapse = "; "))
     ), class = "gllvmTMB_select_lv_no_eligible_fit")
   }
   if (length(failed) > 0L) {
     cli::cli_warn(c(
       "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
-      stats::setNames(failed, rep("i", length(failed)))
+      stats::setNames(.gllvmTMB_cli_escape(failed), rep("i", length(failed)))
     ), class = "gllvmTMB_select_lv_some_failed")
   }
   engines <- vapply(fits, function(f) {

@@ -221,10 +221,17 @@ fit or likelihood is unavailable. A nonconverged fit or one with a
 confirmed non-positive-definite Hessian can retain computed scores
 but is ineligible. A Hessian whose smallest eigenvalue is negative
 only within numerical precision is not treated as confirmed
-non-positive-definite, so the chosen rank does not depend on row
-order. If standard errors were disabled, Hessian status
+non-positive-definite. If standard errors were disabled, Hessian status
 is \code{NA} and eligibility depends on the other checks. The sweep errors
 when no fit is eligible or all eligible scores are unavailable.
+
+The Hessian flag can be unstable. When a trait-specific standard
+deviation is estimated close to zero, the likelihood is nearly flat in
+that direction, and rounding, the order of the rows or the computer can
+decide the flag. The tolerance above removes some of these changes, not
+necessarily all, so the chosen rank, or whether any rank is eligible,
+can still change. Check \code{table$pd_hessian} and \code{table$converged} before
+relying on the choice.
 
 With \code{ranks}, a common grouping column can be inferred from the formula.
 Supply \code{unit} through \code{...} when the formula does not determine one.

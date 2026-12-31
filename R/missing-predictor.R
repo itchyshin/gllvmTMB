@@ -577,7 +577,7 @@ gll_extract_impute_phylo_intercept <- function(formula, env = parent.frame()) {
       ## TRUE, silently falling back to the response tree. Fail loudly (#646).
       cli::cli_abort(c(
         "Could not evaluate the {.arg tree} argument of {.fn phylo} in the {.fn mi} predictor model.",
-        "x" = conditionMessage(tree),
+        "x" = .gllvmTMB_cli_escape(conditionMessage(tree)),
         ">" = "Check that the tree object exists and is spelled correctly."
       ))
     }

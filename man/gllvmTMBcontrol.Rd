@@ -95,7 +95,18 @@ best fit from the existing starts. Those extra starts are added once
 and do not change \code{n_init}. Agreement among the original default
 restarts is still not proof of the best optimum; compare
 \code{restart_history} and, if needed, raise \code{n_init}.
-Set \code{second_term_starts = FALSE} to skip the extra starts.}
+Set \code{second_term_starts = FALSE} to skip the extra starts.
+
+These extra starts are for Gaussian fits only. For \code{nbinom2()} fits,
+agreement among restarts, also with \code{n_init = 20}, and a clean
+\code{fit$fit_health} do not rule out a higher optimum at which one trait's
+dispersion parameter is at the Poisson limit (very large \code{phi}). One
+simulated data set with a covariate and \code{latent(d = 2, unique = FALSE)}
+stopped 1.22 log-likelihood units below such a point (issue 2326). To
+check a fit, re-optimise \code{fit$tmb_obj} from \code{fit$opt$par} with one
+trait's \code{log_phi_nbinom2} entry set to 12, once per trait, and compare
+the objective values. Do this last, or on a refit, because it changes
+the state stored in \code{fit$tmb_obj}.}
 
 \item{optimizer}{Optimiser for the native Laplace and AGHQ routes. For the
 experimental VA route, omission keeps the family registry's automatic

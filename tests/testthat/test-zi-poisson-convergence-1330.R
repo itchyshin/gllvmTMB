@@ -3,9 +3,9 @@
 ## max|grad| 1e5-1e11). The remaining cause after the start-value fix is a
 ## Laplace curvature spike: zero inflation is not log-concave in eta, so
 ## one unit's conditional Hessian can cancel. These tests pin:
-##   * the ZIP kernel stays finite when exp(eta) would overflow;
 ##   * AGHQ now runs for zi_poisson();
 ##   * the campaign fixture cell 10, rep 2 is rescued on the default path;
+##   * models the rescue does not cover, and rank selection, are unchanged;
 ##   * turning the rescue off still returns the failed Laplace fit, so the
 ##     convergence checks themselves are unchanged.
 
@@ -37,29 +37,6 @@
     value = as.vector(y)
   )
 }
-
-test_that("#1330 zi_poisson stays finite when exp(eta) would overflow", {
-  skip_on_cran()
-  dat <- .issue_1330_small()
-  fit <- suppressMessages(suppressWarnings(gllvmTMB(
-    value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
-    data = dat, family = zi_poisson(), unit = "site",
-    control = gllvmTMBcontrol(se = FALSE, laplace_auto_refit = FALSE)
-  )))
-  obj <- fit$tmb_obj
-  p <- fit$opt$par
-  p[names(p) == "theta_rr_B"] <- 1e-12
-  ## eta = 700 still forms mu = exp(700) and can NaN in the inner solve;
-  ## above 700 the cap keeps mu and its derivatives finite.
-  for (eta in c(30, 80, 140, 800, 1000)) {
-    p1 <- p
-    p1[names(p1) == "b_fix"] <- eta
-    fn <- as.numeric(obj$fn(p1))
-    gr <- as.numeric(obj$gr(p1))
-    expect_true(is.finite(fn), info = paste("fn eta", eta))
-    expect_true(all(is.finite(gr)), info = paste("gr eta", eta))
-  }
-})
 
 test_that("#1330 AGHQ runs for zi_poisson latent fits", {
   skip_on_cran()
@@ -119,7 +96,9 @@ test_that("#1330 cell 10 rep 2 default fit is rescued from the Laplace spike", {
   ## max|grad| ~ 1e6. The quadrature optimum is several nats lower.
   expect_lt(ll, -3036)
   expect_true(all(is.finite(fit$opt$par)))
-  expect_false(any(grepl("NA/NaN function evaluation|NaNs produced", warns)))
+  ## "NaNs produced" can remain: it comes from the standard errors of the
+  ## Laplace fit that is replaced.
+  expect_false(any(grepl("NA/NaN function evaluation", warns)))
 })
 
 test_that("#1330 turning the rescue off still returns the failed Laplace fit", {
@@ -172,72 +151,84 @@ test_that("#1330 turning the rescue off still returns the failed Laplace fit", {
   sum(vapply(conds, inherits, logical(1), what = class))
 }
 
+.issue_1330_rescues <- function(msgs) {
+  .issue_1330_count(msgs, "gllvmTMB_zi_poisson_aghq_rescue") +
+    .issue_1330_count(msgs, "gllvmTMB_zi_poisson_aghq_rescue_failed")
+}
+
 test_that("#1330 the rescue runs for an eligible model with 2 latent factors", {
   skip_on_cran()
   dat <- .issue_1330_small(n_trait = 3L)
   res <- .issue_1330_run(.issue_1330_capped(
     value ~ 0 + trait + latent(0 + trait | site, d = 2, unique = FALSE), dat
   ))
-  expect_identical(
-    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 0L
-  )
   ## Attempted: the success or the failure message, depending on the refit.
-  expect_true(any(vapply(res$msgs, function(m) {
-    inherits(m, "gllvmTMB_zi_poisson_aghq_rescue") ||
-      inherits(m, "gllvmTMB_zi_poisson_aghq_rescue_failed")
-  }, logical(1))))
+  expect_identical(.issue_1330_rescues(res$msgs), 1L)
 })
 
-test_that("#1330 no rescue at 3 latent factors; one warning instead", {
-  skip_on_cran()
-  dat <- .issue_1330_small(n_trait = 3L)
-  res <- .issue_1330_run(.issue_1330_capped(
-    value ~ 0 + trait + latent(0 + trait | site, d = 3, unique = FALSE), dat
-  ))
-  expect_false(isTRUE(res$fit$aghq$used))
-  expect_null(res$fit$zi_poisson_aghq_rescue)
-  expect_identical(
-    .issue_1330_count(res$warns, "gllvmTMB_zi_nonconvergence"), 1L
-  )
-  expect_identical(
-    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 1L
-  )
-  expect_match(
-    paste(vapply(res$warns, conditionMessage, ""), collapse = " "),
-    "3 latent factors"
-  )
-})
-
-test_that("#1330 no rescue when AGHQ cannot fit ordinary latent()", {
+test_that("#1330 a model the rescue does not cover is fitted and warned as before", {
   skip_on_cran()
   dat <- .issue_1330_small()
-  res <- .issue_1330_run(.issue_1330_capped(
-    value ~ 0 + trait + latent(0 + trait | site, d = 1), dat
-  ))
-  expect_false(isTRUE(res$fit$aghq$used))
-  expect_null(res$fit$zi_poisson_aghq_rescue)
-  expect_identical(
-    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 1L
+  dat$g <- factor(as.integer(dat$site) %% 6L)
+  formulas <- list(
+    "3 factors" = value ~ 0 + trait + latent(0 + trait | site, d = 3, unique = FALSE),
+    "ordinary latent()" = value ~ 0 + trait + latent(0 + trait | site, d = 1),
+    "no latent()" = value ~ 0 + trait,
+    "indep()" = value ~ 0 + trait + indep(0 + trait | site),
+    "other random effect" = value ~ 0 + trait + (1 | g) +
+      latent(0 + trait | site, d = 2, unique = FALSE)
   )
-  ## The user never asked for AGHQ, so nothing may say that they did.
-  expect_identical(
-    .issue_1330_count(res$warns, "gllvmTMB_aghq_ineligible"), 0L
-  )
-  expect_identical(
-    .issue_1330_count(res$msgs, "gllvmTMB_zi_poisson_aghq_rescue_failed"), 0L
-  )
+  for (nm in names(formulas)) {
+    res <- .issue_1330_run(.issue_1330_capped(formulas[[nm]], dat))
+    off <- .issue_1330_run(.issue_1330_capped(
+      formulas[[nm]], dat, laplace_auto_refit = FALSE
+    ))
+    expect_identical(res$fit$opt$convergence, 1L, info = nm)
+    expect_false(isTRUE(res$fit$aghq$used), info = nm)
+    expect_identical(.issue_1330_rescues(res$msgs), 0L, info = nm)
+    ## A capped search is neither degenerate nor absurd, so it is silent.
+    expect_identical(
+      .issue_1330_count(res$warns, "gllvmTMB_zi_nonconvergence"), 0L, info = nm
+    )
+    ## The user never asked for AGHQ, so nothing may say that they did.
+    expect_identical(
+      .issue_1330_count(res$warns, "gllvmTMB_aghq_ineligible"), 0L, info = nm
+    )
+    expect_identical(res$fit$opt$par, off$fit$opt$par, info = nm)
+  }
 })
 
-test_that("#1330 switching the rescue off gives no skipped-rescue warning", {
+test_that("#1330 rank selection compares Laplace fits, without the rescue", {
+  skip_on_cran()
+  dat <- .issue_1330_long(
+    testthat::test_path("fixtures", "issue-1330-cell10-rep02.csv")
+  )
+  ## With these cells missing, d = 1 converges on Laplace and d = 2 does not.
+  ## Rescuing d = 2 mixed two methods, so select_lv() refused to choose.
+  dat$value[seq(1L, nrow(dat), 37L)] <- NA
+  res <- .issue_1330_run(select_lv(
+    value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
+    data = dat, family = zi_poisson(), unit = "site", d_max = 2
+  ))
+  expect_identical(res$fit$selected_d, 1L)
+  expect_identical(unname(res$fit$engines), rep("Laplace", 2L))
+  expect_identical(.issue_1330_rescues(res$msgs), 0L)
+})
+
+test_that("#1330 latent(d = \"auto\") does not use the rescue either", {
   skip_on_cran()
   dat <- .issue_1330_small()
-  res <- .issue_1330_run(.issue_1330_capped(
-    value ~ 0 + trait + latent(0 + trait | site, d = 1), dat,
-    laplace_auto_refit = FALSE
+  ## Every rank hits the iteration cap, so there is nothing to choose from.
+  res <- .issue_1330_run(tryCatch(
+    .issue_1330_capped(
+      value ~ 0 + trait + latent(0 + trait | site, d = "auto", unique = FALSE), dat
+    ),
+    gllvmTMB_select_lv_no_eligible_fit = function(e) e
   ))
-  expect_identical(
-    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 0L
-  )
+  expect_s3_class(res$fit, "gllvmTMB_select_lv_no_eligible_fit")
+  expect_identical(.issue_1330_rescues(res$msgs), 0L)
+  ## The switch is reset after the selection.
+  expect_false(isTRUE(gllvmTMB:::.gllvmTMB_zi_rescue_state$off))
 })
 
 test_that("#1330 aghq = 9 is suggested only where it can run", {

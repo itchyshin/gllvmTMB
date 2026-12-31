@@ -655,30 +655,17 @@
 ## The automatic zi_poisson AGHQ refit (#1330) is limited to models with at
 ## most 2 latent factors (#2049: no automatic refit at 3 or more) that the
 ## AGHQ engine can fit with an unasked `aghq = 9`: the latent scores are the
-## only random effects (nested AGHQ needs a number from the user). Returns
-## NULL when the fit qualifies, otherwise the reason it does not.
-.gllvmTMB_zi_poisson_aghq_block <- function(fit) {
-  d_B <- as.integer(fit$d_B %||% 0L)
-  if (!isTRUE(fit$use$rr_B) || d_B < 1L) {
-    return("the model has no unit-level latent() term")
-  }
-  if (d_B > 2L) {
-    return(paste0("the model has ", d_B, " latent factors (the limit is 2)"))
-  }
-  env <- fit$tmb_obj$env
-  if (!all(names(env$last.par)[env$random] == "z_B")) {
-    return(paste0(
-      "the model has random effects besides the latent scores ",
-      "(ordinary latent() adds them unless unique = FALSE)"
-    ))
-  }
-  data <- fit$tmb_data
-  if (isTRUE(as.integer(data$use_lv_B %||% 0L) == 1L) ||
-      isTRUE(as.integer(data$has_mi %||% 0L) == 1L) ||
-      any(as.integer(data$family_id_vec) %in% c(16L, 18L, 19L, 21L, 22L, 23L))) {
-    return("AGHQ does not support this model's families or predictors")
-  }
-  NULL
+## only random effects (nested AGHQ needs a number from the user). `env` is
+## the TMB object's environment and `data` its data list. A model that does
+## not qualify is fitted, and warned about, as if the refit did not exist.
+.gllvmTMB_zi_poisson_aghq_applies <- function(env, data, max_d = 2L) {
+  fid <- as.integer(data$family_id_vec)
+  any(fid == 17L) && !any(fid %in% c(16L, 18L, 19L, 21L, 22L, 23L)) &&
+    isTRUE(as.integer(data$use_rr_B) == 1L) &&
+    isTRUE(as.integer(data$d_B) <= max_d) &&
+    all(names(env$par)[env$random] == "z_B") &&
+    !isTRUE(as.integer(data$use_lv_B %||% 0L) == 1L) &&
+    !isTRUE(as.integer(data$has_mi %||% 0L) == 1L)
 }
 
 .gllvmTMB_warn_zi_nonconvergence <- function(health, family_id_vec,
@@ -1666,7 +1653,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                                estimator = "ml",
                                engine = "tmb",
                                warn_tweedie_pin = TRUE,
-                               warn_tweedie_boundary = TRUE) {
+                               warn_tweedie_boundary = TRUE,
+                               zi_rescue = FALSE) {
   if (!is.logical(REML) || length(REML) != 1L || is.na(REML)) {
     cli::cli_abort(c(
       "{.arg REML} must be a single {.code TRUE} or {.code FALSE} value.",
@@ -9048,6 +9036,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       random = random, REML = REML, estimator = estimator, control = control
     ), error = function(e) NULL)
   }
+  ## zi_poisson Laplace can return NaN when a trial intercept is large enough
+  ## for the inner mode solve to overflow (#1330). Where AGHQ will follow, on
+  ## request or as the automatic refit, the Laplace search is kept finite.
+  ## Every other zi_poisson fit keeps the plain surface and its results.
+  aghq_asked <- identical(control$aghq, "auto") ||
+    (is.numeric(control$aghq) && isTRUE(control$aghq >= 2))
+  zi_finite_search <- (zi_rescue || aghq_asked) &&
+    .gllvmTMB_zi_poisson_aghq_applies(
+      obj$env, tmb_data, max_d = if (aghq_asked) Inf else 2L
+    )
   run_one <- function(par_init, .obj = obj, .iter_cap = NULL, .ridge_tau = NULL) {
     ## The curvature is that of the unpenalised fitted objective only.
     use_curvature <- !is.null(gaussian_curvature) && missing(.obj) &&
@@ -9086,16 +9084,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         )
       }
     }
-    ## zi_poisson Laplace can return NaN when a trial intercept is large
-    ## enough for the inner mode solve to overflow (#1330). Keep the
-    ## Laplace optimiser on a finite surface; the returned TMB object is
-    ## unchanged. Do not wrap the AGHQ tape: a finite fallback there can
-    ## stall the continuation at the Laplace warm start.
-    use_aghq_now <- tryCatch(
-      as.integer(obj$env$data$use_aghq %||% 0L),
-      error = function(e) 0L
-    )
-    if (any(family_id_vec == 17L) && !identical(use_aghq_now, 1L)) {
+    ## Keep the Laplace search on a finite surface (see `zi_finite_search`).
+    ## Do not wrap the AGHQ tape: a finite fallback there can stall the
+    ## continuation at the Laplace warm start.
+    if (zi_finite_search &&
+        !identical(as.integer(obj$env$data$use_aghq %||% 0L), 1L)) {
       base_fn <- obj$fn
       base_gr <- obj$gr
       obj <- list(
@@ -11995,16 +11988,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       .gllvmTMB_min_random_curvature(fit$tmb_obj, fit$opt$par)
   }
   ## AGHQ fits can keep nlminb code 1 from the continuation cap even when
-  ## `aghq$converged` is TRUE, so the Laplace-degeneracy warning is only
-  ## meaningful on a Laplace return. The default zi_poisson rescue may
-  ## also replace a failed Laplace fit; defer that warning until the
-  ## caller knows which fit is returned.
-  if (!isTRUE(control$zi_defer_nonconvergence_warning) &&
-      !isTRUE(aghq_info$used)) {
+  ## `aghq$converged` is TRUE, so the Laplace warning is only meaningful on a
+  ## Laplace return. When gllvmTMB() may still replace this fit
+  ## (`zi_rescue`), it gives the warning itself if the refit fails.
+  zi_aghq_applies <- .gllvmTMB_zi_poisson_aghq_applies(fit$tmb_obj$env, fit$tmb_data)
+  if (!isTRUE(aghq_info$used) && !(zi_rescue && zi_aghq_applies)) {
     .gllvmTMB_warn_zi_nonconvergence(
       fit$fit_health, family_id_vec,
-      suggest_aghq = any(family_id_vec == 17L) &&
-        is.null(.gllvmTMB_zi_poisson_aghq_block(fit))
+      suggest_aghq = zi_aghq_applies && !isTRUE(.gllvmTMB_zi_rescue_state$off)
     )
   }
   if (structured_rho_estimated) {

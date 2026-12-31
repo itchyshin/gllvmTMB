@@ -194,3 +194,55 @@ Arms: `origin/main` 309322dd8, and that commit merged with this branch (e452af0b
   0.30 against 0.28 (14 fits, 0.2); 0.61 against 0.41 (3 fits, 0.5; largest 1.35).
 * Median zero-inflation bias stays within 0.01. No Sigma norm ratio above 2.
 * Not rescued: cell 10 reps 6, 17 and 47 (AGHQ stalled; Laplace fit returned with warnings).
+
+## Addendum, 31 December 2026: no change outside the rescue
+
+An independent review of 17efe5691 against `origin/main` 309322dd8 found that the
+branch also changed models the rescue does not cover. This replaces sections 2
+and 3 where they differ.
+
+* `select_lv()`, `latent(d = "auto")` and the `ranks` workflow switch the rescue off.
+  Before, a rescued rank could stop the choice with
+  `gllvmTMB_select_lv_mixed_engine`.
+* Models with 3 or more latent factors, ordinary `latent()`, no `latent()`, or other
+  random effects give the warnings of main again. The
+  `gllvmTMB_zi_poisson_aghq_rescue_skipped` warning is gone.
+* The finite search surface is used only where AGHQ can follow (the rescue, or a
+  requested `aghq`).
+* The `exp(eta)` cap in `src/gllvmTMB.cpp` is removed, so that file equals main. With
+  the cap, failed fits outside the rescue stopped at other points than on main.
+* The rescue message, NEWS and help now say that `logLik()` on a rescued fit is the
+  unpenalised log-likelihood at a penalised estimate.
+
+Run on Totoro, R 4.6.1, one thread per process, against main 309322dd8, on the
+campaign data (cells 10 and 11). "Identical" compares parameters, logLik, Hessian
+status, warnings and messages; for `select_lv()`, the table and choice.
+
+| | identical to main |
+|---|---|
+| ordinary `latent(d = 2)` | 100 of 100 |
+| `latent(d = 3, unique = FALSE)`, cell 10 reps 1-20 | 20 of 20 |
+| 8-iteration cap: ordinary `latent()`, no `latent()`, `indep()`, `(1 \| g)` | 4 of 4 |
+| `select_lv(d_max = 3)`, cell 10 reps 1-15, complete data | 15 of 15 |
+| the same with every 37th response missing | 15 of 15 |
+| `latent(d = "auto")`, cell 10 rep 2, missing responses | 1 of 1 |
+
+At 17efe5691, `select_lv()` refused to choose in 4 of the 15 complete and 6 of the
+15 incomplete data sets, where main chose a rank.
+
+Eligible model, `latent(d = 2, unique = FALSE)`, "converged" as in the table above:
+
+| | main | this branch |
+|---|---|---|
+| zero inflation 0.2 | 33/50 | 46/50 |
+| zero inflation 0.5 | 47/50 | 50/50 |
+| total fit seconds (0.2; 0.5) | 155; 135 | 643; 248 |
+
+The 80 fits that converged on main are unchanged (same logLik). Not converged:
+cell 10 reps 6, 13, 17 and 47. Which fits are rescued can differ between machines,
+because the failed Laplace search does not stop at a stationary point: the fixture
+(cell 10 rep 2) was not rescued on Totoro with the cap, and is without it.
+A rescued fit can still show "NaNs produced", from the standard errors of the
+replaced Laplace fit.
+
+Not run: full `devtools::test()`, `R CMD check`, pkgdown.

@@ -1053,7 +1053,8 @@ power and both ends.
   path (`latent(..., unique = FALSE)`, d <= 3). A default Laplace
   `zi_poisson()` fit that stops on the #1330 curvature spike is refitted
   with 9-node AGHQ when `laplace_auto_refit` is left on, only if d <= 2 and
-  the latent scores are the only random effects; otherwise it warns. `zi_nbinom2()`
+  the latent scores are the only random effects, and never inside rank
+  selection. Other models are fitted as before. `zi_nbinom2()`
   and `zi_binomial()` still DECLINE to a plain Laplace fit with a warning
   (`R/fit-multi.R`'s eligibility chain -- consistent with how every OTHER
   ineligible model is handled there, e.g. `multinomial()` rows; corrected

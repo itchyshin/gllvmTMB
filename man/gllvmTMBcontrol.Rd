@@ -444,8 +444,9 @@ converge, or stopped where the approximation is degenerate, is refitted
 with \code{aghq = 9}, without consulting the audit (\code{laplace_warn_thresh} and
 \code{warn_runaway} do not apply). This is limited to models with at most 2
 latent factors whose latent scores are the only random effects (e.g.
-\code{latent(..., unique = FALSE)}); any other failed fit is returned as it is,
-with a warning. Provenance is in
+\code{latent(..., unique = FALSE)}); every other model is fitted as if the
+refit did not exist. \code{\link[=select_lv]{select_lv()}} and \code{latent(d = "auto")} never use it,
+so that all ranks are compared by the same method. Provenance is in
 \code{fit$zi_poisson_aghq_rescue}, and \code{fit$aghq$converged} says whether the
 quadrature search converged. If it did not, the Laplace fit is returned.
 Setting \code{aghq}, \code{aghq_ridge}, another \code{integration} or

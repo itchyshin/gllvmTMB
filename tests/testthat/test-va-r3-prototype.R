@@ -116,7 +116,8 @@ test_that("R3 campaign truncated-NB2 seed 12 survives false convergence labels",
   ## cannot satisfy it. A failed health gate must not be presented as a fit.
   if (!identical(fit$status, "healthy") ||
       !is.finite(fit$health$best_three_objective_range) ||
-      fit$health$best_three_objective_range > 1e-6) {
+      fit$health$best_three_objective_range >
+        fit$health$agreement_tolerance_effective) {
     cat("\nVA seed-12 health diagnostics:\n")
     dput(fit$health)
     dput(lapply(fit$starts, function(x) x[c(
@@ -126,7 +127,7 @@ test_that("R3 campaign truncated-NB2 seed 12 survives false convergence labels",
     )]))
   }
   expect_identical(fit$status, "healthy")
-  expect_gte(fit$health$healthy_starts, fit$health$minimum_healthy_starts)
+  expect_identical(fit$health$healthy_starts, 4L)
   expect_gte(fit$health$strictly_converged_starts, 1L)
   expect_gte(fit$health$code_one_eligible_starts, 0L)
   expect_true(isTRUE(fit$health$consensus_has_strict_convergence))

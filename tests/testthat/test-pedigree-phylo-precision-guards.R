@@ -31,7 +31,14 @@ guard_star <- function(lengths = c(2, 2)) {
   ), class = "phylo")
 }
 
-test_that("pedigree columns must be atomic, dimensionless vectors", {
+test_that("one-dimensional array pedigree columns read as plain vectors", {
+  ped <- guard_pedigree()
+  plain <- .gllvm_standardize_pedigree(ped)
+  for (field in c("id", "dam", "sire")) ped[[field]] <- array(ped[[field]])
+  expect_identical(.gllvm_standardize_pedigree(ped), plain)
+})
+
+test_that("pedigree columns must be atomic vectors", {
   for (field in c("id", "dam", "sire")) {
     for (bad in list(list(1:2, 3:4, 5:6), matrix(1:3, ncol = 1L),
                      matrix(1:6, nrow = 3L))) {

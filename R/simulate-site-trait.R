@@ -138,7 +138,8 @@ simulate_site_trait <- function(n_sites = 50,
                     sigma2_sp = sigma2_sp, sigma2_spa = sigma2_spa)
   for (nm in names(variances)) {
     if (!is.null(variances[[nm]])) {
-      .gllvmTMB_sim_check_vector(variances[[nm]], nm, n_traits, variance = TRUE)
+      .gllvmTMB_sim_check_vector(variances[[nm]], nm, n_traits, variance = TRUE,
+                                  recycle = nm %in% c("psi_B", "psi_W"))
     }
   }
 

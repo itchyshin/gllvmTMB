@@ -57,9 +57,10 @@
   ## stringifies list elements, and turns numeric NaN/Inf into ordinary labels.
   for (field in required) {
     x <- pedigree[[field]]
-    if (!is.atomic(x) || !is.null(dim(x)) || length(x) != nrow(pedigree)) {
+    ## A one-dimensional array is a plain vector to as.character().
+    if (!is.atomic(x) || length(dim(x)) > 1L || length(x) != nrow(pedigree)) {
       cli::cli_abort(c(
-        "{.fn animal} pedigree {.field {object}} column {.field {field}} must be an atomic vector without dimensions.",
+        "{.fn animal} pedigree {.field {object}} column {.field {field}} must be an atomic vector, not a matrix or list.",
         ">" = "Supply {.field {field}} as a vector with one label per individual."
       ))
     }

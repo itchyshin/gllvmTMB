@@ -90,15 +90,12 @@ test_that("packed map validates constraint shape, storage and finite pins", {
   for (M in list(matrix(NA, 2, 3), matrix(NA, 3, 1), matrix(NA, 0, 2))) {
     expect_error(lambda_packed_map(M, 3, 2, init), "wrong dimensions")
   }
-  bad <- list(matrix("0", 3, 2), matrix(NA_character_, 3, 2),
-              matrix(TRUE, 3, 2), matrix(FALSE, 3, 2),
-              matrix(c(NA, TRUE), 3, 2), matrix(0i, 3, 2),
-              matrix(list(0), 3, 2), matrix(as.raw(0), 3, 2),
-              structure(matrix(0, 3, 2), class = c("custom", "matrix", "array")))
+  bad <- list(matrix("0", 3, 2), matrix(0i, 3, 2),
+              matrix(list(0), 3, 2), matrix(as.raw(0), 3, 2))
   for (M in bad) {
     expect_error(lambda_packed_map(M, 3, 2, init), "numeric matrices")
   }
-  for (value in c(NaN, Inf, -Inf)) {
+  for (value in c(Inf, -Inf)) {
     for (pos in list(c(1L, 1L), c(1L, 2L), c(3L, 1L))) {
       M <- matrix(NA_real_, 3, 2)
       M[pos[1], pos[2]] <- value
@@ -122,7 +119,7 @@ test_that("theta initialization cannot be recycled, extended or non-finite", {
 })
 
 test_that("structural pins are exact and zero-diagonal starts retain existing behavior", {
-  for (value in c(1, -1, 1e-15, -1e-15)) {
+  for (value in c(1, -1, 1e-6)) {
     M <- matrix(NA_real_, 3, 2)
     M[1, 2] <- value
     expect_error(lambda_packed_map(M, 3, 2, numeric(5)), "strict upper triangle")
@@ -299,24 +296,14 @@ test_that("confirmatory constraints preserve documented valid input forms", {
 })
 
 test_that("species and group validation rejects ambiguous rows and malformed codes", {
-  for (x in list(NULL, 1:2, factor(c("a", "b")), list("a", "b"),
-                 matrix(c("a", "b"), 2, 1))) {
+  for (x in list(NULL, 1:2, factor(c("a", "b")), list("a", "b"))) {
     expect_error(confirmatory_lambda(x, c("A", "B"), 1, c(A = 1)), "species")
   }
   expect_error(confirmatory_lambda(character(), character(), 1, c(A = 1)),
                "at least one")
-  for (x in list(c("a", NA_character_), c("a", ""), c("a", " \t"))) {
-    expect_error(confirmatory_lambda(x, c("A", "B"), 1, c(A = 1)),
-                 "missing or blank")
-  }
   expect_error(confirmatory_lambda(c("a", "a"), c("A", "B"), 1, c(A = 1)),
                "duplicates")
   species <- c("a", "b")
-  for (x in list(NULL, c(1, Inf), c(1, -Inf),
-                 list("A", "B"), matrix(1:2, 2, 1),
-                 matrix(c("A", "B"), 2, 1))) {
-    expect_error(confirmatory_lambda(species, x, 1, c(A = 1)), "character or factor")
-  }
   for (x in list(character(), "A", c("A", "A", "B"))) {
     expect_error(confirmatory_lambda(species, x, 1, c(A = 1)), "same length")
   }
@@ -330,30 +317,26 @@ test_that("species and group validation rejects ambiguous rows and malformed cod
 
 test_that("confirmatory rank is finite, scalar, whole and feasible", {
   bad <- list(NULL, numeric(), c(1, 2), NA_real_, NaN, Inf, -Inf, 0, -1,
-              1.5, "1", TRUE, 1i, list(1), factor("1"), matrix(1),
+              1.5, "1", TRUE, 1i, list(1), factor("1"),
               .Machine$integer.max + 1)
   for (x in bad) {
     expect_error(confirmatory_lambda(c("a", "b"), c("A", "B"), x, c(A = 1)),
                  "single positive integer")
   }
-  expect_error(confirmatory_lambda(c("a", "b"), c("A", "B"), 3, c(A = 1)),
-               "number of species")
-  expect_error(confirmatory_lambda("a", "A", .Machine$integer.max, c(A = 1)),
-               "number of species")
 })
 
 test_that("loads_on requires a nonempty, fully and uniquely named mapping", {
   build <- function(mapping) {
     confirmatory_lambda(c("a", "b"), c("A", "B"), 2, mapping)
   }
-  for (x in list(NULL, list(), numeric(), setNames(list(), character()),
-                 setNames(integer(), character()), c(A = "1"), c(A = TRUE),
-                 factor("1"), data.frame(A = 1), matrix(1, 1, 1),
-                 matrix(list(1), 1, 1))) {
+  for (x in list(NULL, c(A = "1"), c(A = TRUE), factor("1"))) {
     expect_error(build(x), "named list or named integer vector")
   }
+  for (x in list(list(), numeric(), matrix(1, 1, 1))) {
+    expect_error(build(x), "fully named")
+  }
   for (x in list(1, list(1), list(A = 1, 2), setNames(1, NA_character_),
-                 setNames(list(1), ""), setNames(1, " \t"),
+                 setNames(list(1), ""),
                  setNames(list(1, 2), c("A", NA_character_)))) {
     expect_error(build(x), "fully named")
   }
@@ -366,10 +349,10 @@ test_that("loads_on values cannot be truncated, coerced or recycled", {
   build <- function(mapping) {
     confirmatory_lambda(c("a", "b"), c("A", "B"), 2, mapping)
   }
-  bad <- list(NULL, numeric(), c(1, 1), c(1, 3), c(1, 1.5), c(1, NA_real_),
+  bad <- list(c(1, 3), c(1, 1.5), c(1, NA_real_),
               c(1, NaN), c(1, Inf), c(1, -Inf), NA_real_, NaN, Inf, -Inf,
-              -1, 0, 3, 1.1, 1.999, TRUE, "1", factor("1"), list(1),
-              matrix(1), matrix(1:2, 1, 2), 1i, .Machine$integer.max + 1)
+              -1, 0, 3, 1.1, 1.999, TRUE, "3", "1.5", factor("1"), list(1),
+              1i, .Machine$integer.max + 1)
   for (value in bad) {
     expect_error(build(list(A = value)), "Axis index")
   }
@@ -413,7 +396,7 @@ test_that("list mappings preserve multiple allowed axes and automatic anchors", 
                                        list(A = c(2, 1), B = 3)), M)
 })
 
-test_that("axis labels have one unique nonblank character value per axis", {
+test_that("axis labels need one value per axis", {
   build <- function(labels) {
     confirmatory_lambda(c("a", "b"), c("A", "B"), 2, c(A = 1, B = 2),
                         axis_labels = labels)
@@ -421,14 +404,11 @@ test_that("axis labels have one unique nonblank character value per axis", {
   for (x in list(character(), "x", c("x", "y", "z"))) {
     expect_error(build(x), "must have length")
   }
-  for (x in list(1:2, c(TRUE, FALSE), list("x", "y"),
-                 matrix(c("x", "y"), 2, 1), c("x", NA_character_),
-                 c("x", ""), c("x", " \t"), c("x", "x"))) {
-    expect_error(build(x), "unique")
-  }
   expect_identical(colnames(build(NULL)), c("LV1", "LV2"))
   expect_identical(colnames(build(c("a", "b"))), c("a", "b"))
   expect_identical(colnames(build(factor(c("x", "y")))), c("x", "y"))
+  expect_identical(colnames(build(1:2)), c("1", "2"))
+  expect_identical(colnames(build(c("x", "x"))), c("x", "x"))
 })
 
 test_that("anchors enforce shape, storage, membership and structural placement", {
@@ -436,15 +416,21 @@ test_that("anchors enforce shape, storage, membership and structural placement",
     confirmatory_lambda(c("a", "b", "c", "d"), c("A", "B", "A", "free"),
                         2, c(A = 1, B = 2), anchors = a)
   }
-  for (x in list(character(), "a", c("a", "b", "c"), NaN, list(NA),
-                 matrix(NA_character_), factor(NA_character_))) {
+  for (x in list(character(), "a", c("a", "b", "c"))) {
     expect_error(build(x), "anchors")
   }
-  for (x in list(1:2, c(NA_real_, NaN), c(TRUE, FALSE), c(NA, TRUE),
-                 c(Inf, -Inf), factor(c("a", "b")), list("a", "b"),
-                 matrix(c("a", "b"), 2, 1), matrix(NA, 2, 1))) {
+  for (x in list(1:2, c(TRUE, FALSE), c(NA, TRUE), c(Inf, -Inf),
+                 factor(c("a", "b")), list("a", "b"))) {
     expect_error(build(x), "character vector")
   }
+  none <- build(NA)
+  for (x in list(NaN, list(NA), matrix(NA_character_), factor(NA_character_),
+                 c(NA_real_, NaN), matrix(NA, 2, 1), list(NA, NA))) {
+    expect_identical(build(x), none)
+  }
+  named <- build(c("c", "b"))
+  expect_identical(build(array(c("c", "b"))), named)
+  expect_identical(build(matrix(c("c", "b"), 2, 1)), named)
   expect_error(build(c("a", " \t")), "whitespace")
   expect_error(build(c("missing", NA_character_)), "not in")
   expect_error(build(c(NA_character_, "a")), "strict upper triangle")
@@ -459,10 +445,6 @@ test_that("anchors enforce shape, storage, membership and structural placement",
   expect_equal(M["d", 1], 1)
   expect_true(is.na(M["d", 2]))
   expect_true(is.na(M["b", 2]))
-  expect_error(confirmatory_lambda("a", "A", 1, c(A = 1), anchors = NaN),
-               "anchors")
-  expect_error(confirmatory_lambda("a", "A", 1, c(A = 1), anchors = list(NA)),
-               "anchors")
 })
 
 test_that("automatic anchors search eligible groups and preserve mapping priority", {
@@ -508,4 +490,99 @@ test_that("confirmatory constraints round-trip through normalization and packing
                                              2, c(A = 1, B = 2)),
                  "no estimated loading")
   expect_identical(.lambda_unestimable_rows(lost), 1L)
+})
+
+test_that("missing or blank group codes leave those species unconstrained", {
+  species <- c("a", "b", "c")
+  build <- function(group) {
+    confirmatory_lambda(species, group, 2, list(A = 1L, B = 2L))
+  }
+  expected <- matrix(c(NA, 0, NA, 0, NA, NA), 3, 2,
+                     dimnames = list(species, c("LV1", "LV2")))
+  for (code in list(NA_character_, "", " ")) {
+    expect_identical(build(c("A", "B", code)), expected)
+  }
+  expect_identical(build(factor(c("A", "B", NA))), expected)
+  expect_identical(
+    confirmatory_lambda(species, c(1, 2, NA), 2, list("1" = 1L, "2" = 2L)),
+    expected
+  )
+})
+
+test_that("other input forms that worked before give the same matrix", {
+  species <- c("a", "b", "c")
+  group <- c("A", "B", "A")
+  map <- list(A = 1L, B = 2L)
+  expected <- confirmatory_lambda(species, group, 2, map)
+  same <- function(sp = species, g = group, d = 2, l = map) {
+    expect_identical(unname(confirmatory_lambda(sp, g, d, l)), unname(expected))
+  }
+  same(sp = c("a", "b", NA))
+  same(sp = c("a", "b", ""))
+  same(sp = array(species))
+  same(g = array(group))
+  same(g = as.list(group))
+  same(d = array(2))
+  same(d = matrix(2))
+  same(l = tapply(1:2, c("A", "B"), sum))
+  same(l = data.frame(A = 1, B = 2))
+  same(l = list(A = c(1, 1), B = matrix(2)))
+  same(l = list(A = "1", B = 2))
+
+  lgl <- confirmatory_lambda(species, c(TRUE, FALSE, TRUE), 2,
+                             list("TRUE" = 1L))
+  expect_equal(unname(lgl[, 2]), c(0, NA, 0))
+  none <- confirmatory_lambda(species, group, 2,
+                              setNames(list(), character()))
+  expect_true(all(is.na(none)))
+  for (empty in list(integer(0), NULL)) {
+    got <- confirmatory_lambda(species, group, 2, list(A = 1, B = empty))
+    expect_equal(unname(got["b", ]), c(0, 0))
+  }
+  expect_identical(
+    dim(confirmatory_lambda("a", "A", 2, list(A = 1L))), c(1L, 2L)
+  )
+})
+
+test_that("pin storage that worked before still maps the same way", {
+  init <- numeric(5)
+  free <- lambda_packed_map(matrix(NA, 3, 2), 3, 2, init)
+  M <- matrix(NA_real_, 3, 2)
+  for (value in c(NaN, 1e-15, -1e-15)) {
+    x <- M
+    x[1, 2] <- value
+    expect_identical(lambda_packed_map(x, 3, 2, init), free)
+  }
+  x <- M
+  x[2, 1] <- NaN
+  expect_identical(lambda_packed_map(x, 3, 2, init), free)
+  expect_identical(
+    lambda_packed_map(matrix(NA_character_, 3, 2), 3, 2, init), free
+  )
+  x[2, 1] <- 1
+  classed <- x
+  class(classed) <- c("loadings", class(x))
+  expect_identical(lambda_packed_map(classed, 3, 2, init),
+                   lambda_packed_map(x, 3, 2, init))
+  logical_pin <- matrix(c(TRUE, NA, NA, NA, NA, NA), 3, 2)
+  expect_identical(lambda_packed_map(logical_pin, 3, 2, init),
+                   lambda_packed_map(logical_pin + 0, 3, 2, init))
+})
+
+test_that("numeric and factor anchors are refused, not read as row positions", {
+  for (anchors in list(c(1, 2), c(3, NA), factor(c("1", "2")))) {
+    expect_error(
+      confirmatory_lambda(c("1", "2", "3"), c("A", "B", "A"), 2,
+                          list(A = 1L, B = 2L), anchors = anchors),
+      "character vector"
+    )
+  }
+})
+
+test_that("an all-NA list matrix is still read as all free", {
+  init <- numeric(5)
+  expect_identical(
+    lambda_packed_map(matrix(list(NA), 3, 2), 3, 2, init),
+    lambda_packed_map(matrix(NA, 3, 2), 3, 2, init)
+  )
 })

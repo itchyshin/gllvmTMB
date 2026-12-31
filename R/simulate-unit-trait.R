@@ -121,8 +121,12 @@ simulate_unit_trait <- function(n_units        = 50L,
 
   .gllvmTMB_sim_check_vector(sigma2_eps, "sigma2_eps", n_traits, variance = TRUE)
   if (!is.null(alpha)) .gllvmTMB_sim_check_vector(alpha, "alpha", n_traits)
-  if (!is.null(psi_B)) .gllvmTMB_sim_check_vector(psi_B, "psi_B", n_traits, variance = TRUE)
-  if (!is.null(psi_W)) .gllvmTMB_sim_check_vector(psi_W, "psi_W", n_traits, variance = TRUE)
+  if (!is.null(psi_B)) {
+    .gllvmTMB_sim_check_vector(psi_B, "psi_B", n_traits, variance = TRUE, recycle = TRUE)
+  }
+  if (!is.null(psi_W)) {
+    .gllvmTMB_sim_check_vector(psi_W, "psi_W", n_traits, variance = TRUE, recycle = TRUE)
+  }
   B <- .gllvmTMB_sim_loading(Lambda_B, "Lambda_B", n_traits)
   W <- .gllvmTMB_sim_loading(Lambda_W, "Lambda_W", n_traits)
   sd_eps <- rep_len(sqrt(sigma2_eps), n_traits)
@@ -238,9 +242,11 @@ simulate_unit_trait <- function(n_units        = 50L,
   invisible(NULL)
 }
 
-.gllvmTMB_sim_check_vector <- function(x, arg, n_traits, variance = FALSE) {
+.gllvmTMB_sim_check_vector <- function(x, arg, n_traits, variance = FALSE,
+                                       recycle = FALSE) {
   expected <- if (variance) c(1L, n_traits) else n_traits
-  if (!length(x) %in% expected) {
+  # `recycle`: any non-empty length is accepted and later passed to rep_len().
+  if (if (recycle) length(x) == 0L else !length(x) %in% expected) {
     if (variance) {
       cli::cli_abort(c(
         "{.arg {arg}} must have length 1 or {n_traits} (one value per trait).",

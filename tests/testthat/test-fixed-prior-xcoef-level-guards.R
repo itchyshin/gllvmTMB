@@ -85,7 +85,9 @@ test_that('prior scale and variance checks reject malformed scalars and overflow
                  c(1, 2), matrix(1))) {
     expect_error(make(intercept_scale = x), 'scales')
     expect_error(make(slope_scale = x), 'scales')
-    expect_error(make(additional_variance = x), 'variance')
+    if (!identical(x, matrix(1))) {
+      expect_error(make(additional_variance = x), 'variance')
+    }
   }
   expect_error(make(intercept_scale = 0), 'scales')
   expect_error(make(slope_scale = 0), 'scales')
@@ -512,4 +514,43 @@ test_that('legacy warning controls reject malformed values before touching optio
   }
   expect_null(getOption('gllvmTMB.warned_level_B'))
   expect_identical(.normalise_level('unit', arg_name = NULL), 'B')
+})
+
+test_that('an empty named Xcoef_fixed pins nothing, like NULL', {
+  empty <- .normalise_Xcoef_fixed(stats::setNames(numeric(), character()), c('a', 'b'))
+  expect_identical(empty, .normalise_Xcoef_fixed(NULL, c('a', 'b')))
+})
+
+test_that('a 1-d named array Xcoef_fixed matches the named vector', {
+  x <- tapply(c(0, 0), c('a', 'c'), sum)
+  expect_length(dim(x), 1L)
+  expect_identical(.normalise_Xcoef_fixed(x, c('a', 'b', 'c')),
+                   .normalise_Xcoef_fixed(c(a = 0, c = 0), c('a', 'b', 'c')))
+})
+
+test_that('a zero-row prior table attaches no prior', {
+  for (x in list(fp_guard_table(), fp_guard_general())) {
+    priors <- fp_guard_resolve(x[0, , drop = FALSE])
+    expect_null(priors)
+    expect_null(fp_guard_surface(priors = priors))
+    obj <- fp_guard_object()
+    expect_identical(.gllvmTMB_attach_fixed_priors(obj, priors), obj)
+  }
+})
+
+test_that('a 1 x 1 matrix additional_variance gives the scalar SDs', {
+  make <- function(v, ...) fixed_effect_priors('logit', 'a', standardized = TRUE,
+                                               additional_variance = v, ...)
+  expect_identical(make(matrix(0.5))$sd, make(0.5)$sd)
+})
+
+test_that('1-d array prior table columns, such as tapply() results, still work', {
+  plain <- fp_guard_table()
+  arrayed <- plain
+  for (nm in names(arrayed)) arrayed[[nm]] <- array(plain[[nm]], nrow(plain))
+  expect_length(dim(arrayed$sd), 1L)
+  got <- fp_guard_resolve(arrayed)
+  ref <- fp_guard_resolve(plain)
+  expect_identical(got$index, ref$index)
+  expect_identical(as.vector(got$sd), ref$sd)
 })

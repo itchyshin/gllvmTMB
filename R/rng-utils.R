@@ -14,10 +14,13 @@
   if (!length(seed)) {
     return(invisible(NULL))
   }
-  if (!is.numeric(seed) || length(seed) != 1L || !is.null(dim(seed)) ||
-      !is.finite(seed) || seed != trunc(seed) || abs(as.double(seed)) > .Machine$integer.max) {
+  ## Accept any single value `set.seed()` accepts (`"42"`, `1.5`), which it
+  ## coerces with `as.integer()`; refuse what it cannot coerce, and longer
+  ## vectors, of which it would silently use only the first element.
+  if (!is.atomic(seed) || length(seed) != 1L ||
+      is.na(suppressWarnings(as.integer(seed)))) {
     cli::cli_abort(c(
-      "{.arg seed} must be a single finite number coercible to an integer without loss.",
+      "{.arg seed} must be a single value that {.fn set.seed} can turn into an integer.",
       ">" = "Pass an integer seed such as {.code seed = 123L}, or use NULL to leave the RNG unchanged."
     ))
   }
@@ -57,8 +60,7 @@
       ))
     }
   }
-  if (!is.numeric(sd) || length(sd) != 1L || !is.null(dim(sd)) ||
-      !is.finite(sd) || sd < 0) {
+  if (!is.numeric(sd) || length(sd) != 1L || !is.finite(sd) || sd < 0) {
     cli::cli_abort(c(
       "{.arg sd} must be a single finite, non-negative jitter scale.",
       ">" = "Use a standard deviation such as {.code sd = 0.1}, or zero for no jitter."

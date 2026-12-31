@@ -234,16 +234,17 @@ lambda_packed_map <- function(constraint, n_traits, rank, theta_init) {
       ">" = "Supply one row per trait and one column per loading axis."
     ))
   ## matrix(NA, ...) is a common, valid all-free specification.
-  if (is.object(constraint) ||
-      !(is.numeric(constraint) || (is.logical(constraint) && all(is.na(constraint)))))
+  if (!(is.numeric(constraint) || is.logical(constraint) ||
+        all(is.na(constraint))))
     cli::cli_abort(c(
       "lambda_constraint entries must be numeric matrices or all-NA logical matrices.",
       ">" = "Use numeric values for pins and NA for free loadings."
     ))
-  if (any(is.nan(constraint)) || any(is.infinite(constraint)))
+  ## NaN is treated as NA (a free loading).
+  if (is.atomic(constraint) && any(is.infinite(constraint)))
     cli::cli_abort(c(
-      "lambda_constraint pins must be finite numbers or NA, not NaN or Inf.",
-      ">" = "Replace non-finite pins with finite values or ordinary NA."
+      "lambda_constraint pins must be finite numbers or NA, not Inf.",
+      ">" = "Replace infinite pins with finite values or NA."
     ))
   if (!is.numeric(theta_init) || is.object(theta_init) || !is.null(dim(theta_init)) ||
       length(theta_init) != expected || any(!is.finite(theta_init)))
@@ -263,7 +264,7 @@ lambda_packed_map <- function(constraint, n_traits, rank, theta_init) {
       if (j > i) {
         ## Structural zero: a requested 0 is already satisfied.
         ## Any other pin has no packed-theta slot (#1418).
-        if (v != 0) {
+        if (!isTRUE(all.equal(as.numeric(v), 0))) {
           unsupported_i <- c(unsupported_i, i)
           unsupported_j <- c(unsupported_j, j)
           unsupported_v <- c(unsupported_v, as.numeric(v))

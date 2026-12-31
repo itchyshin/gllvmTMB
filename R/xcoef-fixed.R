@@ -17,11 +17,11 @@
       ">" = "Fit with {.code REML = FALSE} when pinning fixed-effect coefficients."
     ))
   }
-  if (!is.numeric(Xcoef_fixed) || !is.null(dim(Xcoef_fixed)) ||
-      !length(Xcoef_fixed) || is.null(names(Xcoef_fixed))) {
+  if (!is.numeric(Xcoef_fixed) || length(dim(Xcoef_fixed)) > 1L ||
+      is.null(names(Xcoef_fixed))) {
     cli::cli_abort(c(
       "{.arg Xcoef_fixed} must be a named numeric vector.",
-      ">" = "Supply at least one expanded fixed-effect column, for example {.code c(\"traitB:x\" = 0)}, or use NULL."
+      ">" = "Use expanded fixed-effect column names, for example {.code c(\"traitB:x\" = 0)}, or NULL."
     ))
   }
   if (!is.character(x_names) || !is.null(dim(x_names)) || anyNA(x_names) ||

@@ -265,10 +265,10 @@
   }
   router$backend <- function(par) {
     if (!is.numeric(par) || !typeof(par) %in% c("integer", "double") ||
-        !is.null(dim(par)) || any(!is.finite(par))) {
+        !is.null(dim(par))) {
       cli::cli_abort(c(
-        "Exact paired-kernel optimizer parameters, including Psi, must be a finite numeric vector.",
-        ">" = "Supply a named optimizer vector without missing or infinite parameters."
+        "Exact paired-kernel optimizer parameters, including Psi, must be a numeric vector.",
+        ">" = "Supply the named optimizer vector."
       ))
     }
     psi_idx <- grep("^psi_kernel_variance", names(par))
@@ -286,13 +286,14 @@
     # Negative finite-difference probes must still be eligible for the dense
     # boundary route. Do not clip or otherwise change optimizer parameters.
     totals <- colSums(psi)
-    if (any(!is.finite(totals))) {
+    # A non-finite optimizer probe goes to the backend, which returns NaN.
+    if (all(is.finite(par)) && any(!is.finite(totals))) {
       cli::cli_abort(c(
         "Exact paired-kernel Psi sums must be finite.",
         ">" = "Rescale the variance parameters before evaluating the objective."
       ))
     }
-    if (!isTRUE(boundary_safe) && any(totals <= 1e-3)) {
+    if (!isTRUE(boundary_safe) && isTRUE(any(totals <= 1e-3))) {
       if (is.null(router$dense)) {
         candidate <- make_dense_obj()
         .gllvmTMB_exact_check_objective(candidate, "dense")

@@ -47,7 +47,7 @@ print.gllvmTMB_reportable_table <- function(x, ...) {
   }
   print_visible <- function(digits = NULL, ..., max_rows = NULL, title = NULL) {
     if (!is.null(digits) && (!is.numeric(digits) || length(digits) != 1L ||
-        !is.null(dim(digits)) || !is.finite(digits) || digits != trunc(digits) ||
+        !is.finite(digits) || digits != trunc(digits) ||
         digits < 1L || digits > 22L)) {
       cli::cli_abort(c(
         "{.arg digits} must be a single integer between 1 and 22.",

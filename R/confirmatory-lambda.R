@@ -93,7 +93,7 @@ confirmatory_lambda <- function(species,
                                 axis_labels = NULL) {
 
   ## ---- Validation ----
-  if (!is.character(species) || !is.null(dim(species)))
+  if (!is.character(species))
     cli::cli_abort(c(
       "{.code species} must be a character vector.",
       ">" = "Pass one character label per species in trait order."
@@ -104,52 +104,36 @@ confirmatory_lambda <- function(species,
       "{.code species} must have at least one element.",
       ">" = "Supply the species represented in the model."
     ))
-  if (anyNA(species) || any(!nzchar(trimws(species))))
-    cli::cli_abort(c(
-      "{.code species} must not contain missing or blank names.",
-      ">" = "Give every species a non-missing, non-blank name."
-    ))
   if (anyDuplicated(species))
     cli::cli_abort(c(
       "{.code species} must not contain duplicates.",
       ">" = "Supply each species exactly once."
     ))
 
-  if (!is.null(dim(group)) ||
-      !(is.character(group) || is.factor(group) || is.logical(group) ||
-        (is.numeric(group) && !is.object(group) && !any(is.infinite(group)))))
-    cli::cli_abort(c(
-      "{.code group} must be a character or factor vector, or a numeric vector without infinite values.",
-      ">" = "Pass one group code per species, in species order."
-    ))
   if (length(group) != n)
     cli::cli_abort(c(
       "{.code species} and {.code group} must have the same length (got {n} and {length(group)}).",
       ">" = "Supply exactly one group code for each species."
     ))
   group <- as.character(group)
+  ## A missing or blank code is in no group, so that species is left
+  ## unconstrained.
 
-  if (!.lambda_is_count(d))
+  if (!is.numeric(d) || length(d) != 1L || !is.finite(d) || d < 1 ||
+      d != floor(d) || d > .Machine$integer.max)
     cli::cli_abort(c(
       "{.code d} must be a single positive integer.",
       ">" = "Pass a finite whole number of latent axes."
     ))
-  if (d > n)
-    cli::cli_abort(c(
-      "{.code d} must not exceed the number of species.",
-      ">" = "Choose at most one latent axis per species row."
-    ))
   d <- as.integer(d)
-  .lambda_packed_size(n, d)
 
-  if ((!is.list(loads_on) && !is.numeric(loads_on)) ||
-      is.object(loads_on) || !is.null(dim(loads_on)) || length(loads_on) == 0L)
+  if (!is.list(loads_on) && !is.numeric(loads_on))
     cli::cli_abort(c(
       "{.code loads_on} must be a named list or named integer vector mapping group -> axis.",
-      ">" = "Supply at least one group-to-axis mapping, for example list(A = 1L)."
+      ">" = "Supply group-to-axis mappings, for example list(A = 1L)."
     ))
   codes <- names(loads_on)
-  if (is.null(codes) || anyNA(codes) || any(!nzchar(trimws(codes))))
+  if (is.null(codes) || anyNA(codes) || any(!nzchar(codes)))
     cli::cli_abort(c(
       "{.code loads_on} must be fully named (group codes as names).",
       ">" = "Give each mapping a non-missing, non-blank group code."
@@ -163,51 +147,40 @@ confirmatory_lambda <- function(species,
   ## and silently accepts several non-numeric representations.
   for (k in seq_along(loads_on)) {
     value <- loads_on[[k]]
+    ## An empty entry means the group loads on no axis.
+    if (is.null(value)) next
+    ## Whole numbers written as strings, e.g. list(A = "1").
+    if (is.character(value) && all(value %in% as.character(seq_len(d))))
+      value <- as.integer(value)
     ## A list entry may allow a group to load on several axes.
     ## Numeric-vector mappings naturally supply one index per group.
-    if (!is.numeric(value) || is.object(value) || !is.null(dim(value)) ||
-        length(value) == 0L || any(!is.finite(value)) ||
-        any(value < 1 | value > d | value != floor(value)) ||
-        anyDuplicated(value)) {
+    if (!is.numeric(value) || any(!is.finite(value)) ||
+        any(value < 1 | value > d | value != floor(value))) {
       grp <- codes[k]
       cli::cli_abort(c(
         "Axis index for group {.val {grp}} must be in {.code 1:{d}}.",
-        ">" = "Supply distinct, finite whole-number axis indices; use a list entry for multiple axes."
+        ">" = "Supply finite whole-number axis indices; use a list entry for multiple axes."
       ))
     }
   }
 
-  if (!is.null(axis_labels)) {
-    if (is.factor(axis_labels)) axis_labels <- as.character(axis_labels)
-    if (length(axis_labels) != d)
-      cli::cli_abort(c(
-        "{.code axis_labels} must have length {.code d} (got {length(axis_labels)}).",
-        ">" = "Supply exactly one label per latent axis."
-      ))
-    if (!is.character(axis_labels) || !is.null(dim(axis_labels)) ||
-        anyNA(axis_labels) || any(!nzchar(trimws(axis_labels))) ||
-        anyDuplicated(axis_labels))
-      cli::cli_abort(c(
-        "{.code axis_labels} must be a character vector of unique, non-missing, non-blank labels.",
-        ">" = "Give every axis a distinct character label, or use NULL for default labels."
-      ))
-  }
+  if (!is.null(axis_labels) && length(axis_labels) != d)
+    cli::cli_abort(c(
+      "{.code axis_labels} must have length {.code d} (got {length(axis_labels)}).",
+      ">" = "Supply exactly one label per latent axis."
+    ))
 
-  ## A scalar ordinary NA is the documented no-anchor sentinel. Do not let
-  ## NaN, a list, or a one-cell matrix enter through that shortcut.
-  no_anchors <- is.null(dim(anchors)) && !is.object(anchors) &&
-    (is.logical(anchors) || is.numeric(anchors) || is.character(anchors)) &&
-    length(anchors) == 1L && is.na(anchors) && !isTRUE(is.nan(anchors))
+  ## A single NA is the documented no-anchor sentinel.
+  no_anchors <- length(anchors) == 1L && is.na(anchors)
   if (!is.null(anchors) && !no_anchors) {
     if (length(anchors) != d)
       cli::cli_abort(c(
         "{.code anchors} must have length {.code d} (got {length(anchors)}).",
         ">" = "Supply one anchor per axis, NA for no anchors, or NULL for automatic anchors."
       ))
-    if (!is.null(dim(anchors)) ||
-        !(is.character(anchors) ||
-          (!is.object(anchors) && (is.logical(anchors) || is.numeric(anchors)) &&
-           all(is.na(anchors)) && !any(is.nan(anchors)))))
+    ## Factor and numeric anchors are refused: factor codes and numbers would
+    ## pick rows, not species names. An all-NA value of any type sets none.
+    if (!is.character(anchors) && !all(is.na(anchors)))
       cli::cli_abort(c(
         "{.code anchors} must be a character vector of species names or NA.",
         ">" = "Use species names and NA entries, or NULL for automatic anchors."

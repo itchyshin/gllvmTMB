@@ -118,7 +118,7 @@ test_that("intercepts, loadings and diagonal variances are dimensionally safe", 
       }
     }
     for (arg in c("psi_B", "psi_W", "sigma2_eps")) {
-      for (x in list(-1, NA_real_, Inf, c(0, -1, 1), 1:2, numeric(),
+      for (x in list(-1, NA_real_, Inf, c(0, -1, 1), numeric(),
                      "1", matrix(1))) {
         expect_error(.guard_call(fun, arg, x), arg)
       }
@@ -144,6 +144,11 @@ test_that("intercepts, loadings and diagonal variances are dimensionally safe", 
     }
   }
   expect_error(.guard_unit(sigma2_eps = 1:2), "length 1 or 3")
+  expect_error(.guard_site(sigma2_eps = 1:2), "length 1 or 3")
+  for (x in list(matrix(1, 3, 0))) {
+    expect_error(.guard_site(Lambda_B = x), "Lambda_B")
+    expect_error(.guard_site(Lambda_W = x), "Lambda_W")
+  }
   expect_error(.guard_site(sigma2_eps = NULL), "sigma2_eps")
 })
 
@@ -214,7 +219,7 @@ test_that("site phylogenetic, spatial and species variance inputs are checked", 
   for (x in list(0, -1, Inf, NaN, NA_real_, c(1, 2), "1", TRUE)) {
     expect_error(.guard_site(spatial_range = x, sigma2_spa = 1), "spatial_range")
   }
-  for (x in list(1:4, matrix(1, 1, 2), matrix(1, 2, 3), matrix(Inf, 2, 2),
+  for (x in list(1:4, data.frame(1:2, c("a", "b")), matrix(1, 1, 2), matrix(1, 2, 3), matrix(Inf, 2, 2),
                  matrix(NA_real_, 2, 2), matrix("1", 2, 2))) {
     expect_error(.guard_site(coords = x), "coords")
   }
@@ -478,9 +483,8 @@ test_that("objective and optimizer guards fail before poisoning the cached route
   for (p in list(unname(old), old[-2], .guard_par(rep(1, 5)))) {
     expect_error(obj$fn(p), "Psi parameters are missing")
   }
-  for (p in list(replace(old, 1, Inf), replace(old, 2, NA_real_),
-                 replace(old, 3, NaN), matrix(old), as.character(old))) {
-    expect_error(obj$fn(p), "finite numeric")
+  for (p in list(matrix(old), as.character(old))) {
+    expect_error(obj$fn(p), "numeric vector")
   }
   expect_error(obj$gr(c(old, beta = 1)), "length")
   expect_error(obj$he(.guard_par(rep(.Machine$double.xmax, 4))), "Psi sums")
@@ -510,4 +514,91 @@ test_that("objective and optimizer guards fail before poisoning the cached route
   expect_error(.gllvmTMB_exact_pair_backend(broken, old), "router")
   attr(broken, "gllvmTMB_exact_pair_router") <- new.env(parent = emptyenv())
   expect_error(.gllvmTMB_exact_pair_backend(broken, old), "router")
+})
+
+test_that("data.frame coords are accepted and match matrix coords", {
+  xy <- data.frame(lon = c(0.1, 0.7), lat = c(0.2, 0.9))
+  for (extra in list(list(), list(spatial_range = 1, sigma2_spa = 0.3))) {
+    a <- do.call(.guard_site, c(list(coords = xy), extra))
+    b <- do.call(.guard_site, c(list(coords = as.matrix(xy)), extra))
+    expect_identical(a$data, b$data)
+    expect_identical(a$truth, b$truth)
+    expect_identical(a$coords, xy)
+    expect_identical(a$data$lon, xy$lon[as.integer(a$data$site)])
+  }
+})
+
+test_that("1-d arrays such as tapply() results are accepted as vectors", {
+  v <- c(0.1, 0.2, 0.3)
+  a1 <- tapply(v, c("a", "b", "c"), identity)
+  expect_length(dim(a1), 1L)
+  # A named 1-d array can name the unit simulator's rows, as it did before.
+  rows <- function(sim) {
+    rownames(sim$data) <- NULL
+    sim$data
+  }
+  for (fun in list(.guard_unit, .guard_site)) {
+    for (arg in c("alpha", "psi_B", "psi_W", "sigma2_eps")) {
+      expect_identical(rows(.guard_call(fun, arg, a1)),
+                       rows(.guard_call(fun, arg, v)))
+    }
+  }
+  for (arg in c("sigma2_sp", "sigma2_phy")) {
+    expect_identical(.guard_site(Cphy = diag(3), sigma2_sp = a1)$data,
+                     .guard_site(Cphy = diag(3), sigma2_sp = v)$data)
+    expect_identical(do.call(.guard_site, c(list(Cphy = diag(3)),
+                                            stats::setNames(list(a1), arg)))$data,
+                     do.call(.guard_site, c(list(Cphy = diag(3)),
+                                            stats::setNames(list(v), arg)))$data)
+  }
+  expect_identical(.guard_site(spatial_range = 1, sigma2_spa = a1)$data,
+                   .guard_site(spatial_range = 1, sigma2_spa = v)$data)
+})
+
+test_that("psi_B and psi_W of other lengths are recycled as before", {
+  for (fun in list(.guard_unit, .guard_site)) {
+    for (arg in c("psi_B", "psi_W")) {
+      for (x in list(c(0.1, 0.4), c(0.1, 0.2, 0.3, 0.4, 0.5))) {
+        got <- .guard_call(fun, arg, x)
+        ref <- .guard_call(fun, arg, rep_len(x, 3L))
+        expect_identical(got$data, ref$data)
+        expect_identical(got$truth[[arg]], rep_len(x, 3L))
+      }
+    }
+  }
+})
+
+test_that("loading matrices keep their previously accepted ranks", {
+  wide <- matrix(seq(0.1, 1.2, 0.1), 3, 4)
+  for (fun in list(.guard_unit, .guard_site)) {
+    for (arg in c("Lambda_B", "Lambda_W")) {
+      sim <- .guard_call(fun, arg, wide)
+      expect_identical(sim$truth[[arg]], wide)
+      expect_true(all(is.finite(sim$data$value)))
+    }
+  }
+  # Zero columns worked in simulate_unit_trait() only; it adds no draws.
+  none <- matrix(0, 3, 0)
+  expect_identical(.guard_unit(Lambda_B = none, Lambda_W = none)$data,
+                   .guard_unit()$data)
+})
+
+test_that("data.frame beta and Cphy are accepted and match matrices", {
+  beta <- matrix(c(0.1, 0.2, 0.3), 3, 1)
+  C <- diag(3)
+  C[1, 2] <- C[2, 1] <- 0.5
+  a <- .guard_site(beta = as.data.frame(beta), Cphy = as.data.frame(C))
+  b <- .guard_site(beta = beta, Cphy = C)
+  expect_identical(a$data, b$data)
+  expect_identical(a$truth$beta, as.data.frame(beta))
+  expect_identical(a$Cphy, as.data.frame(C))
+})
+
+test_that("non-finite optimizer probes reach the backend instead of aborting", {
+  obj <- .guard_route()
+  old <- attr(obj, "gllvmTMB_exact_pair_router")$last_par
+  for (p in list(replace(old, 1, Inf), replace(old, 2, NA_real_),
+                 replace(old, 3, NaN))) {
+    expect_no_error(obj$fn(p))
+  }
 })

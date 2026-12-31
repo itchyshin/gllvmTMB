@@ -69,7 +69,7 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
     cli::cli_abort(c("Intercept and slope scales must be finite positive scalars.",
                    ">" = "Choose one finite positive number for each scale."))
   }
-  if (!is.numeric(additional_variance) || !is.null(dim(additional_variance)) ||
+  if (!is.numeric(additional_variance) ||
       length(additional_variance) != 1L || !is.finite(additional_variance) ||
       additional_variance < 0) {
     cli::cli_abort(c("Additional variance must be a finite nonnegative scalar.",
@@ -147,7 +147,7 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
   ## A table without rows sets no prior, as NULL does.
   if (!nrow(priors)) return(NULL)
   if (any(!vapply(priors, function(x)
-      is.null(dim(x)) && length(x) == nrow(priors), logical(1)))) {
+      length(dim(x)) <= 1L && length(x) == nrow(priors), logical(1)))) {
     cli::cli_abort(c(
       "The fixed-effect prior table must have one value per column per row.",
       ">" = "Supply a data.frame of vector columns, or use NULL for no priors."

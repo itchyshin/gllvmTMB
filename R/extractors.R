@@ -54,7 +54,7 @@ extract_Sigma_B <- function(fit) {
   if (is.null(x) || identical(x, choices)) {
     return(choices[[1L]])
   }
-  if (is.character(x) && is.null(dim(x)) && length(x) == 1L && !is.na(x)) {
+  if (is.character(x) && length(x) == 1L && !is.na(x)) {
     index <- pmatch(x, choices)
     if (!is.na(index)) {
       return(choices[[index]])

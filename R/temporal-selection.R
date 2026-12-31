@@ -67,9 +67,9 @@ compare_temporal <- function(...) {
   ## Response values alone cannot distinguish reordered observations with
   ## ties. Compare the series, time, replicate and trait of each row where the
   ## fitted data have matching size. Row names are arbitrary, so ignore them.
-  ## Two fits may use different columns (time as occasion or as day, series
-  ## under other labels): then compare the order of times within each series,
-  ## or which rows share a label, rather than the values themselves.
+  ## Times are compared by their order within each series, so a rescaled or
+  ## recoded time column still matches. Two fits may also use different columns
+  ## (series under other labels): then compare which rows share a label.
   column_names <- function(x) {
     temporal <- x[["temporal"]]
     list(trait = x[["trait_col"]], series = temporal[["series_col"]],
@@ -96,7 +96,7 @@ compare_temporal <- function(...) {
       for (j in seq_len(i - 1L)) {
         left <- column_names(fits[[j]])[[role]]
         right <- column_names(fits[[i]])[[role]]
-        if (identical(left, right)) {
+        if (identical(left, right) && role != "time") {
           a <- row_values(fits[[j]], responses[[j]], left)
           b <- row_values(fits[[i]], responses[[i]], right)
           if (!is.null(a)) a <- as.character(a)

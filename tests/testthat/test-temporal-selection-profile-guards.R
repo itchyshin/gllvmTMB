@@ -101,6 +101,11 @@ test_that("comparison validates fitted rows and optimizer diagnostics before AIC
   other <- fit
   other$tmb_data$y <- matrix(fit$tmb_data$y, ncol = 1L)
   expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
+  # Row names are not data: renamed rows and named responses are accepted.
+  other <- fit
+  row.names(other$data) <- c("r1", "r2", "r3")
+  other$tmb_data$y <- c(x = 1, y = 2, z = 3)
+  expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
   other <- fit
   rownames(other$data) <- c("r1", "r2", "r3")
   names(other$tmb_data$y) <- c("r1", "r2", "r3")
@@ -299,9 +304,21 @@ test_that("temporal formula parsing retains positional and named validation", {
     "replicate")
   expect_error(.parse_temporal_latent_formula(
     y ~ temporal_indep(1 + trait | series, occasion), d), "trait-intercept")
-  d$occasion <- matrix(d$occasion, ncol = 1L)
+  # A one-column matrix or 1-d array of occasions is read as a vector.
+  want <- .parse_temporal_latent_formula(
+    y ~ temporal_indep(0 + trait | series, occasion), d)
+  for (shaped in list(matrix(d$occasion, ncol = 1L), array(d$occasion))) {
+    x <- d
+    x$occasion <- shaped
+    got <- .parse_temporal_latent_formula(
+      y ~ temporal_indep(0 + trait | series, occasion), x)
+    expect_identical(got$spec, want$spec)
+    expect_identical(got$data$occasion, shaped)
+  }
+  x <- d
+  x$occasion <- cbind(d$occasion, d$occasion)
   expect_error(.parse_temporal_latent_formula(
-    y ~ temporal_indep(0 + trait | series, occasion), d), "finite numeric")
+    y ~ temporal_indep(0 + trait | series, occasion), x), "finite numeric")
 })
 
 test_that("loading sign is stable for rank-one matrices, vectors and ties", {
@@ -444,4 +461,58 @@ test_that("iid inference guard preserves its refusal class and invisible pass-th
     expect_false(result$visible)
     expect_identical(result$value, object)
   }
+})
+
+test_that("comparison matches observations by series, occasion and trait", {
+  testthat::local_mocked_bindings(
+    .gllvmTMB_predict_unhandled_re_tiers = function(object, handled) character(),
+    .temporal_selection_aic = function(x) 26,
+    .package = "gllvmTMB"
+  )
+  fit <- temporal_guard_mock()
+  fit$temporal$series_col <- "series"
+  fit$temporal$time_col <- "occasion"
+  fit$data$series <- "s1"
+  fit$data$occasion <- 1:3
+  fit$data$trait <- factor(c("a", "a", "a"))
+  fit$tmb_data$y <- c(1, 1, 1)
+  accepted <- function(other) {
+    expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
+  }
+  other <- fit
+  row.names(other$data) <- c("x", "y", "z")
+  accepted(other)
+  other$data$occasion <- c(10, 20, 30)
+  accepted(other)
+  other$data$series <- factor(other$data$series)
+  accepted(other)
+  other <- fit
+  other$data$occasion <- c(2L, 1L, 3L)
+  expect_error(compare_temporal(a = fit, b = other), "identical response")
+  other <- fit
+  other$data$series <- "s2"
+  expect_error(compare_temporal(a = fit, b = other), "identical response")
+})
+
+test_that("renamed rows and matrix occasions compare as before", {
+  d <- expand.grid(series = c("a", "b", "c"), occasion = 1:4,
+    trait = c("t1", "t2", "t3"), KEEP.OUT.ATTRS = FALSE)
+  set.seed(260911L)
+  d$value <- stats::rnorm(nrow(d))
+  fit <- function(data, structure) {
+    form <- stats::as.formula(sprintf(paste0(
+      "value ~ 0 + trait + temporal_indep(0 + trait | series, ",
+      "time = occasion, structure = '%s')"), structure))
+    suppressWarnings(gllvmTMB(form, data = data, unit = "series",
+      family = gaussian(), silent = TRUE,
+      control = gllvmTMBcontrol(se = FALSE)))
+  }
+  ar1 <- fit(d, "ar1")
+  want <- compare_temporal(ar1 = ar1, ou = fit(d, "ou"))
+  renamed <- d
+  row.names(renamed) <- paste0("row", seq_len(nrow(renamed)))
+  expect_equal(compare_temporal(ar1 = ar1, ou = fit(renamed, "ou")), want)
+  shaped <- d
+  shaped$occasion <- matrix(d$occasion, ncol = 1L)
+  expect_equal(compare_temporal(ar1 = fit(shaped, "ar1"), ou = fit(d, "ou")), want)
 })

@@ -41,7 +41,7 @@ testthat::test_that('extractor fit checks reject unrelated objects and retain su
 
 testthat::test_that('extractor argument choices are scalar and retain unambiguous abbreviations', {
   fit <- guard_fit()
-  for (bad in list(NA_character_, character(), '', 'invalid', 1, TRUE, c('x', 'y'), matrix('unit'))) {
+  for (bad in list(NA_character_, character(), '', 'invalid', 1, TRUE, c('x', 'y'))) {
     testthat::expect_error(gllvmTMB:::.extract_Sigma_legacy_payload(fit, bad), 'level')
     testthat::expect_error(gllvmTMB::extract_ICC_site(fit, link_residual = bad), 'link_residual')
     testthat::expect_error(gllvmTMB::extract_ordination(fit, level = bad), 'level')
@@ -58,6 +58,10 @@ testthat::test_that('extractor argument choices are scalar and retain unambiguou
   testthat::expect_identical(gllvmTMB:::.extractor_choice(c('auto', 'none'), c('auto', 'none'), 'link_residual'), 'auto')
   testthat::expect_identical(gllvmTMB:::.extractor_choice('au', c('auto', 'none'), 'link_residual'), 'auto')
   testthat::expect_identical(gllvmTMB:::.extractor_choice('unit', c('unit', 'unit_obs'), 'level'), 'unit')
+  ## match.arg() accepts 1-d arrays and 1 x 1 matrices; so do the extractors.
+  for (ok in list(array('unit'), matrix('unit'))) {
+    testthat::expect_equal(c(gllvmTMB:::.extractor_choice(ok, c('unit', 'unit_obs'), 'level')), 'unit')
+  }
   testthat::expect_error(gllvmTMB:::.extractor_choice('u', c('unit', 'unit_obs'), 'level'), 'level')
   testthat::expect_null(gllvmTMB::extract_communality(fit))
   testthat::expect_null(gllvmTMB::extract_ordination(fit))
@@ -108,7 +112,8 @@ testthat::test_that('legacy covariance wrappers preserve names, null tiers and u
     payload$R <- bad
     testthat::expect_error(gllvmTMB::extract_Sigma_W(fit), 'correlation matrix')
   }
-  payload$R <- matrix(NaN, 2, 2)
+  payload <- list(Sigma = diag(c(Inf, NaN)), R = matrix(Inf, 2, 2))
+  testthat::expect_identical(gllvmTMB::extract_Sigma_B(fit)$Sigma_B, payload$Sigma)
   testthat::expect_identical(gllvmTMB::extract_Sigma_W(fit)$R_W, payload$R)
   payload <- list(R = diag(2))
   testthat::expect_error(gllvmTMB::extract_Sigma_B(fit), 'Sigma')
@@ -278,7 +283,7 @@ testthat::test_that('reportable tables validate input and keep provenance out of
 
 testthat::test_that('reportable print options reject malformed scalar values before printing', {
   x <- gllvmTMB:::.reportable_table(data.frame(x = 1.234))
-  for (bad in list('3', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -1, 1.5, c(1, 2), matrix(1))) {
+  for (bad in list('3', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -1, 1.5, c(1, 2))) {
     testthat::expect_error(guard_capture_table(x, digits = bad), 'digits')
     if (!identical(bad, Inf)) {
       testthat::expect_error(guard_capture_table(x, max_rows = bad), 'max_rows')
@@ -292,13 +297,24 @@ testthat::test_that('reportable print options reject malformed scalar values bef
   }
   testthat::expect_true(length(guard_capture_table(x, digits = 1)) > 0L)
   testthat::expect_true(length(guard_capture_table(x, digits = 22)) > 0L)
+  for (ok in list(array(3), matrix(3))) {
+    testthat::expect_identical(guard_capture_table(x, digits = ok), guard_capture_table(x, digits = 3))
+  }
 })
 
 testthat::test_that('local seeds validate before mutation and restore RNG state even on error', {
   gllvmTMB:::.gllvmTMB_local_seed(812L)
   previous <- .Random.seed
-  for (bad in list('1', TRUE, FALSE, factor('1'), list(1), NA_integer_, NA_real_, NaN, Inf, -Inf, 1.5, -1.5, 2^31, -2^31, c(1, 2), matrix(1))) {
+  for (bad in list('a', list(1), NA_integer_, NA_real_, NaN, Inf, -Inf, 2^31, -2^31, c(1, 2))) {
     testthat::expect_error(guard_seed_draw(bad), 'seed')
+    testthat::expect_identical(.Random.seed, previous)
+  }
+  ## Values set.seed() accepts give the stream set.seed() gives.
+  for (ok in list('42', '1.5', 1.5, -1.5, TRUE, FALSE, factor('5'), matrix(1))) {
+    set.seed(ok)
+    expected <- stats::runif(4)
+    assign('.Random.seed', previous, envir = globalenv())
+    testthat::expect_identical(guard_seed_draw(ok), expected)
     testthat::expect_identical(.Random.seed, previous)
   }
   testthat::expect_identical(guard_seed_draw(42L), guard_seed_draw(42))
@@ -340,7 +356,7 @@ testthat::test_that('jitter counts and scale are guarded and deterministic', {
   for (bad in c(-1, -Inf)) testthat::expect_error(jitter(2, bad, 0.1), 'len')
   testthat::expect_identical(jitter(-1, 2, 0.1), list())
   testthat::expect_identical(jitter(0L, 2, sd = NULL), list())
-  for (bad in list(NULL, '1', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -0.1, c(1, 2), matrix(1))) {
+  for (bad in list(NULL, '1', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -0.1, c(1, 2))) {
     testthat::expect_error(jitter(2, 3, bad), 'sd')
   }
   testthat::expect_error(jitter(1, 2, 1, seed = 'bad'), 'seed')
@@ -361,4 +377,33 @@ testthat::test_that('jitter counts and scale are guarded and deterministic', {
   }
   testthat::expect_identical(offsets, expected())
   testthat::expect_identical(.Random.seed, previous)
+})
+
+testthat::test_that('a plain control list still fits', {
+  set.seed(2243)
+  d <- expand.grid(unit = factor(1:20), trait = factor(c('a', 'b', 'c')), rep = 1:3)
+  d$obs <- factor(paste(d$unit, d$rep))
+  d$value <- stats::rnorm(nrow(d))
+  fit <- function(control) {
+    suppressMessages(suppressWarnings(gllvmTMB::gllvmTMB(
+      value ~ 0 + trait + indep(0 + trait | unit) + indep(0 + trait | obs),
+      data = d, trait = 'trait', unit = 'unit', unit_obs = 'obs', control = control
+    )))
+  }
+  empty <- fit(list())
+  one <- fit(gllvmTMB::gllvmTMBcontrol(n_init = 1L))
+  testthat::expect_equal(empty$opt$objective, one$opt$objective, tolerance = 1e-6)
+  boxed <- fit(list(n_init = 2, init_jitter = array(0.1)))
+  testthat::expect_equal(boxed$opt$objective, one$opt$objective, tolerance = 1e-6)
+  testthat::expect_identical(
+    gllvmTMB::extract_communality(empty, level = array('unit'), method = array('wald')),
+    gllvmTMB::extract_communality(empty)
+  )
+
+  ## A non-finite entry in the report does not stop summary() or the ICC.
+  empty$report$sd_B[1] <- NaN
+  s <- summary(empty)
+  testthat::expect_true(is.nan(s$Sigma_B$Sigma_B[1, 1]))
+  testthat::expect_true(is.na(s$ICC_site[[1]]))
+  testthat::expect_true(all(is.finite(s$ICC_site[-1])))
 })

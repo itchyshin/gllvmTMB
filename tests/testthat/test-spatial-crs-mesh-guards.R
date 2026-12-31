@@ -9,8 +9,7 @@ test_that("get_crs rejects empty data and malformed coordinate names", {
     NULL, character(), "longitude", c("longitude", "latitude", "extra"),
     c("longitude", "longitude"), c(NA_character_, "latitude"),
     c("longitude", NA_character_), c("", "latitude"),
-    c("longitude", ""), c("longitude", "missing"), 1:2,
-    matrix(c("longitude", "latitude"), nrow = 1L)
+    c("longitude", ""), c("longitude", "missing"), 1:2
   )
   for (nm in invalid_names) {
     expect_error(get_crs(d, nm), "ll_names")
@@ -116,7 +115,7 @@ test_that("add_utm_columns rejects malformed data and output names", {
   for (nm in list(
     NULL, character(), "X", c("X", "Y", "Z"), c("X", "X"),
     c(NA_character_, "Y"), c("X", NA_character_), c("", "Y"),
-    c("X", ""), 1:2, matrix(c("X", "Y"), nrow = 1L)
+    c("X", ""), 1:2
   )) {
     expect_error(add_utm_columns(d, utm_names = nm), "utm_names")
   }
@@ -195,7 +194,7 @@ test_that("mesh coordinates reject empty data and ambiguous or invalid names", {
   for (nm in list(
     NULL, character(), "x", c("x", "y", "z"), c("x", "x"),
     c("", "y"), c("x", ""), c(NA_character_, "y"),
-    c("x", NA_character_), 1:2, matrix(xy, nrow = 1L)
+    c("x", NA_character_), 1:2
   )) {
     expect_error(make_mesh(d, nm, cutoff = 0), "xy_cols")
   }
@@ -256,8 +255,7 @@ test_that("mesh row labels require an unambiguous scalar column name", {
   expect_null(labels(d))
   expect_identical(labels(d, "id"), letters[1:3])
   for (id in list(
-    NA_character_, "", character(), c("id", "x"), 1L,
-    factor("id"), matrix("id", nrow = 1L)
+    NA_character_, "", character(), c("id", "x"), 1L, factor("id")
   )) {
     expect_error(make_mesh(d, c("x", "y"), cutoff = 0, id_col = id), "id_col")
   }
@@ -283,7 +281,7 @@ test_that("mesh row labels reject missing, empty, duplicate, and shaped values",
   expect_error(labels(x, "id"), "uniquely")
   x$id <- I(matrix(1:6, nrow = 3L))
   expect_error(labels(x, "id"), "one label")
-  x$id <- I(list("a", "b", "c"))
+  x$id <- I(list("a", c("b", "c"), "d"))
   expect_error(labels(x, "id"), "one label")
   d$id <- factor(letters[1:3])
   expect_identical(labels(d, "id"), letters[1:3])
@@ -296,7 +294,7 @@ test_that("mesh scalar and count helpers guard non-finite values and overflow", 
   count <- gllvmTMB:::.gllvm_validate_count
   for (bad in list(
     NULL, numeric(), c(1, 2), NA_real_, NaN, Inf, -Inf,
-    TRUE, "1", list(1), matrix(1, nrow = 1L)
+    TRUE, "1", list(1)
   )) {
     expect_error(scalar(bad, "cutoff"), "finite number")
     expect_error(count(bad, "n_knots"), "finite number")
@@ -317,7 +315,7 @@ test_that("make_mesh validates active numerical controls before construction", {
   d <- expand.grid(x = 0:2, y = 0:2)
   xy <- c("x", "y")
   never <- function(...) stop("constructor must not run")
-  for (bad in list(Inf, -Inf, NaN, NA_real_, numeric(), c(1, 2), "1")) {
+  for (bad in list(Inf, -Inf, NaN, NA_real_, numeric(), c(1, 2), "a")) {
     expect_error(
       make_mesh(d, xy, cutoff = bad, fmesher_func = never),
       "cutoff"
@@ -499,7 +497,7 @@ test_that("mesh normalization rejects malformed metadata and underlying meshes",
   expect_identical(normalize(native), native)
   for (bad in list(
     c("x", "x"), c(NA_character_, "y"), c("", "y"),
-    c("x", ""), character(), matrix(c("x", "y"), nrow = 1L)
+    c("x", ""), character()
   )) {
     x <- native
     x$xy_cols <- bad
@@ -560,7 +558,7 @@ test_that("labelled meshes preserve repeated locations and reject malformed labe
   normalize <- gllvmTMB:::.gllvm_normalize_mesh
   expect_identical(normalize(mesh), mesh)
   for (bad in list(
-    NULL, NA_character_, "", c("id", "x"), matrix("id", nrow = 1L)
+    NULL, NA_character_, "", c("id", "x")
   )) {
     x <- mesh
     x$id_col <- bad
@@ -637,4 +635,107 @@ test_that("legacy normalization can be silent and preserves native error classes
     gllvmTMB:::.gllvm_normalize_mesh(x),
     class = "gllvmTMB_mesh_locations_outside"
   )
+})
+
+test_that("one-column matrix, 1-d array and data frame coordinates are accepted", {
+  skip_if_not_installed("fmesher")
+  set.seed(1)
+  d <- data.frame(x = runif(40), y = runif(40))
+  xy <- c("x", "y")
+  scaled <- d
+  scaled$x <- scale(d$x)
+  scaled$y <- scale(d$y)
+  plain <- data.frame(x = as.vector(scaled$x), y = as.vector(scaled$y))
+  one_d <- d
+  one_d$x <- array(d$x)
+  nested <- d
+  nested$x <- d["x"]
+  cases <- list(list(scaled, plain), list(one_d, d), list(nested, d))
+  for (case in cases) {
+    got <- make_mesh(case[[1L]], xy, cutoff = 0.1)
+    want <- make_mesh(case[[2L]], xy, cutoff = 0.1)
+    expect_identical(got$loc_xy, want$loc_xy)
+    expect_identical(got$A_st, want$A_st)
+    expect_identical(got$spde, want$spde)
+  }
+})
+
+test_that("one-column matrix longitude and latitude are accepted", {
+  skip_if_not_installed("sf")
+  skip_if(is.na(suppressWarnings(sf::st_crs(4326)$wkt)), "PROJ database unavailable")
+  d <- data.frame(longitude = c(-123, -122), latitude = c(49, 50))
+  m <- d
+  m$longitude <- matrix(d$longitude, dimnames = list(NULL, "lon"))
+  m$latitude <- array(d$latitude)
+  expect_identical(suppressMessages(get_crs(m)), suppressMessages(get_crs(d)))
+  got <- suppressMessages(add_utm_columns(m))
+  want <- suppressMessages(add_utm_columns(d))
+  expect_identical(got[c("X", "Y")], want[c("X", "Y")])
+})
+
+test_that("k-means accepts seed = NULL and other seeds set.seed() reads", {
+  skip_if_not_installed("fmesher")
+  set.seed(1)
+  d <- data.frame(x = runif(40), y = runif(40))
+  fit <- function(seed) {
+    make_mesh(d, c("x", "y"), type = "kmeans", n_knots = 10, seed = seed)
+  }
+  unseeded <- fit(NULL)
+  expect_s3_class(unseeded, "gllvmTMBmesh")
+  expect_identical(nrow(unseeded$loc_centers), 10L)
+  expect_identical(fit("7")$loc_centers, fit(7)$loc_centers)
+  expect_identical(fit(TRUE)$loc_centers, fit(1)$loc_centers)
+})
+
+test_that("shaped scalars, names and labels give the same mesh as plain ones", {
+  skip_if_not_installed("fmesher")
+  set.seed(1)
+  d <- data.frame(x = runif(40), y = runif(40), id = paste0("s", 1:40))
+  xy <- c("x", "y")
+  plain <- make_mesh(d, xy, cutoff = 0.1, id_col = "id")
+  same <- function(got) {
+    expect_identical(got$A_st, plain$A_st)
+    expect_identical(got$row_labels, plain$row_labels)
+  }
+  same(make_mesh(d, xy, cutoff = matrix(0.1), id_col = "id"))
+  same(make_mesh(d, array(xy), cutoff = array(0.1), id_col = array("id")))
+  same(make_mesh(d, matrix(xy, nrow = 1L), cutoff = 0.1, id_col = "id"))
+  for (labels in list(matrix(d$id), array(d$id), I(as.list(d$id)))) {
+    x <- d
+    x$id <- labels
+    same(make_mesh(x, xy, cutoff = 0.1, id_col = "id"))
+  }
+  expect_identical(
+    make_mesh(d, xy, type = "kmeans", n_knots = array(10))$loc_centers,
+    make_mesh(d, xy, type = "kmeans", n_knots = 10)$loc_centers
+  )
+  ll <- data.frame(longitude = c(-123, -122), latitude = c(49, 50))
+  expect_identical(
+    suppressMessages(get_crs(ll, array(c("longitude", "latitude")))),
+    32610
+  )
+})
+
+test_that("units coordinate columns give the same mesh as plain numbers", {
+  skip_if_not_installed("fmesher")
+  skip_if_not_installed("units")
+  set.seed(1)
+  d <- data.frame(x = runif(40), y = runif(40))
+  u <- d
+  u$x <- units::set_units(d$x, "km", mode = "standard")
+  u$y <- units::set_units(d$y, "km", mode = "standard")
+  got <- make_mesh(u, c("x", "y"), cutoff = 0.1)
+  want <- make_mesh(d, c("x", "y"), cutoff = 0.1)
+  expect_identical(got$loc_xy, want$loc_xy)
+  expect_identical(got$A_st, want$A_st)
+})
+
+test_that("an integer cutoff is applied like the same number", {
+  skip_if_not_installed("fmesher")
+  set.seed(1)
+  d <- data.frame(x = runif(60, 0, 100), y = runif(60, 0, 100))
+  got <- make_mesh(d, c("x", "y"), cutoff = 10L)
+  want <- make_mesh(d, c("x", "y"), cutoff = 10)
+  expect_identical(got$mesh$n, want$mesh$n)
+  expect_identical(got$A_st, want$A_st)
 })

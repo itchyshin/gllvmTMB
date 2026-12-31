@@ -110,7 +110,11 @@ make_mesh <- function(
     n_knots <- .gllvm_validate_count(n_knots, "n_knots")
   }
   if (is.null(mesh)) {
-    if (identical(type, "kmeans") && !is.null(seed)) {
+    # NULL (unseeded centres) and single values that set.seed() can read as an
+    # integer are passed to set.seed() unchanged.
+    coercible <- (is.character(seed) || is.logical(seed)) &&
+      length(seed) == 1L && !is.na(suppressWarnings(as.integer(seed)))
+    if (identical(type, "kmeans") && !is.null(seed) && !coercible) {
       seed <- .gllvm_validate_scalar(seed, "seed")
       max_int <- .Machine$integer.max
       if (abs(trunc(seed)) > max_int) {
@@ -190,8 +194,7 @@ make_mesh <- function(
 }
 
 .gllvm_validate_scalar <- function(x, argument, lower = -Inf, strict = FALSE) {
-  valid <- is.numeric(x) && is.null(dim(x)) && length(x) == 1L &&
-    !is.na(x) && is.finite(x)
+  valid <- is.numeric(x) && length(x) == 1L && !is.na(x) && is.finite(x)
   if (valid) {
     valid <- if (strict) x > lower else x >= lower
   }
@@ -253,18 +256,23 @@ make_mesh <- function(
       ">" = "Check {.arg xy_cols} points at the right columns, and drop or impute rows with NA/Inf coordinates first."
     ))
   }
-  loc_xy <- cbind(as.vector(data[[xy_cols[[1L]]]]), as.vector(data[[xy_cols[[2L]]]]))
+  # A units column (e.g. from units::set_units()) is used as its plain numbers.
+  loc_xy <- do.call(cbind, lapply(xy_cols, function(column) {
+    x <- .gllvm_coordinate_vector(data, column)
+    if (inherits(x, "units")) x <- as.vector(unclass(x))
+    x
+  }))
   # Match as.matrix.data.frame(): retain explicit, but not automatic, row names.
   rows <- if (.row_names_info(data, type = 1L) > 0L) row.names(data) else NULL
-  dimnames(loc_xy) <- list(rows, unname(xy_cols))
+  dimnames(loc_xy) <- list(rows, as.vector(xy_cols))
   storage.mode(loc_xy) <- "double"
   loc_xy
 }
 
 .gllvm_mesh_row_labels <- function(data, id_col = NULL) {
   if (is.null(id_col)) return(NULL)
-  if (!is.character(id_col) || !is.null(dim(id_col)) ||
-      length(id_col) != 1L || is.na(id_col) || !nzchar(id_col)) {
+  if (!is.character(id_col) || length(id_col) != 1L || is.na(id_col) ||
+      !nzchar(id_col)) {
     cli::cli_abort(c(
       "{.arg id_col} must be `NULL` or one non-empty column name.",
       ">" = "Omit {.arg id_col}, or pass a single existing column name as a string."
@@ -276,8 +284,13 @@ make_mesh <- function(
       ">" = "Check that {.arg id_col} occurs exactly once in {.code names(data)}."
     ))
   }
+  # A one-column matrix, 1-d array, or list of single values is one label per row.
   values <- data[[id_col]]
-  if (!is.atomic(values) || !is.null(dim(values)) ||
+  if (is.list(values) && !is.data.frame(values) &&
+      all(lengths(values) == 1L) && all(vapply(values, is.atomic, logical(1)))) {
+    values <- as.character(values)
+  }
+  if (!is.atomic(values) || NCOL(values) != 1L ||
       length(values) != nrow(data)) {
     cli::cli_abort(c(
       "{.arg id_col} must contain one label per projection row.",
@@ -500,7 +513,7 @@ make_mesh <- function(
   }
   has_id <- !is.null(mesh$id_col) || !is.null(mesh$row_labels)
   if (has_id) {
-    if (!is.character(mesh$id_col) || !is.null(dim(mesh$id_col)) ||
+    if (!is.character(mesh$id_col) ||
         length(mesh$id_col) != 1L || is.na(mesh$id_col) ||
         !nzchar(mesh$id_col) || !is.character(mesh$row_labels) ||
         !is.null(dim(mesh$row_labels)) ||

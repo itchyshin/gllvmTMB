@@ -350,7 +350,7 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
           !anyNA(data[[series_name]]) &&
           all(vapply(c(as.character(time_name), xy_cols), function(nm) {
             x <- data[[nm]]
-            is.numeric(x) && is.null(dim(x)) && all(is.finite(x))
+            is.numeric(x) && NCOL(x) == 1L && all(is.finite(x))
           }, logical(1L)))) {
         state_key <- interaction(data[[series_name]], data[[as.character(time_name)]],
           drop = TRUE, lex.order = TRUE)
@@ -439,10 +439,17 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
     missing_cols <- setdiff(c(series, time, trait_col), names(data))
     .temporal_abort("Temporal data are missing column(s): {.field {missing_cols}}.")
   }
-  if (!is.numeric(data[[time]]) || !is.null(dim(data[[time]])) || any(!is.finite(data[[time]]))) {
+  ## A one-column matrix (e.g. from scale()) or 1-d array is one occasion per
+  ## row. The checks below use it as a vector; `data` itself is not changed.
+  occasion <- data[[time]]
+  if (!is.null(dim(occasion)) && length(dim(occasion)) <= 2L &&
+      NCOL(occasion) == 1L) {
+    occasion <- as.vector(occasion)
+  }
+  if (!is.numeric(occasion) || !is.null(dim(occasion)) || any(!is.finite(occasion))) {
     .temporal_abort("{.arg time} must contain finite numeric occasions.")
   }
-  if (identical(structure_name, "ar1") && any(data[[time]] != floor(data[[time]]))) {
+  if (identical(structure_name, "ar1") && any(occasion != floor(occasion))) {
     .temporal_abort("AR1 {.arg time} must contain finite integer-valued occasions.")
   }
   if (anyNA(data[[series]]) || anyNA(data[[trait_col]])) {
@@ -452,21 +459,21 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
   if (length(traits) < 3L) {
     .temporal_abort("{.fn {marker_name}} requires at least three traits.")
   }
-  times_by_series <- split(data[[time]], as.character(data[[series]]))
+  times_by_series <- split(occasion, as.character(data[[series]]))
   for (x in times_by_series) {
     occasions <- sort(unique(as.numeric(x)))
     if (length(occasions) < 3L || any(diff(occasions) <= 0)) {
       .temporal_abort("Each temporal series needs at least three strictly ordered occasions.")
     }
   }
-  pair_key <- interaction(data[[series]], data[[time]], drop = TRUE, lex.order = TRUE)
+  pair_key <- interaction(data[[series]], occasion, drop = TRUE, lex.order = TRUE)
   pair_col <- ".temporal_pair"
   while (pair_col %in% names(data)) pair_col <- paste0(".", pair_col)
   data[[pair_col]] <- pair_key
   pair_table <- unique(data.frame(
     pair_id = as.character(pair_key),
     series = as.character(data[[series]]),
-    time = as.numeric(data[[time]]),
+    time = as.numeric(occasion),
     stringsAsFactors = FALSE
   ))
   pair_table <- pair_table[order(pair_table$series, pair_table$time), , drop = FALSE]

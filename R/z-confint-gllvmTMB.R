@@ -1591,7 +1591,9 @@
   is_bfix <- chosen$tmb_parameter %in% "b_fix"
   if (any(is_bfix)) {
     below <- .gllvmTMB_fixef_profile_below_fit(object, level = level)
-    row_of_k <- match(chosen$index, .gllvmTMB_b_fix_profile_which(object))
+    ## A lone coefficient is labelled `b_fix` and has no index.
+    k <- ifelse(is.na(chosen$index), 1L, chosen$index)
+    row_of_k <- match(k, .gllvmTMB_b_fix_profile_which(object))
     hit <- is_bfix & below[row_of_k] %in% TRUE &
       is.finite(lower) & is.finite(upper)
     if (any(hit)) {

@@ -37,7 +37,9 @@ simultaneous coefficient sources, and sparse kernel inputs are not
 available.
 
 New code should use this helper for one coefficient per response column.
-\code{\link[=kernel_slope]{kernel_slope()}} still works without a warning:
+\code{\link[=kernel_slope]{kernel_slope()}} is deprecated where this helper fits the same model, and
+warns once per session:
+
 \code{kernel_slope(x | trait, K = K)} is the same model as
 \code{kernel_coef(0 + x | trait, K = K, rho = 1)}.
 

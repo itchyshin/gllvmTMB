@@ -11,6 +11,11 @@ This is not evidence for the deferred non-Gaussian or interval regimes.
 Design 133 reuses this exact projected-SPDE source for the bounded public
 `spatial_coef(..., rho = 1)` intercept/slope basis; it does not deprecate or
 alter the slope-only helper.
+
+**Lifecycle (#1277, December 2026):** later, each slope helper was deprecated
+only where a `*_coef()` call fits the same model (Gaussian data, one
+coefficient per response column). There it warns once per session. The names
+stay until at least gllvmTMB 1.0.
 **Supersedes:** the deprecation and replacement proposals in Design 55 §6 and
 Design 56 §§8, 9.6, and 10.2. Those sections remain in place as historical
 records. This design does not supersede their intercept-plus-slope

@@ -34,7 +34,9 @@ inference, non-Gaussian coefficient models, and simultaneous spatial axes
 are not available.
 
 New code should use this helper for one coefficient per response column.
-\code{\link[=spatial_slope]{spatial_slope()}} still works without a warning:
+\code{\link[=spatial_slope]{spatial_slope()}} is deprecated where this helper fits the same model, and
+warns once per session:
+
 \code{spatial_slope(x | trait, mesh = mesh)} is the same model as
 \code{spatial_coef(0 + x | trait, mesh = mesh)}.
 

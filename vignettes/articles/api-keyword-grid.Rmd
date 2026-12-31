@@ -482,10 +482,12 @@ response columns, read [Where does the phylogeny belong?](where-does-the-tree-go
 ### Existing code that uses the slope helpers
 
 `slope()`, `phylo_slope()`, `animal_slope()`, `kernel_slope()`, and
-`spatial_slope()` came first and fit slopes only. They still work, without a
-warning, so existing code needs no change. For new Gaussian models with one
-coefficient per response column, use the `*_coef()` helpers. Each call below
-fits the same model as the one beside it:
+`spatial_slope()` came first and fit slopes only. They still work, and will not
+be removed before at least gllvmTMB 1.0. For Gaussian models with one
+coefficient per response column, use the `*_coef()` helpers: there the older
+call is deprecated and warns once per session. Where no `*_coef()` call fits the
+same model, there is no warning. Each call below fits the same model as the one
+beside it:
 
 <div class="table-responsive">
 

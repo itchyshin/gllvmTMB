@@ -927,6 +927,10 @@ phylo_latent <- function(
 #'
 #' ## In new code
 #'
+#' Where a coefficient helper fits the same model, this helper is deprecated: it
+#' warns once per session. It will not be removed before at least gllvmTMB 1.0.
+#' Elsewhere there is no warning.
+#'
 #' For one coefficient per response column in Gaussian data, new code should use
 #' [phylo_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
@@ -1003,6 +1007,10 @@ phylo_slope <- function(
 #'
 #' ## In new code
 #'
+#' Where a coefficient helper fits the same model, this helper is deprecated: it
+#' warns once per session. It will not be removed before at least gllvmTMB 1.0.
+#' Elsewhere there is no warning.
+#'
 #' For one coefficient per response column in Gaussian data, new code should use
 #' [column_coef()], which also fits random intercepts and accepts wide data. It
 #' gives the same model as this helper when written as
@@ -1055,6 +1063,10 @@ slope <- function(formula) {
 #' inside this term are not supported in this release.
 #'
 #' ## In new code
+#'
+#' Where a coefficient helper fits the same model, this helper is deprecated: it
+#' warns once per session. It will not be removed before at least gllvmTMB 1.0.
+#' Elsewhere there is no warning.
 #'
 #' For one coefficient per response column in Gaussian data, new code should use
 #' [kernel_coef()], which also fits random intercepts and accepts wide data. It
@@ -1123,6 +1135,10 @@ kernel_slope <- function(formula, K, name = "kernel") {
 #' equal-distance projection and document the unit.
 #'
 #' ## In new code
+#'
+#' Where a coefficient helper fits the same model, this helper is deprecated: it
+#' warns once per session. It will not be removed before at least gllvmTMB 1.0.
+#' Elsewhere there is no warning.
 #'
 #' For one coefficient per response column in Gaussian data, new code should use
 #' [spatial_coef()], which also fits random intercepts and accepts wide data. It

@@ -28,7 +28,9 @@ release. \code{\link[=phylo_coef]{phylo_coef()}} and \code{\link[=animal_coef]{a
 supplies a labelled response-column mesh.
 
 New code should use this helper for one coefficient per response column.
-\code{\link[=slope]{slope()}} still works without a warning: \code{slope(x | trait)} is the same model
+\code{\link[=slope]{slope()}} is deprecated where this helper fits the same model, and
+warns once per session:
+\code{slope(x | trait)} is the same model
 as \code{column_coef(0 + x | trait)}.
 }
 \examples{

@@ -593,9 +593,12 @@ mesh with \code{rho = 1}. All five support Gaussian point models in long and
 mixtures, and interval inference remain unavailable.
 
 The older helpers \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}},
-\code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}} still work. With the response-column
-factor on the right side, as in \code{slope(x | trait)}, they fit slopes only, to
-Gaussian long-format data; there, new code uses the coefficient helpers.
+\code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}} still work, and will not be removed
+before at least gllvmTMB 1.0. With the response-column factor on the right
+side, as in \code{slope(x | trait)}, they fit slopes only, to Gaussian
+long-format data; there, new code uses the coefficient helpers, and the
+older spelling is deprecated: it warns once per session. Where no
+coefficient helper fits the same model, there is no warning.
 With another grouping column on the right side, \code{\link[=phylo_slope]{phylo_slope()}} and
 \code{\link[=animal_slope]{animal_slope()}} also take non-Gaussian and \code{traits(...)} wide data.
 

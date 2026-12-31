@@ -1,0 +1,135 @@
+## refs #1277: the *_slope() helpers warn only where a *_coef() call fits the
+## same model. The names stay until at least gllvmTMB 1.0.
+
+.slope_dep_fixture <- function() {
+  withr::local_seed(12773L)
+  columns <- paste0("sp", 1:6)
+  dat <- expand.grid(
+    unit = factor(seq_len(16L)),
+    trait = factor(columns, levels = columns)
+  )
+  dat$x <- stats::rnorm(16L)[dat$unit]
+  k <- as.integer(dat$trait)
+  dat$value <- 0.2 * k + stats::rnorm(6L, sd = 0.6)[k] * dat$x +
+    stats::rnorm(nrow(dat), sd = 0.4)
+  dat$species <- factor(as.character(dat$trait), levels = columns)
+  ## A grouping that is not the response column.
+  dat$id <- factor(paste0("sp", (as.integer(dat$unit) - 1L) %% 6L + 1L),
+                   levels = columns)
+  K <- 0.5^abs(outer(1:6, 1:6, "-"))
+  dimnames(K) <- list(columns, columns)
+  env <- new.env(parent = globalenv())
+  env$K <- env$A <- K
+  list(data = dat, env = env, columns = columns)
+}
+
+## Returns the deprecation warnings raised by one fit, and no others.
+.slope_dep_warnings <- function(fx, term, family = gaussian(),
+                                fixed = "0 + trait", data = fx$data,
+                                reset = TRUE) {
+  withr::local_options(gllvmTMB.quiet_grammar_notes = FALSE)
+  if (reset) {
+    seen <- gllvmTMB:::.gllvmTMB_deprecation_seen
+    rm(list = grep("^slope-helper-", ls(seen), value = TRUE), envir = seen)
+  }
+  f <- stats::as.formula(paste("value ~", fixed, "+", term), env = fx$env)
+  found <- list()
+  withCallingHandlers(
+    suppressMessages(gllvmTMB(
+      f, data = data, trait = "trait", unit = "unit", family = family,
+      control = gllvmTMBcontrol(se = FALSE), silent = TRUE
+    )),
+    warning = function(w) {
+      if (inherits(w, "gllvmTMB_slope_helper_deprecated")) {
+        found[[length(found) + 1L]] <<- conditionMessage(w)
+      }
+      invokeRestart("muffleWarning")
+    }
+  )
+  vapply(found, function(m) gsub("\\s+", " ", m), character(1))
+}
+
+test_that("slope() and kernel_slope() warn and name the replacement (#1277)", {
+  fx <- .slope_dep_fixture()
+  w <- .slope_dep_warnings(fx, "slope(x | trait)")
+  expect_length(w, 1L)
+  expect_match(w, "column_coef(0 + x | trait)", fixed = TRUE)
+  expect_match(w, "at least gllvmTMB 1.0", fixed = TRUE)
+  expect_match(w, "column_coef", fixed = TRUE)
+  w <- .slope_dep_warnings(fx, "kernel_slope(x || trait, K = K)")
+  expect_length(w, 1L)
+  expect_match(w, "kernel_coef(0 + x || trait, K = K, rho = 1)", fixed = TRUE)
+})
+
+test_that("phylo_slope() and animal_slope() warn for response columns (#1277)", {
+  skip_if_not_installed("ape")
+  fx <- .slope_dep_fixture()
+  fx$env$tree <- withr::with_seed(1L, ape::rcoal(6L, tip.label = fx$columns))
+  fx$env$Ainv <- Matrix::Matrix(solve(fx$env$K), sparse = TRUE)
+  cases <- c(
+    "phylo_slope(x | trait, tree = tree)" =
+      "phylo_coef(0 + x | trait, tree = tree, rho = 1)",
+    "phylo_slope(x | trait, A = A)" =
+      "phylo_coef(0 + x | trait, vcv = A, rho = 1)",
+    "phylo_slope(x | trait, Ainv = Ainv)" =
+      "phylo_coef(0 + x | trait, vcv = Matrix::Matrix(Ainv, sparse = TRUE), rho = 1)",
+    "animal_slope(x | trait, A = A)" =
+      "animal_coef(0 + x | trait, A = A, rho = 1)",
+    ## A grouping column that copies the response-column labels.
+    "phylo_slope(x | species, tree = tree)" =
+      "phylo_coef(0 + x | trait, tree = tree, rho = 1)",
+    "animal_slope(x | species, A = A)" =
+      "animal_coef(0 + x | trait, A = A, rho = 1)"
+  )
+  for (old in names(cases)) {
+    w <- .slope_dep_warnings(fx, old)
+    expect_length(w, 1L)
+    expect_match(w, cases[[old]], fixed = TRUE, info = old)
+  }
+  ## The advice for a precision matrix fits the same model.
+  fit <- function(term) {
+    f <- stats::as.formula(paste("value ~ 0 + trait +", term), env = fx$env)
+    suppressWarnings(suppressMessages(gllvmTMB(
+      f, data = fx$data, trait = "trait", unit = "unit", family = gaussian(),
+      control = gllvmTMBcontrol(se = FALSE), silent = TRUE
+    )))
+  }
+  old <- "phylo_slope(x | trait, Ainv = Ainv)"
+  expect_equal(fit(cases[[old]])$opt$objective, fit(old)$opt$objective,
+               tolerance = 1e-6)
+})
+
+test_that("spatial_slope() warns for response columns (#1277)", {
+  skip_if_not_installed("fmesher")
+  fx <- .slope_dep_fixture()
+  fx$env$column_mesh <- make_mesh(
+    data.frame(trait = fx$columns, e = c(0, 1, 0, 1, 2, 2), n = c(0, 0, 1, 1, 0, 1)),
+    c("e", "n"), cutoff = 0.2, id_col = "trait"
+  )
+  w <- .slope_dep_warnings(fx, "spatial_slope(x | trait, mesh = column_mesh)")
+  expect_length(w, 1L)
+  expect_match(w, "spatial_coef(0 + x | trait, mesh = column_mesh)", fixed = TRUE)
+})
+
+test_that("no warning where no *_coef() call fits the same model (#1277)", {
+  fx <- .slope_dep_fixture()
+  none <- function(...) expect_length(.slope_dep_warnings(fx, ...), 0L)
+  ## A grouping that is not the response column.
+  none("animal_slope(x | id, A = A)")
+  ## Counts: the *_coef() helpers are Gaussian only.
+  counts <- fx$data
+  counts$value <- withr::with_seed(3L, stats::rpois(nrow(counts), 3))
+  none("animal_slope(x | species, A = A)", family = poisson(), data = counts)
+  ## A separate fixed slope per response column: column_coef() refuses it.
+  none("slope(x | trait)", fixed = "0 + trait + (0 + trait):x")
+  ## The replacements themselves, which reuse the slope engines.
+  none("column_coef(0 + x | trait)")
+  none("kernel_coef(0 + x | trait, K = K, rho = 1)")
+  none("animal_coef(0 + x | trait, A = A, rho = 1)")
+})
+
+test_that("each slope helper warns once per session (#1277)", {
+  fx <- .slope_dep_fixture()
+  expect_length(.slope_dep_warnings(fx, "slope(x | trait)"), 1L)
+  expect_length(.slope_dep_warnings(fx, "slope(x | trait)", reset = FALSE), 0L)
+})

@@ -289,8 +289,9 @@ response-column coefficient helpers sit outside the grid and are the primary
 route for one coefficient per response column (#1277): `column_coef()`,
 `phylo_coef()`, `animal_coef()`, `kernel_coef()`, and `spatial_coef()`. The
 older slope-only helpers `slope()`, `phylo_slope()`, `animal_slope()`,
-`kernel_slope()`, and `spatial_slope()` still work without a warning; Design
-130 section 5.1 maps each one to its replacement. In a slope helper with the
+`kernel_slope()`, and `spatial_slope()` still work, until at least 1.0. Where a
+coefficient helper fits the same model they are deprecated and warn once per
+session; Design 130 section 5.1 maps each one to its replacement. In a slope helper with the
 declared trait column on the right, `||` is public sugar for the matching
 `source_indep(0 + predictors | trait)` cell and `|` is sugar for
 `source_dep(0 + predictors | trait)`. They add no random intercept, and the

@@ -42,6 +42,10 @@ They are compatibility behaviour, not the teaching API; new code uses the
 resolved response-column factor on the RHS.
 \subsection{In new code}{
 
+Where a coefficient helper fits the same model, this helper is deprecated: it
+warns once per session. It will not be removed before at least gllvmTMB 1.0.
+Elsewhere there is no warning.
+
 For one coefficient per response column in Gaussian data, new code should use
 \code{\link[=animal_coef]{animal_coef()}}, which also fits random intercepts and accepts wide data. It
 gives the same model as this helper when written as

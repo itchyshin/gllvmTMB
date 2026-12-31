@@ -1,5 +1,14 @@
 # gllvmTMB (development version)
 
+* New `extract_fourthcorner()` shows how a measured species trait changes the
+  response to an environmental variable. It returns the interaction
+  coefficients, the slope each species gets from them and, with `level =`,
+  approximate Wald intervals. It reads an existing fit, so current results do
+  not change. Scope: numeric interactions in long-format fits from the TMB
+  engine; factor contrasts are not expanded, the slopes leave out main
+  effects, and the coverage of the Wald intervals has not been checked
+  (refs #1245).
+
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
 
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).

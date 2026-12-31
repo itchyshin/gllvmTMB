@@ -33,15 +33,15 @@ covariance — the unconditional simulation appropriate for
 parametric bootstrap. Redraw is currently implemented for the
 \code{rr_B}, \code{diag_B}, \code{rr_W}, \code{diag_W}, \code{propto}, \code{lv_B}, \code{phylo_rr},
 \code{phylo_diag}, \code{diag_species}, the SPDE spatial fields of
-\code{spatial_indep()}, \code{spatial_scalar()} and \code{spatial_latent()}, and the
-native temporal tier. A temporal fit redraws its
+\code{spatial_unique()}, \code{spatial_indep()}, \code{spatial_scalar()},
+\code{spatial_dep()}, \code{spatial_latent()} (with or without a slope) and
+\code{spatial_slope()}, and the native temporal tier. A temporal fit redraws its
 recursive temporal state together with every supported ordinary/source
 tier; it does not retain fitted ordinary modes in an unconditional draw.
 
-\strong{Not every tier is covered.} The slope-augmented SPDE spatial forms
-(for example \code{spatial_indep(1 + x | coords)}) fall back to conditional
-simulation and emit a one-shot warning naming the unhandled
-tiers. Because conditional simulation reuses the fitted random-
+\strong{Not every tier is covered.} A tier that cannot be redrawn makes the
+draw fall back to conditional simulation, with a one-shot warning naming
+the unhandled tiers. Because conditional simulation reuses the fitted random-
 effect modes rather than redrawing them, it understates
 between-unit variability: intervals derived from it (for example
 via \code{\link[=bootstrap_Sigma]{bootstrap_Sigma()}}) are \strong{too narrow} and should not be read

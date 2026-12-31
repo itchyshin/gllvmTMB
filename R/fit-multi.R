@@ -12287,7 +12287,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }, error = function(e) NULL)
     if (is.null(step) || !all(is.finite(step))) break
     gain <- sum(current$gradient[free] * step) / 2
-    if (gain <= (if (i == 1L) gain_tol else 1e-6)) break
+    if (i == 1L && gain <= gain_tol) break
+    ## A step can raise the largest gradient on the way, so keep going until
+    ## it is back below the starting one.
+    if (i > 1L && gain <= 1e-6 &&
+        max(abs(current$gradient)) <= max(abs(start$gradient))) {
+      break
+    }
     accepted <- NULL
     for (alpha in 0.5^(0:6)) {
       candidate <- evaluate(move(current$par[free] - alpha * step))

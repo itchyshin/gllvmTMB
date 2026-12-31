@@ -11,7 +11,6 @@ test_that("imputation formulas name one predictor", {
   }
   expect_mi_guidance(impute_model(), "two-sided")
   expect_mi_guidance(impute_model(x ~ 2), "intercept")
-  expect_mi_guidance(impute_model(x ~ NULL), "formula")
   expect_identical(impute_model(x ~ 1)$family_type, "gaussian")
   expect_identical(gll_standardize_impute_model(x ~ z)$formula, x ~ z)
 })
@@ -32,11 +31,8 @@ test_that("discrete tags and family dispatch agree with the fitted models", {
     expect_identical(setup$family, type)
     expect_identical(setup$variable, "x")
   }
-  tag <- categorical()
-  tag$link <- "logit"
   for (bad in list(NULL, "gaussian", stats::gaussian, list(family = "gaussian"),
-                   stats::poisson(), structure(list(family = "gaussian"), class = "family"),
-                   tag)) {
+                   stats::poisson())) {
     expect_mi_guidance(impute_model(x ~ z, bad), "Unsupported")
   }
   expect_mi_guidance(impute_model(x ~ z, stats::binomial("probit")), "logit")
@@ -46,8 +42,9 @@ test_that("standardization checks the contents of existing model objects", {
   model <- impute_model(x ~ z)
   model$family_type <- "ordinal"
   expect_mi_guidance(gll_standardize_impute_model(model), "family")
-  model$family <- NULL
-  expect_mi_guidance(gll_standardize_impute_model(model), "impute")
+  model <- impute_model(x ~ z)
+  model$family <- stats::binomial()
+  expect_mi_guidance(gll_standardize_impute_model(model), "family")
   expect_mi_guidance(gll_standardize_impute_model(
     structure(1, class = "gllvmTMB_impute_model")), "impute")
 })
@@ -59,7 +56,6 @@ test_that("setup pairs exactly one additive mi term with its covariate model", {
   expect_false(setup(NULL, quote(z), miss_control())$enabled)
   expect_false(setup(NULL, quote(z), list(response = "include"))$enabled)
   expect_false(setup(NULL, quote(z), list())$enabled)
-  expect_mi_guidance(setup(NULL, quote(z), list(predictor = "modle")), "policy")
   expect_true(setup(list(x ~ 1))$enabled)
   expect_mi_guidance(setup(list(x ~ 1), control = "model"), "miss_control")
   expect_mi_guidance(setup(list(x = x ~ z, x = x ~ w)), "Duplicate")
@@ -100,4 +96,63 @@ test_that("discrete encoders preserve missing values and check observed levels",
     expect_mi_guidance(encode(c(1, 2, 3.5)), "integer")
     expect_mi_guidance(encode(c(1, 2, Inf)), "finite")
   }
+})
+
+# Inputs that fitted before the stricter checks must still be accepted.
+test_that("constant intercept spellings are still accepted", {
+  for (formula in list(x ~ 0, x ~ 1, x ~ TRUE, x ~ FALSE, x ~ NULL)) {
+    expect_identical(impute_model(formula)$family_type, "gaussian")
+    setup <- gll_prepare_mi_setup(quote(mi(x)), list(x = formula),
+                                  miss_control(predictor = "model"))
+    expect_true(setup$enabled)
+  }
+})
+
+test_that("hand-built families are still read by their family name", {
+  hand <- function(family, class) structure(list(family = family), class = class)
+  expect_identical(gll_impute_family_type(hand("gaussian", "family")), "gaussian")
+  expect_identical(
+    gll_impute_family_type(hand("cumulative_logit", "gllvmTMB_impute_family")),
+    "ordinal"
+  )
+  tag <- hand("categorical", "gllvmTMB_impute_family")
+  expect_identical(gll_impute_family_type(tag), "categorical")
+  tag$link <- "logit"
+  expect_identical(gll_impute_family_type(tag), "categorical")
+})
+
+test_that("edited model objects that still agree are accepted", {
+  model <- impute_model(x ~ z)
+  model$family <- NULL
+  expect_identical(gll_standardize_impute_model(model), model)
+  model$family <- "gaussian"
+  expect_identical(gll_standardize_impute_model(model), model)
+})
+
+test_that("hand-written missing lists keep the default policy", {
+  policies <- list(
+    list(predictor = "none"), list(predictor = "drop"),
+    list(response = "include", predictor = c("fail", "model")),
+    list(predictor = NA), list(predictor = factor("fail")),
+    list(predictor = c(a = "fail")), list(predictor = "Fail"),
+    list(predictor = "modle")
+  )
+  for (policy in policies) {
+    expect_false(gll_prepare_mi_setup(quote(z), NULL, policy)$enabled)
+  }
+})
+
+test_that("a complete-data fit ignores an unrecognised predictor policy", {
+  set.seed(1)
+  data <- data.frame(site = factor(rep(1:20, each = 2)),
+                     trait = factor(rep(c("t1", "t2"), 20)),
+                     y = stats::rnorm(40))
+  fit <- function(missing) {
+    gllvmTMB(y ~ 0 + trait, data = data, family = stats::gaussian(),
+             missing = missing, control = gllvmTMBcontrol(se = FALSE))
+  }
+  expect_equal(
+    as.numeric(stats::logLik(suppressMessages(fit(list(predictor = "none"))))),
+    as.numeric(stats::logLik(suppressMessages(fit(miss_control()))))
+  )
 })

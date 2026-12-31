@@ -74,9 +74,11 @@ impute_model <- function(formula, family = stats::gaussian()) {
       ">" = "Use a single column name, such as {.code x ~ z}."
     ))
   }
+  ## A constant right-hand side is refused only when terms() cannot read it, so
+  ## that intercept spellings such as `x ~ TRUE` keep working.
   rhs <- formula[[3L]]
   if (!is.symbol(rhs) && !is.call(rhs) &&
-      !(is.numeric(rhs) && length(rhs) == 1L && rhs %in% c(0, 1))) {
+      inherits(try(stats::terms(formula), silent = TRUE), "try-error")) {
     cli::cli_abort(c(
       "The {.arg impute} formula needs covariates or an intercept of 0 or 1.",
       ">" = "Write {.code x ~ z} for a covariate or {.code x ~ 1} for an intercept alone."
@@ -179,19 +181,15 @@ categorical <- function() {
 ## mirrors drmTMB so an unsupported family is rejected explicitly (not silently
 ## treated as Gaussian).
 gll_impute_family_type <- function(family) {
-  standard <- is.list(family) && inherits(family, "family") &&
-    is.character(family[["link"]]) && length(family[["link"]]) == 1L &&
-    !is.na(family[["link"]]) && nzchar(family[["link"]])
-  tagged <- is.list(family) && inherits(family, "gllvmTMB_impute_family")
-  if (standard && identical(family[["family"]], "gaussian")) {
+  if (inherits(family, "family") && identical(family$family, "gaussian")) {
     return("gaussian")
   }
   ## Phase 5a (design 68 sec.1.1, drmTMB MD6a): a BINARY predictor model via
   ## binomial(link = "logit"). The binary SUM math (sec.1.1) is written for the
   ## logit prior, so a non-logit binomial link is rejected loudly (port of
   ## drm_impute_family_type, R/missing-data.R:178-186).
-  if (standard && identical(family[["family"]], "binomial")) {
-    if (!identical(family[["link"]], "logit")) {
+  if (inherits(family, "family") && identical(family$family, "binomial")) {
+    if (!identical(family$link, "logit")) {
       cli::cli_abort(c(
         "Binary missing-predictor models require {.code binomial(link = \"logit\")}.",
         "x" = "Received binomial link {.val {family$link}}.",
@@ -203,18 +201,21 @@ gll_impute_family_type <- function(family) {
   ## Phase 5b (design 68 sec.1.2 / sec.5, drmTMB MD6b): an ORDERED categorical
   ## predictor via cumulative_logit(). The ordered SUM (sec.1.2) is written for
   ## the cumulative-logit prior with K-1 free cutpoints.
-  if (tagged && identical(family[["family"]], "cumulative_logit") &&
-      identical(family[["link"]], "cumulative_logit")) {
+  if (inherits(family, "gllvmTMB_impute_family") &&
+        identical(family$family, "cumulative_logit")) {
     return("ordinal")
   }
   ## Phase 5c (design 68 sec.1.3 / sec.5, drmTMB MD6c): an UNORDERED categorical
   ## predictor via categorical(). The unordered SUM (sec.1.3) is written for the
   ## baseline-category softmax prior with (K-1) blocks of n_coef coefficients.
-  if (tagged && identical(family[["family"]], "categorical") &&
-      identical(family[["link"]], "baseline_softmax")) {
+  if (inherits(family, "gllvmTMB_impute_family") &&
+        identical(family$family, "categorical")) {
     return("categorical")
   }
-  label <- if (standard || tagged) family[["family"]]
+  label <- if (is.list(family) &&
+      inherits(family, c("family", "gllvmTMB_impute_family"))) {
+    family[["family"]]
+  }
   if (!is.character(label) || length(label) != 1L || is.na(label)) {
     label <- class(family)[[1L]]
   }
@@ -229,15 +230,18 @@ gll_impute_family_type <- function(family) {
 ## Bare formula -> Gaussian impute_model sugar (drmTMB drm_standardize_impute_model).
 gll_standardize_impute_model <- function(x) {
   if (inherits(x, "gllvmTMB_impute_model")) {
-    fields <- c("formula", "family", "family_type")
-    if (!is.list(x) || anyDuplicated(names(x)) || !all(fields %in% names(x))) {
+    if (!is.list(x) || is.null(x$formula) || is.null(x$family_type)) {
       cli::cli_abort(c(
         "Malformed {.arg impute} model.",
         ">" = "Rebuild the entry with {.code impute_model(x ~ z, family = gaussian())}."
       ))
     }
-    checked <- impute_model(x$formula, x$family)
-    if (!identical(x$family_type, checked$family_type)) {
+    impute_model(x$formula)
+    ## The fit uses `family_type`. Refuse only a stored family object that says
+    ## something else.
+    family <- x[["family"]]
+    if (inherits(family, c("family", "gllvmTMB_impute_family")) &&
+        !identical(gll_impute_family_type(family), x$family_type)) {
       cli::cli_abort(c(
         "The stored {.arg impute} family type does not match the family.",
         ">" = "Rebuild the entry with {.fn impute_model} and the intended family."
@@ -278,14 +282,11 @@ gll_find_mi_calls <- function(expr) {
 ## with the validated impute formula + family. ADAPTed from
 ## drm_prepare_gaussian_mi_setup for the gllvmTMB multi-formula RHS.
 gll_prepare_mi_setup <- function(rhs, impute, missing) {
-  ## A plain list without `predictor`, such as list(response = "include"),
-  ## keeps the default policy.
-  if (!is.null(missing) && (!is.list(missing) ||
-      !(is.null(missing[["predictor"]]) ||
-        identical(missing[["predictor"]], "fail") ||
-        identical(missing[["predictor"]], "model")))) {
+  ## gllvmTMB() already requires a list; any `predictor` value other than
+  ## "model" keeps the default policy.
+  if (!is.null(missing) && !is.list(missing)) {
     cli::cli_abort(c(
-      "Invalid predictor policy in {.arg missing}.",
+      "{.arg missing} must be the output of {.fn miss_control}.",
       ">" = "Use {.code miss_control()} or {.code miss_control(predictor = \"model\")}."
     ))
   }

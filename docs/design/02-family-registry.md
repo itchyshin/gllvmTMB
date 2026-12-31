@@ -210,7 +210,8 @@ the non-structural component. `zi_nbinom2` reuses the ordinary per-trait
 `nbinom2()` dispersion convention rather than a shared scalar across
 traits. Laplace estimation only: `integration = "va"` and
 `estimator = "mspl"` both refuse these three family ids with a named
-reason; `aghq` DECLINES to a plain Laplace fit with a warning instead of
+reason. `aghq` admits `zi_poisson()`; `zi_nbinom2()` and `zi_binomial()`
+DECLINE to a plain Laplace fit with a warning instead of
 erroring (AGHQ's whole eligibility chain declines rather than refuses for
 every ineligible model -- e.g. `multinomial()` rows get the identical
 treatment -- so this is consistent with AGHQ's existing architecture, not

@@ -21,6 +21,9 @@
 ## (ordinary `latent(..., unique = FALSE)`, or a `latent()` whose Psi was
 ## mapped off by the identifiability gate), no multinomial / zero-inflated /
 ## censored rows, and d_B <= 3. Anything else returns `NULL` (not evaluated).
+## zi_poisson AGHQ is admitted for an explicit `aghq = k` request and for
+## the #1330 degeneracy rescue; the optimism audit still skips it so a
+## healthy Laplace zi_poisson fit is not silently replaced.
 
 .gllvmTMB_laplace_accuracy_k <- function(d) {
   c(15L, 9L, 5L)[[d]]

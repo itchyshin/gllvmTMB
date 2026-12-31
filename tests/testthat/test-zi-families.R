@@ -360,7 +360,7 @@ test_that("integration = \"va\" refuses zi_poisson/zi_nbinom2/zi_binomial", {
   )
 })
 
-test_that("aghq DECLINES (does not error/refuse) for zi_poisson/zi_nbinom2/zi_binomial, with a reason-specific warning (R3/S2)", {
+test_that("aghq DECLINES (does not error/refuse) for zi_nbinom2/zi_binomial, with a reason-specific warning (R3/S2)", {
   skip_on_cran()
   set.seed(26)
   n_site <- 20L
@@ -407,7 +407,7 @@ test_that("aghq DECLINES (does not error/refuse) for zi_poisson/zi_nbinom2/zi_bi
   fit <- withCallingHandlers(
     gllvmTMB(
       y ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
-      data = dat, family = zi_poisson(), unit = "site",
+      data = dat, family = zi_nbinom2(), unit = "site",
       control = gllvmTMBcontrol(aghq = 5L, se = FALSE)
     ),
     warning = function(cond) {

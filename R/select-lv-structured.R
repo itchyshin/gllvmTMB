@@ -2038,8 +2038,10 @@
     fit_model <- function(arguments) {
       ## One warning about exact copies of rows for the whole selection.
       .gllvmTMB_copy_warning_once(
-        do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
-          family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments)),
+        .gllvmTMB_without_zi_rescue(
+          do.call(gllvmTMB, c(list(formula = rewritten, data = fit_data, unit = unit,
+            family = family, REML = FALSE, estimator = "ml", engine = "tmb"), arguments))
+        ),
         copy_state
       )
     }

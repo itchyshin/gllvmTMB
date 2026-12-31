@@ -1097,7 +1097,9 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     ## rows is given once and the later ranks skip the check.
     fit_k <- tryCatch(
       .gllvmTMB_copy_warning_once(
-        do.call(gllvmTMB, c(list(formula = f_k, data = data), dots)),
+        .gllvmTMB_without_zi_rescue(
+          do.call(gllvmTMB, c(list(formula = f_k, data = data), dots))
+        ),
         copy_state
       ),
       error = function(e) e

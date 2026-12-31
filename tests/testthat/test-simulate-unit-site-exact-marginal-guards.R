@@ -222,7 +222,7 @@ test_that("site phylogenetic, spatial and species variance inputs are checked", 
   }
   ## With a spatial range the coordinates must give finite distances.
   for (x in list(data.frame(1:2, c("a", "b")), matrix(Inf, 2, 2),
-                 matrix(NA_real_, 2, 2), matrix("1", 2, 2))) {
+                 matrix(NA_real_, 2, 2), matrix("a", 2, 2))) {
     expect_error(.guard_site(coords = x, spatial_range = 1, sigma2_spa = 1),
                  "coords")
   }

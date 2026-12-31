@@ -180,8 +180,21 @@ simulate_site_trait <- function(n_sites = 50,
       coords <- cbind(lon = stats::runif(n_sites), lat = stats::runif(n_sites))
     }
     ## Extra columns are allowed. The distances use every column, so they must
-    ## all be finite numbers.
-    coords_mat <- .gllvmTMB_sim_matrix(coords, "coords", n_sites, max(2L, NCOL(coords)))
+    ## all be finite numbers. Numbers stored as text and logical values are read
+    ## as numbers, as stats::dist() reads them; factors and other types are not.
+    coords_mat <- coords
+    plain <- !is.data.frame(coords) || all(vapply(coords, function(column) {
+      is.numeric(column) || is.character(column) || is.logical(column)
+    }, logical(1L)))
+    if (plain && (is.data.frame(coords) || inherits(coords, "Matrix"))) {
+      coords_mat <- as.matrix(coords)
+    }
+    if (plain && is.matrix(coords_mat) &&
+        (is.character(coords_mat) || is.logical(coords_mat))) {
+      suppressWarnings(storage.mode(coords_mat) <- "double")
+    }
+    coords_mat <- .gllvmTMB_sim_matrix(coords_mat, "coords", n_sites,
+                                       max(2L, NCOL(coords)))
     D <- as.matrix(stats::dist(coords_mat))
     if (any(!is.finite(D))) {
       cli::cli_abort(c(
@@ -340,21 +353,19 @@ simulate_site_trait <- function(n_sites = 50,
   for (k in seq_len(n_predictors)) dat[[paste0("env_", k)]] <- X[dat$site, k]
   if (!is.null(coords)) {
     ## Columns 1 and 2 are lon and lat.
-    if (is.null(spatial_range)) {
-      ## The values do not enter the simulation, so any type is copied as it is.
-      if (length(dim(coords)) != 2L || nrow(coords) != n_sites ||
-          ncol(coords) < 2L) {
-        cli::cli_abort(c(
-          "{.arg coords} must be a matrix with {n_sites} rows and at least 2 columns.",
-          ">" = "Supply one row per site, with longitude and latitude first."
-        ))
-      }
-      dat$lon <- coords[dat$site, 1]
-      dat$lat <- coords[dat$site, 2]
-    } else {
-      dat$lon <- coords_mat[dat$site, 1]
-      dat$lat <- coords_mat[dat$site, 2]
+    ## With a spatial range the shape was checked with the distances above.
+    ## Without one the values do not enter the simulation.
+    if (is.null(spatial_range) &&
+        (length(dim(coords)) != 2L || nrow(coords) != n_sites ||
+         ncol(coords) < 2L)) {
+      cli::cli_abort(c(
+        "{.arg coords} must be a matrix with {n_sites} rows and at least 2 columns.",
+        ">" = "Supply one row per site, with longitude and latitude first."
+      ))
     }
+    ## Copied as given, whatever their type.
+    dat$lon <- coords[dat$site, 1]
+    dat$lat <- coords[dat$site, 2]
   }
   dat$site         <- factor(dat$site, levels = seq_len(n_sites))
   dat$species      <- factor(dat$species, levels = seq_len(n_species))

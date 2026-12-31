@@ -267,6 +267,47 @@ test_that("the site simulator takes a data.frame Lambda_B and extra coords", {
   }
 })
 
+test_that("with a spatial range text and logical coords work as on main", {
+  sim <- function(xy) {
+    simulate_site_trait(4, 3, 3, coords = xy, spatial_range = 1,
+                        sigma2_spa = 0.3, seed = 1)
+  }
+  num <- cbind(lon = c(0.1, 0.5, 0.9, 0.3), lat = c(0.2, 0.8, 0.4, 0.6))
+  txt <- num
+  storage.mode(txt) <- "character"
+  lgl <- cbind(lon = c(TRUE, FALSE, TRUE, FALSE),
+               lat = c(TRUE, TRUE, FALSE, FALSE))
+  mixed <- data.frame(num, flag = c(TRUE, FALSE, TRUE, TRUE))
+  cases <- list(
+    list(txt, num), list(as.data.frame(txt), num), list(lgl, lgl + 0),
+    list(as.data.frame(lgl), lgl + 0),
+    list(mixed, cbind(num, flag = c(1, 0, 1, 1)))
+  )
+  for (case in cases) {
+    xy <- case[[1]]
+    out <- sim(xy)
+    site <- as.integer(out$data$site)
+    expect_identical(out$data$value, sim(case[[2]])$data$value)
+    ## lon and lat are copied as they were given.
+    expect_identical(out$data$lon, xy[site, 1])
+    expect_identical(out$data$lat, xy[site, 2])
+    expect_identical(out$coords, xy)
+  }
+  raw_col <- as.data.frame(num)
+  raw_col$z <- as.raw(1:4)
+  list_col <- as.data.frame(num)
+  list_col$z <- as.list(1:4)
+  for (bad in list(
+    cbind(num, Inf), cbind(txt, "Inf"), cbind(txt, "a"), cbind(txt, NA),
+    data.frame(lon = factor(txt[, 1]), lat = num[, 2]), raw_col, list_col,
+    matrix(as.list(num), 4), num + 0i, matrix(as.raw(1:8), 4),
+    ## A logical column beside text is read as the text "TRUE".
+    data.frame(txt, flag = c(TRUE, FALSE, TRUE, TRUE))
+  )) {
+    expect_error(sim(bad), "coords")
+  }
+})
+
 test_that("without a spatial range the site simulator copies coords as on main", {
   sim <- function(...) simulate_site_trait(4, 3, 3, seed = 1, ...)
   ref <- sim()$data

@@ -268,3 +268,76 @@ test_that("#2293 unique starts stay scale-equivariant when one trait is multipli
   expect_equal(fit$opt$objective - jacobian, base$opt$objective, tolerance = 1e-2)
   expect_equal(fit$opt$convergence, 0L)
 })
+
+## Species `indep()` next to `latent(d = 1)`. On these seeds the ordinary
+## starts converge, and an extra start reaches the same optimum (objective
+## lower by about 3e-8) further along a species variance going to zero,
+## where the Hessian is no longer positive definite.
+.issue_2293_tie_data <- function(seed) {
+  set.seed(seed)
+  ns <- 20L
+  nr <- 6L
+  N <- ns * nr
+  dd <- expand.grid(trait = 1:4, rep = seq_len(nr), sp = seq_len(ns))
+  obs <- (dd$sp - 1L) * nr + dd$rep
+  E <- stats::rnorm(N) %*% t(c(.9, .5, -.4, .5)) +
+    matrix(stats::rnorm(N * 4), N) %*% diag(c(.5, .05, .5, .5))
+  dd$value <- E[cbind(obs, dd$trait)]
+  dd$species <- factor(dd$sp)
+  dd$trait <- factor(paste0("t", dd$trait))
+  dd$obs <- factor(obs)
+  dd
+}
+
+.issue_2293_tie_fit <- function(dd, ...) {
+  suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + indep(0 + trait | species) +
+      latent(0 + trait | obs, d = 1),
+    data = dd, trait = "trait", unit = "obs", cluster = "species",
+    control = gllvmTMBcontrol(...)
+  )))
+}
+
+test_that("#2293 a tie with an extra start keeps the ordinary fit and its health", {
+  skip_on_cran()
+  for (seed in c(105L, 106L, 109L, 110L)) {
+    dd <- .issue_2293_tie_data(seed)
+    off <- .issue_2293_tie_fit(dd, second_term_starts = FALSE)
+    fit <- .issue_2293_tie_fit(dd)
+    info <- paste("seed", seed)
+    expect_identical(off$fit_health$convergence_status, "converged", info = info)
+    expect_identical(fit$fit_health$convergence_status, "converged", info = info)
+    expect_true(fit$fit_health$converged, info = info)
+    expect_true(fit$fit_health$pd_hessian, info = info)
+    expect_identical(fit$opt$par, off$opt$par, info = info)
+    expect_identical(
+      fit$restart_history$start_label[fit$restart_history$selected],
+      off$restart_history$start_label[off$restart_history$selected],
+      info = info
+    )
+  }
+})
+
+test_that("#2293 a winning unique start flags unit uniqueness only near zero", {
+  skip_on_cran()
+  fit <- .issue_2293_tie_fit(
+    .issue_2293_tie_data(105L), second_term_starts = FALSE
+  )
+  ## Present the fit as one won by a unique start with a flat direction
+  ## elsewhere; unit uniqueness of trait 1 is far from zero.
+  fit$restart_history$start_label[fit$restart_history$selected] <- "unique1"
+  fit$fit_health$pd_hessian <- FALSE
+  out <- gllvmTMB:::.gllvmTMB_unique_start_boundary_check(fit)
+  expect_identical(
+    out$fit_health$boundary_params, fit$fit_health$boundary_params
+  )
+  expect_identical(
+    out$fit_health$convergence_status, fit$fit_health$convergence_status
+  )
+
+  fit$report$sd_B[1L] <- 1e-6
+  out <- gllvmTMB:::.gllvmTMB_unique_start_boundary_check(fit)
+  expect_true("uniqueness_unit_t1" %in% out$fit_health$boundary_params$name)
+  expect_identical(out$fit_health$convergence_status, "boundary")
+  expect_false(out$fit_health$converged)
+})

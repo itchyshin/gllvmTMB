@@ -8397,27 +8397,6 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
-      sd_label <- "sd(y)"
-      ## sd(y) is pooled over traits on the raw scale, so trait means, trait
-      ## units and (for lognormal rows) the scale of y can turn that value into
-      ## a floor on a trait's residual (#2323, #2324). When it exceeds a tenth
-      ## of the smallest within-trait SD, take it from that SD instead. Only
-      ## single-family Gaussian or lognormal fits: with several families the
-      ## smaller value made fits stop converging.
-      family_ids <- unique(family_id_vec)
-      if (length(family_ids) == 1L && family_ids %in% c(0L, 3L)) {
-        observed <- is_y_observed == 1L
-        within_sd <- .sigma_eps_within_trait_sd(
-          y[observed], trait_id[observed], log_scale = family_ids == 3L
-        )
-        if (isTRUE(small_eps > 0.1 * within_sd)) {
-          data_sd <- within_sd
-          sd_label <- "the smallest within-trait SD"
-          small_eps <- .sigma_eps_autosuppress_pin(within_sd, has_lognormal_rows)
-          tmb_params$log_sigma_eps[] <- log(small_eps)
-        }
-      }
-      .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd, sd_label)
       sigma_eps_autosuppressed <- TRUE
     }
   }
@@ -8797,6 +8776,37 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Laplace-integrated latent block (its OWN field, NOT shared with any
   ## response phylo field -- design 69 sec.5). Independent-only in Phase 3.
   if (use_mi_phylo) random <- c(random, "g_x")
+
+  ## ---- Fixed sigma_eps for a small-spread trait (#2323, #2324) ----------
+  ## sd(y) is pooled over traits on the raw scale, so trait means and units can
+  ## turn 1/1000 of it into a floor on a trait's residual. When it exceeds a
+  ## tenth of the smallest within-trait SD, take it from that SD instead, but
+  ## only where that has been shown not to break fits: a Gaussian, unpenalised
+  ## ML fit with one complete row per unit and trait, no other tier, and at
+  ## most one latent factor (with two or more, a unique variance at zero often
+  ## lost the positive definite Hessian at the smaller value).
+  ## `integrated_gaussian_diag_B` requires most of that; `random` rules out any
+  ## other random effect, and REML. Every other fit (lognormal, several
+  ## families, two tiers, missing cells, priors, d >= 2) keeps the sd(y) value.
+  if (sigma_eps_autosuppressed) {
+    sd_label <- "sd(y)"
+    if (integrated_gaussian_diag_B && all(random %in% "z_B") &&
+        (!use_rr_B || d_B == 1L) &&
+        !temporal_active && !isTRUE(control$aghq_ridge_explicit) &&
+        is.null(control$fixed_effect_priors) &&
+        is.null(control$kernel_psi_sd_prior) &&
+        is.null(control$residual_sd_prior) &&
+        length(control$prior_table_resolved) == 0L) {
+      within_sd <- .sigma_eps_within_trait_sd(y, trait_id)
+      if (isTRUE(small_eps > 0.1 * within_sd)) {
+        data_sd <- within_sd
+        sd_label <- "the smallest within-trait SD"
+        small_eps <- .sigma_eps_autosuppress_pin(within_sd)
+        tmb_params$log_sigma_eps[] <- log(small_eps)
+      }
+    }
+    .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd, sd_label)
+  }
 
   ## ---- Lane B LA-MSPL resolved estimator surface -----------------------
   ## The template reads these DATA slots for every fit, but estimator_id = 0
@@ -14128,14 +14138,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
      .frequency_id = "gllvmTMB-phylo-q-decomposition-inform")
 }
 
-## Smallest within-trait SD of the observed rows (on log(y) when `log_scale`).
-## Traits with fewer than 10 rows are skipped, because their SD is too unstable
-## to set a value shared by all traits; so are traits that are constant up to
-## rounding. NA when no trait is left.
-.sigma_eps_within_trait_sd <- function(y, trait_id, log_scale = FALSE) {
-  if (log_scale) {
-    y <- log(y)
-  }
+## Smallest within-trait SD. Traits with fewer than 10 rows are skipped,
+## because their SD is too unstable to set a value shared by all traits; so are
+## traits that are constant up to rounding. NA when no trait is left.
+.sigma_eps_within_trait_sd <- function(y, trait_id) {
   trait_sd <- vapply(split(y, trait_id), function(v) {
     if (length(v) < 10L) {
       return(NA_real_)

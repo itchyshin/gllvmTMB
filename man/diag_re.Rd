@@ -147,7 +147,7 @@ jointly unidentifiable -- only the sum
 \eqn{\mathrm{sd}_g[t]^2 + \sigma_\varepsilon^2} is identified.
 
 In that case the engine \strong{auto-suppresses} \code{sigma_eps} (fixed at
-\eqn{\approx 10^{-3}} of \code{sd(y)}, or in some single-family fits of the
+\eqn{\approx 10^{-3}} of \code{sd(y)}, or in a few complete single-tier Gaussian ML fits of the
 smallest within-trait SD; see \code{\link[=VP]{VP()}}) so the diagonal random effects fully
 absorb the row-level residual variance, and emits a one-shot message
 announcing the suppression. This matches the user's intent when they

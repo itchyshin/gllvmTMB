@@ -109,6 +109,28 @@ test_that("#1924 ordinal fits: Wald limits named as b_fix[k] are NA too", {
   }
 })
 
+test_that("#1924 a single fixed effect, named b_fix, is withheld too", {
+  skip_on_cran()
+  withr::local_options(gllvmTMB.quiet_grammar_notes = TRUE, lifecycle_verbosity = "quiet")
+  set.seed(1924)
+  d <- data.frame(unit = factor(1:40), trait = factor("a"), value = stats::rnorm(40))
+  fit <- suppressMessages(gllvmTMB(value ~ 0 + trait, data = d, unit = "unit"))
+  expect_true("b_fix" %in% profile_targets(fit)$parm)
+  ## Mark the only coefficient as below the fit; this checks the label mapping.
+  testthat::local_mocked_bindings(
+    .gllvmTMB_fixef_profile_below_fit = function(fit, level = 0.95) TRUE,
+    .package = "gllvmTMB"
+  )
+  expect_warning(
+    ci <- suppressWarnings(
+      confint(fit, parm = "b_fix", method = "wald"),
+      classes = "gllvmTMB_confint_unbounded"
+    ),
+    class = "gllvmTMB_wald_profile_below_fit"
+  )
+  expect_true(all(is.na(ci)))
+})
+
 test_that("a Gaussian fixed-effect Wald interval stays finite", {
   skip_on_cran()
   withr::local_options(gllvmTMB.quiet_grammar_notes = TRUE, lifecycle_verbosity = "quiet")

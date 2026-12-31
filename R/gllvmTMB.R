@@ -3194,6 +3194,17 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   restarts is still not proof of the best optimum; compare
 #'   `restart_history` and, if needed, raise `n_init`.
 #'   Set `second_term_starts = FALSE` to skip the extra starts.
+#'
+#'   These extra starts are for Gaussian fits only. For `nbinom2()` fits,
+#'   agreement among restarts, also with `n_init = 20`, and a clean
+#'   `fit$fit_health` do not rule out a higher optimum at which one trait's
+#'   dispersion parameter is at the Poisson limit (very large `phi`). One
+#'   simulated data set with a covariate and `latent(d = 2, unique = FALSE)`
+#'   stopped 1.22 log-likelihood units below such a point (issue 2326). To
+#'   check a fit, re-optimise `fit$tmb_obj` from `fit$opt$par` with one
+#'   trait's `log_phi_nbinom2` entry set to 12, once per trait, and compare
+#'   the objective values. Do this last, or on a refit, because it changes
+#'   the state stored in `fit$tmb_obj`.
 #' @param svd_start Logical. If `TRUE` (default), a fit with an ordinary
 #'   `latent()` block is also optimised from a second, data-informed start
 #'   whose loadings and latent scores come from one singular value

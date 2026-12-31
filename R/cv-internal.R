@@ -50,11 +50,11 @@
       "x" = paste0(
         "A diagonal covariance term is at the per-row level (grouped on ",
         "{.val {level_lab}}), so {.fn gllvmTMB} auto-suppresses and fixes ",
-        "{.code sigma_eps} to a constant derived from {.code sd(y)} over ",
-        "the FULL response."
+        "{.code sigma_eps} to a constant derived from the response SD over ",
+        "the FULL data."
       ),
       "i" = paste0(
-        "Masking a fold's held-out rows changes {.code sd(y)}, so each fold ",
+        "Masking a fold's held-out rows changes that SD, so each fold ",
         "would fix {.code sigma_eps} to a DIFFERENT constant and the folds ",
         "would no longer be the same model."
       ),

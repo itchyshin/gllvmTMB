@@ -2354,6 +2354,12 @@ profile_ci_correlation <- function(
   ## across whatever tiers the fit uses, plus the link-residual offset.
   total_fn <- function(b) {
     s <- rep(0, length(trait_idx))
+    ## A constrained refit can move the range below what the mesh resolves,
+    ## where the continuum factor no longer holds.
+    if ((use_rr_spatial || use_diag_spatial) &&
+        .variance_share_spatial_unresolved(fit, exp(b$log_kappa_spde))) {
+      return(s + NA_real_)
+    }
     if (use_rr_B) s <- s + loading_var(b$theta_rr_B, d_B)
     if (use_diag_B) s <- s + diag_var(b$theta_diag_B)
     if (use_rr_W) s <- s + loading_var(b$theta_rr_W, d_W)

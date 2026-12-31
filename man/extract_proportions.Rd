@@ -67,6 +67,8 @@ cluster / cluster2 components when present, the observation residual
 plus optionally the link's implicit residual of non-Gaussian traits.
 Intercept-only spatial fields and temporal states are included on the
 same linear-predictor scale as \code{\link[=VP]{VP()}}.
+A spatial field whose range is
+collapsed or below the mesh spacing is left out, as described in \code{\link[=VP]{VP()}}.
 }
 \details{
 Some active components are not partitioned here by default:

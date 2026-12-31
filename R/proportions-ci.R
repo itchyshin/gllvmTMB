@@ -564,6 +564,12 @@
     if (is.null(pt_b)) {
       return(NULL)
     }
+    ## A replicate whose spatial range is not resolved has no spatial share,
+    ## and its other shares are over a smaller total: leave it out.
+    spatial_comps <- grep("_spatial$", comps_present, value = TRUE)
+    if (!all(spatial_comps %in% as.character(pt_b$component))) {
+      return(NULL)
+    }
     mat <- matrix(
       NA_real_,
       nrow = T,

@@ -1,5 +1,7 @@
 # gllvmTMB (development version)
 
+* **Changed results:** `VP()` and `extract_proportions()` now count intercept-only spatial fields (`spatial_rr` / `spatial_diag`, `shared_spatial` / `unique_spatial`) and temporal states (`temporal_rr` / `temporal_diag`, `shared_temporal` / `unique_temporal`), so the residual and other shares of such fits are smaller than before. A spatial field is left out, with the omitted-component warning, when its fitted range `sqrt(8) / kappa` is below 2% of the coordinate diameter or below the mesh spacing (median edge length), because the range-to-variance conversion does not hold there. `plot(type = "variance")` and the proportion confidence intervals include the new components. `extract_proportions(include_vp_components = TRUE)` also adds the `(1 | group)`, `propto` and multi-kernel columns (refs #1728).
+
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
 
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).

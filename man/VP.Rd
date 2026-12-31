@@ -56,6 +56,11 @@ per-trait field contributes
 \eqn{\sigma_t^2 = \tau_t^{-2} / (4\pi\kappa^2)} and a
 \code{spatial_latent()} loading block contributes
 \eqn{\mathrm{rowSums}(\Lambda_{\mathrm{spa}}^2) / (4\pi\kappa^2)}.
+That factor holds only when the mesh resolves the range. When the
+practical range \eqn{\sqrt{8} / \kappa} is below 2\% of the coordinate
+diameter or below the mesh spacing (median edge length), or \eqn{\kappa}
+is not a positive number, the field is left out and named in the omission
+warning described below.
 Temporal states are already on that scale: the AR1 / OU process has
 stationary variance 1, so the shared column is
 \eqn{\mathrm{rowSums}(\Lambda_{\mathrm{temporal}}^2)} and the diagonal

@@ -694,6 +694,11 @@ ordiplot.gllvmTMB_multi <- function(
 #' \eqn{\sigma_t^2 = \tau_t^{-2} / (4\pi\kappa^2)} and a
 #' `spatial_latent()` loading block contributes
 #' \eqn{\mathrm{rowSums}(\Lambda_{\mathrm{spa}}^2) / (4\pi\kappa^2)}.
+#' That factor holds only when the mesh resolves the range. When the
+#' practical range \eqn{\sqrt{8} / \kappa} is below 2% of the coordinate
+#' diameter or below the mesh spacing (median edge length), or \eqn{\kappa}
+#' is not a positive number, the field is left out and named in the omission
+#' warning described below.
 #' Temporal states are already on that scale: the AR1 / OU process has
 #' stationary variance 1, so the shared column is
 #' \eqn{\mathrm{rowSums}(\Lambda_{\mathrm{temporal}}^2)} and the diagonal
@@ -970,12 +975,50 @@ VP <- function(fit) {
   ))
 }
 
+## Median edge length of the fitted mesh, in coordinate units. `NA_real_`
+## when the fit does not carry a triangulation.
+.variance_share_mesh_spacing <- function(mesh) {
+  tv <- mesh$mesh$graph$tv
+  loc <- mesh$mesh$loc
+  if (is.null(tv) || is.null(loc)) {
+    return(NA_real_)
+  }
+  edges <- rbind(tv[, 1:2], tv[, 2:3], tv[, c(3L, 1L)])
+  edges <- unique(cbind(
+    pmin(edges[, 1L], edges[, 2L]),
+    pmax(edges[, 1L], edges[, 2L])
+  ))
+  step <- loc[edges[, 1L], 1:2, drop = FALSE] -
+    loc[edges[, 2L], 1:2, drop = FALSE]
+  stats::median(sqrt(rowSums(step^2)))
+}
+
+## Is the range sqrt(8) / kappa too short for the continuum factor? TRUE when
+## kappa is not a positive number, or the range is collapsed (below 2% of the
+## coordinate diameter) or below the mesh spacing. There the mesh field has
+## far less variance than 1 / (4 * pi * kappa^2) says, and pure noise can get
+## a spatial share of 1. A check is skipped when the fit lacks the mesh slot
+## it needs.
+.variance_share_spatial_unresolved <- function(fit, kappa = fit$report$kappa) {
+  kappa <- as.numeric(kappa)[1L]
+  if (!is.finite(kappa) || kappa <= 0) {
+    return(TRUE)
+  }
+  range <- sqrt(8) / kappa
+  diameter <- .gllvmTMB_spatial_domain_diameter(fit)
+  spacing <- .variance_share_mesh_spacing(fit$mesh)
+  isTRUE(range < 0.02 * diameter) || isTRUE(range < spacing)
+}
+
 ## Per-trait spatial variances on the linear-predictor scale. Returns NULL
 ## when the fit has no intercept-only spatial field, when a spatial slope
-## is present (those stay omitted), or when the report slots needed for the
-## conversion are missing.
+## is present (those stay omitted), when the fitted range is not resolved by
+## the mesh, or when the report slots needed for the conversion are missing.
+## The range test always reads the fit itself, so a perturbed `report` (the
+## Wald Jacobian) cannot switch the component off part-way.
 .variance_share_spatial_components <- function(fit, report = NULL) {
-  if (!isTRUE(fit$use$spde) || .variance_share_spatial_slope_active(fit)) {
+  if (!isTRUE(fit$use$spde) || .variance_share_spatial_slope_active(fit) ||
+      .variance_share_spatial_unresolved(fit)) {
     return(NULL)
   }
   report <- report %||% fit$report %||% list()
@@ -1189,7 +1232,7 @@ VP <- function(fit) {
   )
   hints <- c(
     vp = "{.fn VP} does count {.code (1 | group)} random intercepts, common-variance phylogenetic terms and multi-kernel terms.",
-    spatial = "An intercept-only spatial field is converted with the Matérn factor {.code 1 / (4 * pi * kappa^2)} when the fitted report slots are present; a spatial slope field's variance changes with the covariate.",
+    spatial = "An intercept-only spatial field is left out when its range {.code sqrt(8) / kappa} is below 2% of the coordinate diameter or below the mesh spacing (median edge length), because the Matérn factor {.code 1 / (4 * pi * kappa^2)} does not hold there; a spatial slope field's variance changes with the covariate.",
     slope = "A random-slope term's variance, intercept included, changes with the covariate value; {.fn extract_Sigma} reports its intercept-slope covariance (level {.code \"unit_slope\"}, {.code \"phy\"}, {.code \"phy_slope\"} or {.code \"spatial\"}).",
     slope_only = "A random slope's variance changes with the covariate value, so it has no single per-trait share.",
     column = "A response-column slope's variance changes with the covariate values; {.code extract_Sigma(fit, level = \"column_slope\")} reports its covariance across the slope columns.",

@@ -249,3 +249,75 @@ test_that("Wald and profile proportion paths keep spatial shares (#1728)", {
   expect_equal(target(fit$opt$par, fit), unname(wide$unique_spatial[1L]),
                tolerance = 1e-8)
 })
+
+## A collapsed or sub-mesh spatial range: the continuum factor
+## 1 / (4 * pi * kappa^2) no longer describes the field, and on pure noise it
+## used to report a spatial share of 1.
+make_vp_1728_noise_spatial_fit <- function(seed) {
+  testthat::skip_if_not_installed("fmesher")
+  set.seed(seed)
+  n <- 60
+  s <- expand.grid(site = factor(seq_len(n)), trait = factor(c("a", "b")))
+  lon <- stats::runif(n)
+  lat <- stats::runif(n)
+  s$lon <- lon[s$site]
+  s$lat <- lat[s$site]
+  s$value <- stats::rnorm(nrow(s))
+  mesh <- gllvmTMB::make_mesh(s, c("lon", "lat"), cutoff = 0.05)
+  suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + spatial_indep(0 + trait | coords),
+    data = s, mesh = mesh, family = gaussian(), silent = TRUE
+  )))
+}
+
+test_that("a collapsed spatial range is omitted, not given share 1 (#1728)", {
+  skip_on_cran()
+  for (seed in c(3, 6)) {
+    fit <- make_vp_1728_noise_spatial_fit(seed)
+    diameter <- gllvmTMB:::.gllvmTMB_spatial_domain_diameter(fit)
+    expect_lt(sqrt(8) / fit$report$kappa[1L], 0.02 * diameter)
+
+    expect_warning(vp <- VP(fit), class = "gllvmTMB_vp_component_omitted")
+    expect_false("spatial_diag" %in% colnames(vp))
+    expect_true(length(attr(vp, "omitted_components")) > 0L)
+
+    expect_warning(
+      p <- extract_proportions(fit, format = "wide"),
+      class = "gllvmTMB_proportions_component_omitted"
+    )
+    expect_false("unique_spatial" %in% names(p))
+    expect_null(
+      gllvmTMB:::.proportion_target_fn(fit, "unique_spatial", trait_idx = 1L)
+    )
+  }
+})
+
+test_that("a spatial range below the mesh spacing is omitted (#1728)", {
+  testthat::skip_if_not_installed("fmesher")
+  grid <- expand.grid(lon = 0:4, lat = 0:4)
+  mesh <- gllvmTMB::make_mesh(grid, c("lon", "lat"), cutoff = 0.5)
+  diameter <- sqrt(32)
+  ## Range 0.5 is above 2% of the diameter but below the unit mesh spacing.
+  expect_gt(0.5, 0.02 * diameter)
+  fit <- make_fake_vp_fit_1728(
+    use_extra = list(spde = TRUE),
+    report_extra = list(kappa = sqrt(8) / 0.5, log_tau_spde = log(c(1, 2))),
+    extra = list(mesh = mesh)
+  )
+  expect_warning(M <- VP(fit), class = "gllvmTMB_vp_component_omitted")
+  expect_false("spatial_diag" %in% colnames(M))
+
+  fit$report$kappa <- sqrt(8) / 3
+  expect_no_warning(M <- VP(fit))
+  expect_true("spatial_diag" %in% colnames(M))
+})
+
+test_that("plot(type = 'variance') labels the spatial and temporal shares", {
+  skip_on_cran()
+  skip_if_not_installed("ggplot2")
+  fit <- make_vp_1728_temporal_fit()
+  p <- suppressWarnings(plot(fit, type = "variance"))
+  d <- if (inherits(p, "ggplot")) p$data else p$plot$data
+  expect_true("Unique temporal" %in% as.character(d$component_label))
+  expect_false("unique_temporal" %in% as.character(d$component_label))
+})

@@ -785,7 +785,8 @@ extract_phylo_signal <- function(
 #' \eqn{\sigma^2_\varepsilon} of Gaussian and lognormal traits (`residual`),
 #' plus optionally the link's implicit residual of non-Gaussian traits.
 #' Intercept-only spatial fields and temporal states are included on the
-#' same linear-predictor scale as [VP()].
+#' same linear-predictor scale as [VP()]. A spatial field whose range is
+#' collapsed or below the mesh spacing is left out, as described in [VP()].
 #'
 #' Some active components are not partitioned here by default:
 #' `(1 | group)` random intercepts, common-variance phylogenetic terms such

@@ -230,7 +230,7 @@ gll_impute_family_type <- function(family) {
 ## Bare formula -> Gaussian impute_model sugar (drmTMB drm_standardize_impute_model).
 gll_standardize_impute_model <- function(x) {
   if (inherits(x, "gllvmTMB_impute_model")) {
-    if (!is.list(x) || is.null(x$formula)) {
+    if (is.atomic(x) || is.null(x$formula)) {
       cli::cli_abort(c(
         "Malformed {.arg impute} model.",
         ">" = "Rebuild the entry with {.code impute_model(x ~ z, family = gaussian())}."

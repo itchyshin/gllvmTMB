@@ -160,7 +160,7 @@ test_that("edited model objects are returned unchanged and read by family_type",
   }
 })
 
-test_that("model objects without a usable family type fit as Gaussian", {
+test_that("model objects that main reads as Gaussian fit as Gaussian", {
   set.seed(1)
   n <- 40L
   unit <- data.frame(site = factor(seq_len(n)), z = stats::rnorm(n))
@@ -178,7 +178,12 @@ test_that("model objects without a usable family type fit as Gaussian", {
     as.numeric(stats::logLik(fit))
   }
   expected <- loglik(x ~ z)
+  ## An environment carries the same fields as the list and fits on main.
+  env_model <- list2env(list(formula = x ~ z, family_type = "gaussian"))
+  class(env_model) <- "gllvmTMB_impute_model"
+  expect_identical(gll_standardize_impute_model(env_model), env_model)
   for (model in list(
+    env_model,
     edited_model(),
     edited_model(family = stats::gaussian(), family_type = "Gaussian"),
     edited_model(family = stats::binomial(), family_type = "gaussian")

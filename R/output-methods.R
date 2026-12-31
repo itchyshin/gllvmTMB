@@ -677,10 +677,14 @@ ordiplot.gllvmTMB_multi <- function(
 #' diagonal term has one row per observation (an `indep()` term at the
 #' observation level, or the default `latent()` Psi when each unit has one
 #' observation per trait), the package does not estimate
-#' \eqn{\sigma_\varepsilon}: it fixes it at 1/1000 of the smallest
-#' within-trait standard deviation of the responses, taken on `log(y)` for
-#' lognormal traits, and for those at no less than 1e-6. That fixed value is
-#' still part of the fitted variance, so it is counted. Non-Gaussian link-implicit residual shares are
+#' \eqn{\sigma_\varepsilon}: it fixes it at 1/1000 of the standard deviation
+#' of all responses pooled on the raw scale. In a fit with a single family, if
+#' that value exceeds a tenth of the smallest within-trait SD (on \code{log(y)}
+#' for lognormal; traits with fewer than 10 observations are skipped), it is
+#' 1/1000 of that SD instead. For lognormal traits it is at least 1e-6. That
+#' fixed value is still part of the fitted variance, so it is counted. With
+#' several families, it need not be negligible when trait scales differ widely or
+#' lognormal responses are large. Non-Gaussian link-implicit residual shares are
 #' handled by [extract_proportions()], not by `VP()`.
 #'
 #' Some active components are not partitioned: random-slope terms (their

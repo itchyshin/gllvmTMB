@@ -11,12 +11,12 @@
 #' When a diagonal covariance term sits at the per-row (OLRE) resolution --
 #' i.e. every observed cell of a tier is its own `trait x group` cell --
 #' `gllvmTMB()` auto-suppresses the Gaussian/lognormal noise-scale parameter:
-#' it computes the within-trait SDs of the observed responses over the FULL
-#' data and fixes `log_sigma_eps` to a constant derived from it via
+#' it computes `data_sd <- stats::sd(y)` over the FULL (sentinel-zeroed)
+#' response and fixes `log_sigma_eps` to a constant derived from it via
 #' `tmb_map$log_sigma_eps <- factor(NA_integer_)`
 #' (R/fit-multi.R:4794-4799, gated by the `per_row_diag_W` / `per_row_diag_B`
 #' flags computed at R/fit-multi.R:4777-4780). Masking a fold's held-out
-#' response rows changes those SDs, so each fold would fix `sigma_eps` to a
+#' response rows changes `sd(y)`, so each fold would fix `sigma_eps` to a
 #' different constant -- the folds would silently stop sharing one model.
 #' `.cv_check_cv_supported()` re-derives the same per_row_diag_W / per_row_diag_B
 #' condition from a FITTED object's `tmb_data` and aborts when it holds.

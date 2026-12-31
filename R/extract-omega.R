@@ -842,9 +842,13 @@ extract_phylo_signal <- function(
 #'   For a Gaussian or lognormal trait with such a per-row term (including the
 #'   default `latent()` Psi when each unit has one observation per trait), the
 #'   package does not estimate \eqn{\sigma_\varepsilon}: it fixes it at 1/1000
-#'   of the smallest within-trait standard deviation of the responses, taken on
-#'   `log(y)` for lognormal traits, and for those at no less than 1e-6. That
-#'   fixed value is still part of the fitted variance and appears as `residual`.
+#'   of the standard deviation of all responses pooled on the raw scale. In a fit
+#'   with a single family, if that value exceeds a tenth of the smallest
+#'   within-trait SD (on \code{log(y)} for lognormal; traits with fewer than 10
+#'   observations are skipped), it is 1/1000 of that SD instead. For lognormal
+#'   traits it is at least 1e-6. That fixed value is still part of the fitted
+#'   variance and appears as \code{residual}. With several families, it need not be
+#'   negligible when trait scales differ widely or lognormal responses are large.
 #' @seealso [extract_phylo_signal()] — the PGLLVM-specific shortcut;
 #'   [extract_communality()]; [extract_ICC_site()];
 #'   [extract_residual_split()] — explicit \eqn{\sigma^2_d / \sigma^2_e}

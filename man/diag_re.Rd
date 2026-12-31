@@ -147,9 +147,8 @@ jointly unidentifiable -- only the sum
 \eqn{\mathrm{sd}_g[t]^2 + \sigma_\varepsilon^2} is identified.
 
 In that case the engine \strong{auto-suppresses} \code{sigma_eps} (fixed at
-\eqn{10^{-3}} of the smallest within-trait standard deviation of the
-responses, taken on \code{log(y)} for lognormal traits, and for those at no less
-than 1e-6) so the diagonal random effects fully
+\eqn{\approx 10^{-3}} of \code{sd(y)}, or in some single-family fits of the
+smallest within-trait SD; see \code{\link[=VP]{VP()}}) so the diagonal random effects fully
 absorb the row-level residual variance, and emits a one-shot message
 announcing the suppression. This matches the user's intent when they
 write a per-row \code{indep()} term: they want the diagonal variance to

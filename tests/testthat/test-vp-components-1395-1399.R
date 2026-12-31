@@ -168,10 +168,9 @@ test_that("plot(type = 'variance') labels and colours the residual (#1399)", {
 test_that("a sigma_eps fixed by the engine is still counted (#1399)", {
   skip_on_cran()
   ## One observation per unit and trait: the default latent() Psi is then
-  ## per-row, so the engine fixes sigma_eps at 1/1000 of the smallest
-  ## within-trait SD instead of estimating it. It is still counted, but one
-  ## trait on a 1000-fold larger scale no longer makes it a large part of the
-  ## unit-scale traits' variance (#2324).
+  ## per-row, so the engine fixes sigma_eps at sd(all responses) / 1000
+  ## instead of estimating it. With one trait on a 1000-fold larger scale,
+  ## that fixed value is a large part of the unit-scale traits' variance.
   set.seed(6)
   n <- 150
   d <- expand.grid(
@@ -199,8 +198,7 @@ test_that("a sigma_eps fixed by the engine is still counted (#1399)", {
                tolerance = 1e-8)
   expect_equal(unname(p$residual), unname(vp[, "residual"]), tolerance = 1e-8)
   expect_equal(unname(p$shared_unit), unname(vp[, "rr_B"]), tolerance = 1e-8)
-  expect_true(all(p$residual > 0))
-  expect_true(all(p$residual < 1e-4))
+  expect_true(all(p$residual[2:3] > 0.1))
 
   ## A fixed sigma_eps is a constant offset in the profile denominator; its
   ## own proportion has no profile target, as for the link residual.

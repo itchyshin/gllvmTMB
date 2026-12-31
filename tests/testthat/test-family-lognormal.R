@@ -33,14 +33,7 @@ test_that("lognormal family fits and recovers trait intercepts at modest n", {
     family = lognormal()
   )))
 
-  ## refs #2323: the convergence code is not checked for this model. Two latent
-  ## variables plus a diagonal term on three traits has more parameters than
-  ## the covariance can identify, so the optimum is a flat ridge and nlminb may
-  ## report "false convergence" (code 1) there. With the fixed sigma_eps taken
-  ## from the smallest within-trait SD it does, at the same objective and Sigma
-  ## as before. The objective and gradient are checked instead.
-  expect_equal(fit$opt$objective, 631.8767, tolerance = 1e-5)
-  expect_lt(max(abs(fit$tmb_obj$gr(fit$opt$par))), 0.01)
+  expect_equal(fit$opt$convergence, 0L)
   expect_equal(fit$tmb_data$family_id_vec[1], 3L)
 
   # Trait intercepts should match mu_true within a couple of SE

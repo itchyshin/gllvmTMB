@@ -1,7 +1,6 @@
-## refs #2050: the fixed sigma_eps is 1/1000 of the smallest within-trait SD for
-## Gaussian traits, with sqrt(machine epsilon) only when no trait has a usable
-## SD. Lognormal traits, whose residual is on the log scale, use the SD of log(y)
-## and keep a lower limit of 1e-6.
+## refs #2050: the fixed sigma_eps is 1/1000 of sd(y) for Gaussian traits, with
+## sqrt(machine epsilon) only when sd(y) is zero or not finite. Lognormal traits,
+## whose residual is on the log scale, keep a lower limit of 1e-6.
 
 capture_note <- function(expr) {
   msgs <- character()
@@ -34,17 +33,17 @@ test_that("auto-suppress note reports 1/1000 of sd(y) for the scaled pin (#2050)
   note <- capture_note(
     gllvmTMB:::.inform_sigma_eps_autosuppress("site", pin, data_sd)
   )
-  expect_match(note, "(1/1000 of the smallest within-trait SD)", fixed = TRUE)
+  expect_match(note, "(1/1000 of sd(y))", fixed = TRUE)
   expect_match(note, paste0("Fixed at ", format(signif(pin, 3))), fixed = TRUE)
   expect_false(grepl("absolute floor", note, fixed = TRUE))
 })
 
 test_that("auto-suppress note says 1/1000 of sd(y) at ordinary scale (#2050)", {
   note <- capture_note(gllvmTMB:::.inform_sigma_eps_autosuppress("site", 0.002, 2))
-  expect_match(note, "(1/1000 of the smallest within-trait SD)", fixed = TRUE)
+  expect_match(note, "(1/1000 of sd(y))", fixed = TRUE)
   expect_false(grepl("floor", note, fixed = TRUE))
   note2 <- capture_note(gllvmTMB:::.inform_sigma_eps_autosuppress("site", 0.01))
-  expect_match(note2, "1/1000 of the smallest within-trait SD", fixed = TRUE)
+  expect_match(note2, "1/1000 of sd(y)", fixed = TRUE)
 })
 
 test_that("auto-suppress note does not claim 1/1000 of sd(y) without a usable sd (#2050)", {
@@ -54,7 +53,7 @@ test_that("auto-suppress note does not claim 1/1000 of sd(y) without a usable sd
     note <- capture_note(
       gllvmTMB:::.inform_sigma_eps_autosuppress("site", pin, data_sd)
     )
-    expect_match(note, "a tiny number, because no trait has a usable SD", fixed = TRUE)
+    expect_match(note, "a tiny number, because sd(y) is zero", fixed = TRUE)
     expect_false(grepl("1/1000", note, fixed = TRUE))
   }
 })
@@ -68,15 +67,14 @@ test_that("lognormal traits keep the lower limit and the note says so (#2050)", 
     "site", pin(6.4e-7, lognormal = c(FALSE, TRUE)), 6.4e-7
   ))
   expect_match(
-    note, paste("6.4e-10 (1/1000 of the smallest within-trait SD) and",
-                "1e-06 (the lower limit for lognormal"),
+    note, "6.4e-10 (1/1000 of sd(y)) and 1e-06 (the lower limit for lognormal",
     fixed = TRUE
   )
   ## Both slots hold the same value at ordinary scale, so it is named once.
   note <- capture_note(gllvmTMB:::.inform_sigma_eps_autosuppress(
     "site", pin(2, lognormal = c(FALSE, TRUE)), 2
   ))
-  expect_match(note, "Fixed at 0.002 (1/1000 of the smallest within-trait SD) to keep", fixed = TRUE)
+  expect_match(note, "Fixed at 0.002 (1/1000 of sd(y)) to keep", fixed = TRUE)
 })
 
 test_that("a lognormal fit in tiny units keeps its fixed residual SD (#2050)", {
@@ -104,11 +102,10 @@ test_that("a lognormal fit in tiny units keeps its fixed residual SD (#2050)", {
     )$Sigma))
   }
   tiny <- fit_at(1e-6)
-  ref <- fit_at(1)
-  ## The pin comes from log(y), so the units of y do not enter it (#2323).
-  expect_equal(as.numeric(tiny$report$sigma_eps),
-               as.numeric(ref$report$sigma_eps))
-  expect_equal(sds(tiny), sds(ref), tolerance = 0.01)
+  expect_equal(as.numeric(tiny$report$sigma_eps), 1e-6)
+  ## Without the lower limit these SDs came out about ten times too large in a
+  ## similar data set.
+  expect_equal(sds(tiny), sds(fit_at(1)), tolerance = 0.01)
 })
 
 test_that("a failed fit of a tiny Gaussian response says to rescale it (#2050)", {
@@ -339,8 +336,7 @@ test_that("a tiny phylo or kernel fit is no worse than its raw-unit restarts (#2
       kernel_latent(species, K = K, d = 1, name = "k2") +
       latent(0 + trait | obs, d = 1)
   )
-  for (name in names(models)) {
-    model <- models[[name]]
+  for (model in models) {
     fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
       model, data = dd, trait = "trait", unit = "obs", cluster = "species",
       silent = TRUE, control = gllvmTMB::gllvmTMBcontrol(se = FALSE)
@@ -350,22 +346,10 @@ test_that("a tiny phylo or kernel fit is no worse than its raw-unit restarts (#2
     expect_identical(history$start_label[scaled],
                      paste(history$start_label[!scaled], "(sd units)"))
     usable <- history$success & history$convergence == 0L
-    if (name == "phylo") {
-      ## In this data set the raw-unit restarts reach the better optimum: with
-      ## restarts in units of sd(y) alone the fit is several units worse.
-      expect_gt(min(history$objective[scaled & usable]),
-                min(history$objective[!scaled & usable]) + 2)
-    } else {
-      ## refs #2323: this no longer holds for the two-kernel model. With the
-      ## fixed sigma_eps taken from the smallest within-trait SD, both sets of
-      ## restarts stop at 755.70 (negative log-likelihood in unit-scale terms),
-      ## which is also where the old rule stops at unit scale. The 750.72
-      ## optimum still exists (n_init = 8 finds it at both scales); the two
-      ## differ in which trait's unit-level Psi collapses. The old rule reached
-      ## it at this scale through one jittered raw-unit start. Accepted with
-      ## the new rule; the bound below catches anything worse than 755.70.
-      expect_lt(fit$opt$objective - nrow(dd) * log(unit), 755.75)
-    }
+    ## In this data set the raw-unit restarts reach the better optimum: with
+    ## restarts in units of sd(y) alone the fit is several units worse.
+    expect_gt(min(history$objective[scaled & usable]),
+              min(history$objective[!scaled & usable]) + 2)
     expect_equal(fit$opt$objective, min(history$objective[usable]),
                  tolerance = 1e-8)
     expect_equal(as.numeric(fit$tmb_obj$fn(fit$opt$par)), fit$opt$objective,
@@ -493,7 +477,7 @@ test_that("Gaussian latent() fits are scale-equivariant under sigma_eps pin (#20
   )
 })
 
-test_that("a tiny-scale per-row fit reports its pin in the note (#2050)", {
+test_that("a tiny-scale per-row fit uses sd(y)/1000 pin in its note (#2050)", {
   Tn <- 4L
   Lambda <- matrix(c(1, 0.5, -0.4, 0.3, 0, 0.8, 0.4, -0.2), Tn, 2)
   s <- gllvmTMB::simulate_site_trait(
@@ -503,14 +487,14 @@ test_that("a tiny-scale per-row fit reports its pin in the note (#2050)", {
   )
   df <- s$data
   df$value <- df$value * 1e-6
-  data_sd <- min(tapply(df$value, df$trait, stats::sd))
+  data_sd <- stats::sd(df$value)
   pin <- gllvmTMB:::.sigma_eps_autosuppress_pin(data_sd)
   note <- capture_note(suppressWarnings(try(gllvmTMB::gllvmTMB(
     value ~ 0 + trait + latent(0 + trait | site, d = 2) + unique(0 + trait | site),
     data = df
   ), silent = TRUE)))
   expect_match(note, "Auto-suppressing")
-  expect_match(note, "(1/1000 of the smallest within-trait SD)", fixed = TRUE)
+  expect_match(note, "(1/1000 of sd(y))", fixed = TRUE)
   expect_match(note, paste0("Fixed at ", format(signif(pin, 3))), fixed = TRUE)
   expect_false(grepl("absolute floor 1e-6", note, fixed = TRUE))
 })

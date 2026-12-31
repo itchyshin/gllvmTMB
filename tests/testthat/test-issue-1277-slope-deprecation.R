@@ -180,6 +180,45 @@ test_that("no warning where a top-level tree replaces the term's source (#1277)"
   expect_match(w, "phylo_coef(0 + x | trait, tree = TR, rho = 1)", fixed = TRUE)
 })
 
+test_that("no warning next to another phylogenetic or animal tier (#1277)", {
+  ## The slope on a copied grouping column fits; the *_coef() call would not.
+  skip_if_not_installed("ape")
+  fx <- .slope_dep_fixture()
+  fx$env$TR <- withr::with_seed(1L, ape::rcoal(6L, tip.label = fx$columns))
+  none <- function(...) {
+    expect_length(.slope_dep_warnings(fx, ..., cluster = "species"), 0L)
+  }
+  none(paste("phylo_slope(x | species, tree = TR) +",
+             "phylo_indep(0 + trait | species, tree = TR)"))
+  none(paste("phylo_latent(species, d = 1, tree = TR) +",
+             "phylo_slope(x | species, tree = TR)"))
+  none(paste("phylo_slope(x | species, tree = TR) +",
+             "phylo_dep(0 + trait | species, tree = TR)"))
+  none(paste("animal_slope(x | species, A = A) +",
+             "animal_indep(0 + trait | species, A = A)"))
+  none(paste("animal_slope(x | species, A = A) +",
+             "animal_latent(species, d = 1, A = A)"))
+})
+
+test_that("ordinary covariance terms keep the warning (#1277)", {
+  fx <- .slope_dep_fixture()
+  one <- function(term) expect_length(.slope_dep_warnings(fx, term), 1L)
+  one("latent(0 + trait | unit, d = 1) + slope(x | trait)")
+  one("slope(x | trait) + indep(0 + trait | unit)")
+  one("animal_slope(x | species, A = A) + (1 | id)")
+})
+
+test_that("no warning for a term source next to a top-level matrix (#1277)", {
+  ## The advised sparse `vcv` clashes with the global `phylo_vcv`.
+  fx <- .slope_dep_fixture()
+  fx$env$Ainv <- Matrix::Matrix(solve(fx$env$K), sparse = TRUE)
+  expect_length(
+    .slope_dep_warnings(fx, "phylo_slope(x | trait, Ainv = Ainv)",
+                        phylo_vcv = fx$env$K),
+    0L
+  )
+})
+
 test_that("each slope helper warns once per session (#1277)", {
   fx <- .slope_dep_fixture()
   expect_length(.slope_dep_warnings(fx, "slope(x | trait)"), 1L)

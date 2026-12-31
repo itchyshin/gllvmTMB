@@ -681,6 +681,36 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   unlist(lapply(as.list(expr)[-1L], .slope_helper_calls), recursive = FALSE)
 }
 
+## TRUE when the formula is a shape known to work with a *_coef() term: one
+## slope helper, fixed effects, and ordinary latent(), unique(), indep(), dep()
+## or `(1 | g)` terms. Anything else gets no warning, because some other terms
+## make the *_coef() call fail, such as another phylogenetic or animal tier
+## next to a copied grouping column.
+.slope_helper_formula_known <- function(rhs) {
+  slopes <- 0L
+  known <- function(e) {
+    if (!is.call(e)) return(TRUE)
+    fn <- if (is.symbol(e[[1L]])) as.character(e[[1L]]) else ""
+    if (fn %in% c("+", "-")) {
+      return(all(vapply(as.list(e)[-1L], known, logical(1))))
+    }
+    bar <- if (length(e) >= 2L) e[[2L]]
+    is_bar <- is.call(bar) &&
+      (identical(bar[[1L]], as.name("|")) || identical(bar[[1L]], as.name("||")))
+    if (identical(fn, "(")) {
+      return(if (is_bar) identical(bar[[2L]], 1) else known(bar))
+    }
+    if (fn %in% names(.slope_helper_replacement)) {
+      slopes <<- slopes + 1L
+      return(TRUE)
+    }
+    if (fn %in% c("latent", "unique", "indep", "dep") && is_bar) return(TRUE)
+    ## What is left must be a fixed effect.
+    !any(all.names(e) %in% c("|", "||", "mi", .traits_covstruct_keywords))
+  }
+  known(rhs) && slopes == 1L
+}
+
 ## The *_coef() term that replaces one slope-helper call as the user wrote it,
 ## or NULL when there is none for these data.
 .slope_helper_new_term <- function(call, formula, data, trait_col,
@@ -688,6 +718,7 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   helper <- as.character(call[[1L]])
   ## Refits pass back the engine's own marked form (`.column_slope_mode` etc.).
   if (any(startsWith(names(call) %||% "", "."))) return(NULL)
+  if (!.slope_helper_formula_known(formula[[length(formula)]])) return(NULL)
   call <- tryCatch(
     match.call(get(helper, mode = "function"), call),
     error = function(e) NULL
@@ -755,12 +786,14 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
 
 ## TRUE when the source passes the checks that phylo_coef()/animal_coef() run.
 ## phylo_slope() subsets a dense matrix with extra labels; phylo_coef() refuses
-## it. A source borrowed from a sibling term is not checked, so FALSE. A
-## top-level tree replaces the term's own source in the slope fit, so that is
-## FALSE too unless the two are the same tree.
+## it. A term with no source and no top-level one is FALSE. A term with its own
+## source next to a top-level `phylo_tree` or `phylo_vcv` is FALSE too, unless
+## the two are the same tree: the top-level one can replace the term's source
+## or clash with it.
 .slope_helper_source_runs <- function(call, source, formula, data, trait_col,
                                       new, phylo_tree, phylo_vcv) {
   animal <- identical(new, "animal_coef")
+  top <- !is.null(phylo_tree) || !is.null(phylo_vcv)
   runs <- function(tree, vcv) {
     .resolve_phylo_coef_precision(
       phylo_tree = tree, phylo_vcv = vcv, data = data, group = trait_col,
@@ -778,14 +811,14 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
         tree <- eval(source$tree, envir)
         vcv <- eval(source$vcv, envir)
       }
-      if (!is.null(phylo_tree) && !identical(tree, phylo_tree)) return(FALSE)
+      if (top && !(is.null(phylo_vcv) && identical(tree, phylo_tree))) {
+        return(FALSE)
+      }
       runs(tree, vcv)
+    } else if (top) {
+      runs(phylo_tree, phylo_vcv)
     }
-    ## A top-level argument takes precedence over the in-term source.
-    if (!is.null(phylo_tree) || !is.null(phylo_vcv)) {
-      runs(phylo_tree %||% tree, phylo_vcv %||% vcv)
-    }
-    length(source) > 0L || !is.null(phylo_tree) || !is.null(phylo_vcv)
+    length(source) > 0L || top
   }, error = function(e) FALSE)
 }
 

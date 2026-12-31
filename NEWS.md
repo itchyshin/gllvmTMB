@@ -86,10 +86,14 @@
   warning for other families, for groups that are not the response columns, or
   when the fixed part already has a separate slope for each response column.
   Nor is there one when the new call would refuse your matrix, for example a
-  dense `vcv` with more species than response columns. A `phylo_slope()` call
-  also does not warn when a top-level `phylo_tree` differs from the term's own
-  tree or matrix, and neither `phylo_slope()` nor `animal_slope()` warns when
-  the term borrows its source from another term (refs #1277). The formula keyword grid article and the help pages show the matching
+  dense `vcv` with more species than response columns. The warning also appears
+  only when the rest of the formula is fixed effects and `latent()`, `unique()`,
+  `indep()`, `dep()` or `(1 | g)` terms, so a model with, say, a second
+  phylogenetic or animal term gets none. A `phylo_slope()` or `animal_slope()`
+  term that has its own tree or matrix does not warn when `phylo_tree` or
+  `phylo_vcv` is also given at the top level, unless the term's tree is the
+  `phylo_tree` itself. Nor does either warn when the term borrows its source
+  from another term (refs #1277). The formula keyword grid article and the help pages show the matching
   new call for each. Keep `rho = 1` when you replace `phylo_slope()` or
   `kernel_slope()`, because the new helpers estimate `rho` otherwise. For other
   families, and for groups that are not the response columns, keep using

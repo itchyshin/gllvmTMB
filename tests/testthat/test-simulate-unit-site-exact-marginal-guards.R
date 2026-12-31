@@ -87,8 +87,10 @@ test_that("seed validation is shared and does not advance the RNG on rejection",
     expect_identical(.guard_site(seed = x), .guard_site(seed = x))
   }
   expect_identical(.Random.seed, before)
-  expect_error(.guard_unit(seed = NULL, psi_W = -1), "psi_W")
-  expect_error(.guard_site(seed = NULL, coords = matrix(1, 3, 2)), "coords")
+  ## With a seed, a later refusal leaves the stream alone. Without one, the
+  ## defaults drawn before the refused argument is read move it, as on main.
+  expect_error(.guard_unit(psi_W = -1), "psi_W")
+  expect_error(.guard_site(coords = matrix(1, 3, 2)), "coords")
   expect_identical(.Random.seed, before)
 })
 

@@ -179,7 +179,8 @@ make_cross_kernel <- function(A_H, A_P, W, rho = 0.5, eps = 1e-8) {
 #' @export
 profile_cross_rho <- function(A_H, A_P, W, rho, refit, metrics = NULL,
                               eps = 1e-8, keep_fits = FALSE, ...) {
-  if (!is.numeric(rho) || !is.null(dim(rho)) || length(rho) == 0L || anyNA(rho) ||
+  if (is.numeric(rho)) rho <- as.vector(rho)
+  if (!is.numeric(rho) || length(rho) == 0L || anyNA(rho) ||
       any(!is.finite(rho))) {
     .kernel_input_abort("{.arg rho} must be a non-empty finite numeric vector.", "Supply a grid such as {.code c(-0.5, 0, 0.5)}.")
   }
@@ -198,6 +199,7 @@ profile_cross_rho <- function(A_H, A_P, W, rho, refit, metrics = NULL,
 
   rows <- vector("list", length(rho))
   fits <- vector("list", length(rho))
+  replaced <- character()
   for (i in seq_along(rho)) {
     rho_i <- as.numeric(rho[[i]])
     K_i <- make_cross_kernel(A_H, A_P, W, rho = rho_i, eps = eps)
@@ -233,13 +235,22 @@ profile_cross_rho <- function(A_H, A_P, W, rho, refit, metrics = NULL,
     if (!is.null(metrics)) {
       metric_i <- metrics(fit = fit_i, K = K_i, rho = rho_i)
       if (!is.null(metric_i)) {
-        reserved <- c(names(row_i), "relative_logLik", "delta_deviance", "is_best")
-        row_i <- cbind(row_i, .cross_rho_metric_row(metric_i, reserved))
+        metric_i <- .cross_rho_metric_row(metric_i, names(row_i))
+        ## The profile's own columns of these names replace the metric.
+        own <- names(metric_i) %in% c("relative_logLik", "delta_deviance", "is_best")
+        replaced <- union(replaced, names(metric_i)[own])
+        row_i <- cbind(row_i, metric_i[!own])
       }
     }
     rows[[i]] <- row_i
   }
 
+  if (length(replaced)) {
+    cli::cli_warn(c(
+      "{.arg metrics} returned {.val {replaced}}, which the profile computes itself.",
+      ">" = "The metric is not kept; rename it to keep it."
+    ))
+  }
   out <- .cross_rho_bind_rows(rows)
   out$relative_logLik <- NA_real_
   out$delta_deviance <- NA_real_
@@ -526,8 +537,13 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
 }
 
 .cross_rho_convergence <- function(fit) {
-  if (!is.list(fit) || !is.list(fit$opt)) return(NA_integer_)
+  if (!(is.list(fit) || is.environment(fit)) || !is.list(fit$opt)) return(NA_integer_)
   conv <- fit$opt$convergence
+  if (length(conv)) conv <- conv[[1L]]
+  ## A code may be stored as text such as "0", or as FALSE.
+  if (is.character(conv) || is.logical(conv)) {
+    conv <- suppressWarnings(as.numeric(conv))
+  }
   if (!is.numeric(conv) || length(conv) != 1L || !is.finite(conv) ||
       abs(conv) > .Machine$integer.max || conv != trunc(conv)) {
     return(NA_integer_)
@@ -536,8 +552,9 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
 }
 
 .cross_rho_pd_hessian <- function(fit) {
-  if (!is.list(fit) || !is.list(fit$fit_health)) return(NA)
+  if (!(is.list(fit) || is.environment(fit)) || !is.list(fit$fit_health)) return(NA)
   pd <- fit$fit_health$pd_hessian
+  if (length(pd)) pd <- pd[[1L]]
   if (!is.logical(pd) || length(pd) != 1L || is.na(pd)) {
     return(NA)
   }
@@ -554,9 +571,6 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
     }
     out <- x
   } else if (is.list(x) && !is.null(names(x))) {
-    if (!length(x) || any(lengths(x) != 1L)) {
-      .kernel_input_abort("{.arg metrics} list values must be scalar.", "Return one value per named metric.")
-    }
     out <- as.data.frame(x, stringsAsFactors = FALSE, optional = TRUE)
     if (nrow(out) != 1L) {
       .kernel_input_abort("{.arg metrics} list values must be scalar.", "Return one value per named metric.")

@@ -270,7 +270,7 @@ testthat::test_that('reportable tables validate input and keep provenance out of
   testthat::expect_false(any(grepl('second|third|EXT-', text)))
   testthat::expect_false(any(grepl('first', guard_capture_table(x, max_rows = 0))))
   testthat::expect_identical(guard_capture_table(x, max_rows = 99), guard_capture_table(x))
-  testthat::expect_identical(guard_capture_table(x, 3), guard_capture_table(x, digits = 3))
+  testthat::expect_identical(guard_capture_table(x, 3), guard_capture_table(x))
   testthat::expect_identical(guard_capture_table(x, digits = NULL, max_rows = NULL, title = NULL), guard_capture_table(x))
   printed <- NULL
   invisible(capture.output(printed <- withVisible(print(x))))

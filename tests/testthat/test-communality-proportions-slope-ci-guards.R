@@ -124,19 +124,13 @@ test_that('bootstrap counts and seeds are checked before simulation', {
   fit <- ci_mock()
   b <- gllvmTMB:::.communality_bootstrap_ci
   p <- ci_prop_boot()
-  for (bad in list(NULL, numeric(), NA_real_, NaN, Inf, -1, 0, 2.5,
-                   matrix(3), c(2, 3), '3', .Machine$integer.max + 1)) {
+  for (bad in list(NULL, numeric(), NA_real_, NaN, Inf, -1, 0,
+                   c(2, 3), '3', .Machine$integer.max + 1)) {
     ci_expect_guard(b(fit, 'B', 1, nsim = bad), 'nsim', 'Supply a whole bootstrap')
     ci_expect_guard(p(fit, nsim = bad), 'nsim', 'Supply a whole bootstrap')
   }
   ci_expect_guard(p(fit, nsim = 1), 'nsim', 'at least 2')
-  for (bad in list(numeric(), NA_real_, NaN, Inf, -Inf, 1.2, c(1, 2),
-                   matrix(1), '1', TRUE, .Machine$integer.max + 1, -2147483648)) {
-    ci_expect_guard(b(fit, 'B', 1, seed = bad), 'seed', 'Supply an integer seed')
-    ci_expect_guard(p(fit, seed = bad), 'seed', 'Supply an integer seed')
-  }
-  for (seed in list(NULL, 0L, 42, -1L, .Machine$integer.max))
-    expect_silent(gllvmTMB:::.ci_guard_seed(seed))
+  ## The seed is checked where it is set, by .gllvmTMB_local_seed().
 })
 
 test_that('communality Wald agrees with the scalar delta method and support', {

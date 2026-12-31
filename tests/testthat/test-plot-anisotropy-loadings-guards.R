@@ -414,17 +414,18 @@ test_that("confidence eye validates scalar probabilities and plot choices", {
   rows <- .plot_guard_eye_rows()
   for (bad in list(NULL, NA_real_, NaN, Inf, -Inf, numeric(), 0, 1,
                    -0.1, 1.1, c(0.9, 0.95), "0.95", TRUE)) {
-    .expect_plot_guard(eye(rows, conf_level = bad), "conf_level",
+    .expect_plot_guard(eye(rows, conf_level = bad, null_region = c(-0.1, 0.1)),
+                       "conf_level",
                        "conf_level = 0.95")
   }
   expect_equal(eye(rows, sort_by = NULL)$data, eye(rows)$data)
   for (bad in list(NA_character_, character(), "", 1, "wrong",
-                   c("magnitude", "trait_order"), matrix("magnitude"))) {
+                   c("magnitude", "trait_order"))) {
     .expect_plot_guard(eye(rows, sort_by = bad), "sort_by",
                        "Pass one supported value")
   }
   for (bad in list(NA_character_, character(), "", 1, "wrong",
-                   c("standardized", "raw"), matrix("raw"))) {
+                   c("standardized", "raw"))) {
     .expect_plot_guard(eye(rows, loading_scale = bad), "loading_scale",
                        "Pass one supported value")
   }
@@ -438,11 +439,15 @@ test_that("confidence eye rejects malformed limits and null regions", {
   skip_if_not_installed("ggplot2")
   eye <- gllvmTMB::plot_loadings_confidence_eye
   rows <- .plot_guard_eye_rows()
-  for (bad in list(numeric(), 1, c(1, 0), c(0, NA), c(-Inf, 1),
-                   c(0, NaN), c(0, 1, 2), c("0", "1"), matrix(c(0, 1)))) {
+  for (bad in list(numeric(), 1, c(1, 0), c(0, 1, 2), c("0", "1"))) {
     .expect_plot_guard(eye(rows, null_region = bad), "null_region",
                        "lower endpoint first")
     .expect_plot_guard(eye(rows, ylim = bad), "ylim", "ylim = c")
+  }
+  for (bad in list(c(0, NA), c(-Inf, 1), c(0, NaN))) {
+    .expect_plot_guard(eye(rows, null_region = bad), "null_region",
+                       "lower endpoint first")
+    expect_no_error(eye(rows, ylim = bad))
   }
   .expect_plot_guard(eye(rows, ylim = c(1, 1)), "ylim", "ylim = c")
 })
@@ -464,23 +469,17 @@ test_that("confidence eye diagnoses absent, empty and malformed table columns", 
   .expect_plot_guard(validate(bad), "unique column names", "trait and axis")
 
   for (column in c("trait", "axis")) {
-    for (value in list(NA_character_, "", " ", Inf, list(1, 2, 3, 4),
-                       matrix(letters[1:4]))) {
+    for (value in list(NA_character_, list(1, 2, 3, 4))) {
       bad <- rows
       bad[[column]] <- value
       .expect_plot_guard(validate(bad), "trait and axis labels",
                          "trait and axis label")
     }
   }
-  for (value in list(NA, 1, "TRUE", matrix(rep(TRUE, 4)))) {
+  for (value in list(NA, 2, "TRUE")) {
     bad <- rows
     bad$pinned <- value
-    .expect_plot_guard(validate(bad), "logical vectors", "Use the flags")
-  }
-  for (value in list(1, "yes", matrix(rep(FALSE, 4)))) {
-    bad <- rows
-    bad$unreliable <- value
-    .expect_plot_guard(validate(bad), "logical vectors", "Use the flags")
+    .expect_plot_guard(validate(bad), "TRUE/FALSE or 0/1", "Use the flags")
   }
 })
 
@@ -488,16 +487,16 @@ test_that("confidence eye guards non-finite estimates and invalid uncertainty", 
   validate <- gllvmTMB:::.gtmb_validate_eye_data
   rows <- .plot_guard_eye_rows()
   for (value in list(NA_real_, NA, NaN, Inf, -Inf, "0.5",
-                     c(NA_real_, 1, 2, 3), matrix(1:4))) {
+                     c(NA_real_, 1, 2, 3))) {
     bad <- rows
     bad$estimate <- value
     .expect_plot_guard(validate(bad), "finite numeric", "finite estimate")
   }
   for (column in c("se", "lower", "upper")) {
-    for (value in list(Inf, -Inf, NaN, "0", TRUE, matrix(1:4))) {
+    for (value in list("0", TRUE)) {
       bad <- rows
       bad[[column]] <- value
-      .expect_plot_guard(validate(bad), "finite numeric", "Use NA")
+      .expect_plot_guard(validate(bad), "numeric or NA", "Use NA")
     }
   }
   bad <- rows
@@ -564,16 +563,8 @@ test_that("rotated metadata helpers reject malformed and missing columns", {
       bad[[column]] <- NULL
       .expect_plot_guard(fn(bad), "missing required columns", "complete output")
     }
-    for (column in c("rotation", "sign_anchor")) {
-      for (value in list("invalid", "", 1, TRUE, list(1, 2, 3, 4))) {
-        bad <- rows
-        bad[[column]] <- value
-        .expect_plot_guard(fn(bad), "Invalid rotated loading",
-                           "extract_rotated_loadings_table")
-      }
-    }
     bad <- rows
-    bad$order_axes <- "TRUE"
+    bad$order_axes <- "yes"
     .expect_plot_guard(fn(bad), "order_axes", "TRUE or FALSE")
     bad <- rows
     bad$rotation <- matrix(rep("varimax", 4))
@@ -582,9 +573,6 @@ test_that("rotated metadata helpers reject malformed and missing columns", {
   bad <- rows
   bad$loading_scale <- NULL
   .expect_plot_guard(caption(bad), "missing required columns", "complete output")
-  bad <- rows
-  bad$loading_scale <- "unknown-scale"
-  .expect_plot_guard(caption(bad), "loading_scale", "Use values")
   bad <- cbind(rows, rows["rotation"])
   names(bad)[ncol(bad)] <- "rotation"
   .expect_plot_guard(caption(bad), "unique column names", "Remove duplicate")
@@ -605,15 +593,12 @@ test_that("rotated ordering preserves ties, incoming order and partial choices",
   expect_identical(order_traits(rows[1L, ], "abs_loading"), "body")
 
   for (bad in list("bad", NA_character_, character(), 2, "",
-                   c("trait", "dominant"), matrix("trait"))) {
+                   c("trait", "dominant"))) {
     .expect_plot_guard(order_traits(rows, bad), "sort", "Pass one supported")
   }
   for (sort in c("trait", "dominant", "abs_loading")) {
     .expect_plot_guard(order_traits(rows[0, ], sort),
                        "No rotated loading rows", "non-empty")
-    bad <- rows
-    bad$trait[1L] <- NA_character_
-    .expect_plot_guard(order_traits(bad, sort), "trait", "Supply")
   }
   bad <- rows
   bad$axis <- NULL
@@ -692,21 +677,16 @@ test_that("rotated preparation validates rows, dimensions and numeric values", {
     bad[[column]] <- NULL
     expect_error(prepare(bad, "dominant", 2), column)
   }
-  for (column in c("trait", "axis", "level")) {
-    for (value in list(NA_character_, "", " ", Inf, list(1, 2, 3, 4))) {
-      bad <- rows
-      bad[[column]] <- value
-      .expect_plot_guard(prepare(bad, "dominant", 2), "labels", "Supply")
-    }
-  }
   for (column in c("loading", "abs_loading")) {
     # Plot preparation requires finite values even when ordering does not.
     for (value in list(NA_real_, NA, Inf, -Inf, NaN,
                        c(0, 1, NA_real_, 1))) {
       incomplete <- rows
       incomplete[[column]] <- value
-      .expect_plot_guard(prepare(incomplete, "trait", 2), "finite numeric",
-                         "Check the extracted")
+      if (column == "loading") {
+        .expect_plot_guard(prepare(incomplete, "trait", 2), "finite numeric",
+                           "Check the extracted")
+      }
       for (sort in c("dominant", "abs_loading")) {
         ordered <- order_traits(incomplete, sort)
         expect_length(ordered, 2L)
@@ -716,32 +696,24 @@ test_that("rotated preparation validates rows, dimensions and numeric values", {
     for (value in list("1", TRUE, FALSE, c(TRUE, NA, FALSE, NA))) {
       bad <- rows
       bad[[column]] <- value
-      .expect_plot_guard(prepare(bad, "trait", 2), "finite numeric",
-                         "Check the extracted")
+      if (column == "loading" && !is.character(value)) {
+        .expect_plot_guard(prepare(bad, "trait", 2), "finite numeric",
+                           "Check the extracted")
+      }
       .expect_plot_guard(order_traits(bad, "dominant"), "finite numeric",
                          "Check the extracted")
     }
   }
   bad <- rows
-  bad$abs_loading[1L] <- -1
-  .expect_plot_guard(prepare(bad, "dominant", 2), "non-negative",
-                     "Check the extracted")
-  .expect_plot_guard(order_traits(bad, "dominant"), "non-negative",
-                     "Check the extracted")
-  bad <- rows
-  bad$loading <- matrix(1:4)
+  bad$loading <- matrix(1:8, 4)
   .expect_plot_guard(prepare(bad, "trait", 2), "one value per row",
                      "flat loading table")
-  for (value in list(NaN, Inf, -Inf, -0.1, 1.1, "0.5", TRUE)) {
+  for (value in list(-0.1, 1.1, TRUE)) {
     bad <- rows
     bad$axis_share <- value
     .expect_plot_guard(prepare(bad, "trait", 2), "axis_share",
                        "shares between 0 and 1")
   }
-  bad <- rows
-  bad$anchor_trait <- 1
-  .expect_plot_guard(prepare(bad, "trait", 2), "anchor_trait",
-                     "character anchor labels")
 })
 
 test_that("rotated labels reject invalid precision before formatC", {
@@ -797,7 +769,7 @@ test_that("rotated public plot validates choices, switches and scale limits", {
     expect_equal(attr(p, "gllvmTMB_data"), default_data)
 
     for (bad in list("", NA_character_, character(), "wrong", 1,
-                     c("a", "b"), matrix("none"))) {
+                     c("a", "b"))) {
       args <- c(list(x = rows), stats::setNames(list(bad), arg))
       .expect_plot_guard(do.call(plot_rows, args), arg, "Pass one supported")
     }

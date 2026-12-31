@@ -124,7 +124,7 @@ test_that('prior resolution rejects invalid schemas and malformed column dimensi
   expect_null(fp_guard_resolve(p[0, , drop = FALSE]))
   for (nm in names(fp_guard_general())) {
     x <- fp_guard_general()
-    x[[nm]] <- matrix(x[[nm]], ncol = 1L)
+    x[[nm]] <- cbind(x[[nm]], x[[nm]])
     expect_error(fp_guard_resolve(x), 'one value')
   }
   x <- unclass(p)

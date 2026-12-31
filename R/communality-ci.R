@@ -47,15 +47,6 @@
   invisible(NULL)
 }
 
-.ci_guard_seed <- function(seed) {
-  if (!is.null(seed) && !.ci_guard_integer(seed, -.Machine$integer.max))
-    cli::cli_abort(c(
-      "{.arg seed} must be NULL or a single finite integer in the R integer range.",
-      ">" = "Supply an integer seed such as 42L, or use NULL."
-    ))
-  invisible(NULL)
-}
-
 .ci_guard_covariance <- function(V, n) {
   is.matrix(V) && is.numeric(V) && !is.complex(V) && n > 0L &&
     nrow(V) == n && ncol(V) == n && all(is.finite(V)) &&
@@ -310,12 +301,13 @@
     .gllvmTMB_abort_not_multi_fit(fit)
   level <- .drop_scalar_dim(level)
   .ci_guard_level(level)
-  if (!.ci_guard_integer(nsim))
+  ## bootstrap_Sigma() checks for a whole number and sets the seed.
+  nsim <- .drop_scalar_dim(nsim)
+  if (!.ci_guard_number(nsim) || nsim < 1 || nsim > .Machine$integer.max)
     cli::cli_abort(c(
       "{.arg nsim} must be a positive integer.",
       ">" = "Supply a whole bootstrap replicate count of at least 1 within the R integer range."
     ))
-  .ci_guard_seed(seed)
   .communality_guard_args(tier, trait_idx)
   trait_idx <- as.integer(trait_idx)
 

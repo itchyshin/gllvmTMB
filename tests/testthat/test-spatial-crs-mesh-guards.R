@@ -132,7 +132,7 @@ test_that("add_utm_columns rejects malformed data and output names", {
 test_that("add_utm_columns validates coordinates even with explicit output CRS", {
   skip_if_not_installed("sf")
   d <- data.frame(longitude = c(-123, -122), latitude = c(49, 50))
-  for (bad in list(NA_real_, NaN, Inf, -Inf, "-123", TRUE)) {
+  for (bad in list(NA_real_, NaN, Inf, -Inf, "-123", NA)) {
     x <- d
     x$longitude <- rep(bad, nrow(d))
     expect_error(
@@ -209,7 +209,7 @@ test_that("mesh coordinates reject empty data and ambiguous or invalid names", {
 
 test_that("mesh coordinate validation rejects non-vector and non-finite inputs", {
   d <- data.frame(x = 1:3, y = 4:6)
-  for (bad in list(NA_real_, NaN, Inf, -Inf, "1", TRUE)) {
+  for (bad in list(NA_real_, NaN, Inf, -Inf, "1", NA)) {
     x <- d
     x$x <- rep(bad, nrow(d))
     expect_error(make_mesh(x, c("x", "y"), cutoff = 0), "numeric")

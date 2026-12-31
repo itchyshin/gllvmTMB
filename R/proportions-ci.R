@@ -514,12 +514,6 @@
   .temporal_assert_no_iid_inference(fit, ".proportions_bootstrap_ci")
   .gllvmTMB_mspl_assert_inference(fit, ".proportions_bootstrap_ci")
   .gllvmTMB_require_unweighted_inference(fit, ".proportions_bootstrap_ci")
-  if (!.ci_guard_integer(nsim, 2L))
-    cli::cli_abort(c(
-      "{.arg nsim} must be an integer >= 2; got {.val {nsim}}.",
-      ">" = "Supply a whole bootstrap replicate count of at least 2 within the R integer range."
-    ))
-  .ci_guard_seed(seed)
   level <- .drop_scalar_dim(level)
   v <- .proportions_validate_inputs(fit, components, trait_idx, level)
   trait_names <- v$trait_names
@@ -529,6 +523,13 @@
   comps_present <- v$comps_present
   pt_mat <- v$pt_mat
 
+  ## A fraction is truncated.
+  nsim <- .drop_scalar_dim(nsim)
+  if (!.ci_guard_number(nsim) || nsim < 2 || nsim > .Machine$integer.max)
+    cli::cli_abort(c(
+      "{.arg nsim} must be an integer >= 2; got {.val {nsim}}.",
+      ">" = "Supply a whole bootstrap replicate count of at least 2 within the R integer range."
+    ))
   nsim <- as.integer(nsim)
 
   fixed_only_components <- setdiff(components, "link_residual")

@@ -17,6 +17,7 @@
 # Shared by the loading plots. Keep match.arg()'s partial matching and
 # default-choice behaviour, but give malformed arguments an actionable error.
 .gtmb_loading_plot_choice <- function(value, choices, arg) {
+  value <- .drop_scalar_dim(value)
   if (is.null(value) || identical(value, choices)) {
     return(choices[[1L]])
   }
@@ -51,9 +52,18 @@
 
 .gtmb_loading_plot_labels <- function(x, n) {
   is.null(dim(x)) && length(x) == n &&
-    (is.character(x) || is.factor(x) || is.numeric(x)) &&
-    !anyNA(x) && (!is.numeric(x) || all(is.finite(x))) &&
-    all(nzchar(trimws(as.character(x))))
+    is.atomic(x) && !anyNA(x)
+}
+
+# A one-column matrix column holds one value per row, like a vector.
+.gtmb_flatten_columns <- function(df, columns) {
+  for (column in intersect(columns, names(df))) {
+    values <- df[[column]]
+    if (is.atomic(values) && !is.null(dim(values)) && NCOL(values) == 1L) {
+      df[[column]] <- as.vector(values)
+    }
+  }
+  df
 }
 
 .gtmb_validate_eye_data <- function(df) {
@@ -67,6 +77,7 @@
       ">" = "Pass the complete data frame returned by {.fn loading_ci}."
     ))
   }
+  df <- .gtmb_flatten_columns(df, needed)
   if (nrow(df) == 0L) {
     cli::cli_abort(c(
       "No loading interval rows to plot.",
@@ -83,15 +94,16 @@
       ">" = "Supply one non-empty trait and axis label per loading row."
     ))
   }
+  # 0/1 flags select rows by position unless they are made logical.
+  if (is.numeric(df$pinned) && all(df$pinned %in% c(0, 1))) {
+    df$pinned <- df$pinned == 1
+  }
   if (
     !is.logical(df$pinned) || !is.null(dim(df$pinned)) ||
-      length(df$pinned) != nrow(df) || anyNA(df$pinned) ||
-      ("unreliable" %in% names(df) &&
-         (!is.logical(df$unreliable) || !is.null(dim(df$unreliable)) ||
-            length(df$unreliable) != nrow(df)))
+      length(df$pinned) != nrow(df) || anyNA(df$pinned)
   ) {
     cli::cli_abort(c(
-      "Loading flags must be logical vectors with one value per row; {.code pinned} cannot be missing.",
+      "The {.code pinned} column must be TRUE/FALSE or 0/1 in every row.",
       ">" = "Use the flags returned by {.fn loading_ci} or {.fn flag_unreliable_loadings}."
     ))
   }
@@ -107,22 +119,22 @@
 
   # Unavailable Wald intervals (including an all-NA column inferred as
   # logical by data.frame()) are valid: the plot then shows points only.
+  # A row with a bound that is not finite is drawn as a point without an eye.
   for (column in c("se", "lower", "upper")) {
     values <- df[[column]]
     if (
       !is.null(dim(values)) || length(values) != nrow(df) ||
-        !(is.numeric(values) || (is.logical(values) && all(is.na(values)))) ||
-        any(is.infinite(values)) || any(is.nan(values))
+        !(is.numeric(values) || (is.logical(values) && all(is.na(values))))
     ) {
       cli::cli_abort(c(
-        "Loading {.code {column}} values must be finite numeric values or NA.",
-        ">" = "Use NA for unavailable uncertainty and finite numbers for reported intervals."
+        "Loading {.code {column}} values must be numeric or NA.",
+        ">" = "Use NA for unavailable uncertainty and numbers for reported intervals."
       ))
     }
   }
   if (
     any(df$se < 0, na.rm = TRUE) ||
-      any(df$lower > df$upper, na.rm = TRUE)
+      any(is.finite(df$lower) & is.finite(df$upper) & df$lower > df$upper)
   ) {
     cli::cli_abort(c(
       "Loading standard errors must be non-negative and lower bounds cannot exceed upper bounds.",
@@ -250,30 +262,34 @@ plot_loadings_confidence_eye <- function(fit,
     )
   }
   conf_level <- .drop_scalar_dim(conf_level)
+  # For a loading table, `conf_level` is only quoted in the `null_region` subtitle.
   if (
-    !is.numeric(conf_level) || !is.null(dim(conf_level)) ||
-      length(conf_level) != 1L || !is.finite(conf_level) ||
-      conf_level <= 0 || conf_level >= 1
+    (!is.data.frame(fit) || !is.null(null_region)) &&
+      (!is.numeric(conf_level) || !is.null(dim(conf_level)) ||
+         length(conf_level) != 1L || !is.finite(conf_level) ||
+         conf_level <= 0 || conf_level >= 1)
   ) {
     cli::cli_abort(c(
       "{.arg conf_level} must be one finite number strictly between 0 and 1.",
       ">" = "Pass {.code conf_level = 0.95} for 95% confidence intervals."
     ))
   }
+  if (is.numeric(null_region)) null_region <- as.vector(null_region)
   if (!is.null(null_region) &&
-      (!is.numeric(null_region) || !is.null(dim(null_region)) ||
-       length(null_region) != 2L || any(!is.finite(null_region)) ||
+      (!is.numeric(null_region) || length(null_region) != 2L || any(!is.finite(null_region)) ||
        null_region[[1L]] > null_region[[2L]])) {
     cli::cli_abort(c(
       "{.arg null_region} must be a length-2 finite numeric vector, e.g. {.code c(-0.1, 0.1)}.",
       ">" = "Pass the lower endpoint first, or use {.code null_region = NULL} to omit the band."
     ))
   }
+  # An NA limit is taken from the data by ggplot2.
+  if (is.atomic(ylim) && !is.null(ylim)) ylim <- as.vector(ylim)
   if (!is.null(ylim) &&
-      (!is.numeric(ylim) || !is.null(dim(ylim)) || length(ylim) != 2L ||
-       any(!is.finite(ylim)) || ylim[[1L]] >= ylim[[2L]])) {
+      (!(is.numeric(ylim) || (is.logical(ylim) && all(is.na(ylim)))) ||
+       length(ylim) != 2L || isTRUE(ylim[[1L]] >= ylim[[2L]]))) {
     cli::cli_abort(c(
-      "{.arg ylim} must be two finite numeric limits in increasing order.",
+      "{.arg ylim} must be two numeric limits in increasing order; NA leaves one to the data.",
       ">" = "Pass {.code ylim = c(-1, 1)} or leave {.arg ylim} as NULL."
     ))
   }
@@ -315,7 +331,7 @@ plot_loadings_confidence_eye <- function(fit,
     }
   }
 
-  .gtmb_validate_eye_data(df)
+  df <- .gtmb_validate_eye_data(df)
   scale_values <- unique(as.character(df$loading_scale))
   scale_values <- scale_values[!is.na(scale_values)]
   if (is.data.frame(fit) && !is.null(loading_scale) &&

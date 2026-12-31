@@ -88,65 +88,43 @@ simulate_unit_trait <- function(n_units        = 50L,
                                 sigma2_eps     = 0.5,
                                 seed           = NULL,
                                 ...) {
+  ## Seed before any other argument is read, and read each one only where it is
+  ## first used: an argument such as `Lambda_B = matrix(rnorm(3), 3)` is then
+  ## drawn from the seeded stream, in a fixed order. Keep each check at the
+  ## point of first use; moving one earlier changes the simulated data.
+  seed           <- .drop_scalar_dim(seed)
+  .gllvmTMB_sim_check_seed(seed)
+  .gllvmTMB_local_seed(seed)
+
   n_units        <- .gllvmTMB_sim_count(n_units)
   n_obs_per_unit <- .gllvmTMB_sim_count(n_obs_per_unit)
   n_traits       <- .gllvmTMB_sim_count(n_traits)
-  seed           <- .drop_scalar_dim(seed)
   .check_design_count(n_units, "n_units")
   .check_design_count(n_obs_per_unit, "n_obs_per_unit")
   .check_design_count(n_traits, "n_traits")
-  .gllvmTMB_sim_check_seed(seed)
   n_units        <- as.integer(n_units)
   n_obs_per_unit <- as.integer(n_obs_per_unit)
   n_traits       <- as.integer(n_traits)
   .gllvmTMB_sim_check_size(c(n_units, n_obs_per_unit, n_traits),
                            "n_units, n_obs_per_unit and n_traits")
 
-  # Do not force unrelated reserved arguments. In particular, do not silently
-  # generate Gaussian data when a caller has requested another family.
-  dot_names <- names(match.call(expand.dots = FALSE)$...)
-  family_idx <- which(dot_names == "family")
-  if (length(family_idx)) {
-    family <- ...elt(family_idx[[1L]])
-    if (inherits(family, "family")) {
-      family <- if (identical(family$link, "identity")) family$family else NULL
-    } else if (identical(family, stats::gaussian)) {
-      family <- "gaussian"
-    }
-    if (length(family_idx) != 1L || !is.character(family) ||
-        length(family) != 1L || !is.null(dim(family)) || is.na(family) ||
-        tolower(family) != "gaussian") {
-      cli::cli_abort(c(
-        "{.arg family} must specify a Gaussian response with identity link.",
-        ">" = "Omit {.arg family} or use {.code family = 'gaussian'}."
-      ))
-    }
-  }
-
   .gllvmTMB_sim_check_vector(sigma2_eps, "sigma2_eps", n_traits, variance = TRUE)
-  if (!is.null(alpha)) .gllvmTMB_sim_check_vector(alpha, "alpha", n_traits)
-  if (!is.null(psi_B)) {
-    .gllvmTMB_sim_check_vector(psi_B, "psi_B", n_traits, variance = TRUE, recycle = TRUE)
-  }
-  if (!is.null(psi_W)) {
-    .gllvmTMB_sim_check_vector(psi_W, "psi_W", n_traits, variance = TRUE, recycle = TRUE)
-  }
-  B <- .gllvmTMB_sim_loading(Lambda_B, "Lambda_B", n_traits)
-  W <- .gllvmTMB_sim_loading(Lambda_W, "Lambda_W", n_traits)
   sd_eps <- rep_len(sqrt(sigma2_eps), n_traits)
 
-  .gllvmTMB_local_seed(seed)
   ## ---- Truth defaults ------------------------------------------------------
   if (is.null(alpha)) alpha <- stats::rnorm(n_traits, mean = 0, sd = 1)
+  .gllvmTMB_sim_check_vector(alpha, "alpha", n_traits)
 
   ## ---- Between-unit b_{ut}: reduced-rank Lambda_B + diagonal psi_B ---------
   b_mat <- matrix(0, nrow = n_units, ncol = n_traits)
+  B <- .gllvmTMB_sim_loading(Lambda_B, "Lambda_B", n_traits)
   if (!is.null(B)) {
     Z_B <- matrix(stats::rnorm(n_units * ncol(B)),
                   nrow = n_units, ncol = ncol(B))
     b_mat <- b_mat + Z_B %*% t(B)
   }
   if (!is.null(psi_B)) {
+    .gllvmTMB_sim_check_vector(psi_B, "psi_B", n_traits, variance = TRUE, recycle = TRUE)
     psi_B <- rep_len(psi_B, n_traits)
     for (t in seq_len(n_traits))
       b_mat[, t] <- b_mat[, t] + stats::rnorm(n_units, sd = sqrt(psi_B[t]))
@@ -154,7 +132,7 @@ simulate_unit_trait <- function(n_units        = 50L,
 
   ## ---- Build long-format data ---------------------------------------------
   rows <- list()
-  if (!is.null(psi_W)) psi_W <- rep_len(psi_W, n_traits)
+  W <- .gllvmTMB_sim_loading(Lambda_W, "Lambda_W", n_traits)
   for (u in seq_len(n_units)) {
     for (o in seq_len(n_obs_per_unit)) {
       ## Within-unit observation-level w_{uot}: reduced-rank + diagonal.
@@ -164,6 +142,10 @@ simulate_unit_trait <- function(n_units        = 50L,
         w_uot <- as.numeric(W %*% z_W)
       }
       if (!is.null(psi_W)) {
+        if (length(rows) == 0L) {
+          .gllvmTMB_sim_check_vector(psi_W, "psi_W", n_traits, variance = TRUE, recycle = TRUE)
+          psi_W <- rep_len(psi_W, n_traits)
+        }
         w_uot <- w_uot + stats::rnorm(n_traits, sd = sqrt(psi_W))
       }
 
@@ -184,6 +166,28 @@ simulate_unit_trait <- function(n_units        = 50L,
   }
   dat <- do.call(rbind, rows)
   .gllvmTMB_sim_check_response(dat$value)
+
+  # Do not force unrelated reserved arguments. In particular, do not silently
+  # generate Gaussian data when a caller has requested another family. Read
+  # after the last draw, because it was never read before.
+  dot_names <- names(match.call(expand.dots = FALSE)$...)
+  family_idx <- which(dot_names == "family")
+  if (length(family_idx)) {
+    family <- ...elt(family_idx[[1L]])
+    if (inherits(family, "family")) {
+      family <- if (identical(family$link, "identity")) family$family else NULL
+    } else if (identical(family, stats::gaussian)) {
+      family <- "gaussian"
+    }
+    if (length(family_idx) != 1L || !is.character(family) ||
+        length(family) != 1L || !is.null(dim(family)) || is.na(family) ||
+        tolower(family) != "gaussian") {
+      cli::cli_abort(c(
+        "{.arg family} must specify a Gaussian response with identity link.",
+        ">" = "Omit {.arg family} or use {.code family = 'gaussian'}."
+      ))
+    }
+  }
 
   dat$unit             <- factor(dat$unit, levels = seq_len(n_units))
   dat$observation      <- factor(dat$observation, levels = seq_len(n_obs_per_unit))

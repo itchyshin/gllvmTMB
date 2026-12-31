@@ -87,7 +87,8 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
   longitude <- .gllvm_coordinate_vector(dat, ll_names[[1L]])
   latitude <- .gllvm_coordinate_vector(dat, ll_names[[2L]])
   if (
-    !.gllvm_finite_coordinate_columns(dat, ll_names) ||
+    !is.numeric(longitude) || !is.numeric(latitude) ||
+      !.gllvm_finite_coordinate_columns(dat, ll_names) ||
       any(longitude < -180 | longitude > 180) ||
       any(latitude < -90 | latitude > 90)
   ) {
@@ -145,11 +146,13 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
 }
 
 .gllvm_finite_coordinate_columns <- function(data, columns) {
-  all(vapply(columns, function(column) {
-    x <- .gllvm_coordinate_vector(data, column)
-    is.numeric(x) && is.null(dim(x)) && length(x) == nrow(data) &&
-      all(is.finite(x))
-  }, logical(1)))
+  values <- lapply(columns, function(column) .gllvm_coordinate_vector(data, column))
+  # A TRUE/FALSE column counts as 1/0 beside a numeric one.
+  any(vapply(values, is.numeric, logical(1))) &&
+    all(vapply(values, function(x) {
+      (is.numeric(x) || is.logical(x)) && is.null(dim(x)) &&
+        length(x) == nrow(data) && all(is.finite(x))
+    }, logical(1)))
 }
 
 .gllvm_validate_coordinate_names <- function(dat, coordinate_names, argument) {

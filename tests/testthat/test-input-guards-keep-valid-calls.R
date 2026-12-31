@@ -325,3 +325,229 @@ test_that("print() of a reportable table ignores unusable title and max_rows", {
     expect_identical(capture.output(print(x, max_rows = max_rows)), plain)
   }
 })
+
+# Values from `main` (309322dd8). Each call computes an argument from the random
+# stream, which must be read after the seed is set and in the same order.
+test_that("random arguments of the simulators are drawn from the seeded stream, as on main", {
+  unit <- function(...) simulate_unit_trait(3, 2, 3, seed = 1, ...)
+  site <- function(...) simulate_site_trait(4, 3, 3, seed = 1, ...)
+  calls <- list(
+    unit_alpha = function() unit(alpha = rnorm(3)),
+    unit_Lambda_B = function() unit(Lambda_B = matrix(rnorm(3), 3)),
+    unit_Lambda_W = function() unit(Lambda_W = matrix(rnorm(3), 3)),
+    unit_psi_B = function() unit(psi_B = runif(3)),
+    unit_psi_W = function() unit(Lambda_W = matrix(1, 3), psi_W = runif(3)),
+    unit_sigma2_eps = function() unit(sigma2_eps = runif(3)),
+    unit_n_units = function() simulate_unit_trait(sample(3:6, 1), 2, 3, seed = 1),
+    site_alpha = function() site(alpha = rnorm(3)),
+    site_beta = function() site(beta = matrix(rnorm(6), 3)),
+    site_Lambda_B = function() site(Lambda_B = matrix(rnorm(3), 3)),
+    site_Lambda_W = function() site(Lambda_W = matrix(rnorm(3), 3)),
+    site_psi_B = function() site(psi_B = runif(3)),
+    site_psi_W = function() site(psi_W = runif(3)),
+    site_sigma2_eps = function() site(sigma2_eps = runif(3)),
+    site_sigma2_sp = function() site(sigma2_sp = runif(3)),
+    site_mean_species = function() site(mean_species_per_site = mean(runif(5, 1, 3))),
+    site_coords = function() site(coords = cbind(runif(4), runif(4))),
+    site_spatial = function() site(spatial_range = runif(1, 0.2, 0.5), sigma2_spa = runif(3),
+                                   coords = cbind(runif(4), runif(4))),
+    site_phylo = function() site(Cphy = diag(runif(3, 1, 2)), sigma2_phy = runif(3))
+  )
+  digest <- function(s) {
+    c(s$data$value[1:2], sum(s$data$value * seq_len(nrow(s$data))),
+      if (is.null(s$data$lon)) NULL else s$data$lon[1])
+  }
+  main <- list(
+    unit_alpha = c(0.5015800623, 0.4166405041, -32.8287065),
+    unit_Lambda_B = c(-0.06480980045, 1.413245701, -30.82582336),
+    unit_Lambda_W = c(0.6732068047, 0.7513938834, -71.83368606),
+    unit_psi_B = c(-2.334776156, -0.1120268803, -96.1079451),
+    unit_psi_W = c(1.93266489, 2.245608038, -51.36609076),
+    unit_sigma2_eps = c(0.5363010007, 0.70598524, 149.776167),
+    unit_n_units = c(-0.03303759064, 0.2408901456, 115.1240416),
+    site_alpha = c(-1.898376606, -1.592603334, -325.0083166),
+    site_beta = c(-2.681721255, -2.460501078, -305.799664),
+    site_Lambda_B = c(-1.001680146, 0.5843196572, -680.0704267),
+    site_Lambda_W = c(-1.630816076, -0.6878625936, -36.33331221),
+    site_psi_B = c(-2.732991847, 1.216274633, -281.7848941),
+    site_psi_W = c(-1.719054625, -0.2990172104, -177.4296019),
+    site_sigma2_eps = c(-1.646372726, -0.5731424358, -191.8562048),
+    site_sigma2_sp = c(-0.9122293489, -0.3304621951, -181.8601421),
+    site_mean_species = c(-2.318147374, -0.6512140266, -98.40842867),
+    site_coords = c(-1.898376606, -1.592603334, -325.0083166, 0.4538954892),
+    site_spatial = c(-3.861178687, -2.748477275, -724.8663418, 0.723710946),
+    site_phylo = c(0.3456764538, -2.593807863, -398.8984398)
+  )
+  expect_identical(names(calls), names(main))
+  for (nm in names(calls)) {
+    set.seed(1)
+    one <- calls[[nm]]()
+    after <- stats::runif(1)
+    set.seed(2)
+    two <- calls[[nm]]()
+    expect_identical(two, one, info = nm)
+    expect_equal(digest(one), main[[nm]], tolerance = 1e-7, info = nm)
+    ## The caller's stream does not move.
+    set.seed(1)
+    expect_identical(after, stats::runif(1), info = nm)
+  }
+})
+
+test_that("a seed drawn from the caller's stream moves it as on main", {
+  set.seed(1)
+  simulate_unit_trait(3, 2, 3, seed = sample(100, 1))
+  after <- stats::runif(1)
+  set.seed(1)
+  sample(100, 1)
+  expect_identical(after, stats::runif(1))
+  skip_if_not_installed("fmesher")
+  ## k-means reads `seed` after saving the stream, so the stream does not move.
+  set.seed(3)
+  d <- data.frame(x = stats::runif(40), y = stats::runif(40))
+  before <- .Random.seed
+  make_mesh(d, c("x", "y"), type = "kmeans", n_knots = 9, seed = sample(9, 1))
+  expect_identical(.Random.seed, before)
+  ## Other mesh types do not read it.
+  expect_no_error(make_mesh(d, c("x", "y"), cutoff = 0.1, seed = stop("not read")))
+})
+
+test_that("bootstrap confint() takes any seed and nsim that main took", {
+  skip_on_cran()
+  d <- simulate_unit_trait(40, 3, 3, Lambda_B = matrix(c(1, 0.8, -0.5), 3),
+                           psi_B = c(0.3, 0.2, 0.4), seed = 5)$data
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + latent(0 + trait | unit, d = 1),
+    data = d, unit = "unit", silent = TRUE
+  )))
+  boot <- function(parm, nsim = 2, seed = 42) {
+    suppressMessages(suppressWarnings(
+      stats::confint(fit, parm = parm, method = "bootstrap", nsim = nsim, seed = seed)
+    ))
+  }
+  for (parm in c("communality:unit", "proportion")) {
+    ref <- boot(parm)
+    expect_true(any(is.finite(ref)))
+    expect_identical(boot(parm, seed = "42"), ref)
+    expect_identical(boot(parm, nsim = matrix(2), seed = matrix(42.5)), ref)
+    expect_identical(boot(parm, seed = TRUE), boot(parm, seed = 1))
+    expect_error(boot(parm, seed = c(1, 2)), "seed")
+    expect_error(boot(parm, seed = "x"), "seed")
+  }
+  expect_identical(boot("proportion", nsim = 2.5), boot("proportion"))
+})
+
+test_that("the confidence eye draws the loading tables that main drew", {
+  skip_if_not_installed("ggplot2")
+  rows <- data.frame(
+    trait = c("a", "b", "a", "b"), axis = c("LV1", "LV1", "LV2", "LV2"),
+    estimate = c(0.4, -0.8, 0, 0.2), se = c(0.1, 0.1, NA, 0.05),
+    lower = c(0.2, -1, NA, 0.1), upper = c(0.6, -0.6, NA, 0.3),
+    pinned = c(FALSE, FALSE, TRUE, FALSE), loading_scale = "raw"
+  )
+  eye <- function(z = rows, ...) {
+    p <- plot_loadings_confidence_eye(z, ...)
+    ggplot2::ggplot_build(p)$data
+  }
+  ref <- eye()
+  expect_equal(eye(ylim = c(NA, 1)), ref)
+  expect_equal(eye(conf_level = 95), ref)
+  z <- rows
+  z$pinned <- as.integer(z$pinned)
+  expect_equal(eye(z), ref)
+  z <- rows
+  z$se[1] <- NaN
+  expect_no_error(eye(z))
+  ## A bound that is not finite leaves out that eye only.
+  no_eye <- rows
+  no_eye$upper[1] <- NA
+  for (bad in c(Inf, NaN)) {
+    z <- rows
+    z$upper[1] <- bad
+    expect_equal(eye(z), eye(no_eye))
+  }
+})
+
+test_that("plot_rotated_loadings() draws edited tables, as on main", {
+  skip_if_not_installed("ggplot2")
+  loading <- c(0.7, -0.1, 0.2, -0.9)
+  rows <- data.frame(
+    level = "unit", trait = c("a", "b", "a", "b"),
+    axis = c("LV1", "LV1", "LV2", "LV2"), loading = loading,
+    abs_loading = abs(loading), axis_share = c(0.6, 0.6, 0.4, 0.4),
+    rotation = "varimax", order_axes = TRUE, sign_anchor = "auto",
+    anchor_trait = "a", loading_scale = "standardized"
+  )
+  edit <- function(...) plot_rotated_loadings(transform(rows, ...))
+  same <- function(p, q = edit()) {
+    expect_equal(ggplot2::ggplot_build(p)$data, ggplot2::ggplot_build(q)$data)
+  }
+  p <- edit(rotation = "oblimin")
+  same(p)
+  expect_match(p$labels$caption, "oblimin rotation")
+  p <- edit(sign_anchor = "user")
+  same(p)
+  expect_match(p$labels$caption, "not sign-anchored")
+  p <- edit(loading_scale = "custom")
+  same(p)
+  expect_match(p$labels$caption, "loadings are custom")
+  p <- edit(order_axes = 1L)
+  same(p)
+  expect_identical(p$labels$caption, edit()$labels$caption)
+  same(edit(abs_loading = loading))
+  same(edit(level = NA))
+  same(edit(axis_share = NaN), edit(axis_share = NA_real_))
+  ## Shares are not shown for several levels, so a percentage does no harm there.
+  same(edit(level = c("unit", "unit", "unit_obs", "unit_obs"), axis_share = 60),
+       edit(level = c("unit", "unit", "unit_obs", "unit_obs")))
+  ## With one level `main` labelled 60 as "6000%".
+  expect_error(edit(axis_share = 60), "proportion")
+})
+
+test_that("profile_cross_rho() takes the grids, metrics and codes that main took", {
+  A <- diag(2)
+  profile <- function(rho = c(-0.5, 0, 0.5), convergence = 0L, ...) {
+    refit <- function(K, rho) {
+      fit <- stats::lm(c(1, 3, 2, 5) ~ c(0, 1, 0, 1))
+      fit$opt <- list(convergence = convergence)
+      fit
+    }
+    profile_cross_rho(A, A, A, rho, refit, ...)
+  }
+  ref <- profile()
+  expect_identical(ref$convergence, rep(0L, 3L))
+  expect_identical(profile(array(c(-0.5, 0, 0.5))), ref)
+  expect_identical(profile(matrix(c(-0.5, 0, 0.5))), ref)
+  expect_identical(profile(convergence = "0"), ref)
+  expect_warning(out <- profile(convergence = "1"), "No grid point")
+  expect_identical(out$convergence, rep(1L, 3L))
+  out <- profile(metrics = function(...) list(a = 1, b = data.frame(x = 2, y = 3)))
+  expect_identical(unlist(out[1, c("a", "b.x", "b.y")]), c(a = 1, b.x = 2, b.y = 3))
+  ## The profile's own `is_best` stays, as on `main`; now with a warning.
+  expect_warning(out <- profile(metrics = function(...) list(is_best = 7, z = 1)),
+                 "is_best")
+  expect_identical(out$is_best, ref$is_best)
+  expect_identical(out$z, rep(1, 3L))
+})
+
+test_that("prior tables, meshes and printed tables work as on main", {
+  prior <- data.frame(coefficient = c("a", "b"), mean = c(0, 1), sd = c(1, 2))
+  resolved <- .gllvmTMB_resolve_fixed_priors(prior, c("a", "b"))
+  prior$mean <- matrix(prior$mean)
+  prior$sd <- matrix(prior$sd)
+  out <- .gllvmTMB_resolve_fixed_priors(prior, c("a", "b"))
+  expect_equal(as.vector(out$mean), resolved$mean)
+  expect_equal(as.vector(out$sd), resolved$sd)
+  expect_identical(out$index, resolved$index)
+
+  x <- .reportable_table(data.frame(value = c(1.23456, 22.5)))
+  expect_identical(capture.output(print(x, 3)),
+                   capture.output(print(data.frame(value = c(1.23456, 22.5)), 3)))
+
+  skip_if_not_installed("fmesher")
+  set.seed(5)
+  d <- data.frame(x = stats::runif(40), y = stats::runif(40))
+  d$east <- d$x > 0.5
+  d$east01 <- as.numeric(d$east)
+  expect_equal(unname(make_mesh(d, c("east", "y"), cutoff = 0.1)$loc_xy),
+               unname(make_mesh(d, c("east01", "y"), cutoff = 0.1)$loc_xy))
+})

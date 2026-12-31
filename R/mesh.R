@@ -110,20 +110,6 @@ make_mesh <- function(
     n_knots <- .gllvm_validate_count(n_knots, "n_knots")
   }
   if (is.null(mesh)) {
-    # NULL (unseeded centres) and single values that set.seed() can read as an
-    # integer are passed to set.seed() unchanged.
-    coercible <- (is.character(seed) || is.logical(seed)) &&
-      length(seed) == 1L && !is.na(suppressWarnings(as.integer(seed)))
-    if (identical(type, "kmeans") && !is.null(seed) && !coercible) {
-      seed <- .gllvm_validate_scalar(seed, "seed")
-      max_int <- .Machine$integer.max
-      if (abs(trunc(seed)) > max_int) {
-        cli::cli_abort(c(
-          "{.arg seed} must be representable as an R integer.",
-          ">" = "Pass a finite seed between {-max_int} and {max_int}."
-        ))
-      }
-    }
     if (!is.null(convex)) {
       convex <- .gllvm_validate_scalar(convex, "convex")
     }
@@ -316,6 +302,25 @@ make_mesh <- function(
   labels
 }
 
+# NULL (unseeded centres) and single values that set.seed() can read as an
+# integer are returned unchanged.
+.gllvm_kmeans_seed <- function(seed) {
+  if (is.null(seed) ||
+      ((is.character(seed) || is.logical(seed)) && length(seed) == 1L &&
+         !is.na(suppressWarnings(as.integer(seed))))) {
+    return(seed)
+  }
+  seed <- .gllvm_validate_scalar(seed, "seed")
+  max_int <- .Machine$integer.max
+  if (abs(trunc(seed)) > max_int) {
+    cli::cli_abort(c(
+      "{.arg seed} must be representable as an R integer.",
+      ">" = "Pass a finite seed between {-max_int} and {max_int}."
+    ))
+  }
+  seed
+}
+
 .gllvm_kmeans_centres <- function(loc_xy, n_centres, seed) {
   had_seed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
   if (had_seed) {
@@ -331,7 +336,9 @@ make_mesh <- function(
     },
     add = TRUE
   )
-  set.seed(seed)
+  # `seed` is first read here, after the caller's stream is saved, so one such as
+  # `sample(9, 1)` leaves that stream as it was.
+  set.seed(.gllvm_kmeans_seed(seed))
   stats::kmeans(loc_xy, centers = n_centres)$centers
 }
 

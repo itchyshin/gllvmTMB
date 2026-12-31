@@ -89,13 +89,6 @@ bootstrap_ci_lv_effects <- function(fit,
       ">" = "Use {.code seed = 42L} or leave it unset."
     ))
   }
-  if (!is.logical(progress) || !is.null(dim(progress)) ||
-      length(progress) != 1L || is.na(progress)) {
-    cli::cli_abort(c(
-      "{.arg progress} must be TRUE or FALSE.",
-      ">" = "Use {.code progress = FALSE} to suppress progress messages."
-    ))
-  }
   B_hat <- as.matrix(B_hat)
   if (!is.numeric(B_hat) || !length(B_hat) || any(!is.finite(B_hat))) {
     cli::cli_abort(c(
@@ -132,6 +125,14 @@ bootstrap_ci_lv_effects <- function(fit,
   aux <- aux[!vapply(aux, is.null, logical(1))]
 
   .gllvmTMB_local_seed(seed)
+  ## Read after seeding, where it was first used before this check.
+  if (!is.logical(progress) || !is.null(dim(progress)) ||
+      length(progress) != 1L || is.na(progress)) {
+    cli::cli_abort(c(
+      "{.arg progress} must be TRUE or FALSE.",
+      ">" = "Use {.code progress = FALSE} to suppress progress messages."
+    ))
+  }
   Y_sim <- .bootstrap_lv_simulate(fit, n_boot)
   if (!is.matrix(Y_sim) || !is.numeric(Y_sim) || ncol(Y_sim) != n_boot ||
       nrow(Y_sim) < 1L || (!is.null(nrow(fit$data)) && nrow(Y_sim) != nrow(fit$data))) {

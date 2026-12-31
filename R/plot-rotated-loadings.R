@@ -43,57 +43,27 @@
     columns <- c(columns, "loading_scale")
   }
   .gtmb_rotated_plot_rows(dat, columns)
-  if (!is.logical(dat$order_axes)) {
+  # Tables may be edited by hand, so any wording is quoted as it stands.
+  if (anyNA(as.logical(dat$order_axes[!is.na(dat$order_axes)]))) {
     cli::cli_abort(c(
       "Rotated loading {.code order_axes} must be logical.",
       ">" = "Use TRUE or FALSE for axis ordering, or NA when it is unknown."
     ))
-  }
-  choices <- list(
-    rotation = c("none", "varimax", "promax"),
-    sign_anchor = c("auto", "none"),
-    loading_scale = c("raw", "standardized")
-  )
-  for (column in intersect(names(choices), columns)) {
-    values <- dat[[column]]
-    # Missing metadata retain the existing unknown/unanchored fallbacks.
-    if (
-      !(is.character(values) || is.factor(values) ||
-          (is.logical(values) && all(is.na(values)))) ||
-        any(!is.na(values) & !as.character(values) %in% choices[[column]])
-    ) {
-      cli::cli_abort(c(
-        "Invalid rotated loading {.code {column}} metadata.",
-        ">" = "Use values from {.fn extract_rotated_loadings_table}: {.val {choices[[column]]}}."
-      ))
-    }
   }
   invisible(dat)
 }
 
 .gtmb_rotated_plot_values <- function(dat, allow_nonfinite = FALSE) {
   .gtmb_rotated_plot_rows(dat, c("trait", "axis", "loading", "abs_loading"))
-  if (
-    !.gtmb_loading_plot_labels(dat$trait, nrow(dat)) ||
-      !.gtmb_loading_plot_labels(dat$axis, nrow(dat))
-  ) {
-    cli::cli_abort(c(
-      "Rotated loading trait and axis labels must be non-missing and non-empty.",
-      ">" = "Supply one trait and axis label for each loading."
-    ))
-  }
   valid_values <- function(x) {
     if (allow_nonfinite) {
       return(is.numeric(x) || (is.logical(x) && all(is.na(x))))
     }
     is.numeric(x) && all(is.finite(x))
   }
-  if (
-    !valid_values(dat$loading) || !valid_values(dat$abs_loading) ||
-      any(is.finite(dat$abs_loading) & dat$abs_loading < 0)
-  ) {
+  if (!valid_values(dat$loading) || !valid_values(dat$abs_loading)) {
     cli::cli_abort(c(
-      "Rotated loadings must be finite numeric values and absolute loadings must be non-negative.",
+      "Rotated loadings must be finite numeric values.",
       ">" = "Check the extracted loading estimates and supply {.code abs_loading = abs(loading)}."
     ))
   }
@@ -132,7 +102,7 @@
   }
   loading_scale <- paste(loading_scale, collapse = ", ")
 
-  order_axes <- unique(dat$order_axes)
+  order_axes <- unique(as.logical(dat$order_axes))
   order_axes <- order_axes[!is.na(order_axes)]
   ordered <- length(order_axes) > 0L && all(order_axes)
 
@@ -189,7 +159,7 @@
   if (length(rotation) == 0L || identical(rotation, "none")) {
     return("rotation_ambiguous_loadings")
   }
-  order_axes <- unique(dat$order_axes)
+  order_axes <- unique(as.logical(dat$order_axes))
   order_axes <- order_axes[!is.na(order_axes)]
   sign_anchor <- unique(as.character(dat$sign_anchor))
   sign_anchor <- sign_anchor[!is.na(sign_anchor)]
@@ -214,12 +184,6 @@
   )
   if (identical(sort, "trait")) {
     .gtmb_rotated_plot_rows(dat, "trait")
-    if (!.gtmb_loading_plot_labels(dat$trait, nrow(dat))) {
-      cli::cli_abort(c(
-        "Rotated loading trait labels must be non-missing and non-empty.",
-        ">" = "Supply a trait label for every loading row."
-      ))
-    }
     return(unique(as.character(dat$trait)))
   }
 
@@ -271,33 +235,23 @@
   if (is.data.frame(dat) && !all(columns %in% names(dat))) {
     .gtmb_require_plot_columns(dat, columns)
   }
+  if (is.data.frame(dat)) dat <- .gtmb_flatten_columns(dat, columns)
   .gtmb_rotated_plot_rows(dat, columns)
   .gtmb_rotated_plot_metadata(dat, caption = TRUE)
-  .gtmb_rotated_plot_values(dat)
-  if (!.gtmb_loading_plot_labels(dat$level, nrow(dat))) {
-    cli::cli_abort(c(
-      "Rotated loading level labels must be non-missing and non-empty.",
-      ">" = "Supply the covariance level for every row of the loading table."
-    ))
+  # Numbers stored as text are read as numbers; other text becomes NA.
+  for (column in c("loading", "axis_share")) {
+    if (is.character(dat[[column]])) dat[[column]] <- as.numeric(dat[[column]])
   }
+  # `abs_loading` is recomputed below, so an edited column is not read.
+  dat$abs_loading <- if (is.numeric(dat$loading)) abs(dat$loading) else dat$loading
+  .gtmb_rotated_plot_values(dat)
   if (
     !(is.numeric(dat$axis_share) ||
-        (is.logical(dat$axis_share) && all(is.na(dat$axis_share)))) ||
-      any(is.infinite(dat$axis_share)) || any(is.nan(dat$axis_share)) ||
-      any(dat$axis_share < 0 | dat$axis_share > 1, na.rm = TRUE)
+        (is.logical(dat$axis_share) && all(is.na(dat$axis_share))))
   ) {
     cli::cli_abort(c(
-      "Rotated loading {.code axis_share} must contain finite proportions or NA.",
+      "Rotated loading {.code axis_share} must be numeric or NA.",
       ">" = "Supply shares between 0 and 1, or NA when shared variance is unavailable."
-    ))
-  }
-  if (
-    !(is.character(dat$anchor_trait) || is.factor(dat$anchor_trait) ||
-        (is.logical(dat$anchor_trait) && all(is.na(dat$anchor_trait))))
-  ) {
-    cli::cli_abort(c(
-      "Rotated loading {.code anchor_trait} must contain trait names or NA.",
-      ">" = "Supply character anchor labels or NA for unanchored axes."
     ))
   }
 
@@ -332,6 +286,14 @@
     for (i in seq_len(nrow(axis_share))) {
       share <- axis_share$axis_share[[i]]
       if (is.finite(share)) {
+        # The label multiplies by 100, so a percentage would read 100 times
+        # too large.
+        if (share < 0 || share > 1 + 1e-8) {
+          cli::cli_abort(c(
+            "Rotated loading {.code axis_share} must be a proportion; got {.val {share}}.",
+            ">" = "Supply shares between 0 and 1, such as 0.6 for 60%, or NA."
+          ))
+        }
         axis_labels[[axis_share$axis[[i]]]] <- sprintf(
           "%s (%.0f%%)",
           axis_share$axis[[i]],

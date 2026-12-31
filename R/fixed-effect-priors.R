@@ -162,7 +162,7 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
   ## A table without rows sets no prior, as NULL does.
   if (!nrow(priors)) return(NULL)
   if (any(!vapply(priors, function(x)
-      length(dim(x)) <= 1L && length(x) == nrow(priors), logical(1)))) {
+      length(dim(x)) <= 2L && NCOL(x) == 1L && length(x) == nrow(priors), logical(1)))) {
     cli::cli_abort(c(
       "The fixed-effect prior table must have one value per column per row.",
       ">" = "Supply a data.frame of vector columns, or use NULL for no priors."

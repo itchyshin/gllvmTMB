@@ -45,7 +45,7 @@ print.gllvmTMB_reportable_table <- function(x, ...) {
   if (length(hidden) > 0L) {
     visible <- visible[, setdiff(names(visible), hidden), drop = FALSE]
   }
-  print_visible <- function(digits = NULL, ..., max_rows = NULL, title = NULL) {
+  print_visible <- function(..., max_rows = NULL, title = NULL) {
     ## A `max_rows` or `title` that cannot be used is ignored.
     if (!is.numeric(max_rows) || length(max_rows) != 1L ||
         !is.null(dim(max_rows)) || !is.finite(max_rows) || max_rows < 0 ||
@@ -62,7 +62,7 @@ print.gllvmTMB_reportable_table <- function(x, ...) {
     if (!is.null(title)) {
       cat(title, "\n", sep = "")
     }
-    print(visible, digits = digits, ...)
+    print(visible, ...)
   }
   print_visible(...)
   invisible(x)

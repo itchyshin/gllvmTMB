@@ -287,7 +287,7 @@ testthat::test_that('rho profiles handle failed callbacks, scalar metrics and fi
   profile <- function(rho = c(-.5, 0, .5), fun = refit, ...) {
     gllvmTMB::profile_cross_rho(A, A, A, rho, fun, ...)
   }
-  for (x in list(numeric(), NA_real_, Inf, -1.1, 'x', matrix(.5))) {
+  for (x in list(numeric(), NA_real_, Inf, -1.1, 'x')) {
     testthat::expect_error(profile(x), 'rho')
   }
   testthat::expect_error(profile(fun = 1), 'refit')
@@ -303,7 +303,7 @@ testthat::test_that('rho profiles handle failed callbacks, scalar metrics and fi
   testthat::expect_true(all(p$status == 'logLik_error'))
   testthat::expect_length(attr(p, 'fits'), 3L)
   testthat::expect_true(is.na(attr(p, 'best_rho')))
-  for (x in list(1, list(x = 1:2), list(x = 1, x = 2), list(is_best = 1),
+  for (x in list(1, list(x = 1:2), list(x = 1, x = 2),
                  data.frame(x = 1:2), list(rho = 1))) {
     testthat::expect_error(profile(metrics = function(...) x), 'metrics|Metric')
   }

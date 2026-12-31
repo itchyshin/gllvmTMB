@@ -48,47 +48,106 @@
 #' aghq_psi_profile(fit_wide, "a", c(0.02, 0.1))
 #' @export
 aghq_psi_profile <- function(fit, trait, variance) {
-  if (inherits(fit, "gllvmTMB_multi") && isTRUE(fit$aghq$nested_general)) {
+  fit_error <- function(detail) {
+    cli::cli_abort(c(
+      "Invalid nested rank-one Poisson AGHQ fit for variance profiling.",
+      "x" = "{detail}",
+      ">" = "Refit the complete model with an explicit AGHQ node count and {.code aghq_ridge = Inf}, retaining the fitted data and optimiser result."
+    ), class = "gllvmTMB_aghq_psi_profile_fit")
+  }
+  valid_fit <- inherits(fit, "gllvmTMB_multi") && is.list(fit) &&
+    is.list(fit[["aghq"]]) && !is.data.frame(fit[["aghq"]])
+  aghq <- if (valid_fit) fit[["aghq"]] else NULL
+  true_flag <- function(x) is.null(dim(x)) && isTRUE(x)
+  if (valid_fit && true_flag(aghq[["nested_general"]])) {
     cli::cli_abort(c(
       "This diagnostic is not available for the general nested AGHQ route.",
-      "i" = "It profiles the rank-one Poisson route only.",
+      "x" = "It profiles the rank-one Poisson route only.",
       ">" = "The estimates remain usable. For a profile, refit with {.code gllvmTMBcontrol(aghq = FALSE)}."
     ), class = "gllvmTMB_aghq_psi_profile_fit")
   }
-  if (!inherits(fit, "gllvmTMB_multi") || !isTRUE(fit$aghq$nested_poisson) ||
-      !isTRUE(fit$aghq$converged) || !identical(fit$aghq$ridge_tau, Inf)) {
+  ridge <- aghq[["ridge_tau"]]
+  if (!valid_fit || !true_flag(aghq[["nested_poisson"]]) ||
+      !true_flag(aghq[["converged"]]) || !.aghq_poisson_vector(ridge, FALSE) ||
+      length(ridge) != 1L || !isTRUE(ridge == Inf)) {
     cli::cli_abort(c(
       "This diagnostic requires a converged nested rank-one Poisson AGHQ fit with unpenalised loadings.",
+      "x" = "The fit is missing the required route, convergence or unpenalised ridge metadata.",
       ">" = "Fit the model with an explicit AGHQ node count and {.code aghq_ridge = Inf}."
     ), class = "gllvmTMB_aghq_psi_profile_fit")
   }
-  trait_names <- levels(fit$data[[fit$trait_col]])
-  if (!is.character(trait) || length(trait) != 1L ||
-      is.na(trait) || !trait %in% trait_names) {
+  data <- fit[["data"]]
+  trait_col <- fit[["trait_col"]]
+  named_col <- is.character(trait_col) && is.null(dim(trait_col)) &&
+    length(trait_col) == 1L && !is.na(trait_col) && nzchar(trait_col) &&
+    sum(names(data) %in% trait_col) == 1L
+  indexed_col <- .aghq_poisson_count(trait_col) && trait_col <= length(data)
+  if (!is.list(data) || !(named_col || indexed_col)) {
+    fit_error("The fitted data or trait_col does not identify a fitted trait column.")
+  }
+  trait_data <- data[[trait_col]]
+  if (!is.factor(trait_data) || !is.null(dim(trait_data)) || !length(trait_data)) {
+    fit_error("The fitted trait column must be a nonempty factor vector with its original levels.")
+  }
+  trait_names <- as.vector(levels(trait_data), mode = "character")
+  if (!length(trait_names) || anyNA(trait_names) || any(!nzchar(trait_names)) ||
+      anyDuplicated(trait_names)) {
+    fit_error("The fitted trait levels must be nonempty, unique and non-missing.")
+  }
+  if (!is.character(trait) || !is.null(dim(trait)) || length(trait) != 1L ||
+      is.na(trait) || !as.vector(trait, mode = "character") %in% trait_names) {
     cli::cli_abort(c(
       "{.arg trait} must name one fitted trait.",
+      "x" = "Supply a single non-missing character label from the fitted trait levels.",
       ">" = "Choose one of {.val {trait_names}}."
     ), class = "gllvmTMB_aghq_psi_profile_trait")
   }
-  if (!is.numeric(variance) || !is.null(dim(variance)) || !length(variance) ||
+  trait <- as.vector(trait, mode = "character")
+  if (!.aghq_poisson_vector(variance, FALSE) || !length(variance) ||
       any(!is.finite(variance) | variance < 0)) {
     cli::cli_abort(c(
       "{.arg variance} must be a nonempty numeric vector of finite, nonnegative values.",
+      "x" = "Missing values, negative variances, non-finite values and dimensioned inputs are not supported.",
       ">" = "Supply a grid on the variance scale, for example {.code c(0, 0.02, 0.1)}."
     ), class = "gllvmTMB_aghq_psi_profile_grid")
   }
 
-  par <- fit$opt$par
-  diag <- which(names(par) == "theta_diag_B")
+  opt <- fit[["opt"]]
+  if (!is.list(opt) || is.data.frame(opt) || is.null(opt[["par"]])) {
+    fit_error("The fitted optimiser result is missing its named parameter vector.")
+  }
+  reference <- opt[["objective"]]
+  if (!.aghq_poisson_vector(reference, FALSE) || length(reference) != 1L ||
+      !is.finite(reference)) {
+    fit_error("The unrestricted objective must be a single finite numeric value.")
+  }
+  if (!.aghq_poisson_count(aghq[["k"]])) {
+    fit_error("The fitted AGHQ node count k must be a single positive integer.")
+  }
+  par <- opt[["par"]]
+  tmb_data <- fit[["tmb_data"]]
+  panel <- tryCatch(.aghq_poisson_check_data(tmb_data),
+                    error = function(e) fit_error(conditionMessage(e)))
+  if (length(trait_names) != panel$p) {
+    fit_error("The number of fitted trait levels does not match n_traits in the TMB data.")
+  }
+  layout <- tryCatch(
+    .aghq_poisson_check_par(par, panel$p, panel$n_fixed, finite = TRUE),
+    error = function(e) fit_error(conditionMessage(e))
+  )
+  diag <- layout$diagonal
   target <- diag[match(trait, trait_names)]
   nuisance <- setdiff(seq_along(par), target)
   sd_index <- match(setdiff(diag, target), nuisance)
   floor_sd <- 1e-6
   fitted_sd <- exp(par[target])
   fitted_variance <- if (fitted_sd <= floor_sd * (1 + 1e-8)) 0 else fitted_sd^2
+  if (!is.finite(fitted_variance) || any(!is.finite(exp(par[diag])))) {
+    fit_error("The fitted unique standard deviations or requested fitted variance overflow on the natural scale.")
+  }
   grid <- sort(unique(c(0, fitted_variance, variance)))
   evaluate <- .aghq_poisson_unique_objective(
-    fit$tmb_data, par, .gllvmTMB_aghq_grid(1L, fit$aghq$k))
+    tmb_data, par, .gllvmTMB_aghq_grid(1L, aghq[["k"]]))
   start <- par[nuisance]
   start[sd_index] <- pmax(exp(start[sd_index]), floor_sd)
   lower <- rep(-Inf, length(start))
@@ -116,7 +175,11 @@ aghq_psi_profile <- function(fit, trait, variance) {
     for (init in unique(starts)) {
       result <- tryCatch(.aghq_poisson_optim(init, objective, lower),
                          error = function(e) NULL)
-      if (!is.null(result) && result$convergence == 0L && result$value < 1e100 &&
+      if (!is.null(result) && isTRUE(result$convergence == 0L) &&
+          .aghq_poisson_vector(result$value, FALSE) && length(result$value) == 1L &&
+          is.finite(result$value) && result$value < 1e100 &&
+          .aghq_poisson_vector(result$par, FALSE) &&
+          length(result$par) == length(start) && all(is.finite(result$par)) &&
           (is.na(nll[i]) || result$value < nll[i])) {
         nll[i] <- result$value
         solutions[[i]] <- result$par
@@ -124,7 +187,7 @@ aghq_psi_profile <- function(fit, trait, variance) {
       }
     }
   }
-  delta <- nll - fit$opt$objective
+  delta <- nll - reference
   status[which(delta < -1e-6)] <- "better_than_fit"
   data.frame(trait = trait, variance = grid, nll = nll, delta_nll = delta,
              status = status)

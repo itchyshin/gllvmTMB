@@ -1,7 +1,7 @@
 # gllvmTMB (development version)
 
 * **Stricter input checks:** many functions now stop with a message, and a suggested next step, on input that they used to accept without a word. The changes most likely to affect existing code are listed here.
-    * **Kernel uniqueness priors:** `kernel_psi_sd_prior` together with `aghq =` now stops. Before, the fit used the Laplace approximation without saying so (refs #2215).
+    * **Kernel uniqueness priors:** `kernel_psi_sd_prior` together with `aghq =` now stops. Before, the fit used the Laplace approximation and warned that AGHQ had not run (refs #2215).
     * **Seeds:** `simulate()`, `bootstrap_Sigma()` and other functions that restore the random-number state still take any single value that `set.seed()` can turn into an integer, such as `1.5` or `"42"`, but now stop on a vector of several values (before, only the first was used). `simulate_unit_trait()`, `simulate_site_trait()`, `bootstrap_ci_lv_effects()` and the named-kernel bootstrap in `confint()` need one whole number or `NULL` (refs #2243, #2242, #2223).
     * **Phylogenetic trees:** for trees shorter than 1, the check that a tree is ultrametric is stricter. Root-to-tip distances that differ by more than about 0.012% of the height now stop, even if the difference itself is tiny (refs #2212).
     * **Pedigrees:** an individual recorded as its own parent now stops (refs #2212).

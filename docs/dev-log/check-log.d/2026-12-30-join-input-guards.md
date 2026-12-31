@@ -15,3 +15,11 @@
 **Not run**: `R CMD check`, macOS and Windows, tests that need `GLLVMTMB_HEAVY_TESTS=1`.
 
 **Claim boundary**: input checks only. No change to validation status or to any likelihood.
+
+## Second review of the same drafts (31 December)
+
+Fixes from a separate review of the drafts were ported where the branch did not already have them.
+
+- Linux, R 4.6.1, `NOT_CRAN=true`, `GLLVMTMB_HEAVY_TESTS=1`, installed package, one R process per file.
+- 408 test files that call the changed functions: 31,136 pass, 3 fail, 0 errors, 73 skips. The 3 failures are in `test-plot-visual-snapshots.R`, which also fails on `main`.
+- Not run: the other test files, `R CMD check`, macOS and Windows.

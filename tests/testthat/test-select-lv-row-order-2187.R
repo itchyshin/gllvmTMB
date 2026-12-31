@@ -80,6 +80,61 @@ test_that("select_lv() keeps a clearly non-PD mock fit ineligible", {
   expect_equal(res$selected_d, 1L)
 })
 
+test_that("the excluded-fits warning says when an excluded rank scored better", {
+  run <- function(ll) {
+    local_mocked_bindings(
+      gllvmTMB = function(formula, ...) {
+        d <- as.integer(sub(".*\\bd = (\\d+).*", "\\1",
+                            paste(deparse(formula), collapse = " ")))
+        structure(
+          list(d = d, ll = ll[d], opt = list(convergence = 0L),
+               sd_report = list(pdHess = d != 2L)),
+          class = "gllvmTMB_slmock2187b"
+        )
+      },
+      .package = "gllvmTMB"
+    )
+    registerS3method(
+      "logLik", "gllvmTMB_slmock2187b",
+      function(object, ...) {
+        structure(object$ll, df = 3L + 2L * object$d, nobs = 15L,
+                  class = "logLik")
+      },
+      envir = asNamespace("stats")
+    )
+    dat <- data.frame(
+      unit = factor(rep(1:5, each = 3)),
+      trait = factor(rep(c("a", "b", "c"), 5)),
+      value = seq_len(15)
+    )
+    warned <- NULL
+    res <- withCallingHandlers(
+      select_lv(
+        value ~ 0 + trait + latent(0 + trait | unit, d = 1),
+        dat, d_max = 2L, criterion = "aic"
+      ),
+      gllvmTMB_select_lv_some_failed = function(w) {
+        warned <<- conditionMessage(w)
+        invokeRestart("muffleWarning")
+      }
+    )
+    list(res = res, warned = warned)
+  }
+
+  better <- run(c(-99, -80))
+  expect_equal(better$res$selected_d, 1L)
+  expect_lt(better$res$table$aic[2], better$res$table$aic[1])
+  expect_match(
+    gsub("\\s+", " ", better$warned),
+    "Excluded d = 2 scored better (lower AIC) than the selected d = 1",
+    fixed = TRUE
+  )
+
+  worse <- run(c(-99, -98))
+  expect_match(worse$warned, "excluded from selection")
+  expect_false(grepl("scored better", worse$warned))
+})
+
 .sl2187_issue_data <- function() {
   set.seed(9238)
   n <- 50

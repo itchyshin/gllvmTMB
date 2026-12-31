@@ -374,6 +374,8 @@
 #' non-positive-definite. If standard errors were disabled, Hessian status
 #' is `NA` and eligibility depends on the other checks. The sweep errors
 #' when no fit is eligible or all eligible scores are unavailable.
+#' The warning about excluded fits says when an excluded rank had a lower
+#' score than the selected rank.
 #'
 #' The Hessian flag can be unstable. When a trait-specific standard
 #' deviation is estimated close to zero, the likelihood is nearly flat in
@@ -1208,15 +1210,20 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       "i" = .gllvmTMB_cli_escape(paste(failed, collapse = "; "))
     ), class = "gllvmTMB_select_lv_no_eligible_fit")
   }
-  if (length(failed) > 0L) {
-    cli::cli_warn(c(
-      "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
-      stats::setNames(.gllvmTMB_cli_escape(failed), rep("i", length(failed)))
-    ), class = "gllvmTMB_select_lv_some_failed")
-  }
   engines <- vapply(fits, function(f) {
     if (is.null(f)) NA_character_ else .aghq_engine_label(f)
   }, character(1L))
+  if (length(failed) > 0L) {
+    better <- .select_lv_excluded_better(
+      table, eligible, engines, penalised, criterion,
+      if (use_bic_sites) n_sites
+    )
+    cli::cli_warn(c(
+      "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
+      if (!is.null(better)) c("!" = better),
+      stats::setNames(.gllvmTMB_cli_escape(failed), rep("i", length(failed)))
+    ), class = "gllvmTMB_select_lv_some_failed")
+  }
   compared <- eligible & (use_bic_sites | !is.na(table[[criterion]] %||% NA_real_))
   .select_lv_check_one_method(fits[compared], engines[compared], penalised[compared],
                               use_bic_sites)
@@ -1258,6 +1265,37 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       call = match.call()
     ),
     class = "gllvmTMB_select_lv"
+  )
+}
+
+## The sentence for the "excluded from selection" warning when an excluded rank
+## has a lower score than the rank the sweep selects, else NULL. Only scores
+## that are comparable with the selected one count: same integration method,
+## same penalty status and, for `bic_sites`, the same number of units.
+.select_lv_excluded_better <- function(table, eligible, engines, penalised,
+                                       criterion, n_sites = NULL) {
+  score <- if (is.null(n_sites)) {
+    table[[criterion]]
+  } else {
+    -2 * table$logLik + table$npar * log(n_sites)
+  }
+  scored <- which(eligible & !is.na(score))
+  if (length(scored) == 0L || length(unique(engines[as.character(table$d[scored])])) != 1L) {
+    return(NULL)
+  }
+  best <- scored[which.min(score[scored])]
+  rank_engine <- unname(engines[as.character(table$d)])
+  comparable <- rank_engine == rank_engine[best] & penalised == penalised[best]
+  if (!is.null(n_sites)) comparable <- comparable & n_sites == n_sites[best]
+  better <- which(!eligible & comparable & score < score[best])
+  if (length(better) == 0L) {
+    return(NULL)
+  }
+  label <- switch(criterion, aic = "AIC", bic = "BIC", aicc = "AICc",
+                  bic_sites = "BIC_sites", criterion)
+  sprintf(
+    "Excluded d = %s scored better (lower %s) than the selected d = %d.",
+    paste(table$d[better], collapse = ", "), label, table$d[best]
   )
 }
 

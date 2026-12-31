@@ -1,6 +1,6 @@
 # gllvmTMB (development version)
 
-* **Changed rank choice:** `select_lv()` no longer drops a rank when TMB reports `pdHess = FALSE` only because the smallest Hessian eigenvalue is negative within numerical precision. Before, the order of the rows alone could change the chosen rank or leave no eligible rank. The Hessian flag can still be unstable when a trait-specific standard deviation is close to zero, so check `table$pd_hessian` before relying on the choice (refs #2187).
+* **Changed rank choice:** `select_lv()` no longer drops a rank when TMB reports `pdHess = FALSE` only because the smallest Hessian eigenvalue is negative within numerical precision. Before, the order of the rows alone could change the chosen rank or leave no eligible rank. The Hessian flag can still be unstable when a trait-specific standard deviation is close to zero, so check `table$pd_hessian` before relying on the choice. The warning about excluded fits now also says when an excluded rank scored better than the selected one (refs #2187).
 
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
 

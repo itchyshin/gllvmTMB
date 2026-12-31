@@ -224,6 +224,8 @@ only within numerical precision is not treated as confirmed
 non-positive-definite. If standard errors were disabled, Hessian status
 is \code{NA} and eligibility depends on the other checks. The sweep errors
 when no fit is eligible or all eligible scores are unavailable.
+The warning about excluded fits says when an excluded rank had a lower
+score than the selected rank.
 
 The Hessian flag can be unstable. When a trait-specific standard
 deviation is estimated close to zero, the likelihood is nearly flat in

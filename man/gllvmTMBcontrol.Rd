@@ -437,7 +437,16 @@ out of the refit, not a way to change it. \code{\link[=getLoadings]{getLoadings(
 \code{\link[=ordiplot]{ordiplot()}} work on the refitted model (the scores are conditional modes,
 kept in \code{fit$aghq$z_B_mode}); score uncertainty
 (\code{\link[=ordination_uncertainty]{ordination_uncertainty()}}, \code{getLV(se = TRUE)}) is not available on an
-AGHQ fit, so use \code{laplace_auto_refit = FALSE} for it.}
+AGHQ fit, so use \code{laplace_auto_refit = FALSE} for it.
+
+The same switch also covers \code{zi_poisson()}: a Laplace fit that did not
+converge, or stopped where the approximation is degenerate, is refitted
+with \code{aghq = 9} when AGHQ admits the model, without consulting the audit
+(\code{laplace_warn_thresh} and \code{warn_runaway} do not apply). Provenance is in
+\code{fit$zi_poisson_aghq_rescue}, and \code{fit$aghq$converged} says whether the
+quadrature search converged. If it did not, the Laplace fit is returned.
+Setting \code{aghq}, \code{aghq_ridge}, another \code{integration} or
+\code{optimizer_passes > 1} turns this off.}
 
 \item{allow_nongaussian_reml}{Permit \code{REML = TRUE} for non-Gaussian families.
 Default \code{FALSE}; the restricted likelihood is defined by a Gaussian

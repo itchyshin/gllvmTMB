@@ -3666,6 +3666,15 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   kept in `fit$aghq$z_B_mode`); score uncertainty
 #'   ([ordination_uncertainty()], `getLV(se = TRUE)`) is not available on an
 #'   AGHQ fit, so use `laplace_auto_refit = FALSE` for it.
+#'
+#'   The same switch also covers `zi_poisson()`: a Laplace fit that did not
+#'   converge, or stopped where the approximation is degenerate, is refitted
+#'   with `aghq = 9` when AGHQ admits the model, without consulting the audit
+#'   (`laplace_warn_thresh` and `warn_runaway` do not apply). Provenance is in
+#'   `fit$zi_poisson_aghq_rescue`, and `fit$aghq$converged` says whether the
+#'   quadrature search converged. If it did not, the Laplace fit is returned.
+#'   Setting `aghq`, `aghq_ridge`, another `integration` or
+#'   `optimizer_passes > 1` turns this off.
 #' @param aghq_continuation If `TRUE` (default), the adaptation loop may raise
 #'   `aghq_iter_cap` across passes. `FALSE` pins the cap and disables escalation.
 #' @param aghq_shift_tol,aghq_grad_tol,aghq_f_tol Convergence tolerances for the

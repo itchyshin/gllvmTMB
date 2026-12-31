@@ -173,3 +173,24 @@ continuation cap; `fit$aghq$converged` is the AGHQ verdict.
 - Ordinary `latent()` with default Psi is still outside AGHQ
   Stage 1a, so the rescue cannot run there.
 - FAM-21 stays `partial`: no calibrated interval on `zi`.
+
+## Addendum, 30 December 2026: rerun of the 50-data-set cells
+
+Run on kohaku, not Totoro as planned (Totoro had under 220 GiB free all evening),
+one R process, one thread. R 4.6.1. Data: the campaign's own CSVs (cells 10 and 11).
+Arms: `origin/main` 309322dd8, and that commit merged with this branch (e452af0b0).
+"Converged" means `aghq$converged` and `pdHess` for a refitted fit, otherwise
+`opt$convergence == 0` and `pdHess`.
+
+| | main | this branch |
+|---|---|---|
+| zero inflation 0.2: converged | 33/50 | 47/50 |
+| zero inflation 0.5: converged | 47/50 | 50/50 |
+| `opt$convergence == 0` (0.2; 0.5) | 33; 47 | 43; 49 |
+| total fit seconds (0.2; 0.5) | 337; 274 | 1359; 495 |
+
+* The 80 fits that converged on main did not take AGHQ; logLik differs by under 1e-7.
+* Median relative Frobenius error of Sigma, rescued against converged Laplace fits:
+  0.30 against 0.28 (14 fits, 0.2); 0.61 against 0.41 (3 fits, 0.5; largest 1.35).
+* Median zero-inflation bias stays within 0.01. No Sigma norm ratio above 2.
+* Not rescued: cell 10 reps 6, 17 and 47 (AGHQ stalled; Laplace fit returned with warnings).

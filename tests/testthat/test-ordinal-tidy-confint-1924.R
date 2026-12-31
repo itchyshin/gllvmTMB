@@ -86,6 +86,29 @@ test_that("#1924 ordinal fits: tidy Wald limits and confint limits agree", {
   }
 })
 
+test_that("#1924 ordinal fits: Wald limits named as b_fix[k] are NA too", {
+  skip_on_cran()
+  withr::local_options(gllvmTMB.quiet_grammar_notes = TRUE, lifecycle_verbosity = "quiet")
+  for (fam in list(ordinal_logit(), ordinal_probit())) {
+    fit <- .issue1924_fit(fam)
+    targets <- profile_targets(fit)$parm
+    bfix <- c("b_fix[1]", "b_fix[2]")
+    expect_true(all(bfix %in% targets), info = fam$family)
+
+    for (parm in list("b_fix[1]", "b_fix[2]", targets)) {
+      expect_warning(
+        ci <- suppressWarnings(
+          confint(fit, parm = parm, method = "wald"),
+          classes = "gllvmTMB_confint_unbounded"
+        ),
+        class = "gllvmTMB_wald_profile_below_fit"
+      )
+      expect_identical(rownames(ci), parm)
+      expect_true(all(is.na(ci[rownames(ci) %in% bfix, ])), info = fam$family)
+    }
+  }
+})
+
 test_that("a Gaussian fixed-effect Wald interval stays finite", {
   skip_on_cran()
   withr::local_options(gllvmTMB.quiet_grammar_notes = TRUE, lifecycle_verbosity = "quiet")
@@ -99,4 +122,8 @@ test_that("a Gaussian fixed-effect Wald interval stays finite", {
   expect_equal(as.numeric(ci[, 1L]), td$conf.low, tolerance = 1e-8)
   expect_equal(as.numeric(ci[, 2L]), td$conf.high, tolerance = 1e-8)
   expect_false("inference_status" %in% names(td))
+
+  ## The b_fix[k] route keeps the same finite limits.
+  ci_k <- confint(fit, parm = c("b_fix[1]", "b_fix[2]"), method = "wald")
+  expect_equal(unname(ci_k), unname(ci), tolerance = 1e-8)
 })

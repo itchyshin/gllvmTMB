@@ -2578,6 +2578,12 @@ gllvmTMB <- function(
   opt <- sprintf("%.1f", la$optimism)
   refit_control <- control
   refit_control$aghq <- 9L
+  ## Said before the refit starts, because it can run for a long time with no
+  ## other output (#2049).
+  cli::cli_inform(c(
+    "Laplace logLik is {opt} units above the quadrature value; starting an automatic refit with {.code aghq = 9}.",
+    "i" = "This can take many minutes and much memory, especially with three latent factors. {.code gllvmTMBcontrol(laplace_auto_refit = FALSE)} skips it and keeps the Laplace fit, which may be inaccurate."
+  ), class = "gllvmTMB_laplace_auto_refit_start")
   refit <- tryCatch(fit_once(refit_control), error = function(e) e)
   problem <- if (inherits(refit, "error")) {
     conditionMessage(refit)

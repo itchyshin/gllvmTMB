@@ -268,7 +268,7 @@ testthat::test_that("Psi profile rejects invalid confidence levels and unsupport
   profile <- gllvmTMB:::.confint_named_kernel_psi_profile
   fit <- psi_guard_fixture()
   for (x in list(NULL, numeric(), NA_real_, NaN, Inf, -Inf, 0, 1, -0.1, 1.1,
-                 "0.95", TRUE, c(0.9, 0.95), matrix(0.95))) {
+                 "0.95", TRUE, c(0.9, 0.95))) {
     testthat::expect_error(profile(fit, x, "first", "a"), "level")
   }
   testthat::expect_error(profile(fit, kernel = "first", trait = "a"), "level")

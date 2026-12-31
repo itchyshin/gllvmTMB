@@ -60,6 +60,7 @@ bootstrap_ci_lv_effects <- function(fit,
       ">" = "Fit with {.code latent(0 + trait | unit, d = K, lv = ~ x)}."
     ))
   }
+  conf <- .drop_scalar_dim(conf)
   if (!is.numeric(conf) || !is.null(dim(conf)) || length(conf) != 1L || is.na(conf) ||
       !is.finite(conf) || conf <= 0 || conf >= 1) {
     cli::cli_abort(c(

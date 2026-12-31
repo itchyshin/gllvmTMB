@@ -93,6 +93,7 @@
   kernel = NULL,
   trait = NULL
 ) {
+  level <- .drop_scalar_dim(level)
   if (!.psi_profile_scalar(level) || level <= 0 || level >= 1) {
     cli::cli_abort(c(
       "{.arg level} must be a single finite number strictly between 0 and 1.",

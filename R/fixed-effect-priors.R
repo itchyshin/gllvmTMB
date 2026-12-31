@@ -45,6 +45,17 @@
 fixed_effect_priors <- function(link, intercepts = character(), slopes = character(),
                                 standardized = FALSE, intercept_scale = 1,
                                 slope_scale = 1, additional_variance = 0) {
+  ## Matrix or one-dimensional array forms of these arguments are accepted.
+  plain <- function(x) {
+    if (is.atomic(x) && !is.null(x)) dim(x) <- NULL
+    x
+  }
+  link <- plain(link)
+  standardized <- plain(standardized)
+  intercepts <- plain(intercepts)
+  slopes <- plain(slopes)
+  intercept_scale <- plain(intercept_scale)
+  slope_scale <- plain(slope_scale)
   if (!is.character(link) || !is.null(dim(link)) || length(link) != 1L || is.na(link) ||
       !link %in% c("logit", "probit")) {
     cli::cli_abort(c("{.arg link} must be 'logit' or 'probit'.",

@@ -262,6 +262,7 @@
       ">" = "Set {.arg which} to a positive integer indexing a b_fix entry in {.code fit$opt$par}."
     ), class = "gllvmTMB_mspl_profile_target")
   }
+  level <- .drop_scalar_dim(level)
   if (!.gllvmTMB_mspl_finite_scalar(level) || level <= 0 || level >= 1) {
     cli::cli_abort(c(
       "The MSPL profile requires a finite {.arg level} in (0, 1).",

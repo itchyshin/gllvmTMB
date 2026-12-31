@@ -15,6 +15,7 @@ profile_temporal <- function(object, level = 0.95, ...) {
   if (!.temporal_is_fit(object)) {
     .temporal_abort("{.fn profile_temporal} requires a native temporal fit.")
   }
+  level <- .drop_scalar_dim(level)
   if (!.temporal_finite_scalar(level) || level <= 0 || level >= 1) {
     .temporal_abort("{.arg level} must be a finite numeric scalar strictly between 0 and 1.")
   }

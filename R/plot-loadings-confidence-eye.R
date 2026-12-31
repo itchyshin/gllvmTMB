@@ -249,6 +249,7 @@ plot_loadings_confidence_eye <- function(fit,
       loading_scale, c("raw", "standardized"), "loading_scale"
     )
   }
+  conf_level <- .drop_scalar_dim(conf_level)
   if (
     !is.numeric(conf_level) || !is.null(dim(conf_level)) ||
       length(conf_level) != 1L || !is.finite(conf_level) ||

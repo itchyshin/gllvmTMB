@@ -332,6 +332,7 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
       ">" = "Pass the result of {.fn profile_cross_rho}."
     ))
   }
+  level <- .drop_scalar_dim(level)
   if (!is.numeric(level) || !is.null(dim(level)) || length(level) != 1L || !is.finite(level) ||
       level <= 0 || level >= 1) {
     .kernel_input_abort("{.arg level} must be a single number in (0, 1).", "Use a confidence level such as {.code level = 0.95}.")

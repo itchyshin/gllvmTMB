@@ -73,7 +73,8 @@ to \code{as.character(seq_len(n_species))}; before fitting with the tree behind
 variance for an exponential spatial residual \code{r_st}. If both supplied
 and \code{coords} is \code{NULL}, sites are placed uniformly in \verb{[0, 1]^2}.}
 
-\item{coords}{Optional \code{n_sites} x 2 matrix of site coordinates (used when
+\item{coords}{Optional \code{n_sites} x 2 matrix of site coordinates, longitude
+then latitude; further columns are allowed (used when
 \code{spatial_range} is supplied).}
 
 \item{seed}{Optional RNG seed. The caller's random-number state is restored on exit.}

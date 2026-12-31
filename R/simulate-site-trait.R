@@ -50,7 +50,8 @@
 #' @param spatial_range,sigma2_spa Optional spatial range and per-trait
 #'   variance for an exponential spatial residual `r_st`. If both supplied
 #'   and `coords` is `NULL`, sites are placed uniformly in `[0, 1]^2`.
-#' @param coords Optional `n_sites` x 2 matrix of site coordinates (used when
+#' @param coords Optional `n_sites` x 2 matrix of site coordinates, longitude
+#'   then latitude; further columns are allowed (used when
 #'   `spatial_range` is supplied).
 #' @param seed Optional RNG seed. The caller's random-number state is restored on exit.
 #'
@@ -170,8 +171,15 @@ simulate_site_trait <- function(n_sites = 50,
     }
     .gllvmTMB_sim_check_size(c(n_sites, n_sites), "n_sites for spatial covariance")
   }
+  ## Columns 1 and 2 are lon and lat. Extra columns are allowed; the spatial
+  ## distances use every column, so then they must all be finite numbers.
   coords_mat <- if (!is.null(coords)) {
-    .gllvmTMB_sim_matrix(coords, "coords", n_sites, 2L)
+    nc <- max(2L, NCOL(coords))
+    if (is.null(spatial_range) && nc > 2L && NROW(coords) == n_sites) {
+      .gllvmTMB_sim_matrix(coords[, 1:2, drop = FALSE], "coords", n_sites, 2L)
+    } else {
+      .gllvmTMB_sim_matrix(coords, "coords", n_sites, nc)
+    }
   }
 
   ## Cphy is required when sigma2_phy is supplied; otherwise no phylo signal is

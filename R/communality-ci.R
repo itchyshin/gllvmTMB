@@ -30,6 +30,13 @@
     x == trunc(x)
 }
 
+## A single value stored as a 1 x 1 matrix or a length-one array is a plain
+## value. Dropping the dimensions keeps vector arithmetic free of warnings.
+.drop_scalar_dim <- function(x) {
+  if (is.atomic(x) && length(x) == 1L) dim(x) <- NULL
+  x
+}
+
 .ci_guard_level <- function(level) {
   if (!.ci_guard_number(level) || level <= 0 || level >= 1)
     cli::cli_abort(c(
@@ -103,6 +110,7 @@
 ) {
   if (!inherits(fit, "gllvmTMB_multi"))
     .gllvmTMB_abort_not_multi_fit(fit)
+  level <- .drop_scalar_dim(level)
   .ci_guard_level(level)
   .communality_guard_args(tier, trait_idx)
   trait_idx <- as.integer(trait_idx)
@@ -299,6 +307,7 @@
                                       nsim = 999L, seed = NULL) {
   if (!inherits(fit, "gllvmTMB_multi"))
     .gllvmTMB_abort_not_multi_fit(fit)
+  level <- .drop_scalar_dim(level)
   .ci_guard_level(level)
   if (!.ci_guard_integer(nsim))
     cli::cli_abort(c(

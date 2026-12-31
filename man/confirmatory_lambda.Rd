@@ -41,7 +41,9 @@ length-\code{d} character vector (one anchor species per axis, pinned at
 on each axis whose row index is on or below the diagonal (row >= axis).
 That placement is required because the engine can pin only the lower
 triangle of Lambda. An explicit or auto-picked anchor in the strict
-upper triangle is an error.}
+upper triangle is an error. A numeric or factor anchor is accepted only
+when its value read as a species name and as a row position (a factor's
+level code) picks the same species.}
 
 \item{axis_labels}{Optional length-\code{d} character vector for the
 matrix column names. Defaults to \code{c("LV1", "LV2", ...)}.}

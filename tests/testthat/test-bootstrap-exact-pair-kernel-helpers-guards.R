@@ -53,7 +53,7 @@ testthat::test_that('latent bootstrap validates fit and scalar controls before s
       testthat::expect_error(do.call(boot, c(list(fit), stats::setNames(list(x), arg))), arg)
     }
   }
-  for (x in list(0, 1, -.1, Inf, NA_real_, c(.2, .3), 'x', matrix(.9))) {
+  for (x in list(0, 1, -.1, Inf, NA_real_, c(.2, .3), 'x')) {
     testthat::expect_error(boot(fit, conf = x), 'conf')
   }
   for (x in list(NA_real_, Inf, 2^31, -2^31, 1.5, 1:2, '2', matrix(1))) {
@@ -311,7 +311,7 @@ testthat::test_that('rho profiles handle failed callbacks, scalar metrics and fi
   testthat::expect_true(is.na(gllvmTMB:::.cross_rho_pd_hessian(list(fit_health = list(pd_hessian = 1:2)))))
   ci <- gllvmTMB::profile_cross_rho_ci
   d <- data.frame(rho = c(-1, 0, 1), delta_deviance = c(8, 0, 8))
-  for (x in list(0, 1, NA_real_, Inf, 'x', matrix(.95))) {
+  for (x in list(0, 1, NA_real_, Inf, 'x')) {
     testthat::expect_error(ci(d, x), 'level')
   }
   for (x in list(list(), data.frame(rho = 1), transform(d, rho = 'x'),

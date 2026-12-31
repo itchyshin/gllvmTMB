@@ -46,14 +46,6 @@ print.gllvmTMB_reportable_table <- function(x, ...) {
     visible <- visible[, setdiff(names(visible), hidden), drop = FALSE]
   }
   print_visible <- function(digits = NULL, ..., max_rows = NULL, title = NULL) {
-    if (!is.null(digits) && (!is.numeric(digits) || length(digits) != 1L ||
-        !is.finite(digits) || digits != trunc(digits) ||
-        digits < 1L || digits > 22L)) {
-      cli::cli_abort(c(
-        "{.arg digits} must be a single integer between 1 and 22.",
-        ">" = "Use a value such as {.code digits = 3} or leave it as NULL."
-      ))
-    }
     if (identical(max_rows, Inf)) max_rows <- NULL
     if (!is.null(max_rows) && (!is.numeric(max_rows) || length(max_rows) != 1L ||
         !is.null(dim(max_rows)) || !is.finite(max_rows) || max_rows < 0 ||

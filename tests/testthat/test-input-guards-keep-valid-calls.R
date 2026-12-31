@@ -169,3 +169,95 @@ test_that("bootstrap repeatability keeps the other traits when one is NA", {
   expect_equal(out$lower, c(NaN, 0.2))
   expect_equal(out$upper, c(NaN, 0.6))
 })
+
+test_that("matrix or array forms of single values work as on main", {
+  make <- function(...) {
+    fixed_effect_priors("logit", "a", "a:x", standardized = TRUE, ...)
+  }
+  ref <- make(intercept_scale = 2, slope_scale = 3)
+  for (wrap in list(matrix, array)) {
+    out <- make(intercept_scale = wrap(2), slope_scale = wrap(3))
+    expect_equal(out, ref)
+    expect_equal(
+      fixed_effect_priors(wrap("logit"), wrap("a"), wrap("a:x"),
+                          standardized = wrap(TRUE), intercept_scale = 2,
+                          slope_scale = 3),
+      ref
+    )
+  }
+  prof <- data.frame(rho = c(-0.5, 0, 0.5, 0.9), delta_deviance = c(5, 1, 0, 6))
+  for (level in list(matrix(0.95), array(0.95))) {
+    expect_identical(profile_cross_rho_ci(prof, level),
+                     profile_cross_rho_ci(prof, 0.95))
+  }
+  expect_identical(.drop_scalar_dim(matrix(0.9)), 0.9)
+})
+
+test_that("fit intervals and loading plots take a matrix confidence level", {
+  skip_on_cran()
+  skip_if_not_installed("ggplot2")
+  d <- guard_fit_data(40L)
+  d <- d[rep(seq_len(nrow(d)), 2L), ]
+  d$obs <- factor(paste(d$unit, rep(1:2, each = nrow(d) / 2L)))
+  d$y <- d$y + stats::rnorm(nrow(d), sd = 0.3)
+  fit <- suppressMessages(suppressWarnings(gllvmTMB(
+    y ~ 0 + trait + latent(0 + trait | unit, d = 1) +
+      latent(0 + trait | obs, d = 1),
+    data = d, trait = "trait", unit = "unit", unit_obs = "obs", silent = TRUE
+  )))
+  for (wrap in list(matrix, array)) {
+    expect_no_warning(out <- extract_repeatability(fit, level = wrap(0.9)))
+    expect_identical(out, extract_repeatability(fit, level = 0.9))
+    expect_identical(
+      extract_communality(fit, "unit", ci = TRUE, conf_level = wrap(0.9)),
+      extract_communality(fit, "unit", ci = TRUE, conf_level = 0.9)
+    )
+    expect_identical(
+      stats::confint(fit, parm = "proportion", level = wrap(0.9)),
+      stats::confint(fit, parm = "proportion", level = 0.9)
+    )
+  }
+  labels <- function(...) {
+    plot_rotated_loadings(fit, level = "unit", ...)$data$.label
+  }
+  expect_identical(labels(digits = 1.5), labels(digits = 1))
+  expect_identical(labels(digits = matrix(2)), labels(digits = 2))
+  expect_s3_class(
+    plot_rotated_loadings(fit, level = "unit", show_values = array(TRUE),
+                          limits = matrix(c(-1, 1))),
+    "ggplot"
+  )
+})
+
+test_that("print() of a reportable table takes any digits print() takes", {
+  x <- .reportable_table(data.frame(value = c(1.23456, 22.5)))
+  plain <- data.frame(value = c(1.23456, 22.5))
+  for (digits in list(1.5, "3", c(2, 3), matrix(3))) {
+    expect_identical(capture.output(print(x, digits = digits)),
+                     capture.output(print(plain, digits = digits)))
+  }
+})
+
+test_that("the site simulator takes a data.frame Lambda_B and extra coords", {
+  L <- matrix(c(1, 0.5, -0.3), 3, 1)
+  sim <- function(...) simulate_site_trait(4, 3, 3, seed = 1, ...)
+  unit <- function(B) simulate_unit_trait(4, 2, 3, Lambda_B = B, seed = 1)$data
+  expect_identical(sim(Lambda_B = as.data.frame(L))$data, sim(Lambda_B = L)$data)
+  expect_identical(unit(as.data.frame(L)), unit(L))
+  xy <- cbind(lon = c(0.1, 0.5, 0.9, 0.3), lat = c(0.2, 0.8, 0.4, 0.6))
+  xyz <- cbind(xy, alt = c(0.1, 0, 0.2, 0.1))
+  for (extra in list(xyz, data.frame(xy, name = letters[1:4]))) {
+    out <- sim(coords = extra)
+    expect_identical(out$data, sim(coords = xy)$data)
+    expect_identical(out$coords, extra)
+  }
+  ## With a spatial range every column enters the distances, as on `main`.
+  got <- sim(coords = xyz, spatial_range = 1, sigma2_spa = 0.3)
+  two <- sim(coords = xy, spatial_range = 1, sigma2_spa = 0.3)
+  expect_false(identical(got$data$value, two$data$value))
+  expect_identical(got$data$lon, two$data$lon)
+  for (bad in list(data.frame(xy, name = letters[1:4]), cbind(xy, NA_real_))) {
+    expect_error(sim(coords = bad, spatial_range = 1, sigma2_spa = 0.3),
+                 "coords")
+  }
+})

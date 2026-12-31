@@ -102,10 +102,11 @@
 
 .gtmb_rotated_plot_digits <- function(digits) {
   # formatC(format = "f") supports at most 324 decimal places.
+  # A fraction is truncated by as.integer() below.
+  digits <- .drop_scalar_dim(digits)
   if (
-    !is.numeric(digits) || !is.null(dim(digits)) || length(digits) != 1L ||
-      !is.finite(digits) || digits < 0 || digits > 324 ||
-      digits != floor(digits)
+    !is.numeric(digits) || length(digits) != 1L ||
+      !is.finite(digits) || digits < 0 || digits > 324
   ) {
     cli::cli_abort(c(
       "{.arg digits} must be a non-negative integer.",
@@ -462,6 +463,7 @@ plot_rotated_loadings <- function(
   )
   facet <- .gtmb_loading_plot_choice(facet, c("level", "none"), "facet")
   if (!is.null(show_values)) {
+    show_values <- .drop_scalar_dim(show_values)
     if (
       !is.logical(show_values) || !is.null(dim(show_values)) ||
         length(show_values) != 1L || is.na(show_values)
@@ -474,6 +476,7 @@ plot_rotated_loadings <- function(
   }
   digits <- .gtmb_rotated_plot_digits(digits)
   if (!is.null(limits)) {
+    if (is.numeric(limits)) limits <- as.vector(limits)
     if (
       !is.numeric(limits) || !is.null(dim(limits)) ||
         length(limits) != 2L ||

@@ -413,7 +413,7 @@ test_that("confidence eye validates scalar probabilities and plot choices", {
   eye <- gllvmTMB::plot_loadings_confidence_eye
   rows <- .plot_guard_eye_rows()
   for (bad in list(NULL, NA_real_, NaN, Inf, -Inf, numeric(), 0, 1,
-                   -0.1, 1.1, c(0.9, 0.95), "0.95", TRUE, matrix(0.95))) {
+                   -0.1, 1.1, c(0.9, 0.95), "0.95", TRUE)) {
     .expect_plot_guard(eye(rows, conf_level = bad), "conf_level",
                        "conf_level = 0.95")
   }
@@ -747,8 +747,8 @@ test_that("rotated preparation validates rows, dimensions and numeric values", {
 test_that("rotated labels reject invalid precision before formatC", {
   prepare <- gllvmTMB:::.gtmb_prepare_rotated_loadings_plot_data
   rows <- .plot_guard_rotated_rows()
-  for (bad in list(NULL, numeric(), NA, NaN, Inf, -Inf, -1, 0.5, 325,
-                   1e20, c(1, 2), "2", matrix(2), TRUE)) {
+  for (bad in list(NULL, numeric(), NA, NaN, Inf, -Inf, -1, 325,
+                   1e20, c(1, 2), "2", TRUE)) {
     .expect_plot_guard(prepare(rows, "dominant", bad),
                        "non-negative integer", "integer from 0 to 324")
   }
@@ -802,16 +802,16 @@ test_that("rotated public plot validates choices, switches and scale limits", {
       .expect_plot_guard(do.call(plot_rows, args), arg, "Pass one supported")
     }
   }
-  for (bad in list(NA, logical(), 1, "TRUE", c(TRUE, FALSE), matrix(TRUE))) {
+  for (bad in list(NA, logical(), 1, "TRUE", c(TRUE, FALSE))) {
     .expect_plot_guard(plot_rows(rows, show_values = bad), "show_values",
                        "automatic selection")
   }
-  for (bad in list(NA_real_, 1.5, -1, Inf, 325, numeric(), "2")) {
+  for (bad in list(NA_real_, -1, Inf, 325, numeric(), "2")) {
     .expect_plot_guard(plot_rows(rows, digits = bad), "non-negative integer",
                        "integer from 0 to 324")
   }
   for (bad in list(numeric(), 1, c(1, 1), c(1, 0), c(0, Inf), c(NA, 1),
-                   c(0, NaN), c(0, 1, 2), c("0", "1"), matrix(c(0, 1)))) {
+                   c(0, NaN), c(0, 1, 2), c("0", "1"))) {
     .expect_plot_guard(plot_rows(rows, limits = bad), "finite numeric vector",
                        "increasing limits")
   }

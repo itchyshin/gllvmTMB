@@ -58,7 +58,9 @@
 #'   on each axis whose row index is on or below the diagonal (row >= axis).
 #'   That placement is required because the engine can pin only the lower
 #'   triangle of Lambda. An explicit or auto-picked anchor in the strict
-#'   upper triangle is an error.
+#'   upper triangle is an error. A numeric or factor anchor is accepted only
+#'   when its value read as a species name and as a row position (a factor's
+#'   level code) picks the same species.
 #' @param axis_labels Optional length-`d` character vector for the
 #'   matrix column names. Defaults to `c("LV1", "LV2", ...)`.
 #'
@@ -145,13 +147,24 @@ confirmatory_lambda <- function(species,
     ))
   ## Validate before integer conversion: as.integer() truncates fractions
   ## and silently accepts several non-numeric representations.
+  axes <- stats::setNames(vector("list", length(codes)), codes)
   for (k in seq_along(loads_on)) {
     value <- loads_on[[k]]
     ## An empty entry means the group loads on no axis.
     if (is.null(value)) next
     ## Whole numbers written as strings, e.g. list(A = "1").
-    if (is.character(value) && all(value %in% as.character(seq_len(d))))
-      value <- as.integer(value)
+    if (is.character(value)) {
+      number <- suppressWarnings(as.numeric(value))
+      if (!anyNA(number)) value <- number
+    }
+    ## TRUE is axis 1. A factor is read only when its label and its
+    ## level code are the same number.
+    if (is.logical(value) && length(value) && all(value %in% TRUE))
+      value <- rep(1L, length(value))
+    if (is.factor(value)) {
+      number <- suppressWarnings(as.numeric(as.character(value)))
+      if (!anyNA(number) && all(number == as.integer(value))) value <- number
+    }
     ## A list entry may allow a group to load on several axes.
     ## Numeric-vector mappings naturally supply one index per group.
     if (!is.numeric(value) || any(!is.finite(value)) ||
@@ -162,6 +175,7 @@ confirmatory_lambda <- function(species,
         ">" = "Supply finite whole-number axis indices; use a list entry for multiple axes."
       ))
     }
+    axes[[k]] <- as.integer(value)
   }
 
   if (!is.null(axis_labels) && length(axis_labels) != d)
@@ -172,19 +186,30 @@ confirmatory_lambda <- function(species,
 
   ## A single NA is the documented no-anchor sentinel.
   no_anchors <- length(anchors) == 1L && is.na(anchors)
+  positions <- NULL
   if (!is.null(anchors) && !no_anchors) {
     if (length(anchors) != d)
       cli::cli_abort(c(
         "{.code anchors} must have length {.code d} (got {length(anchors)}).",
         ">" = "Supply one anchor per axis, NA for no anchors, or NULL for automatic anchors."
       ))
-    ## Factor and numeric anchors are refused: factor codes and numbers would
-    ## pick rows, not species names. An all-NA value of any type sets none.
-    if (!is.character(anchors) && !all(is.na(anchors)))
-      cli::cli_abort(c(
-        "{.code anchors} must be a character vector of species names or NA.",
-        ">" = "Use species names and NA entries, or NULL for automatic anchors."
-      ))
+    if (!is.character(anchors) && !all(is.na(anchors))) {
+      if (!is.numeric(anchors) && !is.factor(anchors))
+        cli::cli_abort(c(
+          "{.code anchors} must be species names, numbers, a factor or NA.",
+          ">" = "Use species names and NA entries, or NULL for automatic anchors."
+        ))
+      ## A number or factor can be read as a row position (a factor by its
+      ## level code) or as a species name. Both readings are checked below.
+      positions <- if (is.factor(anchors)) {
+        as.integer(anchors)
+      } else {
+        trunc(as.numeric(anchors))
+      }
+      blank <- as.vector(is.na(anchors))
+      anchors <- as.character(anchors)
+      anchors[blank] <- NA_character_
+    }
     if (!is.character(anchors)) anchors <- rep(NA_character_, d)
     if (any(!is.na(anchors) & anchors != "" & !nzchar(trimws(anchors))))
       cli::cli_abort(c(
@@ -200,7 +225,7 @@ confirmatory_lambda <- function(species,
 
   ## Apply loads_on: group X loads on axis k => zero on all OTHER axes.
   for (grp in codes) {
-    axis_for_grp <- as.integer(loads_on[[grp]])
+    axis_for_grp <- as.integer(axes[[grp]])
     members <- which(group == grp)
     if (length(members) == 0L) {
       cli::cli_warn(
@@ -224,7 +249,7 @@ confirmatory_lambda <- function(species,
     ## Lambda[i, j] when j > i (#1418).
     anchors <- rep(NA_character_, d)
     for (j in seq_len(d)) {
-      groups_on_j <- codes[vapply(loads_on, function(x) j %in% x, logical(1))]
+      groups_on_j <- codes[vapply(axes, function(x) j %in% x, logical(1))]
       ## Unmatched groups were already warned about and skipped above.
       groups_on_j <- groups_on_j[groups_on_j %in% group]
       if (length(groups_on_j) > 0L) {
@@ -260,6 +285,14 @@ confirmatory_lambda <- function(species,
         "Anchor species {.val {sp}} for axis {.val {j}} not in {.code species}.",
         ">" = "Use an exact species name or NA to skip this axis."
       ))
+    if (!is.null(positions) && positions[j] != i) {
+      pos <- positions[j]
+      cli::cli_abort(c(
+        "Anchor {.val {sp}} for axis {.val {j}} is ambiguous.",
+        "x" = "Read as a species name it is row {.val {i}}; read as a row position it is row {.val {pos}}.",
+        ">" = "Give the species name as a character string."
+      ))
+    }
     if (j > i) {
       cli::cli_abort(c(
         "Anchor species {.val {sp}} for axis {.val {j}} sits at row {.val {i}}, which is the strict upper triangle of Lambda.",

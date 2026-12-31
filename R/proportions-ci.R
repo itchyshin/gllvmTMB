@@ -46,6 +46,7 @@
   if (!inherits(fit, "gllvmTMB_multi")) {
     .gllvmTMB_abort_not_multi_fit(fit)
   }
+  level <- .drop_scalar_dim(level)
   if (!.ci_guard_number(level) || level <= 0 || level >= 1) {
     cli::cli_abort(c(
       "{.arg level} must be a scalar in (0, 1); got {.val {level}}.",
@@ -293,6 +294,7 @@
 ) {
   .gllvmTMB_mspl_assert_inference(fit, ".proportions_wald_ci")
   .gllvmTMB_require_unweighted_inference(fit, ".proportions_wald_ci")
+  level <- .drop_scalar_dim(level)
   v <- .proportions_validate_inputs(fit, components, trait_idx, level)
   trait_names <- v$trait_names
   T <- v$T
@@ -518,6 +520,7 @@
       ">" = "Supply a whole bootstrap replicate count of at least 2 within the R integer range."
     ))
   .ci_guard_seed(seed)
+  level <- .drop_scalar_dim(level)
   v <- .proportions_validate_inputs(fit, components, trait_idx, level)
   trait_names <- v$trait_names
   T <- v$T

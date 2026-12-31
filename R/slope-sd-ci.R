@@ -120,6 +120,7 @@
 #' @noRd
 .slope_ci_rows <- function(theta, se_theta, pd_ok, level, scale) {
   .slope_ci_guard_pair(theta, se_theta)
+  level <- .drop_scalar_dim(level)
   .ci_guard_level(level)
   scale <- .slope_ci_guard_scale(scale)
   if (!is.logical(pd_ok) || !is.null(dim(pd_ok)) || length(pd_ok) != 1L || is.na(pd_ok))
@@ -564,6 +565,7 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
   .gllvmTMB_mspl_assert_inference(fit, "slope_sd_ci")
   .gllvmTMB_require_unweighted_inference(fit, "slope_sd_ci")
 
+  level <- .drop_scalar_dim(level)
   .ci_guard_level(level)
   scale <- if (missing(scale) || is.null(scale) ||
                identical(scale, c("sd", "variance"))) "sd" else .slope_ci_guard_scale(scale)

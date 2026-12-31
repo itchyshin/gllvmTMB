@@ -256,11 +256,11 @@ test_that('fresh bootstrap aligns point estimates and positional bounds together
 test_that('repeatability rejects invalid active confidence and simulation parameters', {
   fit <- guard_cutpoint_fit()
   for (level in list(NULL, numeric(), c(0.9, 0.95), NA_real_, NaN, Inf, -Inf,
-                     0, 1, -0.1, 1.1, '0.95', TRUE, matrix(0.95))) {
+                     0, 1, -0.1, 1.1, '0.95', TRUE)) {
     expect_error(extract_repeatability(fit, level = level), 'confidence level')
   }
   for (n in list(NULL, numeric(), c(2, 3), NA_real_, NaN, Inf, 0, -1, 1.5,
-                 .Machine$integer.max + 1, '10', TRUE, matrix(5))) {
+                 .Machine$integer.max + 1, '10', TRUE)) {
     expect_error(extract_repeatability(fit, method = 'bootstrap', nsim = n), 'nsim')
   }
 })

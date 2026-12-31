@@ -351,7 +351,7 @@ test_that("loads_on values cannot be truncated, coerced or recycled", {
   }
   bad <- list(c(1, 3), c(1, 1.5), c(1, NA_real_),
               c(1, NaN), c(1, Inf), c(1, -Inf), NA_real_, NaN, Inf, -Inf,
-              -1, 0, 3, 1.1, 1.999, TRUE, "3", "1.5", factor("1"), list(1),
+              -1, 0, 3, 1.1, 1.999, FALSE, "3", "1.5", factor("2"), list(1),
               1i, .Machine$integer.max + 1)
   for (value in bad) {
     expect_error(build(list(A = value)), "Axis index")
@@ -419,10 +419,10 @@ test_that("anchors enforce shape, storage, membership and structural placement",
   for (x in list(character(), "a", c("a", "b", "c"))) {
     expect_error(build(x), "anchors")
   }
-  for (x in list(1:2, c(TRUE, FALSE), c(NA, TRUE), c(Inf, -Inf),
-                 factor(c("a", "b")), list("a", "b"))) {
-    expect_error(build(x), "character vector")
+  for (x in list(c(TRUE, FALSE), c(NA, TRUE), list("a", "b"))) {
+    expect_error(build(x), "species names, numbers, a factor")
   }
+  for (x in list(1:2, c(Inf, -Inf))) expect_error(build(x), "not in")
   none <- build(NA)
   for (x in list(NaN, list(NA), matrix(NA_character_), factor(NA_character_),
                  c(NA_real_, NaN), matrix(NA, 2, 1), list(NA, NA))) {
@@ -569,14 +569,50 @@ test_that("pin storage that worked before still maps the same way", {
                    lambda_packed_map(logical_pin + 0, 3, 2, init))
 })
 
-test_that("numeric and factor anchors are refused, not read as row positions", {
-  for (anchors in list(c(1, 2), c(3, NA), factor(c("1", "2")))) {
-    expect_error(
-      confirmatory_lambda(c("1", "2", "3"), c("A", "B", "A"), 2,
-                          list(A = 1L, B = 2L), anchors = anchors),
-      "character vector"
-    )
+test_that("numeric and factor anchors work when name and position agree", {
+  build <- function(species, anchors) {
+    confirmatory_lambda(species, c("A", "B", "A"), 2,
+                        list(A = 1L, B = 2L), anchors = anchors)
   }
+  num <- c("1", "2", "3")
+  expected <- build(num, c("1", "2"))
+  for (anchors in list(c(1, 2), 1:2, factor(c("1", "2")), matrix(c(1, 2)))) {
+    expect_identical(build(num, anchors), expected)
+  }
+  expect_identical(build(num, c(NaN, 2)), build(num, c(NA, "2")))
+  words <- c("a", "b", "c")
+  expect_identical(build(words, factor(c("a", "b"))), build(words, c("a", "b")))
+  expect_identical(build(words, factor(c(NA, "b"), levels = c("a", "b"))),
+                   build(words, c(NA, "b")))
+})
+
+test_that("an anchor whose name and position disagree stops", {
+  build <- function(species, anchors) {
+    confirmatory_lambda(species, c("A", "B", "A"), 2,
+                        list(A = 1L, B = 2L), anchors = anchors)
+  }
+  expect_error(build(c("2", "3", "1"), c(3, NA)), "ambiguous")
+  expect_error(build(c("a", "b", "c"), factor(c("c", "b"))), "ambiguous")
+  expect_error(build(c("7", "8", "9"), c(7, NA)), "ambiguous")
+  expect_error(build(c("0", "1", "2"), c(0, NA)), "ambiguous")
+  ## Only a position could be meant: the name is missing, as on `main`.
+  expect_error(build(c("a", "b", "c"), c(1, 2)), "not in")
+})
+
+test_that("TRUE, factor and text axis numbers are read as on main", {
+  species <- c("a", "b", "c", "d")
+  group <- c("A", "B", "A", "B")
+  build <- function(map) confirmatory_lambda(species, group, 2, map)
+  expected <- build(list(A = 1, B = 2))
+  expect_identical(build(list(A = TRUE, B = 2)), expected)
+  expect_identical(build(list(A = c(TRUE, TRUE), B = 2)), expected)
+  expect_identical(build(list(A = factor("1"), B = factor("2", c("1", "2")))),
+                   expected)
+  expect_identical(build(list(A = "1.0", B = " 2")), expected)
+  ## A factor whose level code is another number, or whose label is not a number.
+  expect_error(build(list(A = 1, B = factor("2"))), "Axis index")
+  expect_error(build(list(A = factor("x"), B = 2)), "Axis index")
+  expect_error(build(list(A = FALSE, B = 2)), "Axis index")
 })
 
 test_that("an all-NA list matrix is still read as all free", {

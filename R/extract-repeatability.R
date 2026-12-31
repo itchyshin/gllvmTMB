@@ -163,6 +163,8 @@ extract_repeatability <- function(
       ">" = "Provide a fit returned by {.fun gllvmTMB} or a {.cls bootstrap_Sigma} object."
     ))
   }
+  level <- .drop_scalar_dim(level)
+  if (method == "bootstrap") nsim <- .drop_scalar_dim(nsim)
   if (!is.numeric(level) || length(level) != 1L || !is.null(dim(level)) ||
       !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort(c(

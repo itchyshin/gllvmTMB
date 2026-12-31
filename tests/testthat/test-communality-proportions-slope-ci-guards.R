@@ -91,7 +91,7 @@ test_that('level rejects non-scalars and non-finite values before inference', {
   v <- ci_prop_validate()
   s <- ci_slope()
   for (bad in list(NULL, numeric(), NA_real_, NaN, Inf, -Inf, 0, 1, -.1,
-                   1.1, c(.5, .9), matrix(.95), '0.95', TRUE)) {
+                   1.1, c(.5, .9), '0.95', TRUE)) {
     ci_expect_guard(w(fit, 'B', 1, bad), 'level', 'Supply one finite confidence level')
     ci_expect_guard(v(fit, NULL, NULL, bad), 'level', 'Supply one finite confidence level')
     ci_expect_guard(s(fit, bad), 'level', 'Supply one finite confidence level')

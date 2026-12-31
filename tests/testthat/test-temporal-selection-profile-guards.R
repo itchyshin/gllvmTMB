@@ -168,7 +168,7 @@ test_that("composed source refusals precede likelihood evaluation", {
 test_that("profile levels must be finite numeric scalars inside the unit interval", {
   fit <- temporal_guard_mock()
   for (bad in list(NULL, numeric(), NA_real_, NaN, Inf, -Inf, -0.1, 0, 1,
-                   1.1, c(0.9, 0.95), TRUE, "0.95", matrix(0.95))) {
+                   1.1, c(0.9, 0.95), TRUE, "0.95")) {
     expect_error(profile_temporal(fit, level = bad), "level")
   }
   expect_error(profile_temporal(NULL), "native temporal fit")

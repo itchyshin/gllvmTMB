@@ -58,10 +58,10 @@ test_that('fixed prior construction preserves calibration and exact coefficient 
 
 test_that('fixed prior construction rejects malformed link and standardization inputs', {
   for (x in list(NULL, character(), NA_character_, '', 'LOGIT', c('logit', 'probit'),
-                 1, factor('logit'), matrix('logit'))) {
+                 1, factor('logit'))) {
     expect_error(fixed_effect_priors(x, 'a', standardized = TRUE), 'link')
   }
-  for (x in list(NULL, FALSE, NA, 1, 'TRUE', logical(), c(TRUE, TRUE), matrix(TRUE))) {
+  for (x in list(NULL, FALSE, NA, 1, 'TRUE', logical(), c(TRUE, TRUE))) {
     expect_error(fixed_effect_priors('logit', 'a', standardized = x), 'standardized')
   }
 })
@@ -71,7 +71,7 @@ test_that('fixed prior coefficient groups are exact nonblank disjoint vectors', 
     fixed_effect_priors('probit', intercepts = i, slopes = s, standardized = TRUE)
   }
   for (x in list(NULL, character(), NA_character_, '', ' \t ', 1, factor('a'),
-                 list('x'), matrix('a'), c('a', 'a'), c('a', NA_character_))) {
+                 list('x'), c('a', 'a'), c('a', NA_character_))) {
     expect_error(construct(x), 'distinct')
     expect_error(construct(character(), x), 'distinct')
   }
@@ -82,12 +82,10 @@ test_that('fixed prior coefficient groups are exact nonblank disjoint vectors', 
 test_that('prior scale and variance checks reject malformed scalars and overflow', {
   make <- function(...) fixed_effect_priors('logit', 'a', 'b', TRUE, ...)
   for (x in list(NULL, numeric(), NA_real_, NaN, Inf, -Inf, -1, FALSE, '1',
-                 c(1, 2), matrix(1))) {
+                 c(1, 2))) {
     expect_error(make(intercept_scale = x), 'scales')
     expect_error(make(slope_scale = x), 'scales')
-    if (!identical(x, matrix(1))) {
-      expect_error(make(additional_variance = x), 'variance')
-    }
+    expect_error(make(additional_variance = x), 'variance')
   }
   expect_error(make(intercept_scale = 0), 'scales')
   expect_error(make(slope_scale = 0), 'scales')

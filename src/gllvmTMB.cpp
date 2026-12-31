@@ -1063,6 +1063,12 @@ Type objective_function<Type>::operator()()
       error("gllvmTMB_multi: integrate_gaussian_diag_B must be 0 or 1");
     integrate_gaussian_diag_B = static_cast<int>(flag);
   }
+  // Standard errors of the reconstructed cell means are costly (one per trait
+  // and unit), so new R fits leave them to getREsd(). Absent = report them.
+  SEXP cell_mean_se_flag = getListElement(
+    TMB_OBJECTIVE_PTR->data, "report_cell_mean_se");
+  bool report_cell_mean_se = Rf_isNull(cell_mean_se_flag) ||
+    Rf_asReal(cell_mean_se_flag) != 0.0;
   // Per-trait mask (length n_traits): 1 = this trait's between-unit Psi was
   // pinned off by the R-side identifiability gate (single-trial binary /
   // categorical traits), 0 = free. A pinned trait has s_B(t,.) fixed at 0 and
@@ -5119,7 +5125,7 @@ Type objective_function<Type>::operator()()
       eta(o) += s_B_conditional_mean(t, s);
     }
     REPORT(s_B_conditional_mean);
-    ADREPORT(s_B_conditional_mean);
+    if (report_cell_mean_se) ADREPORT(s_B_conditional_mean);
     REPORT(s_B_conditional_variance);
   }
   REPORT(eta);

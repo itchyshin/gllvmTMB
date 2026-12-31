@@ -217,9 +217,14 @@ test_that("site phylogenetic, spatial and species variance inputs are checked", 
   for (x in list(0, -1, Inf, NaN, NA_real_, c(1, 2), "1", TRUE)) {
     expect_error(.guard_site(spatial_range = x, sigma2_spa = 1), "spatial_range")
   }
-  for (x in list(1:4, data.frame(1:2, c("a", "b")), matrix(1, 1, 2), matrix(Inf, 2, 2),
-                 matrix(NA_real_, 2, 2), matrix("1", 2, 2))) {
+  for (x in list(1:4, matrix(1, 1, 2), matrix(1, 2, 1))) {
     expect_error(.guard_site(coords = x), "coords")
+  }
+  ## With a spatial range the coordinates must give finite distances.
+  for (x in list(data.frame(1:2, c("a", "b")), matrix(Inf, 2, 2),
+                 matrix(NA_real_, 2, 2), matrix("1", 2, 2))) {
+    expect_error(.guard_site(coords = x, spatial_range = 1, sigma2_spa = 1),
+                 "coords")
   }
   asymmetric <- diag(3)
   asymmetric[2, 1] <- 0.5

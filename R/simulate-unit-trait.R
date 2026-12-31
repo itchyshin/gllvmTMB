@@ -172,8 +172,9 @@ simulate_unit_trait <- function(n_units        = 50L,
   # after the last draw, because it was never read before.
   dot_names <- names(match.call(expand.dots = FALSE)$...)
   family_idx <- which(dot_names == "family")
-  if (length(family_idx)) {
-    family <- ...elt(family_idx[[1L]])
+  family <- if (length(family_idx)) ...elt(family_idx[[1L]])
+  ## `family = NULL` is the same as leaving it out.
+  if (!is.null(family) || length(family_idx) > 1L) {
     if (inherits(family, "family")) {
       family <- if (identical(family$link, "identity")) family$family else NULL
     } else if (identical(family, stats::gaussian)) {

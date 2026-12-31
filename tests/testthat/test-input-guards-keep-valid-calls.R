@@ -267,6 +267,32 @@ test_that("the site simulator takes a data.frame Lambda_B and extra coords", {
   }
 })
 
+test_that("without a spatial range the site simulator copies coords as on main", {
+  sim <- function(...) simulate_site_trait(4, 3, 3, seed = 1, ...)
+  ref <- sim()$data
+  for (xy in list(
+    matrix(c(NA, 2, 3, 4, 5, 6, NA, 8), 4),
+    matrix(c(Inf, 2, 3, 4, 5, 6, -Inf, 8), 4),
+    matrix(NA_real_, 4, 2),
+    matrix(as.character(1:8), 4),
+    matrix(rep(c(TRUE, FALSE), 4), 4),
+    data.frame(lon = factor(c("a", "b", "a", "b")), lat = c("n", "s", "e", "w")),
+    data.frame(lon = c(TRUE, FALSE, NA, TRUE), lat = 1:4)
+  )) {
+    out <- sim(coords = xy)
+    site <- as.integer(out$data$site)
+    expect_identical(out$data$lon, xy[site, 1])
+    expect_identical(out$data$lat, xy[site, 2])
+    expect_identical(out$data$value, ref$value)
+    expect_identical(out$coords, xy)
+  }
+})
+
+test_that("simulate_unit_trait() takes family = NULL as omitted", {
+  sim <- function(...) simulate_unit_trait(3, 2, 3, seed = 1, ...)
+  expect_identical(sim(family = NULL), sim())
+})
+
 test_that("plot_rotated_loadings() takes empty anchor_traits as unset, as on main", {
   skip_if_not_installed("ggplot2")
   df <- simulate_unit_trait(20, 1, 4, Lambda_B = matrix(c(1, 0.8, -0.6, 0.4), 4),

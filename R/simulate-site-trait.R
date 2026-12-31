@@ -339,18 +339,22 @@ simulate_site_trait <- function(n_sites = 50,
   ## Attach site predictors and (if used) coords
   for (k in seq_len(n_predictors)) dat[[paste0("env_", k)]] <- X[dat$site, k]
   if (!is.null(coords)) {
-    ## Columns 1 and 2 are lon and lat; without a spatial range any further
-    ## column is not used.
+    ## Columns 1 and 2 are lon and lat.
     if (is.null(spatial_range)) {
-      coords_mat <- if (NCOL(coords) > 2L && NROW(coords) == n_sites) {
-        coords[, 1:2, drop = FALSE]
-      } else {
-        coords
+      ## The values do not enter the simulation, so any type is copied as it is.
+      if (length(dim(coords)) != 2L || nrow(coords) != n_sites ||
+          ncol(coords) < 2L) {
+        cli::cli_abort(c(
+          "{.arg coords} must be a matrix with {n_sites} rows and at least 2 columns.",
+          ">" = "Supply one row per site, with longitude and latitude first."
+        ))
       }
-      coords_mat <- .gllvmTMB_sim_matrix(coords_mat, "coords", n_sites, 2L)
+      dat$lon <- coords[dat$site, 1]
+      dat$lat <- coords[dat$site, 2]
+    } else {
+      dat$lon <- coords_mat[dat$site, 1]
+      dat$lat <- coords_mat[dat$site, 2]
     }
-    dat$lon <- coords_mat[dat$site, 1]
-    dat$lat <- coords_mat[dat$site, 2]
   }
   dat$site         <- factor(dat$site, levels = seq_len(n_sites))
   dat$species      <- factor(dat$species, levels = seq_len(n_species))

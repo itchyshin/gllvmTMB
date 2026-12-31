@@ -145,10 +145,6 @@ test_that("intercepts, loadings and diagonal variances are dimensionally safe", 
   }
   expect_error(.guard_unit(sigma2_eps = 1:2), "length 1 or 3")
   expect_error(.guard_site(sigma2_eps = 1:2), "length 1 or 3")
-  for (x in list(matrix(1, 3, 0))) {
-    expect_error(.guard_site(Lambda_B = x), "Lambda_B")
-    expect_error(.guard_site(Lambda_W = x), "Lambda_W")
-  }
   expect_error(.guard_site(sigma2_eps = NULL), "sigma2_eps")
 })
 

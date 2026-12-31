@@ -3029,3 +3029,20 @@ and the docs). Not fixed, listed for a separate decision: `fitted()`,
 `predict()`, `residuals()` and conditional `simulate()` on an AGHQ fit omit
 `Lambda z_B` from `report$eta` (6 distinct fitted values against ~196 on Laplace
 for the fixture).
+
+## 2026-12-31  No automatic AGHQ refit with 3 or more latent variables (#2049)
+
+Decision (maintainer, on #2049): when the Laplace-accuracy audit would trigger
+the automatic AGHQ refit and the model has 3 or more latent variables,
+`gllvmTMB()` does not refit by default. It returns the Laplace fit with a
+warning (class `gllvmTMB_laplace_auto_refit_skipped`) that names the explicit
+request, `gllvmTMBcontrol(aghq = 9)`. **This partly reverses the 2026-10-31
+decision (#1389, option A)** above. Models with 1 or 2 latent variables and
+explicit AGHQ requests are unchanged. Reason: 9^3 = 729 quadrature points per
+unit gave default fits of 20 minutes and more, and 10 to 29 GB of memory.
+The audit still runs; it does not cover more than 3 latent variables, so
+nothing changes there.
+
+Implementation choice, for review: `select_lv()` and `latent(d = "auto")`
+treat a flagged rank 3 Laplace fit as not comparable, as they treated the
+refitted fit before, so an optimistic log-likelihood cannot win a rank choice.

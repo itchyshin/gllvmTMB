@@ -1,5 +1,7 @@
 # gllvmTMB (development version)
 
+* **Changed default with 3 or more latent variables:** when the Laplace accuracy check finds that the log-likelihood is too high, `gllvmTMB()` no longer refits by quadrature if the model has 3 latent variables. That refit could run for many minutes and need many GB of memory. You now get the Laplace fit with a warning that it may be inaccurate; `fit$laplace_auto_refit$skipped` records why. To request the quadrature fit, use `control = gllvmTMBcontrol(aghq = 9)`. Models with 1 or 2 latent variables, and fits where you set `aghq`, are unchanged. `select_lv()` and `latent(d = "auto")` do not compare a fit flagged this way with the other ranks (refs #2049).
+
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
 
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).

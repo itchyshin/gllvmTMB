@@ -179,8 +179,13 @@
 # The table keeps this message; the class tells the warning about the default
 # quadrature refit in gllvmTMB().
 .lv_stop_not_laplace <- function(fit) {
+  flagged <- .select_lv_flagged_laplace(fit)
   stop(errorCondition(
-    "Fit did not return a comparable unpenalized Laplace likelihood.",
+    if (flagged) {
+      "The Laplace log-likelihood is clearly above the quadrature value, so it cannot be compared."
+    } else {
+      "Fit did not return a comparable unpenalized Laplace likelihood."
+    },
     class = if (isTRUE(fit$laplace_auto_refit$triggered)) "gllvmTMB_select_lv_refitted"
   ))
 }
@@ -2120,7 +2125,10 @@
       }
     }
     # Before logLik(), which would warn about a fit that is not used.
-    if (isTRUE(fit$laplace_auto_refit$triggered)) .lv_stop_not_laplace(fit)
+    if (isTRUE(fit$laplace_auto_refit$triggered) ||
+        .select_lv_flagged_laplace(fit)) {
+      .lv_stop_not_laplace(fit)
+    }
     ll <- stats::logLik(fit)
     if (!isTRUE(attr(ll, "at_maximum")) || !identical(tolower(attr(ll, "estimator")), "ml") ||
         !identical(attr(ll, "engine"), "Laplace")) {

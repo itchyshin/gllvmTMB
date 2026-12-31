@@ -2520,6 +2520,10 @@ gllvmTMB <- function(
 ## here; `check_gllvmTMB()` reports it as an INFO row.
 .gllvmTMB_warn_laplace_optimism <- function(fit, thresh = 2, la = NULL) {
   if (isFALSE(thresh)) return(invisible(FALSE))
+  ## The skipped auto-refit (3+ latent variables) has already warned.
+  if (identical(fit$laplace_auto_refit$skipped, "latent_rank")) {
+    return(invisible(FALSE))
+  }
   if (is.null(la)) {
     la <- tryCatch(.gllvmTMB_laplace_accuracy(fit), error = function(e) NULL)
   }
@@ -2566,8 +2570,14 @@ gllvmTMB <- function(
     !isTRUE(fit$aghq$used)
 }
 
-## Returns `fit` unchanged unless the audit fires AND the AGHQ refit converges;
-## a refit that errors or does not converge leaves the Laplace fit (which then
+## With 3 or more latent variables the refit is NOT run by default (#2049,
+## owner decision; partly reverses #1389): 9^3 = 729 quadrature points per unit
+## made default fits run for many minutes and need many GB of memory. The
+## Laplace fit is returned with a warning, marked in `fit$laplace_auto_refit`;
+## `gllvmTMBcontrol(aghq = 9)` requests the quadrature fit.
+##
+## Otherwise returns `fit` unchanged unless the audit fires AND the AGHQ refit
+## converges; a refit that errors or does not converge leaves the Laplace fit (which then
 ## gets the ordinary fit-time warning) and says so.
 .gllvmTMB_laplace_auto_refit <- function(fit, la, fit_once, control) {
   thresh <- control$laplace_warn_thresh %||% 2
@@ -2576,6 +2586,20 @@ gllvmTMB <- function(
     return(fit)
   }
   opt <- sprintf("%.1f", la$optimism)
+  d <- as.integer(fit$d_B %||% 0L)
+  if (d >= 3L) {
+    fit$laplace_auto_refit <- list(
+      triggered = FALSE, skipped = "latent_rank", d = d, thresh = thresh,
+      optimism = la$optimism, loglik_laplace = la$loglik_laplace,
+      loglik_quadrature = la$loglik_quadrature
+    )
+    cli::cli_warn(c(
+      "This Laplace fit may be inaccurate: its logLik is {opt} units above the marginal likelihood (threshold {thresh}).",
+      "i" = "With {d} latent variables the slower quadrature refit is not run by default, because it can take a very long time and a lot of memory. Do not rely on logLik, AIC, likelihood-ratio tests or loadings from this fit without checking them.",
+      ">" = "To request the refit, fit again with {.code control = gllvmTMBcontrol(aghq = 9)} (expect many minutes or more, and possibly many GB of memory)."
+    ), class = "gllvmTMB_laplace_auto_refit_skipped")
+    return(fit)
+  }
   refit_control <- control
   refit_control$aghq <- 9L
   refit <- tryCatch(fit_once(refit_control), error = function(e) e)
@@ -3554,8 +3578,13 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   above flags (Laplace logLik more than `laplace_warn_thresh` units above the
 #'   quadrature value) is refitted with 9-node adaptive Gauss-Hermite quadrature
 #'   (`aghq = 9`), a message says so, and the AGHQ fit is returned; the
-#'   provenance is in `fit$laplace_auto_refit`. **This is a default change:**
-#'   AGHQ used to be opt-in only. Set `FALSE` to keep the plain Laplace fit (the
+#'   provenance is in `fit$laplace_auto_refit`. **With 3 or more latent
+#'   variables the refit is not run by default**, because it can take a very
+#'   long time and a lot of memory: the Laplace fit is returned with a warning
+#'   of class `gllvmTMB_laplace_auto_refit_skipped` (recorded in
+#'   `fit$laplace_auto_refit$skipped`). To request the quadrature fit there, set
+#'   `aghq = 9`; `laplace_auto_refit = TRUE` alone does not. **This is a default
+#'   change:** AGHQ used to be opt-in only. Set `FALSE` to keep the plain Laplace fit (the
 #'   audit warning is then given instead). The refit is skipped, and the Laplace
 #'   fit kept, when the audit does not apply (see `laplace_warn_thresh`), when
 #'   `aghq` (including `aghq = FALSE`), `aghq_ridge` or `loading_ridge` is set

@@ -158,15 +158,22 @@
 }
 
 .select_lv_method_reason <- function(fits) {
-  if (any(vapply(fits, function(f) isTRUE(f$laplace_auto_refit$triggered), logical(1L)))) {
-    c("i" = "By default, a rank from 1 to 3 is refitted by quadrature with a loading ridge when its Laplace log-likelihood is clearly above the quadrature value. Other ranks stay Laplace fits.")
+  if (any(vapply(fits, function(f) {
+    isTRUE(f$laplace_auto_refit$triggered) || .select_lv_flagged_laplace(f)
+  }, logical(1L)))) {
+    c("i" = "By default, a rank of 1 or 2 is refitted by quadrature with a loading ridge when its Laplace log-likelihood is clearly above the quadrature value. A rank of 3 is not refitted; it is flagged as inaccurate instead.")
   }
+}
+
+## A rank 3 Laplace fit that the accuracy check flagged and did not refit.
+.select_lv_flagged_laplace <- function(fit) {
+  identical(fit$laplace_auto_refit$skipped, "latent_rank")
 }
 
 .select_lv_method_advice <- function(engines) {
   c(
     ">" = "You can fit one rank that you choose yourself, for example {.code latent(..., d = 2)}. No criterion then compares the ranks.",
-    if (any(grepl("ridge tau", engines, fixed = TRUE))) {
+    if (any(grepl("ridge tau|flagged inaccurate", engines))) {
       c(">" = "You can ask for quadrature without a ridge at every rank: {.code control = gllvmTMBcontrol(aghq = 9, aghq_ridge = Inf)}. It is slow and can fail to converge, above all from rank 3, so call {.fn select_lv} with a small {.arg d_max} and check that every rank converged. A rank that quadrature cannot fit is still a Laplace fit.")
     },
     if (any(engines != "Laplace")) {
@@ -801,10 +808,12 @@
 #' quadrature with the same number of nodes and the same loading ridge.
 #' Their log-likelihoods are then not comparable. The error lists the
 #' method of each rank. This can happen with the default settings,
-#' because [gllvmTMB()] refits some Laplace fits of rank 1 to 3 by
+#' because [gllvmTMB()] refits some Laplace fits of rank 1 or 2 by
 #' quadrature with a loading ridge (see `laplace_auto_refit` in
-#' [gllvmTMBcontrol()]). Ranks above 3 are never refitted. The error is
-#' common with binary responses, and it also
+#' [gllvmTMBcontrol()]). Ranks above 2 are not refitted by default; a rank 3
+#' Laplace fit that was found inaccurate is listed as
+#' `"Laplace, flagged inaccurate"` and also counts as a different method.
+#' The error is common with binary responses, and it also
 #' stops `latent(d = "auto")`.
 #'
 #' `criterion = "bic_sites"` stops with an error of class
@@ -874,7 +883,8 @@
 #' One common reason with binary responses is that [gllvmTMB()] refits
 #' some Laplace fits by quadrature with a loading ridge (see
 #' `laplace_auto_refit` in [gllvmTMBcontrol()]). Such a fit cannot be
-#' compared with Laplace fits. Turning the refit off is not a fix, because
+#' compared with Laplace fits. A rank 3 Laplace fit found inaccurate is not
+#' refitted, and is left out too. Turning the refit off is not a fix, because
 #' it keeps the inaccurate Laplace fit, which with binary responses can
 #' then fail the loading check.
 #' A required fold failure withholds the
@@ -1197,7 +1207,14 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     ), class = "gllvmTMB_select_lv_some_failed")
   }
   engines <- vapply(fits, function(f) {
-    if (is.null(f)) NA_character_ else .aghq_engine_label(f)
+    if (is.null(f)) {
+      NA_character_
+    } else if (.select_lv_flagged_laplace(f)) {
+      ## Its logLik is known to be too high, so it must not be compared.
+      "Laplace, flagged inaccurate"
+    } else {
+      .aghq_engine_label(f)
+    }
   }, character(1L))
   compared <- eligible & (use_bic_sites | !is.na(table[[criterion]] %||% NA_real_))
   .select_lv_check_one_method(fits[compared], engines[compared], penalised[compared],

@@ -153,7 +153,7 @@ test_that("a stopped sweep still names the ranks that were left out", {
 
 test_that("both errors explain the default refit when it happened", {
   refitted <- c(nested_aghq(ridge_tau = 2), auto = TRUE)
-  reason <- "By default, a rank from 1 to 3 is refitted"
+  reason <- "By default, a rank of 1 or 2 is refitted"
   mixed <- sweep_error(list(laplace, refitted), criterion = "bic_sites")
   expect_s3_class(mixed, mixed_class)
   expect_match(flat(mixed), reason, fixed = TRUE)
@@ -236,10 +236,10 @@ test_that("latent(d = \"auto\") on binary data names the cause", {
   expect_s3_class(err, mixed_class)
   expect_match(flat(err), "d = 1: Laplace", fixed = TRUE)
   expect_match(flat(err), "d = 2: AGHQ (k = 9, loadings only, ridge tau = 2)", fixed = TRUE)
-  expect_match(flat(err), "By default, a rank from 1 to 3 is refitted", fixed = TRUE)
+  expect_match(flat(err), "By default, a rank of 1 or 2 is refitted", fixed = TRUE)
   ## The default refit replaces both ranks.
   err <- auto_error(1)
   skip_unless_refits(2L, 1L)
   expect_s3_class(err, penalised_class)
-  expect_match(flat(err), "By default, a rank from 1 to 3 is refitted", fixed = TRUE)
+  expect_match(flat(err), "By default, a rank of 1 or 2 is refitted", fixed = TRUE)
 })

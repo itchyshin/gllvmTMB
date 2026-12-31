@@ -180,7 +180,8 @@ candidate could be compared, \code{selected_ranks} and \code{selected_fit} are
 One common reason with binary responses is that \code{\link[=gllvmTMB]{gllvmTMB()}} refits
 some Laplace fits by quadrature with a loading ridge (see
 \code{laplace_auto_refit} in \code{\link[=gllvmTMBcontrol]{gllvmTMBcontrol()}}). Such a fit cannot be
-compared with Laplace fits. Turning the refit off is not a fix, because
+compared with Laplace fits. A rank 3 Laplace fit found inaccurate is not
+refitted, and is left out too. Turning the refit off is not a fix, because
 it keeps the inaccurate Laplace fit, which with binary responses can
 then fail the loading check.
 A required fold failure withholds the
@@ -649,10 +650,12 @@ fitted by the same integration method: the Laplace approximation, or
 quadrature with the same number of nodes and the same loading ridge.
 Their log-likelihoods are then not comparable. The error lists the
 method of each rank. This can happen with the default settings,
-because \code{\link[=gllvmTMB]{gllvmTMB()}} refits some Laplace fits of rank 1 to 3 by
+because \code{\link[=gllvmTMB]{gllvmTMB()}} refits some Laplace fits of rank 1 or 2 by
 quadrature with a loading ridge (see \code{laplace_auto_refit} in
-\code{\link[=gllvmTMBcontrol]{gllvmTMBcontrol()}}). Ranks above 3 are never refitted. The error is
-common with binary responses, and it also
+\code{\link[=gllvmTMBcontrol]{gllvmTMBcontrol()}}). Ranks above 2 are not refitted by default; a rank 3
+Laplace fit that was found inaccurate is listed as
+\code{"Laplace, flagged inaccurate"} and also counts as a different method.
+The error is common with binary responses, and it also
 stops \code{latent(d = "auto")}.
 
 \code{criterion = "bic_sites"} stops with an error of class

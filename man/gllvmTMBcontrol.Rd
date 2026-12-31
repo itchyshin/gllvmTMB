@@ -422,8 +422,13 @@ to Laplace fits whose only random block is the between-unit latent block with
 above flags (Laplace logLik more than \code{laplace_warn_thresh} units above the
 quadrature value) is refitted with 9-node adaptive Gauss-Hermite quadrature
 (\code{aghq = 9}), a message says so, and the AGHQ fit is returned; the
-provenance is in \code{fit$laplace_auto_refit}. \strong{This is a default change:}
-AGHQ used to be opt-in only. Set \code{FALSE} to keep the plain Laplace fit (the
+provenance is in \code{fit$laplace_auto_refit}. \strong{With 3 or more latent
+variables the refit is not run by default}, because it can take a very
+long time and a lot of memory: the Laplace fit is returned with a warning
+of class \code{gllvmTMB_laplace_auto_refit_skipped} (recorded in
+\code{fit$laplace_auto_refit$skipped}). To request the quadrature fit there, set
+\code{aghq = 9}; \code{laplace_auto_refit = TRUE} alone does not. \strong{This is a default
+change:} AGHQ used to be opt-in only. Set \code{FALSE} to keep the plain Laplace fit (the
 audit warning is then given instead). The refit is skipped, and the Laplace
 fit kept, when the audit does not apply (see \code{laplace_warn_thresh}), when
 \code{aghq} (including \code{aghq = FALSE}), \code{aghq_ridge} or \code{loading_ridge} is set

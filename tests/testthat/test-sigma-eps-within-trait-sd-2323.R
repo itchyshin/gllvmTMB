@@ -72,7 +72,7 @@ test_that("trait units do not floor a Gaussian latent() residual (#2324)", {
   skip_on_cran()
   E <- sim_latent_2323(small_trait4 = TRUE)
   f0 <- fit_latent_2323(E)
-  k <- 1000
+  k <- 1e5
   f1 <- fit_latent_2323(E * c(1, 1, 1, k))
   expect_equal(ll_2323(f1) + ncol(E) * log(k), ll_2323(f0), tolerance = 1e-5)
   expect_equal(sds_2323(f1) / c(1, 1, 1, k), sds_2323(f0), tolerance = 1e-3)

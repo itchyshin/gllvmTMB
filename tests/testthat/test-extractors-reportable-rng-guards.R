@@ -281,19 +281,17 @@ testthat::test_that('reportable tables validate input and keep provenance out of
   testthat::expect_false(any(grepl('EXT-', guard_capture_table(tag(raw['validation_row'])))))
 })
 
-testthat::test_that('reportable print options reject malformed scalar values before printing', {
+testthat::test_that('reportable print options ignore unusable values and keep digits strict', {
   x <- gllvmTMB:::.reportable_table(data.frame(x = 1.234))
-  for (bad in list('3', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -1, 1.5, c(1, 2))) {
-    if (!identical(bad, Inf)) {
-      testthat::expect_error(guard_capture_table(x, max_rows = bad), 'max_rows')
-    }
+  plain <- guard_capture_table(x)
+  for (bad in list('3', TRUE, numeric(), NA_real_, NaN, -Inf, -1, 1.5, c(1, 2), 2^31)) {
+    testthat::expect_identical(guard_capture_table(x, max_rows = bad), plain)
   }
   ## digits is left to print.data.frame(), which stops on these.
   testthat::expect_error(guard_capture_table(x, digits = 0), 'digits')
   testthat::expect_error(guard_capture_table(x, digits = 23), 'digits')
-  testthat::expect_error(guard_capture_table(x, max_rows = 2^31), 'max_rows')
   for (bad in list(1, TRUE, character(), NA_character_, '', '  ', c('a', 'b'), matrix('title'))) {
-    testthat::expect_error(guard_capture_table(x, title = bad), 'title')
+    testthat::expect_identical(guard_capture_table(x, title = bad), plain)
   }
   testthat::expect_true(length(guard_capture_table(x, digits = 1)) > 0L)
   testthat::expect_true(length(guard_capture_table(x, digits = 22)) > 0L)

@@ -99,6 +99,13 @@ simulate_site_trait <- function(n_sites = 50,
                                 sigma2_spa = NULL,
                                 coords = NULL,
                                 seed = NULL) {
+  ## 1 x 1 matrices are read as the single number they hold.
+  n_sites <- .drop_scalar_dim(n_sites)
+  n_species <- .drop_scalar_dim(n_species)
+  n_traits <- .drop_scalar_dim(n_traits)
+  n_predictors <- .drop_scalar_dim(n_predictors)
+  mean_species_per_site <- .drop_scalar_dim(mean_species_per_site)
+  seed <- .drop_scalar_dim(seed)
   .check_design_count(n_sites, "n_sites")
   .check_design_count(n_species, "n_species")
   .check_design_count(n_traits, "n_traits")

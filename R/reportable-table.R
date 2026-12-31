@@ -46,21 +46,15 @@ print.gllvmTMB_reportable_table <- function(x, ...) {
     visible <- visible[, setdiff(names(visible), hidden), drop = FALSE]
   }
   print_visible <- function(digits = NULL, ..., max_rows = NULL, title = NULL) {
-    if (identical(max_rows, Inf)) max_rows <- NULL
-    if (!is.null(max_rows) && (!is.numeric(max_rows) || length(max_rows) != 1L ||
+    ## A `max_rows` or `title` that cannot be used is ignored.
+    if (!is.numeric(max_rows) || length(max_rows) != 1L ||
         !is.null(dim(max_rows)) || !is.finite(max_rows) || max_rows < 0 ||
-        max_rows != trunc(max_rows) || max_rows > .Machine$integer.max)) {
-      cli::cli_abort(c(
-        "{.arg max_rows} must be a single non-negative integer or {.code Inf}.",
-        ">" = "Use a row limit such as {.code max_rows = 10} or leave it as NULL."
-      ))
+        max_rows != trunc(max_rows)) {
+      max_rows <- NULL
     }
-    if (!is.null(title) && (!is.character(title) || length(title) != 1L ||
-        !is.null(dim(title)) || is.na(title) || !nzchar(trimws(title)))) {
-      cli::cli_abort(c(
-        "{.arg title} must be a single non-empty character string.",
-        ">" = "Supply a descriptive title or leave {.arg title} as NULL."
-      ))
+    if (!is.character(title) || length(title) != 1L || !is.null(dim(title)) ||
+        is.na(title) || !nzchar(trimws(title))) {
+      title <- NULL
     }
     if (!is.null(max_rows) && max_rows < nrow(visible)) {
       visible <- visible[seq_len(max_rows), , drop = FALSE]

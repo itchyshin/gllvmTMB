@@ -50,6 +50,11 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
     if (is.atomic(x) && !is.null(x)) dim(x) <- NULL
     x
   }
+  ## As supplied: names become row names and the calibration record keeps the
+  ## values, as before.
+  given <- list(link = link, intercept_scale = intercept_scale,
+                slope_scale = slope_scale)
+  coefficients <- c(intercepts, slopes)
   link <- plain(link)
   standardized <- plain(standardized)
   intercepts <- plain(intercepts)
@@ -73,7 +78,6 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
     cli::cli_abort(c("{.arg intercepts} and {.arg slopes} must contain distinct, nonempty coefficient names.",
                    ">" = "Supply distinct, nonempty coefficient names matching the fixed-effects model matrix."))
   }
-  coefficients <- unname(c(intercepts, slopes))
   positive_scalar <- function(x) is.numeric(x) && is.null(dim(x)) &&
     length(x) == 1L && is.finite(x) && x > 0
   if (!positive_scalar(intercept_scale) || !positive_scalar(slope_scale)) {
@@ -97,9 +101,9 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
   }
   .gllvmTMB_resolve_fixed_priors(out, coefficients)
   attr(out, "calibration") <- list(
-    convention = "latent_variance_reference_normal", link = link,
+    convention = "latent_variance_reference_normal", link = given$link,
     residual_variance = residual, additional_variance = additional_variance,
-    intercept_scale = intercept_scale, slope_scale = slope_scale,
+    intercept_scale = given$intercept_scale, slope_scale = given$slope_scale,
     continuous_predictor_sd = .5, predictors_rescaled = FALSE
   )
   out

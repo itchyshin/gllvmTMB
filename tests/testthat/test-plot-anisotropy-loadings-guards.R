@@ -852,7 +852,7 @@ test_that("rotated fit-only guards run before model extraction", {
     .expect_plot_guard(plot_rows(fit, order_axes = bad), "order_axes",
                        "order_axes = TRUE")
   }
-  for (bad in list(1, character(), logical(), "", " ", TRUE, FALSE,
+  for (bad in list(1, logical(), " ", TRUE, FALSE,
                    c(NA, TRUE), list("body"), matrix("body"), matrix(NA))) {
     .expect_plot_guard(plot_rows(fit, anchor_traits = bad), "anchor_traits",
                        "automatic anchors")

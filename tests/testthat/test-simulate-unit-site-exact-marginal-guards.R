@@ -77,7 +77,7 @@ test_that("seed validation is shared and does not advance the RNG on rejection",
   set.seed(713)
   before <- .Random.seed
   for (x in list(NA_real_, NaN, Inf, -Inf, 1.2, numeric(), c(1L, 2L),
-                 "1", TRUE, 2^31, -2^31, matrix(1))) {
+                 "1", TRUE, 2^31, -2^31, matrix(1.2))) {
     expect_error(.guard_unit(seed = x), "seed")
     expect_error(.guard_site(seed = x), "seed")
   }
@@ -181,7 +181,7 @@ test_that("unit simulator preserves the original draw sequence and layout", {
 
 test_that("site covariate dimensions, counts and Poisson means are guarded", {
   for (x in list(-1, 0.5, NA_real_, NaN, Inf, -Inf, 2^31, "1", TRUE,
-                 numeric(), c(1, 2), matrix(1))) {
+                 numeric(), c(1, 2), matrix(1.5))) {
     expect_error(.guard_site(n_predictors = x), "n_predictors")
   }
   for (x in list(-1, NA_real_, NaN, Inf, -Inf, "1", TRUE, numeric(), c(1, 2))) {

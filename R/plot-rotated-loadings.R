@@ -513,9 +513,11 @@ plot_rotated_loadings <- function(
       }
       if (!is.null(anchor_traits) &&
           (!(is.character(anchor_traits) ||
-               (is.logical(anchor_traits) && all(is.na(anchor_traits)))) ||
-             !is.null(dim(anchor_traits)) || !length(anchor_traits) ||
-             any(!is.na(anchor_traits) & !nzchar(trimws(anchor_traits))))) {
+               (is.logical(anchor_traits) && length(anchor_traits) &&
+                  all(is.na(anchor_traits)))) ||
+             !is.null(dim(anchor_traits)) ||
+             any(!is.na(anchor_traits) & nzchar(anchor_traits) &
+                   !nzchar(trimws(anchor_traits))))) {
         cli::cli_abort(c(
           "{.arg anchor_traits} must be a character vector of trait names or NULL.",
           ">" = "Supply trait names in axis order or use NULL for automatic anchors."

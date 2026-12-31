@@ -175,13 +175,18 @@ test_that("matrix or array forms of single values work as on main", {
     fixed_effect_priors("logit", "a", "a:x", standardized = TRUE, ...)
   }
   ref <- make(intercept_scale = 2, slope_scale = 3)
+  ## The calibration record keeps the dimensions as supplied, as on `main`.
+  plain <- function(p) {
+    attr(p, "calibration") <- lapply(attr(p, "calibration"), as.vector)
+    p
+  }
   for (wrap in list(matrix, array)) {
     out <- make(intercept_scale = wrap(2), slope_scale = wrap(3))
-    expect_equal(out, ref)
+    expect_equal(plain(out), ref)
     expect_equal(
-      fixed_effect_priors(wrap("logit"), wrap("a"), wrap("a:x"),
-                          standardized = wrap(TRUE), intercept_scale = 2,
-                          slope_scale = 3),
+      plain(fixed_effect_priors(wrap("logit"), wrap("a"), wrap("a:x"),
+                                standardized = wrap(TRUE), intercept_scale = 2,
+                                slope_scale = 3)),
       ref
     )
   }
@@ -259,5 +264,64 @@ test_that("the site simulator takes a data.frame Lambda_B and extra coords", {
   for (bad in list(data.frame(xy, name = letters[1:4]), cbind(xy, NA_real_))) {
     expect_error(sim(coords = bad, spatial_range = 1, sigma2_spa = 0.3),
                  "coords")
+  }
+})
+
+test_that("plot_rotated_loadings() takes empty anchor_traits as unset, as on main", {
+  skip_if_not_installed("ggplot2")
+  df <- simulate_unit_trait(20, 1, 4, Lambda_B = matrix(c(1, 0.8, -0.6, 0.4), 4),
+                            seed = 1)$data
+  fit <- suppressMessages(gllvmTMB(
+    value ~ 0 + trait + latent(0 + trait | unit, d = 1),
+    data = df, unit = "unit"
+  ))
+  unset <- plot_rotated_loadings(fit, level = "unit")
+  for (anchors in list(character(0), "")) {
+    p <- plot_rotated_loadings(fit, level = "unit", anchor_traits = anchors)
+    expect_identical(p$data, unset$data)
+  }
+})
+
+test_that("fixed_effect_priors() keeps the names of its arguments, as on main", {
+  p <- fixed_effect_priors("logit", intercepts = c(a = "t1"), slopes = "t2",
+                           standardized = TRUE)
+  expect_identical(row.names(p), c("a", ""))
+  p <- fixed_effect_priors(matrix("logit"), intercepts = array("t1", 1, list("q")),
+                           standardized = TRUE, intercept_scale = matrix(2))
+  expect_identical(row.names(p), "q")
+  expect_identical(attr(p, "calibration")$link, matrix("logit"))
+  expect_identical(attr(p, "calibration")$intercept_scale, matrix(2))
+})
+
+test_that("a named confidence level keeps its name, as on main", {
+  expect_identical(.drop_scalar_dim(c(x = 0.9)), c(x = 0.9))
+})
+
+test_that("the simulators take the counts that main read correctly", {
+  unit <- function(...) simulate_unit_trait(..., seed = 1)$data
+  expect_identical(unit("4", "2", "3"), unit(4, 2, 3))
+  expect_identical(unit(matrix(4), matrix("2"), matrix(3)), unit(4, 2, 3))
+  expect_identical(simulate_unit_trait(4, 2, 3, seed = matrix(1))$data, unit(4, 2, 3))
+  args <- list(n_sites = 5, n_species = 4, n_traits = 3,
+               mean_species_per_site = 2, n_predictors = 2, seed = 1)
+  plain <- do.call(simulate_site_trait, args)$data
+  for (nm in names(args)) {
+    one_cell <- args
+    one_cell[[nm]] <- matrix(args[[nm]])
+    expect_identical(do.call(simulate_site_trait, one_cell)$data, plain)
+  }
+  for (bad in list("4.5", "0", "four", factor("4"))) {
+    expect_error(unit(bad, 2, 3), "n_units")
+  }
+})
+
+test_that("print() of a reportable table ignores unusable title and max_rows", {
+  x <- .reportable_table(data.frame(value = c(1.23456, 22.5)))
+  plain <- capture.output(print(x))
+  for (title in list("", "  ", NA, NA_character_, 1, c("a", "b"), matrix("a"))) {
+    expect_identical(capture.output(print(x, title = title)), plain)
+  }
+  for (max_rows in list(TRUE, "2", -1, 1.5, NA, c(1, 2), matrix(1), 2^31)) {
+    expect_identical(capture.output(print(x, max_rows = max_rows)), plain)
   }
 })

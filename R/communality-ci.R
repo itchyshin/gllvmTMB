@@ -33,7 +33,8 @@
 ## A single value stored as a 1 x 1 matrix or a length-one array is a plain
 ## value. Dropping the dimensions keeps vector arithmetic free of warnings.
 .drop_scalar_dim <- function(x) {
-  if (is.atomic(x) && length(x) == 1L) dim(x) <- NULL
+  ## `dim<-` also removes names, so only touch values that have a `dim`.
+  if (is.atomic(x) && length(x) == 1L && !is.null(dim(x))) dim(x) <- NULL
   x
 }
 

@@ -33,3 +33,12 @@ Numeric and factor anchors are accepted when name and row position agree. Extra 
 - 225 test files that name a function changed here. Outdated refusal assertions were corrected and those files rerun. `test-plot-visual-snapshots.R` keeps its 3 known failures (also on `main`).
 - `test-m2-2b-binary-cis-extractors.R` failed 2 expectations once in the batch run and also once on the previous head; 4 reruns here and 1 on `main` passed (29 expectations).
 - Not run: the other test files, `R CMD check`, macOS and Windows.
+
+## 2026-12-31: restores after review
+
+Restored `main` behaviour for empty `anchor_traits`, argument names in
+`fixed_effect_priors()`, named confidence levels, text (unit simulator) and
+1 x 1 matrix counts, and unusable `title`/`max_rows`. The new tests failed
+before the code changed (5 failures, 3 errors). Linux, heavy-gated, one
+thread: guard files pass on the final code; `plot-visual-snapshots` keeps the
+3 failures that `main` has.

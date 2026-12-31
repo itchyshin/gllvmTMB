@@ -88,6 +88,10 @@ simulate_unit_trait <- function(n_units        = 50L,
                                 sigma2_eps     = 0.5,
                                 seed           = NULL,
                                 ...) {
+  n_units        <- .gllvmTMB_sim_count(n_units)
+  n_obs_per_unit <- .gllvmTMB_sim_count(n_obs_per_unit)
+  n_traits       <- .gllvmTMB_sim_count(n_traits)
+  seed           <- .drop_scalar_dim(seed)
   .check_design_count(n_units, "n_units")
   .check_design_count(n_obs_per_unit, "n_obs_per_unit")
   .check_design_count(n_traits, "n_traits")
@@ -213,6 +217,16 @@ simulate_unit_trait <- function(n_units        = 50L,
     ), call = rlang::caller_env())
   }
   invisible(NULL)
+}
+
+# A count may arrive as a 1 x 1 matrix or as text such as "4".
+.gllvmTMB_sim_count <- function(x) {
+  x <- .drop_scalar_dim(x)
+  if (is.character(x) && length(x) == 1L) {
+    value <- suppressWarnings(as.numeric(x))
+    if (is.finite(value)) x <- value
+  }
+  x
 }
 
 .gllvmTMB_sim_real_vector <- function(x) {

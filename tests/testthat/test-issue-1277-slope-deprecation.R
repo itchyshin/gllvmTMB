@@ -26,7 +26,8 @@
 ## Returns the deprecation warnings raised by one fit, and no others.
 .slope_dep_warnings <- function(fx, term, family = gaussian(),
                                 fixed = "0 + trait", data = fx$data,
-                                reset = TRUE, ...) {
+                                reset = TRUE, trait = "trait",
+                                collapse = TRUE, ...) {
   withr::local_options(gllvmTMB.quiet_grammar_notes = FALSE)
   if (reset) {
     seen <- gllvmTMB:::.gllvmTMB_deprecation_seen
@@ -36,7 +37,7 @@
   found <- list()
   withCallingHandlers(
     suppressMessages(gllvmTMB(
-      f, data = data, trait = "trait", unit = "unit", family = family,
+      f, data = data, trait = trait, unit = "unit", family = family,
       control = gllvmTMBcontrol(se = FALSE), silent = TRUE, ...
     )),
     warning = function(w) {
@@ -46,7 +47,17 @@
       invokeRestart("muffleWarning")
     }
   )
+  if (!collapse) return(unlist(found))
   vapply(found, function(m) gsub("\\s+", " ", m), character(1))
+}
+
+## The advised call, cut from the message with its line breaks left in, as a
+## user would copy it.
+.slope_dep_advice <- function(message) {
+  regmatches(message, regexpr(
+    "(?s)[a-z]+_coef\\(.*\\)(?=\\s*`+\\s+fits\\s+the\\s+same\\s+model)",
+    message, perl = TRUE
+  ))
 }
 
 test_that("slope() and kernel_slope() warn and name the replacement (#1277)", {
@@ -223,4 +234,69 @@ test_that("each slope helper warns once per session (#1277)", {
   fx <- .slope_dep_fixture()
   expect_length(.slope_dep_warnings(fx, "slope(x | trait)"), 1L)
   expect_length(.slope_dep_warnings(fx, "slope(x | trait)", reset = FALSE), 0L)
+})
+
+test_that("the advised call quotes names that need backticks (#1277)", {
+  skip_if_not_installed("ape")
+  skip_if_not_installed("fmesher")
+  fx <- .slope_dep_fixture()
+  fx$data[["soil pH"]] <- fx$data$x
+  fx$data[["if"]] <- fx$data$x
+  fx$data[["response col"]] <- fx$data$trait
+  fx$data[["species name"]] <- fx$data$species
+  fx$env[["my K"]] <- fx$env$K
+  fx$env[["my Ainv"]] <- Matrix::Matrix(solve(fx$env$K), sparse = TRUE)
+  fx$env[["my tree"]] <- withr::with_seed(
+    1L, ape::rcoal(6L, tip.label = fx$columns)
+  )
+  fx$env[["my mesh"]] <- make_mesh(
+    data.frame(trait = fx$columns, e = c(0, 1, 0, 1, 2, 2), n = c(0, 0, 1, 1, 0, 1)),
+    c("e", "n"), cutoff = 0.2, id_col = "trait"
+  )
+  advice <- function(term, ...) {
+    w <- .slope_dep_warnings(fx, term, collapse = FALSE, ...)
+    expect_length(w, 1L)
+    .slope_dep_advice(w)
+  }
+  cases <- c(
+    "slope(`soil pH` | trait)" = "column_coef(0 + `soil pH` | trait)",
+    "slope(`if` | trait)" = "column_coef(0 + `if` | trait)",
+    "slope(`soil pH` + x || trait)" =
+      "column_coef(0 + `soil pH` + x || trait)",
+    "kernel_slope(`soil pH` | trait, K = `my K`)" =
+      "kernel_coef(0 + `soil pH` | trait, K = `my K`, rho = 1)",
+    "phylo_slope(x | trait, tree = `my tree`)" =
+      "phylo_coef(0 + x | trait, tree = `my tree`, rho = 1)",
+    "phylo_slope(x | trait, Ainv = `my Ainv`)" =
+      "phylo_coef(0 + x | trait, vcv = Matrix::Matrix(`my Ainv`, sparse = TRUE), rho = 1)",
+    "animal_slope(`soil pH` | `species name`, A = `my K`)" =
+      "animal_coef(0 + `soil pH` | trait, A = `my K`, rho = 1)",
+    "spatial_slope(`soil pH` | trait, mesh = `my mesh`)" =
+      "spatial_coef(0 + `soil pH` | trait, mesh = `my mesh`)"
+  )
+  ## Several widths, so that a line break would fall inside a name.
+  for (width in c(40L, 60L, 80L)) {
+    withr::local_options(cli.width = width, cli.condition_width = width)
+    for (old in names(cases)) {
+      expect_identical(str2lang(advice(old)), str2lang(cases[[old]]),
+                       info = paste(old, "at width", width))
+    }
+    new <- advice("slope(x | `response col`)", trait = "response col",
+                  fixed = "0 + `response col`")
+    expect_identical(str2lang(new),
+                     str2lang("column_coef(0 + x | `response col`)"),
+                     info = paste("trait column at width", width))
+  }
+  ## The advised text fits the same model.
+  fit <- function(term) {
+    f <- stats::as.formula(paste("value ~ 0 + `response col` +", term),
+                           env = fx$env)
+    suppressWarnings(suppressMessages(gllvmTMB(
+      f, data = fx$data, trait = "response col", unit = "unit",
+      family = gaussian(), control = gllvmTMBcontrol(se = FALSE), silent = TRUE
+    )))
+  }
+  old <- "slope(`soil pH` | `response col`)"
+  new <- advice(old, trait = "response col", fixed = "0 + `response col`")
+  expect_equal(fit(new)$opt$objective, fit(old)$opt$objective, tolerance = 1e-6)
 })

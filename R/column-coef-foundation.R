@@ -752,7 +752,12 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   ## animal_coef() takes no tree, so it cannot follow a top-level one.
   if (identical(helper, "animal_slope") && !is.null(phylo_tree)) return(NULL)
 
-  text <- function(x) paste(deparse(x, width.cutoff = 500L), collapse = " ")
+  ## A name with a space, or a reserved word, needs backticks in the advice.
+  ## deparse() leaves them off a lone name unless asked.
+  text <- function(x) {
+    paste(deparse(x, width.cutoff = 500L, backtick = TRUE), collapse = " ")
+  }
+  quoted <- function(x) vapply(x, function(n) text(as.name(n)), character(1))
   source <- as.list(call)[-(1:2)]
   if (identical(helper, "phylo_slope") && length(source)) {
     ## phylo_coef() takes `tree` or `vcv`; a precision matrix goes in as a
@@ -775,13 +780,24 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
     else "vcv = <your matrix>"
   }
   args <- c(
-    paste0("0 + ", paste(predictors, collapse = " + "), " ",
-           as.character(bar[[1L]]), " ", trait_col),
+    paste0("0 + ", paste(quoted(predictors), collapse = " + "), " ",
+           as.character(bar[[1L]]), " ", quoted(trait_col)),
     if (length(source)) paste(names(source), "=", vapply(source, text, "")),
     placeholder,
     if (helper %in% c("phylo_slope", "animal_slope", "kernel_slope")) "rho = 1"
   )
   paste0(new, "(", paste(args, collapse = ", "), ")")
+}
+
+## cli wraps a long message at any space, including one inside a quoted name,
+## and the copied text would then name something else. It does not break at a
+## non-breaking space, and prints it as an ordinary one.
+.slope_helper_keep_names <- function(x) {
+  quoted <- gregexpr("`[^`]*`|\"[^\"]*\"", x)
+  regmatches(x, quoted) <- lapply(
+    regmatches(x, quoted), gsub, pattern = " ", replacement = "\u00a0"
+  )
+  x
 }
 
 ## TRUE when the source passes the checks that phylo_coef()/animal_coef() run.
@@ -842,7 +858,7 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
       call, formula, data, trait_col, phylo_tree, phylo_vcv
     )
     if (is.null(new_term)) next
-    new_term <- .gllvmTMB_cli_escape(new_term)
+    new_term <- .gllvmTMB_cli_escape(.slope_helper_keep_names(new_term))
     cli::cli_warn(c(
       "!" = "{.fn {helper}} is deprecated for this model.",
       "i" = "{.code {new_term}} fits the same model.",

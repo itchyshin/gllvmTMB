@@ -1,0 +1,342 @@
+diff --git a/R/crs.R b/R/crs.R
+index 85281d7b..b7ae083c 100644
+--- a/R/crs.R
++++ b/R/crs.R
+@@ -56,8 +56,8 @@ add_utm_columns <- function(
+   }
+   # An existing sf geometry need not describe the requested coordinates.
+   coordinates <- data.frame(
+-    longitude = dat[[ll_names[[1L]]]],
+-    latitude = dat[[ll_names[[2L]]]]
++    longitude = .gllvm_coordinate_vector(dat, ll_names[[1L]]),
++    latitude = .gllvm_coordinate_vector(dat, ll_names[[2L]])
+   )
+   points <- sf::st_as_sf(coordinates, coords = c("longitude", "latitude"), crs = ll_crs)
+   transformed <- sf::st_coordinates(sf::st_transform(points, utm_crs))
+@@ -84,8 +84,8 @@ add_utm_columns <- function(
+ #' @export
+ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
+   .gllvm_validate_coordinate_names(dat, ll_names, "ll_names")
+-  longitude <- dat[[ll_names[[1L]]]]
+-  latitude <- dat[[ll_names[[2L]]]]
++  longitude <- .gllvm_coordinate_vector(dat, ll_names[[1L]])
++  latitude <- .gllvm_coordinate_vector(dat, ll_names[[2L]])
+   if (
+     !.gllvm_finite_coordinate_columns(dat, ll_names) ||
+       any(longitude < -180 | longitude > 180) ||
+@@ -124,7 +124,7 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
+ }
+ 
+ .gllvm_valid_coordinate_names <- function(x) {
+-  is.character(x) && is.null(dim(x)) && length(x) == 2L &&
++  is.character(x) && length(x) == 2L &&
+     !anyNA(x) && all(nzchar(x)) && !anyDuplicated(x)
+ }
+ 
+@@ -133,9 +133,20 @@ get_crs <- function(dat, ll_names = c("longitude", "latitude")) {
+     !any(columns %in% names(data)[duplicated(names(data))])
+ }
+ 
++# A one-column matrix (e.g. from scale()), 1-d array, or one-column data frame
++# is one coordinate per row, the same as a plain vector.
++.gllvm_coordinate_vector <- function(data, column) {
++  x <- data[[column]]
++  if (is.data.frame(x) && ncol(x) == 1L) x <- x[[1L]]
++  if (!is.null(dim(x)) && length(dim(x)) <= 2L && NCOL(x) == 1L) {
++    x <- as.vector(x)
++  }
++  x
++}
++
+ .gllvm_finite_coordinate_columns <- function(data, columns) {
+   all(vapply(columns, function(column) {
+-    x <- data[[column]]
++    x <- .gllvm_coordinate_vector(data, column)
+     is.numeric(x) && is.null(dim(x)) && length(x) == nrow(data) &&
+       all(is.finite(x))
+   }, logical(1)))
+diff --git a/R/mesh.R b/R/mesh.R
+index 0d2a0df2..b4f55f77 100644
+--- a/R/mesh.R
++++ b/R/mesh.R
+@@ -110,7 +110,11 @@ make_mesh <- function(
+     n_knots <- .gllvm_validate_count(n_knots, "n_knots")
+   }
+   if (is.null(mesh)) {
+-    if (identical(type, "kmeans")) {
++    # NULL (unseeded centres) and single values that set.seed() can read as an
++    # integer are passed to set.seed() unchanged.
++    coercible <- (is.character(seed) || is.logical(seed)) &&
++      length(seed) == 1L && !is.na(suppressWarnings(as.integer(seed)))
++    if (identical(type, "kmeans") && !is.null(seed) && !coercible) {
+       seed <- .gllvm_validate_scalar(seed, "seed")
+       max_int <- .Machine$integer.max
+       if (abs(trunc(seed)) > max_int) {
+@@ -190,8 +194,7 @@ make_mesh <- function(
+ }
+ 
+ .gllvm_validate_scalar <- function(x, argument, lower = -Inf, strict = FALSE) {
+-  valid <- is.numeric(x) && is.null(dim(x)) && length(x) == 1L &&
+-    !is.na(x) && is.finite(x)
++  valid <- is.numeric(x) && length(x) == 1L && !is.na(x) && is.finite(x)
+   if (valid) {
+     valid <- if (strict) x > lower else x >= lower
+   }
+@@ -253,18 +256,23 @@ make_mesh <- function(
+       ">" = "Check {.arg xy_cols} points at the right columns, and drop or impute rows with NA/Inf coordinates first."
+     ))
+   }
+-  loc_xy <- cbind(data[[xy_cols[[1L]]]], data[[xy_cols[[2L]]]])
++  # A units column (e.g. from units::set_units()) is used as its plain numbers.
++  loc_xy <- do.call(cbind, lapply(xy_cols, function(column) {
++    x <- .gllvm_coordinate_vector(data, column)
++    if (inherits(x, "units")) x <- as.vector(unclass(x))
++    x
++  }))
+   # Match as.matrix.data.frame(): retain explicit, but not automatic, row names.
+   rows <- if (.row_names_info(data, type = 1L) > 0L) row.names(data) else NULL
+-  dimnames(loc_xy) <- list(rows, unname(xy_cols))
++  dimnames(loc_xy) <- list(rows, as.vector(xy_cols))
+   storage.mode(loc_xy) <- "double"
+   loc_xy
+ }
+ 
+ .gllvm_mesh_row_labels <- function(data, id_col = NULL) {
+   if (is.null(id_col)) return(NULL)
+-  if (!is.character(id_col) || !is.null(dim(id_col)) ||
+-      length(id_col) != 1L || is.na(id_col) || !nzchar(id_col)) {
++  if (!is.character(id_col) || length(id_col) != 1L || is.na(id_col) ||
++      !nzchar(id_col)) {
+     cli::cli_abort(c(
+       "{.arg id_col} must be `NULL` or one non-empty column name.",
+       ">" = "Omit {.arg id_col}, or pass a single existing column name as a string."
+@@ -276,8 +284,13 @@ make_mesh <- function(
+       ">" = "Check that {.arg id_col} occurs exactly once in {.code names(data)}."
+     ))
+   }
++  # A one-column matrix, 1-d array, or list of single values is one label per row.
+   values <- data[[id_col]]
+-  if (!is.atomic(values) || !is.null(dim(values)) ||
++  if (is.list(values) && !is.data.frame(values) &&
++      all(lengths(values) == 1L) && all(vapply(values, is.atomic, logical(1)))) {
++    values <- as.character(values)
++  }
++  if (!is.atomic(values) || NCOL(values) != 1L ||
+       length(values) != nrow(data)) {
+     cli::cli_abort(c(
+       "{.arg id_col} must contain one label per projection row.",
+@@ -500,7 +513,7 @@ make_mesh <- function(
+   }
+   has_id <- !is.null(mesh$id_col) || !is.null(mesh$row_labels)
+   if (has_id) {
+-    if (!is.character(mesh$id_col) || !is.null(dim(mesh$id_col)) ||
++    if (!is.character(mesh$id_col) ||
+         length(mesh$id_col) != 1L || is.na(mesh$id_col) ||
+         !nzchar(mesh$id_col) || !is.character(mesh$row_labels) ||
+         !is.null(dim(mesh$row_labels)) ||
+diff --git a/tests/testthat/test-spatial-crs-mesh-guards.R b/tests/testthat/test-spatial-crs-mesh-guards.R
+index db7d849e..e930ba20 100644
+--- a/tests/testthat/test-spatial-crs-mesh-guards.R
++++ b/tests/testthat/test-spatial-crs-mesh-guards.R
+@@ -9,8 +9,7 @@ test_that("get_crs rejects empty data and malformed coordinate names", {
+     NULL, character(), "longitude", c("longitude", "latitude", "extra"),
+     c("longitude", "longitude"), c(NA_character_, "latitude"),
+     c("longitude", NA_character_), c("", "latitude"),
+-    c("longitude", ""), c("longitude", "missing"), 1:2,
+-    matrix(c("longitude", "latitude"), nrow = 1L)
++    c("longitude", ""), c("longitude", "missing"), 1:2
+   )
+   for (nm in invalid_names) {
+     expect_error(get_crs(d, nm), "ll_names")
+@@ -116,7 +115,7 @@ test_that("add_utm_columns rejects malformed data and output names", {
+   for (nm in list(
+     NULL, character(), "X", c("X", "Y", "Z"), c("X", "X"),
+     c(NA_character_, "Y"), c("X", NA_character_), c("", "Y"),
+-    c("X", ""), 1:2, matrix(c("X", "Y"), nrow = 1L)
++    c("X", ""), 1:2
+   )) {
+     expect_error(add_utm_columns(d, utm_names = nm), "utm_names")
+   }
+@@ -195,7 +194,7 @@ test_that("mesh coordinates reject empty data and ambiguous or invalid names", {
+   for (nm in list(
+     NULL, character(), "x", c("x", "y", "z"), c("x", "x"),
+     c("", "y"), c("x", ""), c(NA_character_, "y"),
+-    c("x", NA_character_), 1:2, matrix(xy, nrow = 1L)
++    c("x", NA_character_), 1:2
+   )) {
+     expect_error(make_mesh(d, nm, cutoff = 0), "xy_cols")
+   }
+@@ -251,8 +250,7 @@ test_that("mesh row labels require an unambiguous scalar column name", {
+   expect_null(labels(d))
+   expect_identical(labels(d, "id"), letters[1:3])
+   for (id in list(
+-    NA_character_, "", character(), c("id", "x"), 1L,
+-    factor("id"), matrix("id", nrow = 1L)
++    NA_character_, "", character(), c("id", "x"), 1L, factor("id")
+   )) {
+     expect_error(make_mesh(d, c("x", "y"), cutoff = 0, id_col = id), "id_col")
+   }
+@@ -278,7 +276,7 @@ test_that("mesh row labels reject missing, empty, duplicate, and shaped values",
+   expect_error(labels(x, "id"), "uniquely")
+   x$id <- I(matrix(1:6, nrow = 3L))
+   expect_error(labels(x, "id"), "one label")
+-  x$id <- I(list("a", "b", "c"))
++  x$id <- I(list("a", c("b", "c"), "d"))
+   expect_error(labels(x, "id"), "one label")
+   d$id <- factor(letters[1:3])
+   expect_identical(labels(d, "id"), letters[1:3])
+@@ -291,7 +289,7 @@ test_that("mesh scalar and count helpers guard non-finite values and overflow",
+   count <- gllvmTMB:::.gllvm_validate_count
+   for (bad in list(
+     NULL, numeric(), c(1, 2), NA_real_, NaN, Inf, -Inf,
+-    TRUE, "1", list(1), matrix(1, nrow = 1L)
++    TRUE, "1", list(1)
+   )) {
+     expect_error(scalar(bad, "cutoff"), "finite number")
+     expect_error(count(bad, "n_knots"), "finite number")
+@@ -312,7 +310,7 @@ test_that("make_mesh validates active numerical controls before construction", {
+   d <- expand.grid(x = 0:2, y = 0:2)
+   xy <- c("x", "y")
+   never <- function(...) stop("constructor must not run")
+-  for (bad in list(Inf, -Inf, NaN, NA_real_, numeric(), c(1, 2), "1")) {
++  for (bad in list(Inf, -Inf, NaN, NA_real_, numeric(), c(1, 2), "a")) {
+     expect_error(
+       make_mesh(d, xy, cutoff = bad, fmesher_func = never),
+       "cutoff"
+@@ -337,11 +335,6 @@ test_that("make_mesh validates active numerical controls before construction", {
+       "concave"
+     )
+   }
+-  expect_error(
+-    make_mesh(d, xy, type = "kmeans", n_knots = 3, seed = NULL,
+-              fmesher_func = never),
+-    "seed"
+-  )
+   for (bad in c(.Machine$integer.max + 1, -.Machine$integer.max - 1)) {
+     expect_error(
+       make_mesh(d, xy, type = "kmeans", n_knots = 3, seed = bad,
+@@ -494,7 +487,7 @@ test_that("mesh normalization rejects malformed metadata and underlying meshes",
+   expect_identical(normalize(native), native)
+   for (bad in list(
+     c("x", "x"), c(NA_character_, "y"), c("", "y"),
+-    c("x", ""), character(), matrix(c("x", "y"), nrow = 1L)
++    c("x", ""), character()
+   )) {
+     x <- native
+     x$xy_cols <- bad
+@@ -555,7 +548,7 @@ test_that("labelled meshes preserve repeated locations and reject malformed labe
+   normalize <- gllvmTMB:::.gllvm_normalize_mesh
+   expect_identical(normalize(mesh), mesh)
+   for (bad in list(
+-    NULL, NA_character_, "", c("id", "x"), matrix("id", nrow = 1L)
++    NULL, NA_character_, "", c("id", "x")
+   )) {
+     x <- mesh
+     x$id_col <- bad
+@@ -633,3 +626,106 @@ test_that("legacy normalization can be silent and preserves native error classes
+     class = "gllvmTMB_mesh_locations_outside"
+   )
+ })
++
++test_that("one-column matrix, 1-d array and data frame coordinates are accepted", {
++  skip_if_not_installed("fmesher")
++  set.seed(1)
++  d <- data.frame(x = runif(40), y = runif(40))
++  xy <- c("x", "y")
++  scaled <- d
++  scaled$x <- scale(d$x)
++  scaled$y <- scale(d$y)
++  plain <- data.frame(x = as.vector(scaled$x), y = as.vector(scaled$y))
++  one_d <- d
++  one_d$x <- array(d$x)
++  nested <- d
++  nested$x <- d["x"]
++  cases <- list(list(scaled, plain), list(one_d, d), list(nested, d))
++  for (case in cases) {
++    got <- make_mesh(case[[1L]], xy, cutoff = 0.1)
++    want <- make_mesh(case[[2L]], xy, cutoff = 0.1)
++    expect_identical(got$loc_xy, want$loc_xy)
++    expect_identical(got$A_st, want$A_st)
++    expect_identical(got$spde, want$spde)
++  }
++})
++
++test_that("one-column matrix longitude and latitude are accepted", {
++  skip_if_not_installed("sf")
++  skip_if(is.na(suppressWarnings(sf::st_crs(4326)$wkt)), "PROJ database unavailable")
++  d <- data.frame(longitude = c(-123, -122), latitude = c(49, 50))
++  m <- d
++  m$longitude <- matrix(d$longitude, dimnames = list(NULL, "lon"))
++  m$latitude <- array(d$latitude)
++  expect_identical(suppressMessages(get_crs(m)), suppressMessages(get_crs(d)))
++  got <- suppressMessages(add_utm_columns(m))
++  want <- suppressMessages(add_utm_columns(d))
++  expect_identical(got[c("X", "Y")], want[c("X", "Y")])
++})
++
++test_that("k-means accepts seed = NULL and other seeds set.seed() reads", {
++  skip_if_not_installed("fmesher")
++  set.seed(1)
++  d <- data.frame(x = runif(40), y = runif(40))
++  fit <- function(seed) {
++    make_mesh(d, c("x", "y"), type = "kmeans", n_knots = 10, seed = seed)
++  }
++  unseeded <- fit(NULL)
++  expect_s3_class(unseeded, "gllvmTMBmesh")
++  expect_identical(nrow(unseeded$loc_centers), 10L)
++  expect_identical(fit("7")$loc_centers, fit(7)$loc_centers)
++  expect_identical(fit(TRUE)$loc_centers, fit(1)$loc_centers)
++})
++
++test_that("shaped scalars, names and labels give the same mesh as plain ones", {
++  skip_if_not_installed("fmesher")
++  set.seed(1)
++  d <- data.frame(x = runif(40), y = runif(40), id = paste0("s", 1:40))
++  xy <- c("x", "y")
++  plain <- make_mesh(d, xy, cutoff = 0.1, id_col = "id")
++  same <- function(got) {
++    expect_identical(got$A_st, plain$A_st)
++    expect_identical(got$row_labels, plain$row_labels)
++  }
++  same(make_mesh(d, xy, cutoff = matrix(0.1), id_col = "id"))
++  same(make_mesh(d, array(xy), cutoff = array(0.1), id_col = array("id")))
++  same(make_mesh(d, matrix(xy, nrow = 1L), cutoff = 0.1, id_col = "id"))
++  for (labels in list(matrix(d$id), array(d$id), I(as.list(d$id)))) {
++    x <- d
++    x$id <- labels
++    same(make_mesh(x, xy, cutoff = 0.1, id_col = "id"))
++  }
++  expect_identical(
++    make_mesh(d, xy, type = "kmeans", n_knots = array(10))$loc_centers,
++    make_mesh(d, xy, type = "kmeans", n_knots = 10)$loc_centers
++  )
++  ll <- data.frame(longitude = c(-123, -122), latitude = c(49, 50))
++  expect_identical(
++    suppressMessages(get_crs(ll, array(c("longitude", "latitude")))),
++    32610
++  )
++})
++
++test_that("units coordinate columns give the same mesh as plain numbers", {
++  skip_if_not_installed("fmesher")
++  skip_if_not_installed("units")
++  set.seed(1)
++  d <- data.frame(x = runif(40), y = runif(40))
++  u <- d
++  u$x <- units::set_units(d$x, "km", mode = "standard")
++  u$y <- units::set_units(d$y, "km", mode = "standard")
++  got <- make_mesh(u, c("x", "y"), cutoff = 0.1)
++  want <- make_mesh(d, c("x", "y"), cutoff = 0.1)
++  expect_identical(got$loc_xy, want$loc_xy)
++  expect_identical(got$A_st, want$A_st)
++})
++
++test_that("an integer cutoff is applied like the same number", {
++  skip_if_not_installed("fmesher")
++  set.seed(1)
++  d <- data.frame(x = runif(60, 0, 100), y = runif(60, 0, 100))
++  got <- make_mesh(d, c("x", "y"), cutoff = 10L)
++  want <- make_mesh(d, c("x", "y"), cutoff = 10)
++  expect_identical(got$mesh$n, want$mesh$n)
++  expect_identical(got$A_st, want$A_st)
++})

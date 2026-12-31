@@ -1,0 +1,136 @@
+diff --git a/R/spde-keyword.R b/R/spde-keyword.R
+index cf0bcf84..c7c21958 100644
+--- a/R/spde-keyword.R
++++ b/R/spde-keyword.R
+@@ -156,22 +156,8 @@
+ #' ## numbers measure different things and need not agree. With 60 sites the
+ #' ## range estimate is imprecise and depends on the mesh.
+ spde <- function(coords, trait) {
+-  # Formula parsing normally handles this marker. Direct calls must not
+-  # force the unquoted tokens, including the legacy coords | trait form.
+-  invalid <- function() cli::cli_abort(c(
+-    "Invalid {.fn spde} formula keyword: expected coordinate and trait tokens.",
+-    ">" = "Use {.code spatial_indep(0 + trait | coords)} in a formula, or supply two unquoted tokens to {.fn spde}."
+-  ), class = "gllvmTMB_spde_keyword_invalid")
+-  if (missing(coords)) invalid()
+-  x <- substitute(coords)
+-  if (missing(trait)) {
+-    if (!is.call(x) || length(x) != 3L || !identical(x[[1L]], as.name("|")) ||
+-        !is.symbol(x[[3L]])) invalid()
+-    lhs <- .strip_lhs_parens(x[[2L]])
+-    if (!is.symbol(lhs) && !(is.call(lhs) && length(lhs) == 3L &&
+-        identical(lhs[[1L]], as.name("+")) &&
+-        (identical(lhs[[2L]], 0) || identical(lhs[[2L]], 0L)) &&
+-        is.symbol(lhs[[3L]]))) invalid()
+-  } else if (!is.symbol(x) || !is.symbol(substitute(trait))) invalid()
++  ## Documentation-only stub. Never called at evaluation time —
++  ## parse_multi_formula() walks the AST of the gllvmTMB() formula and
++  ## recognises `spde(coords | trait)` as a covstruct keyword.
+   invisible(NULL)
+ }
+diff --git a/R/structured-rho.R b/R/structured-rho.R
+index 363c7b49..4d09dbc4 100644
+--- a/R/structured-rho.R
++++ b/R/structured-rho.R
+@@ -194,6 +194,13 @@
+   is.numeric(x) && all(is.finite(x))
+ }
+ 
++# Rounding-level asymmetry is accepted. The factorizations that follow read
++# one triangle only, which symmetrises the input.
++.structured_rho_symmetric <- function(x) {
++  max(abs(x - Matrix::t(x))) <=
++    sqrt(.Machine$double.eps) * max(1, max(abs(x)))
++}
++
+ .structured_rho_covariance <- function(K, rho) {
+   if (inherits(K, "Matrix")) {
+     diag <- Matrix::diag
+@@ -231,7 +238,7 @@
+     ">" = "Match every modeled label to a row name of the resolved precision."
+   ), class = "gllvmTMB_structured_rho_source")
+   precision <- Matrix::Matrix(precision, sparse = TRUE)
+-  if (!isTRUE(Matrix::isSymmetric(precision, checkDN = FALSE))) {
++  if (!.structured_rho_symmetric(precision)) {
+     cli::cli_abort(c(
+       "The resolved source precision must be symmetric.",
+       ">" = "Supply a symmetric positive-definite precision with matching row and column order."
+@@ -327,7 +334,7 @@
+   ), class = "gllvmTMB_structured_rho_source")
+   if (!.structured_rho_matrix_ok(K, square = TRUE)) invalid()
+   K <- as.matrix(K)
+-  if (any(diag(K) <= 0) || !isSymmetric(unname(K))) invalid()
++  if (any(diag(K) <= 0) || !.structured_rho_symmetric(K)) invalid()
+   d <- sqrt(diag(K))
+   correlation <- K / outer(d,d)
+   if (any(!is.finite(correlation))) invalid()
+diff --git a/tests/testthat/test-structured-rho-spde-guards.R b/tests/testthat/test-structured-rho-spde-guards.R
+index 3eca178f..6ec23e60 100644
+--- a/tests/testthat/test-structured-rho-spde-guards.R
++++ b/tests/testthat/test-structured-rho-spde-guards.R
+@@ -261,22 +261,50 @@ test_that("spatial diagnostics degrade gracefully when geometry is unavailable",
+   expect_match(diagnostic$reason, 'kappa')
+ })
+ 
+-test_that("spde keyword checks syntax without evaluating unquoted formula tokens", {
+-  for (result in list(withVisible(spde(coords, trait)),
+-                      withVisible(spde(coords | trait)),
+-                      withVisible(spde(0 + trait | coords)),
+-                      withVisible(spde(0L + trait | coords)),
+-                      withVisible(spde(trait | coords)),
+-                      withVisible(spde(trait = response, coords = location)))) {
++test_that("direct spde() calls are accepted and return invisible NULL", {
++  results <- list(
++    withVisible(spde()),
++    withVisible(spde(coords, trait)),
++    withVisible(spde(coords | trait)),
++    withVisible(spde(0 + trait | coords)),
++    withVisible(spde(coords = data.frame(x = 1, y = 2), trait = "t")),
++    withVisible(spde(coords)),
++    withVisible(spde("coords", trait)),
++    withVisible(spde(log(coords), trait)),
++    withVisible(spde(x + trait | coords))
++  )
++  for (result in results) {
+     expect_null(result$value)
+     expect_false(result$visible)
+   }
+-  expect_error(spde(), class = 'gllvmTMB_spde_keyword_invalid')
+-  expect_error(spde(trait = trait), class = 'gllvmTMB_spde_keyword_invalid')
+-  expect_error(spde(coords), class = 'gllvmTMB_spde_keyword_invalid')
+-  expect_error(spde('coords', trait), class = 'gllvmTMB_spde_keyword_invalid')
+-  expect_error(spde(coords, 1), class = 'gllvmTMB_spde_keyword_invalid')
+-  expect_error(spde(x + trait | coords), class = 'gllvmTMB_spde_keyword_invalid')
+-  expect_error(spde(trait | interaction(x, y)), class = 'gllvmTMB_spde_keyword_invalid')
+-  expect_error(spde(log(coords), trait), class = 'gllvmTMB_spde_keyword_invalid')
++})
++
++test_that("rounding-level asymmetry in a source is accepted and symmetrised", {
++  nm <- c("ancestor", "a", "b")
++  P <- matrix(c(4, -1, -1, -1, 3, 0, -1, 0, 2), 3, dimnames = list(nm, nm))
++  near <- P
++  near[1, 2] <- near[1, 2] + 1e-10
++  near[2, 1] <- near[2, 1] - 1e-10
++  labels <- c("b", "a")
++  for (sparse in c(FALSE, TRUE)) {
++    Q <- Matrix::Matrix(near, sparse = sparse)
++    expect_identical(
++      .structured_rho_marginal_diagonal(Q, labels),
++      .structured_rho_marginal_diagonal(Matrix::forceSymmetric(Q), labels)
++    )
++    expect_equal(.structured_rho_marginal_diagonal(Q, labels),
++                 .structured_rho_marginal_diagonal(
++                   Matrix::Matrix(P, sparse = TRUE), labels),
++                 tolerance = 1e-8)
++  }
++  K <- matrix(c(4, 1, 1 + 1e-10, 9), 2L)
++  lower <- K
++  lower[1, 2] <- lower[2, 1]
++  expect_identical(.structured_rho_spectral(K), .structured_rho_spectral(lower))
++  far <- P
++  far[1, 2] <- far[1, 2] + 1e-6
++  expect_error(.structured_rho_marginal_diagonal(far, labels),
++               class = "gllvmTMB_structured_rho_source")
++  expect_error(.structured_rho_spectral(matrix(c(4, 1, 1 + 1e-6, 9), 2L)),
++               class = "gllvmTMB_structured_rho_source")
+ })

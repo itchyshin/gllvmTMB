@@ -1,0 +1,228 @@
+diff --git a/R/temporal-selection.R b/R/temporal-selection.R
+index 62b5c328..f2c728db 100644
+--- a/R/temporal-selection.R
++++ b/R/temporal-selection.R
+@@ -34,6 +34,38 @@
+   y
+ }
+ 
++## The columns that say which observation each row is. Row names are not one of
++## them: the same data can carry different row names. Occasions are compared by
++## their order within a series, so a rescaled or recoded time column still
++## matches.
++.temporal_selection_keys <- function(fits, responses) {
++  spec_cols <- function(field) {
++    unique(unlist(lapply(fits, function(x) x[["temporal"]][[field]])))
++  }
++  series_cols <- spec_cols("series_col")
++  time_cols <- spec_cols("time_col")
++  id_cols <- unique(c(unlist(lapply(fits, function(x) x[["trait_col"]])),
++    series_cols, spec_cols("replicate_col")))
++  Map(function(x, y) {
++    data <- x[["data"]]
++    if (!is.data.frame(data) || nrow(data) != NROW(y)) return(list())
++    keys <- lapply(setNames(nm = intersect(id_cols, names(data))),
++      function(col) as.character(data[[col]]))
++    group <- if (length(intersect(series_cols, names(data)))) {
++      interaction(keys[intersect(series_cols, names(keys))], drop = TRUE)
++    } else {
++      rep(1L, nrow(data))
++    }
++    for (col in intersect(time_cols, names(data))) {
++      keys[[paste0("order:", col)]] <- stats::ave(
++        as.numeric(data[[col]]), group,
++        FUN = function(v) match(v, sort(unique(v)))
++      )
++    }
++    keys
++  }, fits, responses)
++}
++
+ ## Keep generic dispatch separate from the validation path so that guard
+ ## tests do not need an optimized TMB object.
+ .temporal_selection_aic <- function(x) stats::AIC(x)
+@@ -64,20 +96,18 @@ compare_temporal <- function(...) {
+       ">" = "AIC comparison for temporal source pairs needs its own selection contract and evidence."
+     ), class = "gllvmTMB_temporal_selection_composed")
+   }
+-  responses <- lapply(fits, .temporal_selection_response)
++  responses <- lapply(fits, function(x) unname(.temporal_selection_response(x)))
+   if (!all(vapply(responses[-1L], identical, logical(1), responses[[1L]]))) {
+     .temporal_abort("Temporal candidates must use identical response rows and ordering.")
+   }
+   ## Response values alone cannot distinguish reordered observations with
+-  ## ties. Compare row identifiers where the fitted data have matching size.
+-  rows <- Map(function(x, y) {
+-    data <- x[["data"]]
+-    if (is.data.frame(data) && nrow(data) == NROW(y)) rownames(data) else NULL
+-  }, fits, responses)
+-  rows <- Filter(Negate(is.null), rows)
+-  if (length(rows) > 1L &&
+-      !all(vapply(rows[-1L], identical, logical(1), rows[[1L]]))) {
+-    .temporal_abort("Temporal candidates must use identical response rows and ordering.")
++  ## ties. Compare the observation keys that the candidates' data share.
++  keys <- .temporal_selection_keys(fits, responses)
++  for (other in keys[-1L]) {
++    shared <- intersect(names(keys[[1L]]), names(other))
++    if (!identical(keys[[1L]][shared], other[shared])) {
++      .temporal_abort("Temporal candidates must use identical response rows and ordering.")
++    }
+   }
+   objective <- vapply(fits, function(x) {
+     opt <- x[["opt"]]
+diff --git a/R/temporal.R b/R/temporal.R
+index dcfc1d58..1b70d4a5 100644
+--- a/R/temporal.R
++++ b/R/temporal.R
+@@ -350,7 +350,7 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
+           !anyNA(data[[series_name]]) &&
+           all(vapply(c(as.character(time_name), xy_cols), function(nm) {
+             x <- data[[nm]]
+-            is.numeric(x) && is.null(dim(x)) && all(is.finite(x))
++            is.numeric(x) && NCOL(x) == 1L && all(is.finite(x))
+           }, logical(1L)))) {
+         state_key <- interaction(data[[series_name]], data[[as.character(time_name)]],
+           drop = TRUE, lex.order = TRUE)
+@@ -439,10 +439,17 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
+     missing_cols <- setdiff(c(series, time, trait_col), names(data))
+     .temporal_abort("Temporal data are missing column(s): {.field {missing_cols}}.")
+   }
+-  if (!is.numeric(data[[time]]) || !is.null(dim(data[[time]])) || any(!is.finite(data[[time]]))) {
++  ## A one-column matrix (e.g. from scale()) or 1-d array is one occasion per
++  ## row. The checks below use it as a vector; `data` itself is not changed.
++  occasion <- data[[time]]
++  if (!is.null(dim(occasion)) && length(dim(occasion)) <= 2L &&
++      NCOL(occasion) == 1L) {
++    occasion <- as.vector(occasion)
++  }
++  if (!is.numeric(occasion) || !is.null(dim(occasion)) || any(!is.finite(occasion))) {
+     .temporal_abort("{.arg time} must contain finite numeric occasions.")
+   }
+-  if (identical(structure_name, "ar1") && any(data[[time]] != floor(data[[time]]))) {
++  if (identical(structure_name, "ar1") && any(occasion != floor(occasion))) {
+     .temporal_abort("AR1 {.arg time} must contain finite integer-valued occasions.")
+   }
+   if (anyNA(data[[series]]) || anyNA(data[[trait_col]])) {
+@@ -452,21 +459,21 @@ temporal_latent <- function(formula, time, d = 1, structure = "ar1",
+   if (length(traits) < 3L) {
+     .temporal_abort("{.fn {marker_name}} requires at least three traits.")
+   }
+-  times_by_series <- split(data[[time]], as.character(data[[series]]))
++  times_by_series <- split(occasion, as.character(data[[series]]))
+   for (x in times_by_series) {
+     occasions <- sort(unique(as.numeric(x)))
+     if (length(occasions) < 3L || any(diff(occasions) <= 0)) {
+       .temporal_abort("Each temporal series needs at least three strictly ordered occasions.")
+     }
+   }
+-  pair_key <- interaction(data[[series]], data[[time]], drop = TRUE, lex.order = TRUE)
++  pair_key <- interaction(data[[series]], occasion, drop = TRUE, lex.order = TRUE)
+   pair_col <- ".temporal_pair"
+   while (pair_col %in% names(data)) pair_col <- paste0(".", pair_col)
+   data[[pair_col]] <- pair_key
+   pair_table <- unique(data.frame(
+     pair_id = as.character(pair_key),
+     series = as.character(data[[series]]),
+-    time = as.numeric(data[[time]]),
++    time = as.numeric(occasion),
+     stringsAsFactors = FALSE
+   ))
+   pair_table <- pair_table[order(pair_table$series, pair_table$time), , drop = FALSE]
+diff --git a/tests/testthat/test-temporal-selection-profile-guards.R b/tests/testthat/test-temporal-selection-profile-guards.R
+index dfa23e86..5948393f 100644
+--- a/tests/testthat/test-temporal-selection-profile-guards.R
++++ b/tests/testthat/test-temporal-selection-profile-guards.R
+@@ -101,6 +101,11 @@ test_that("comparison validates fitted rows and optimizer diagnostics before AIC
+   other <- fit
+   other$tmb_data$y <- matrix(fit$tmb_data$y, ncol = 1L)
+   expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
++  # Row names are not data: renamed rows and named responses are accepted.
++  other <- fit
++  row.names(other$data) <- c("r1", "r2", "r3")
++  other$tmb_data$y <- c(x = 1, y = 2, z = 3)
++  expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
+   other <- fit
+   fit$tmb_data$y <- other$tmb_data$y <- c(1, 1, 2)
+   other$data <- other$data[c(2, 1, 3), , drop = FALSE]
+@@ -287,9 +292,21 @@ test_that("temporal formula parsing retains positional and named validation", {
+     "replicate")
+   expect_error(.parse_temporal_latent_formula(
+     y ~ temporal_indep(1 + trait | series, occasion), d), "trait-intercept")
+-  d$occasion <- matrix(d$occasion, ncol = 1L)
++  # A one-column matrix or 1-d array of occasions is read as a vector.
++  want <- .parse_temporal_latent_formula(
++    y ~ temporal_indep(0 + trait | series, occasion), d)
++  for (shaped in list(matrix(d$occasion, ncol = 1L), array(d$occasion))) {
++    x <- d
++    x$occasion <- shaped
++    got <- .parse_temporal_latent_formula(
++      y ~ temporal_indep(0 + trait | series, occasion), x)
++    expect_identical(got$spec, want$spec)
++    expect_identical(got$data$occasion, shaped)
++  }
++  x <- d
++  x$occasion <- cbind(d$occasion, d$occasion)
+   expect_error(.parse_temporal_latent_formula(
+-    y ~ temporal_indep(0 + trait | series, occasion), d), "finite numeric")
++    y ~ temporal_indep(0 + trait | series, occasion), x), "finite numeric")
+ })
+ 
+ test_that("loading sign is stable for rank-one matrices, vectors and ties", {
+@@ -433,3 +450,57 @@ test_that("iid inference guard preserves its refusal class and invisible pass-th
+     expect_identical(result$value, object)
+   }
+ })
++
++test_that("comparison matches observations by series, occasion and trait", {
++  testthat::local_mocked_bindings(
++    .gllvmTMB_predict_unhandled_re_tiers = function(object, handled) character(),
++    .temporal_selection_aic = function(x) 26,
++    .package = "gllvmTMB"
++  )
++  fit <- temporal_guard_mock()
++  fit$temporal$series_col <- "series"
++  fit$temporal$time_col <- "occasion"
++  fit$data$series <- "s1"
++  fit$data$occasion <- 1:3
++  fit$data$trait <- factor(c("a", "a", "a"))
++  fit$tmb_data$y <- c(1, 1, 1)
++  accepted <- function(other) {
++    expect_equal(compare_temporal(a = fit, b = other)$AIC, c(26, 26))
++  }
++  other <- fit
++  row.names(other$data) <- c("x", "y", "z")
++  accepted(other)
++  other$data$occasion <- c(10, 20, 30)
++  accepted(other)
++  other$data$series <- factor(other$data$series)
++  accepted(other)
++  other <- fit
++  other$data$occasion <- c(2L, 1L, 3L)
++  expect_error(compare_temporal(a = fit, b = other), "identical response")
++  other <- fit
++  other$data$series <- "s2"
++  expect_error(compare_temporal(a = fit, b = other), "identical response")
++})
++
++test_that("renamed rows and matrix occasions compare as before", {
++  d <- expand.grid(series = c("a", "b", "c"), occasion = 1:4,
++    trait = c("t1", "t2", "t3"), KEEP.OUT.ATTRS = FALSE)
++  set.seed(260911L)
++  d$value <- stats::rnorm(nrow(d))
++  fit <- function(data, structure) {
++    form <- stats::as.formula(sprintf(paste0(
++      "value ~ 0 + trait + temporal_indep(0 + trait | series, ",
++      "time = occasion, structure = '%s')"), structure))
++    suppressWarnings(gllvmTMB(form, data = data, unit = "series",
++      family = gaussian(), silent = TRUE,
++      control = gllvmTMBcontrol(se = FALSE)))
++  }
++  ar1 <- fit(d, "ar1")
++  want <- compare_temporal(ar1 = ar1, ou = fit(d, "ou"))
++  renamed <- d
++  row.names(renamed) <- paste0("row", seq_len(nrow(renamed)))
++  expect_equal(compare_temporal(ar1 = ar1, ou = fit(renamed, "ou")), want)
++  shaped <- d
++  shaped$occasion <- matrix(d$occasion, ncol = 1L)
++  expect_equal(compare_temporal(ar1 = fit(shaped, "ar1"), ou = fit(d, "ou")), want)
++})

@@ -1,0 +1,50 @@
+diff --git a/R/pedigree-precision.R b/R/pedigree-precision.R
+index e9d7bf28..9398457c 100644
+--- a/R/pedigree-precision.R
++++ b/R/pedigree-precision.R
+@@ -57,9 +57,10 @@
+   ## stringifies list elements, and turns numeric NaN/Inf into ordinary labels.
+   for (field in required) {
+     x <- pedigree[[field]]
+-    if (!is.atomic(x) || !is.null(dim(x)) || length(x) != nrow(pedigree)) {
++    ## A one-dimensional array is a plain vector to as.character().
++    if (!is.atomic(x) || length(dim(x)) > 1L || length(x) != nrow(pedigree)) {
+       cli::cli_abort(c(
+-        "{.fn animal} pedigree {.field {object}} column {.field {field}} must be an atomic vector without dimensions.",
++        "{.fn animal} pedigree {.field {object}} column {.field {field}} must be an atomic vector, not a matrix or list.",
+         ">" = "Supply {.field {field}} as a vector with one label per individual."
+       ))
+     }
+diff --git a/tests/testthat/test-1127-coverage-pr-utils.R b/tests/testthat/test-1127-coverage-pr-utils.R
+index 66755001..7f75911e 100644
+--- a/tests/testthat/test-1127-coverage-pr-utils.R
++++ b/tests/testthat/test-1127-coverage-pr-utils.R
+@@ -44,7 +44,7 @@ test_that("pedigree standardisation normalises blank and zero parent codes", {
+   ped <- data.frame(
+     id = c("A", "B", "C"),
+     dam = c(NA, "", "0"),
+-    sire = c("A", NA, "B"),
++    sire = c(NA, NA, "B"),
+     stringsAsFactors = FALSE
+   )
+   out <- gllvmTMB:::.gllvm_standardize_pedigree(ped)
+diff --git a/tests/testthat/test-pedigree-phylo-precision-guards.R b/tests/testthat/test-pedigree-phylo-precision-guards.R
+index 1e2615b1..28897e6f 100644
+--- a/tests/testthat/test-pedigree-phylo-precision-guards.R
++++ b/tests/testthat/test-pedigree-phylo-precision-guards.R
+@@ -31,7 +31,14 @@ guard_star <- function(lengths = c(2, 2)) {
+   ), class = "phylo")
+ }
+ 
+-test_that("pedigree columns must be atomic, dimensionless vectors", {
++test_that("one-dimensional array pedigree columns read as plain vectors", {
++  ped <- guard_pedigree()
++  plain <- .gllvm_standardize_pedigree(ped)
++  for (field in c("id", "dam", "sire")) ped[[field]] <- array(ped[[field]])
++  expect_identical(.gllvm_standardize_pedigree(ped), plain)
++})
++
++test_that("pedigree columns must be atomic vectors", {
+   for (field in c("id", "dam", "sire")) {
+     for (bad in list(list(1:2, 3:4, 5:6), matrix(1:3, ncol = 1L),
+                      matrix(1:6, nrow = 3L))) {

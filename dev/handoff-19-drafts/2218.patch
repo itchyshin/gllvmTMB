@@ -1,0 +1,182 @@
+diff --git a/R/extract-cutpoints.R b/R/extract-cutpoints.R
+index 06050b5e..ce977203 100644
+--- a/R/extract-cutpoints.R
++++ b/R/extract-cutpoints.R
+@@ -138,6 +138,12 @@ extract_cutpoints <- function(fit, quiet = FALSE) {
+     is.numeric(x) && all(is.finite(x)) && all(x == trunc(x)) &&
+       all(x >= 0 & x <= .Machine$integer.max)
+   }
++  ## With no free cutpoints (every ordinal trait has K = 2) the engine still
++  ## reports the mapped-off length-1 parameter stub, which is a zero.
++  if (valid_index(n_cuts_pt) && sum(n_cuts_pt) == 0 &&
++      is.numeric(taus) && length(taus) == 1L && isTRUE(taus == 0)) {
++    taus <- numeric(0)
++  }
+   if (!length(trait_lab) || anyNA(trait_lab) || anyDuplicated(trait_lab) ||
+       length(n_cuts_pt) != length(trait_lab) ||
+       length(off_pt) != length(trait_lab) || !valid_index(n_cuts_pt) ||
+diff --git a/R/extract-repeatability.R b/R/extract-repeatability.R
+index f65bd078..edde8ab1 100644
+--- a/R/extract-repeatability.R
++++ b/R/extract-repeatability.R
+@@ -239,10 +239,10 @@ extract_repeatability <- function(
+     par_fix_at_mle <- par_full_at_mle[fix_idx]
+     if (inherits(cov_fix, "Matrix")) cov_fix <- as.matrix(cov_fix)
+     if (!is.matrix(cov_fix) || !is.numeric(cov_fix) ||
+-        any(dim(cov_fix) != length(fix_idx)) || any(!is.finite(cov_fix)) ||
++        any(dim(cov_fix) != length(fix_idx)) ||
+         !is.numeric(par_fix_at_mle) || any(!is.finite(par_fix_at_mle))) {
+       cli::cli_abort(c(
+-        "Wald repeatability requires finite fixed parameters and a matching finite covariance matrix.",
++        "Wald repeatability requires finite fixed parameters and a matching covariance matrix.",
+         ">" = "Recompute standard errors for this fit or request {.code method = \"bootstrap\"}."
+       ))
+     }
+@@ -309,12 +309,6 @@ extract_repeatability <- function(
+       J[, j] <- (log_v_function(tp) - log_v_at_mle) / eps
+     }
+     var_log_v <- diag(J %*% cov_fix %*% t(J))
+-    if (any(!is.finite(var_log_v))) {
+-      cli::cli_abort(c(
+-        "The Wald repeatability delta-method variance is not finite.",
+-        ">" = "Check the fitted covariance or request {.code method = \"bootstrap\"}."
+-      ))
+-    }
+     se <- sqrt(pmax(var_log_v, 0))
+ 
+     z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
+@@ -366,14 +360,9 @@ extract_repeatability <- function(
+       ">" = "Supply a numeric vector of percentile bounds, using NA for unavailable intervals."
+     ), class = "gllvmTMB_invalid_bootstrap_Sigma")
+   }
+-  if (length(x) != length(trait_names)) {
+-    cli::cli_abort(c(
+-      "Bootstrap repeatability {.field {field}} does not match the point-estimate length.",
+-      ">" = "Supply exactly one bound per point-estimate trait."
+-    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
+-  }
+   out <- as.numeric(x)
+   nm <- names(x)
++  idx <- NULL
+   if (!is.null(nm)) {
+     idx <- match(trait_names, nm)
+     if (anyNA(nm) || any(!nzchar(nm)) || anyDuplicated(nm) || anyNA(idx)) {
+@@ -382,6 +371,14 @@ extract_repeatability <- function(
+         ">" = "Supply each point-estimate trait name exactly once."
+       ), class = "gllvmTMB_invalid_bootstrap_Sigma")
+     }
++  }
++  if (length(x) != length(trait_names)) {
++    cli::cli_abort(c(
++      "Bootstrap repeatability {.field {field}} does not match the point-estimate length.",
++      ">" = "Supply exactly one bound per point-estimate trait."
++    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
++  }
++  if (!is.null(idx)) {
+     out <- out[idx]
+   }
+   out
+@@ -405,8 +402,12 @@ extract_repeatability <- function(
+   if (is.matrix(pe) && identical(dim(pe), c(1L, 1L)) && is.numeric(pe)) {
+     pe <- as.numeric(pe)
+   }
++  ## A fresh bootstrap (`fit_traits` supplied) reports NA for a trait whose
++  ## link-scale variance is undefined; keep that row. Stored objects must be
++  ## complete.
+   if (!is.numeric(pe) || !is.null(dim(pe)) || length(pe) == 0L ||
+-      any(!is.finite(pe)) || any(pe < 0 | pe > 1)) {
++      any(is.nan(pe) | is.infinite(pe)) || (is.null(fit_traits) && anyNA(pe)) ||
++      any(pe < 0 | pe > 1, na.rm = TRUE)) {
+     cli::cli_abort(c(
+       "Malformed {.cls bootstrap_Sigma} repeatability summary.",
+       ">" = "Supply {.code point_est$ICC_site} as a non-empty finite numeric vector of repeatabilities between 0 and 1."
+diff --git a/tests/testthat/test-extract-cutpoints-scores-repeatability-guards.R b/tests/testthat/test-extract-cutpoints-scores-repeatability-guards.R
+index 0691c256..3767bd07 100644
+--- a/tests/testthat/test-extract-cutpoints-scores-repeatability-guards.R
++++ b/tests/testthat/test-extract-cutpoints-scores-repeatability-guards.R
+@@ -278,10 +278,22 @@ test_that('Wald repeatability checks dimensions and remains finite near confiden
+   out <- extract_repeatability(fit, level = 1 - .Machine$double.eps / 2)
+   expect_identical(out$lower, out$R)
+   expect_identical(out$upper, out$R)
+-  for (cov in list(diag(2), matrix(Inf), matrix(NA_real_), 0.04)) {
++  for (cov in list(diag(2), 0.04)) {
+     fit$sd_report$cov.fixed <- cov
+-    expect_error(extract_repeatability(fit), 'matching finite covariance')
++    expect_error(extract_repeatability(fit), 'matching covariance')
+   }
++  # A non-finite covariance keeps the point estimates; only the bounds are lost.
++  for (cov in list(matrix(NaN), matrix(NA_real_))) {
++    fit$sd_report$cov.fixed <- cov
++    out <- extract_repeatability(fit)
++    expect_equal(out$R, rep(0.5, 3L))
++    expect_true(all(is.na(out$lower)) && all(is.na(out$upper)))
++  }
++  fit$sd_report$cov.fixed <- matrix(Inf)
++  out <- extract_repeatability(fit)
++  expect_equal(out$R, rep(0.5, 3L))
++  expect_identical(out$lower, rep(0, 3L))
++  expect_identical(out$upper, rep(1, 3L))
+   fit$sd_report$cov.fixed <- matrix(0.04)
+   fit$tmb_obj$report <- function(par) list(sd_B = 1, sd_W = rep(1, 3L))
+   expect_error(extract_repeatability(fit), 'variance components')
+@@ -308,3 +320,60 @@ test_that('Wald repeatability checks dimensions and remains finite near confiden
+   fit$tmb_obj$report <- function(par) list(sd_B = rep(1e200, 3L), sd_W = rep(1, 3L))
+   expect_error(extract_repeatability(fit), 'both finite')
+ })
++
++test_that('cutpoints of all-binary ordinal traits are an empty table, not an error', {
++  fit <- guard_cutpoint_fit()
++  fit$tmb_data$n_ordinal_cuts_per_trait <- integer(3L)
++  fit$tmb_data$ordinal_offset_per_trait <- integer(3L)
++  fit$report$ordinal_cutpoints <- 0  # the engine's mapped-off stub
++  out <- extract_cutpoints(fit, quiet = TRUE)
++  expect_identical(nrow(out), 0L)
++  expect_identical(names(out), c('trait', 'cutpoint_index', 'cutpoint_label',
++                                 'tau_estimate', 'tau_se'))
++  fit$report$ordinal_cutpoints <- 0.7
++  expect_error(extract_cutpoints(fit, quiet = TRUE), 'Supply')
++})
++
++test_that('cutpoints of a fitted K = 2 ordinal model are an empty table', {
++  set.seed(1)
++  d <- expand.grid(site = factor(1:60), trait = factor(c('a', 'b')))
++  d$value <- rbinom(nrow(d), 1, 0.5) + 1L
++  fit <- suppressWarnings(suppressMessages(gllvmTMB(
++    value ~ 0 + trait + indep(0 + trait | site), data = d, unit = 'site',
++    family = ordinal_probit()
++  )))
++  expect_identical(nrow(extract_cutpoints(fit, quiet = TRUE)), 0L)
++})
++
++test_that('a fresh bootstrap keeps a trait whose repeatability is NA', {
++  b <- guard_boot()
++  b$point_est$ICC_site <- c(b = 0.6, a = NA_real_)
++  out <- .repeatability_from_bootstrap(b, fit_traits = c('a', 'b'))
++  expect_identical(out$R, c(NA_real_, 0.6))
++  expect_equal(out$lower, c(0.1, 0.4))
++  expect_equal(out$upper, c(0.5, 0.8))
++  # a stored object with a missing estimate was refused before and still is
++  expect_error(extract_repeatability(b), class = 'gllvmTMB_invalid_bootstrap_Sigma')
++  b$point_est$ICC_site <- c(b = 0.6, a = NaN)
++  expect_error(.repeatability_from_bootstrap(b, fit_traits = c('a', 'b')),
++               class = 'gllvmTMB_invalid_bootstrap_Sigma')
++})
++
++test_that('bootstrap repeatability returns the table when one point estimate is NA', {
++  fit <- guard_cutpoint_fit()
++  boot <- guard_boot()
++  boot$point_est$ICC_site <- c(b = 0.6, a = NA_real_, c = 0.2)
++  boot$ci_lower$ICC_site <- c(0.4, 0.1, 0.1)
++  boot$ci_upper$ICC_site <- c(0.8, 0.5, 0.3)
++  local_mocked_bindings(
++    bootstrap_Sigma = function(...) boot,
++    .gllvmTMB_mspl_assert_inference = function(...) NULL,
++    .gllvmTMB_require_unweighted_inference = function(...) NULL,
++    .package = 'gllvmTMB'
++  )
++  out <- extract_repeatability(fit, method = 'bootstrap', nsim = 50L)
++  expect_identical(out$trait, c('b', 'a', 'c'))
++  expect_identical(out$R, c(0.6, NA_real_, 0.2))
++  expect_equal(out$lower, c(0.4, 0.1, 0.1))
++  expect_equal(out$upper, c(0.8, 0.5, 0.3))
++})

@@ -1,0 +1,110 @@
+diff --git a/R/bootstrap-lv-effects.R b/R/bootstrap-lv-effects.R
+index cb71e374..93f160a8 100644
+--- a/R/bootstrap-lv-effects.R
++++ b/R/bootstrap-lv-effects.R
+@@ -139,13 +139,6 @@ bootstrap_ci_lv_effects <- function(fit,
+       ">" = "Check that simulation returns one numeric row per fitted data row and one column per replicate."
+     ))
+   }
+-  if (any(is.infinite(Y_sim)) || any(is.nan(Y_sim)) ||
+-      any(colSums(is.finite(Y_sim)) == 0L)) {
+-    cli::cli_abort(c(
+-      "Simulated responses must contain finite observations in every replicate.",
+-      ">" = "Check the fitted response distribution and missing-data pattern before bootstrapping."
+-    ))
+-  }
+ 
+   na_mat <- matrix(NA_real_, n_tr, n_pr)
+   refit_one <- function(b) {
+diff --git a/R/kernel-helpers.R b/R/kernel-helpers.R
+index 34a60781..de762570 100644
+--- a/R/kernel-helpers.R
++++ b/R/kernel-helpers.R
+@@ -338,10 +338,9 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
+   }
+   if (!is.numeric(profile$rho) || !is.null(dim(profile$rho)) ||
+       !is.numeric(profile$delta_deviance) || !is.null(dim(profile$delta_deviance)) ||
+-      any(abs(profile$rho[is.finite(profile$rho)]) > 1) ||
+       any(profile$delta_deviance[is.finite(profile$delta_deviance)] < 0)) {
+     .kernel_input_abort("Profile rho and delta_deviance must be numeric vectors with valid values.",
+-                        "Use correlations in [-1, 1] and nonnegative deviance differences.")
++                        "Use numeric correlations and nonnegative deviance differences.")
+   }
+   ok <- is.finite(profile$rho) & is.finite(profile$delta_deviance)
+   d <- profile[ok, c("rho", "delta_deviance"), drop = FALSE]
+diff --git a/tests/testthat/test-bootstrap-exact-pair-kernel-helpers-guards.R b/tests/testthat/test-bootstrap-exact-pair-kernel-helpers-guards.R
+index 12038b38..5848c2d2 100644
+--- a/tests/testthat/test-bootstrap-exact-pair-kernel-helpers-guards.R
++++ b/tests/testthat/test-bootstrap-exact-pair-kernel-helpers-guards.R
+@@ -95,10 +95,6 @@ testthat::test_that('latent bootstrap checks simulated shape and uses finite dra
+     sim <- x
+     testthat::expect_error(boot(fit, n_boot = 2), 'n x n_boot')
+   }
+-  for (x in list(Inf, NaN, NA_real_)) {
+-    sim <- cbind(rep(x, 4), 1:4)
+-    testthat::expect_error(boot(fit, n_boot = 2), 'finite observations')
+-  }
+   sim <- matrix(rep(1:6, each = 4), 4)
+   out <- boot(fit, n_boot = 6L, seed = 19L, conf = .8)
+   testthat::expect_s3_class(out, 'data.frame')
+@@ -113,6 +109,36 @@ testthat::test_that('latent bootstrap checks simulated shape and uses finite dra
+   testthat::expect_true(all(is.na(out$lower)))
+ })
+ 
++testthat::test_that('a non-finite simulated response fails only its own replicate', {
++  fit <- lv_guard_fit()
++  boot <- gllvmTMB:::bootstrap_ci_lv_effects
++  sim <- NULL
++  testthat::local_mocked_bindings(
++    .temporal_assert_no_iid_inference = function(...) NULL,
++    .gllvmTMB_mspl_assert_inference = function(...) NULL,
++    .bootstrap_response_setup = function(fit) list(formula = y ~ 1),
++    .bootstrap_response_data = function(response, y) data.frame(y = y),
++    .bootstrap_refit_control = function(...) list(),
++    .bootstrap_lv_simulate = function(fit, n_boot) sim,
++    gllvmTMB = function(data, ...) {
++      if (any(!is.finite(data$y))) stop('non-finite response')
++      ans <- fit
++      ans$opt <- list(convergence = 0L)
++      ans$report$B_lv_unit <- matrix(data$y[1] * 1:2, 2)
++      ans
++    }, .package = 'gllvmTMB')
++  clean <- {
++    sim <- matrix(rep(1:2, each = 4), 4)
++    boot(fit, n_boot = 2L, conf = .8)
++  }
++  for (x in list(Inf, -Inf, NaN, NA_real_)) {
++    sim <- cbind(matrix(rep(1:2, each = 4), 4), rep(x, 4), c(x, 1, 1, 1))
++    out <- boot(fit, n_boot = 4L, conf = .8)
++    testthat::expect_identical(out, clean)
++    testthat::expect_identical(out$n_boot, c(2L, 2L))
++  }
++})
++
+ testthat::test_that('exact paired draws validate coordinates, means, kernels and loadings', {
+   draw <- gllvmTMB:::.gllvmTMB_simulate_exact_pair_gaussian
+   args <- pair_guard_args()
+@@ -312,7 +338,7 @@ testthat::test_that('rho profiles handle failed callbacks, scalar metrics and fi
+     testthat::expect_error(ci(d, x), 'level')
+   }
+   for (x in list(list(), data.frame(rho = 1), transform(d, rho = 'x'),
+-                 transform(d, rho = 2), transform(d, delta_deviance = -1),
++                 transform(d, delta_deviance = -1),
+                  transform(d, rho = 0), d[1, , drop = FALSE])) {
+     testthat::expect_error(ci(x), 'profile|Profile|finite')
+   }
+@@ -321,6 +347,13 @@ testthat::test_that('rho profiles handle failed callbacks, scalar metrics and fi
+   testthat::expect_equal(out$lower, -stats::qchisq(.95, 1) / 8)
+   testthat::expect_equal(out$upper, -out$lower)
+   testthat::expect_true(out$lower_bounded && out$upper_bounded)
++  # a hand-built grid outside [-1, 1] is accepted and its limits are clamped
++  wide <- ci(transform(d, rho = 2 * rho))
++  testthat::expect_identical(wide$estimate, out$estimate)
++  testthat::expect_equal(c(wide$lower, wide$upper), 2 * c(out$lower, out$upper))
++  clamped <- ci(data.frame(rho = c(-2, 0, 2), delta_deviance = 0))
++  testthat::expect_identical(c(clamped$lower, clamped$upper), c(-1, 1))
++  testthat::expect_identical(clamped$estimate, -2)
+   d$delta_deviance[1] <- NA_real_
+   testthat::expect_false(ci(d)$lower_bounded)
+ })
+\ No newline at end of file

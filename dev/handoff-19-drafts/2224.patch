@@ -1,0 +1,95 @@
+diff --git a/R/proportions-ci.R b/R/proportions-ci.R
+index c2bad1ed..e956fbeb 100644
+--- a/R/proportions-ci.R
++++ b/R/proportions-ci.R
+@@ -348,11 +348,14 @@
+   par_fix_at_mle <- par_full_at_mle[fixed_idx]
+   n_par <- length(par_fix_at_mle)
+   if (!is.numeric(par_full_at_mle) || any(!is.finite(par_full_at_mle)) ||
+-      !is.function(obj$report) || !.ci_guard_covariance(cov_fix, n_par))
++      !is.function(obj$report))
+     cli::cli_abort(c(
+-      "Wald CI requires finite fixed parameters and a finite symmetric {.code cov.fixed} matrix matching their dimension.",
+-      ">" = "Refit with a valid sdreport or use bootstrap intervals."
++      "Wald CI requires finite fixed parameters and a TMB report function.",
++      ">" = "Refit the model, or use bootstrap intervals."
+     ))
++  ## An unusable covariance (for example a negative variance when the Hessian
++  ## is not positive definite) gives NA bounds; the estimates still stand.
++  cov_usable <- .ci_guard_covariance(cov_fix, n_par)
+ 
+   ## Evaluate at the MLE. We always evaluate the *full* present-
+   ## component set so the denominator is reconstructed correctly even
+@@ -451,7 +454,11 @@
+       ## Wald SE on the logit scale: J^T Cov(theta_fix) J for the
+       ## column of Jz indexed by (t, comp).
+       jvec <- Jz[, t, comp]
+-      var_z <- as.numeric(t(jvec) %*% cov_fix %*% jvec)
++      var_z <- if (cov_usable) {
++        as.numeric(t(jvec) %*% cov_fix %*% jvec)
++      } else {
++        NA_real_
++      }
+       lo <- hi <- NA_real_
+       if (is.finite(p_hat) && p_hat > 0 && p_hat < 1 &&
+           p_hat_mat[t, comp] > 0 && p_hat_mat[t, comp] < 1 &&
+diff --git a/man/slope_sd_ci.Rd b/man/slope_sd_ci.Rd
+index cff2dc0b..ead50f69 100644
+--- a/man/slope_sd_ci.Rd
++++ b/man/slope_sd_ci.Rd
+@@ -129,7 +129,9 @@ explaining why and a \code{cli::cli_warn()}) whenever any of:
+ \itemize{
+ \item \code{fit$sd_report$pdHess} is \code{FALSE} (\code{status = "no_pd_hessian"},
+ applies to every row);
+-\item the log-SD estimate or its standard error is non-finite
++\item the log-SD estimate or its standard error is non-finite,
++the standard error is non-positive, or the transformed estimate or
++bounds cannot be represented as finite positive numbers
+ (\code{status = "se_nonfinite"}) -- for the ADREPORT-based routes this
+ also covers a non-positive natural-scale estimate, which cannot be
+ logged;
+diff --git a/tests/testthat/test-communality-proportions-slope-ci-guards.R b/tests/testthat/test-communality-proportions-slope-ci-guards.R
+index 96636f23..899ffacf 100644
+--- a/tests/testthat/test-communality-proportions-slope-ci-guards.R
++++ b/tests/testthat/test-communality-proportions-slope-ci-guards.R
+@@ -256,8 +256,14 @@ test_that('proportion Wald uses the full denominator and isolates failed perturb
+   fit <- ci_mock()
+   fit$sd_report$cov.fixed <- matrix(0, 2, 2)
+   expect_true(all(is.na(w(fit)$lower)))
+-  fit$sd_report$cov.fixed <- matrix(c(1, 0, .5, 1), 2)
+-  ci_expect_guard(w(fit), 'symmetric', 'Refit with a valid')
++  ## Unusable covariance: the table is still returned, with NA bounds.
++  for (V in list(matrix(c(1, 0, .5, 1), 2), diag(c(-1, 1)),
++                 diag(c(NA_real_, 1)), diag(c(Inf, 1)), matrix(1))) {
++    fit$sd_report$cov.fixed <- V
++    x <- w(fit)
++    expect_equal(x$proportion, w(ci_mock())$proportion)
++    expect_true(all(is.na(x$lower) & is.na(x$upper)))
++  }
+   fit <- ci_mock()
+   fit$tmb_obj$report <- function(p) list(Lambda_B = matrix(c(0, 1), 2), sd_B = c(0, 2))
+   ci_expect_guard(w(fit), 'denominator', 'Check for missing')
+@@ -396,3 +402,23 @@ test_that('ADREPORT routes use the same interleaved coordinates as REPORT', {
+                       })
+   ci_expect_guard(wrong(fit, .95, 'sd', TRUE), 'packing mismatch', 'Refit and verify')
+ })
++
++test_that('a real fit with an unusable covariance keeps its proportions table', {
++  set.seed(1)
++  d <- expand.grid(rep = 1:2, trait = factor(c('a', 'b', 'c')),
++                   site = factor(1:40))
++  z <- rnorm(40)
++  d$value <- c(.8, .7, -.6)[d$trait] * z[d$site] +
++    rnorm(120, sd = .5)[interaction(d$trait, d$site)] + rnorm(240, sd = .3)
++  fit <- suppressMessages(suppressWarnings(gllvmTMB(
++    value ~ 0 + trait + latent(0 + trait | site, d = 1), data = d,
++    trait = 'trait', unit = 'site')))
++  before <- suppressMessages(suppressWarnings(
++    gllvmTMB:::.proportions_wald_ci(fit)))
++  fit$sd_report$cov.fixed[1, 1] <- -1
++  after <- suppressMessages(suppressWarnings(
++    gllvmTMB:::.proportions_wald_ci(fit)))
++  cols <- c('trait', 'component', 'proportion', 'method')
++  expect_identical(after[cols], before[cols])
++  expect_true(all(is.na(after$lower) & is.na(after$upper)))
++})

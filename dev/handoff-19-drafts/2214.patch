@@ -1,0 +1,132 @@
+diff --git a/R/fixed-effect-priors.R b/R/fixed-effect-priors.R
+index 69525100..5d405815 100644
+--- a/R/fixed-effect-priors.R
++++ b/R/fixed-effect-priors.R
+@@ -69,7 +69,7 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
+     cli::cli_abort(c("Intercept and slope scales must be finite positive scalars.",
+                    ">" = "Choose one finite positive number for each scale."))
+   }
+-  if (!is.numeric(additional_variance) || !is.null(dim(additional_variance)) ||
++  if (!is.numeric(additional_variance) ||
+       length(additional_variance) != 1L || !is.finite(additional_variance) ||
+       additional_variance < 0) {
+     cli::cli_abort(c("Additional variance must be a finite nonnegative scalar.",
+@@ -144,11 +144,11 @@ fixed_effect_priors <- function(link, intercepts = character(), slopes = charact
+       ">" = "Supply the expanded fixed-effects column names as a character vector."
+     ))
+   }
+-  if (!nrow(priors) || any(!vapply(priors, function(x)
+-      is.null(dim(x)) && length(x) == nrow(priors), logical(1)))) {
++  if (any(!vapply(priors, function(x)
++      length(dim(x)) <= 1L && length(x) == nrow(priors), logical(1)))) {
+     cli::cli_abort(c(
+-      "The fixed-effect prior table must have at least one row and one value per column per row.",
+-      ">" = "Supply a nonempty data.frame of vector columns, or use NULL for no priors."
++      "The fixed-effect prior table must have one value per column per row.",
++      ">" = "Supply a data.frame of vector columns, or use NULL for no priors."
+     ))
+   }
+   if (!is.character(priors$coefficient) || anyNA(priors$coefficient) ||
+diff --git a/R/xcoef-fixed.R b/R/xcoef-fixed.R
+index aa539e64..f921cda5 100644
+--- a/R/xcoef-fixed.R
++++ b/R/xcoef-fixed.R
+@@ -16,11 +16,11 @@
+       ">" = "Fit with {.code REML = FALSE} when pinning fixed-effect coefficients."
+     ))
+   }
+-  if (!is.numeric(Xcoef_fixed) || !is.null(dim(Xcoef_fixed)) ||
+-      !length(Xcoef_fixed) || is.null(names(Xcoef_fixed))) {
++  if (!is.numeric(Xcoef_fixed) || length(dim(Xcoef_fixed)) > 1L ||
++      is.null(names(Xcoef_fixed))) {
+     cli::cli_abort(c(
+       "{.arg Xcoef_fixed} must be a named numeric vector.",
+-      ">" = "Supply at least one expanded fixed-effect column, for example {.code c(\"traitB:x\" = 0)}, or use NULL."
++      ">" = "Use expanded fixed-effect column names, for example {.code c(\"traitB:x\" = 0)}, or NULL."
+     ))
+   }
+   if (!is.character(x_names) || !is.null(dim(x_names)) || anyNA(x_names) ||
+diff --git a/tests/testthat/test-fixed-prior-xcoef-level-guards.R b/tests/testthat/test-fixed-prior-xcoef-level-guards.R
+index 0e64658b..dd3c1c80 100644
+--- a/tests/testthat/test-fixed-prior-xcoef-level-guards.R
++++ b/tests/testthat/test-fixed-prior-xcoef-level-guards.R
+@@ -85,7 +85,9 @@ test_that('prior scale and variance checks reject malformed scalars and overflow
+                  c(1, 2), matrix(1))) {
+     expect_error(make(intercept_scale = x), 'scales')
+     expect_error(make(slope_scale = x), 'scales')
+-    expect_error(make(additional_variance = x), 'variance')
++    if (!identical(x, matrix(1))) {
++      expect_error(make(additional_variance = x), 'variance')
++    }
+   }
+   expect_error(make(intercept_scale = 0), 'scales')
+   expect_error(make(slope_scale = 0), 'scales')
+@@ -121,7 +123,9 @@ test_that('prior resolution rejects invalid schemas and malformed column dimensi
+     names(x) <- bad
+     expect_error(fp_guard_resolve(x), 'data.frame')
+   }
+-  expect_error(fp_guard_resolve(p[0, , drop = FALSE]), 'at least one row')
++  none <- fp_guard_resolve(p[0, , drop = FALSE])
++  expect_identical(nrow(none), 0L)
++  expect_identical(none$index, integer())
+   for (nm in names(fp_guard_general())) {
+     x <- fp_guard_general()
+     x[[nm]] <- matrix(x[[nm]], ncol = 1L)
+@@ -350,11 +354,11 @@ test_that('structural-zero maps retain null, partial, and all-fixed behavior', {
+   expect_true(.normalise_Xcoef_fixed(c(a = 0), c('a', 'b', 'b'))$has_fixed)
+ })
+ 
+-test_that('structural-zero inputs require a nonempty named numeric vector', {
++test_that('structural-zero inputs require a named numeric vector', {
+   named_matrix <- matrix(0)
+   names(named_matrix) <- 'a'
+-  for (x in list(0, c(FALSE), c(a = FALSE), c(a = '0'), list(a = 0),
+-                 stats::setNames(numeric(), character()), named_matrix)) {
++  for (x in list(0, numeric(), c(FALSE), c(a = FALSE), c(a = '0'), list(a = 0),
++                 named_matrix)) {
+     expect_error(.normalise_Xcoef_fixed(x, 'a'), 'named numeric vector')
+   }
+   for (x in list(TRUE, NA, NULL, 0, logical(), c(FALSE, FALSE), matrix(FALSE))) {
+@@ -511,3 +515,42 @@ test_that('legacy warning controls reject malformed values before touching optio
+   expect_null(getOption('gllvmTMB.warned_level_B'))
+   expect_identical(.normalise_level('unit', arg_name = NULL), 'B')
+ })
++
++test_that('an empty named Xcoef_fixed pins nothing, like NULL', {
++  empty <- .normalise_Xcoef_fixed(stats::setNames(numeric(), character()), c('a', 'b'))
++  expect_identical(empty, .normalise_Xcoef_fixed(NULL, c('a', 'b')))
++})
++
++test_that('a 1-d named array Xcoef_fixed matches the named vector', {
++  x <- tapply(c(0, 0), c('a', 'c'), sum)
++  expect_length(dim(x), 1L)
++  expect_identical(.normalise_Xcoef_fixed(x, c('a', 'b', 'c')),
++                   .normalise_Xcoef_fixed(c(a = 0, c = 0), c('a', 'b', 'c')))
++})
++
++test_that('a zero-row prior table attaches no prior', {
++  for (x in list(fp_guard_table(), fp_guard_general())) {
++    priors <- fp_guard_resolve(x[0, , drop = FALSE])
++    expect_identical(nrow(priors), 0L)
++    expect_null(fp_guard_surface(priors = priors))
++    obj <- fp_guard_object()
++    expect_identical(.gllvmTMB_attach_fixed_priors(obj, priors), obj)
++  }
++})
++
++test_that('a 1 x 1 matrix additional_variance gives the scalar SDs', {
++  make <- function(v, ...) fixed_effect_priors('logit', 'a', standardized = TRUE,
++                                               additional_variance = v, ...)
++  expect_identical(make(matrix(0.5))$sd, make(0.5)$sd)
++})
++
++test_that('1-d array prior table columns, such as tapply() results, still work', {
++  plain <- fp_guard_table()
++  arrayed <- plain
++  for (nm in names(arrayed)) arrayed[[nm]] <- array(plain[[nm]], nrow(plain))
++  expect_length(dim(arrayed$sd), 1L)
++  got <- fp_guard_resolve(arrayed)
++  ref <- fp_guard_resolve(plain)
++  expect_identical(got$index, ref$index)
++  expect_identical(as.vector(got$sd), ref$sd)
++})

@@ -238,11 +238,12 @@ extract_repeatability <- function(
     }
     par_fix_at_mle <- par_full_at_mle[fix_idx]
     if (inherits(cov_fix, "Matrix")) cov_fix <- as.matrix(cov_fix)
-    if (!is.matrix(cov_fix) || !is.numeric(cov_fix) ||
-        any(dim(cov_fix) != length(fix_idx)) || any(!is.finite(cov_fix)) ||
-        !is.numeric(par_fix_at_mle) || any(!is.finite(par_fix_at_mle))) {
+    ## Missing or non-finite entries are allowed: the estimates do not depend on
+    ## the covariance, and the affected bounds come out as NaN or NA.
+    if (!is.matrix(cov_fix) || !(is.numeric(cov_fix) || all(is.na(cov_fix))) ||
+        any(dim(cov_fix) != length(fix_idx))) {
       cli::cli_abort(c(
-        "Wald repeatability requires finite fixed parameters and a matching finite covariance matrix.",
+        "Wald repeatability requires a covariance matrix that matches the fixed parameters.",
         ">" = "Recompute standard errors for this fit or request {.code method = \"bootstrap\"}."
       ))
     }
@@ -309,12 +310,6 @@ extract_repeatability <- function(
       J[, j] <- (log_v_function(tp) - log_v_at_mle) / eps
     }
     var_log_v <- diag(J %*% cov_fix %*% t(J))
-    if (any(!is.finite(var_log_v))) {
-      cli::cli_abort(c(
-        "The Wald repeatability delta-method variance is not finite.",
-        ">" = "Check the fitted covariance or request {.code method = \"bootstrap\"}."
-      ))
-    }
     se <- sqrt(pmax(var_log_v, 0))
 
     z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
@@ -360,9 +355,9 @@ extract_repeatability <- function(
   if (is.matrix(x) && identical(dim(x), c(1L, 1L)) && is.numeric(x)) {
     x <- as.numeric(x)
   }
-  if (!is.numeric(x) || !is.null(dim(x)) || any(is.nan(x) | is.infinite(x))) {
+  if (!is.numeric(x) || !is.null(dim(x)) || any(is.infinite(x))) {
     cli::cli_abort(c(
-      "Bootstrap repeatability {.field {field}} must be numeric, with only finite values or NA.",
+      "Bootstrap repeatability {.field {field}} must be numeric, with only finite, NA or NaN values.",
       ">" = "Supply a numeric vector of percentile bounds, using NA for unavailable intervals."
     ), class = "gllvmTMB_invalid_bootstrap_Sigma")
   }
@@ -405,8 +400,11 @@ extract_repeatability <- function(
   if (is.matrix(pe) && identical(dim(pe), c(1L, 1L)) && is.numeric(pe)) {
     pe <- as.numeric(pe)
   }
+  ## A fit's own bootstrap may leave one trait without a repeatability; keep
+  ## that NA beside the others. A stored object must be complete.
   if (!is.numeric(pe) || !is.null(dim(pe)) || length(pe) == 0L ||
-      any(!is.finite(pe)) || any(pe < 0 | pe > 1)) {
+      (is.null(fit_traits) && any(!is.finite(pe))) || any(is.infinite(pe)) ||
+      any(pe < 0 | pe > 1, na.rm = TRUE)) {
     cli::cli_abort(c(
       "Malformed {.cls bootstrap_Sigma} repeatability summary.",
       ">" = "Supply {.code point_est$ICC_site} as a non-empty finite numeric vector of repeatabilities between 0 and 1."

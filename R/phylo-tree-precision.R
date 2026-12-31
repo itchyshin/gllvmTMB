@@ -261,15 +261,17 @@
       ">" = "Correct branch lengths so every root-to-tip path has positive total length."
     ))
   }
-  ## Ultrametricity is invariant to the units of branch length. Divide by
-  ## the maximum positive depth instead of multiplying a possibly subnormal
-  ## height by tolerance, or imposing an absolute tolerance floor of one.
-  relative_difference <- max(abs(tip_depths - height)) / max(tip_depths)
-  is_ultrametric <- relative_difference <= tolerance
+  ## A short tree may differ by rounding (branch lengths written to a file)
+  ## while its relative difference exceeds `tolerance`, so keep the absolute
+  ## floor of one, but never accept tips that differ by a visible share of the
+  ## height. Dividing by the maximum depth is safe for subnormal lengths.
+  difference <- max(abs(tip_depths - height))
+  is_ultrametric <- difference <= tolerance * max(1, tip_depths) &&
+    difference / max(tip_depths) <= sqrt(tolerance)
   if (require_ultrametric && !is_ultrametric) {
     cli::cli_abort(c(
       "{.arg tree} must be ultrametric.",
-      "x" = "Root-to-tip distances differ by more than the relative tolerance {.val {tolerance}}.",
+      "x" = "Root-to-tip distances differ by more than the tolerance {.val {tolerance}} allows.",
       ">" = "Supply an ultrametric tree with equal root-to-tip distances."
     ))
   }
@@ -301,8 +303,9 @@
 #' @param correlation If \code{TRUE} (default) scale to the correlation (unit
 #'   root-to-tip height) form, which requires an ultrametric tree; \code{FALSE}
 #'   keeps the raw branch-length Brownian precision.
-#' @param tolerance Relative ultrametricity tolerance, measured against the
-#'   maximum root-to-tip depth.
+#' @param tolerance Ultrametricity tolerance. Root-to-tip distances may differ
+#'   by `tolerance` times the larger of 1 and the maximum depth, but by no more
+#'   than `sqrt(tolerance)` of the maximum depth.
 #' @return A list with `precision` (sparse \eqn{A^{-1}}, a `dgCMatrix`),
 #'   `log_det_precision` (\eqn{\log\det A^{-1}}), `node_labels`,
 #'   `tip_node_index`, `species_node_index`, and related index maps.

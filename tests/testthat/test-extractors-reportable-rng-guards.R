@@ -280,7 +280,9 @@ testthat::test_that('reportable print options reject malformed scalar values bef
   x <- gllvmTMB:::.reportable_table(data.frame(x = 1.234))
   for (bad in list('3', TRUE, numeric(), NA_real_, NaN, Inf, -Inf, -1, 1.5, c(1, 2), matrix(1))) {
     testthat::expect_error(guard_capture_table(x, digits = bad), 'digits')
-    testthat::expect_error(guard_capture_table(x, max_rows = bad), 'max_rows')
+    if (!identical(bad, Inf)) {
+      testthat::expect_error(guard_capture_table(x, max_rows = bad), 'max_rows')
+    }
   }
   testthat::expect_error(guard_capture_table(x, digits = 0), 'digits')
   testthat::expect_error(guard_capture_table(x, digits = 23), 'digits')

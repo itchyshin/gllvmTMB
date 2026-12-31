@@ -116,7 +116,7 @@ confirmatory_lambda <- function(species,
     ))
 
   if (!is.null(dim(group)) ||
-      !(is.character(group) || is.factor(group) ||
+      !(is.character(group) || is.factor(group) || is.logical(group) ||
         (is.numeric(group) && !is.object(group) && !any(is.infinite(group)))))
     cli::cli_abort(c(
       "{.code group} must be a character or factor vector, or a numeric vector without infinite values.",
@@ -178,6 +178,7 @@ confirmatory_lambda <- function(species,
   }
 
   if (!is.null(axis_labels)) {
+    if (is.factor(axis_labels)) axis_labels <- as.character(axis_labels)
     if (length(axis_labels) != d)
       cli::cli_abort(c(
         "{.code axis_labels} must have length {.code d} (got {length(axis_labels)}).",

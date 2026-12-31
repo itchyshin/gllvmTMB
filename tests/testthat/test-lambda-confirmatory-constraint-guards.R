@@ -313,7 +313,7 @@ test_that("species and group validation rejects ambiguous rows and malformed cod
                "duplicates")
   species <- c("a", "b")
   for (x in list(NULL, c(1, Inf), c(1, -Inf),
-                 c(TRUE, FALSE), list("A", "B"), matrix(1:2, 2, 1),
+                 list("A", "B"), matrix(1:2, 2, 1),
                  matrix(c("A", "B"), 2, 1))) {
     expect_error(confirmatory_lambda(species, x, 1, c(A = 1)), "character or factor")
   }
@@ -421,13 +421,14 @@ test_that("axis labels have one unique nonblank character value per axis", {
   for (x in list(character(), "x", c("x", "y", "z"))) {
     expect_error(build(x), "must have length")
   }
-  for (x in list(1:2, c(TRUE, FALSE), factor(c("x", "y")), list("x", "y"),
+  for (x in list(1:2, c(TRUE, FALSE), list("x", "y"),
                  matrix(c("x", "y"), 2, 1), c("x", NA_character_),
                  c("x", ""), c("x", " \t"), c("x", "x"))) {
     expect_error(build(x), "unique")
   }
   expect_identical(colnames(build(NULL)), c("LV1", "LV2"))
   expect_identical(colnames(build(c("a", "b"))), c("a", "b"))
+  expect_identical(colnames(build(factor(c("x", "y")))), c("x", "y"))
 })
 
 test_that("anchors enforce shape, storage, membership and structural placement", {

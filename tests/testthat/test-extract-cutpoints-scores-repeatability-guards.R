@@ -215,7 +215,7 @@ test_that('bootstrap rejects malformed estimates, ambiguous names and invalid bo
     expect_error(extract_repeatability(b), class = bad_class)
   }
   for (field in c('ci_lower', 'ci_upper')) {
-    for (bound in list(0.1, c(0.2, 0.3, 0.4), c(Inf, 0.1), c(NaN, 0.1),
+    for (bound in list(0.1, c(0.2, 0.3, 0.4), c(Inf, 0.1),
                        c('a', 'b'), matrix(c(0.1, 0.2)), c(a = 0.1, a = 0.2),
                        c(a = 0.1, c = 0.2),
                        setNames(c(0.1, 0.2), c('a', NA_character_)))) {
@@ -286,9 +286,15 @@ test_that('Wald repeatability checks dimensions and remains finite near confiden
   out <- extract_repeatability(fit, level = 1 - .Machine$double.eps / 2)
   expect_identical(out$lower, out$R)
   expect_identical(out$upper, out$R)
-  for (cov in list(diag(2), matrix(Inf), matrix(NA_real_), 0.04)) {
+  for (cov in list(diag(2), 0.04)) {
     fit$sd_report$cov.fixed <- cov
-    expect_error(extract_repeatability(fit), 'matching finite covariance')
+    expect_error(extract_repeatability(fit), 'matches the fixed parameters')
+  }
+  for (cov in list(matrix(NA_real_), matrix(NaN), matrix(NA))) {
+    fit$sd_report$cov.fixed <- cov
+    out <- extract_repeatability(fit)
+    expect_equal(out$R, rep(0.5, 3L))
+    expect_true(all(is.na(out$lower)) && all(is.na(out$upper)))
   }
   fit$sd_report$cov.fixed <- matrix(0.04)
   fit$tmb_obj$report <- function(par) list(sd_B = 1, sd_W = rep(1, 3L))

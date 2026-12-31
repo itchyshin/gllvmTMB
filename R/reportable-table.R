@@ -54,11 +54,12 @@ print.gllvmTMB_reportable_table <- function(x, ...) {
         ">" = "Use a value such as {.code digits = 3} or leave it as NULL."
       ))
     }
+    if (identical(max_rows, Inf)) max_rows <- NULL
     if (!is.null(max_rows) && (!is.numeric(max_rows) || length(max_rows) != 1L ||
         !is.null(dim(max_rows)) || !is.finite(max_rows) || max_rows < 0 ||
         max_rows != trunc(max_rows) || max_rows > .Machine$integer.max)) {
       cli::cli_abort(c(
-        "{.arg max_rows} must be a single non-negative integer.",
+        "{.arg max_rows} must be a single non-negative integer or {.code Inf}.",
         ">" = "Use a row limit such as {.code max_rows = 10} or leave it as NULL."
       ))
     }

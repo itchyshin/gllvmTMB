@@ -67,24 +67,48 @@ compare_temporal <- function(...) {
   ## Response values alone cannot distinguish reordered observations with
   ## ties. Compare the series, time, replicate and trait of each row where the
   ## fitted data have matching size. Row names are arbitrary, so ignore them.
+  ## Two fits may use different columns (time as occasion or as day, series
+  ## under other labels): then compare the order of times within each series,
+  ## or which rows share a label, rather than the values themselves.
+  column_names <- function(x) {
+    temporal <- x[["temporal"]]
+    list(trait = x[["trait_col"]], series = temporal[["series_col"]],
+      time = temporal[["time_col"]], replicate = temporal[["replicate_col"]])
+  }
   row_values <- function(x, y, column) {
     data <- x[["data"]]
     if (is.null(column) || !is.data.frame(data) || nrow(data) != NROW(y)) return(NULL)
-    values <- data[[column]]
-    if (is.null(values)) NULL else as.character(values)
+    data[[column]]
   }
-  columns <- list(
-    function(x) x[["trait_col"]],
-    function(x) x[["temporal"]][["series_col"]],
-    function(x) x[["temporal"]][["time_col"]],
-    function(x) x[["temporal"]][["replicate_col"]]
-  )
-  for (column in columns) {
-    rows <- Map(function(x, y) row_values(x, y, column(x)), fits, responses)
-    rows <- Filter(Negate(is.null), rows)
-    if (length(rows) > 1L &&
-        !all(vapply(rows[-1L], identical, logical(1), rows[[1L]]))) {
-      .temporal_abort("Temporal candidates must use identical response rows and ordering.")
+  row_order <- function(x, y, role) {
+    values <- row_values(x, y, column_names(x)[[role]])
+    if (is.null(values)) return(NULL)
+    if (role == "time") {
+      series <- row_values(x, y, column_names(x)[["series"]])
+      if (is.null(series)) series <- rep(1L, length(values))
+      return(as.numeric(stats::ave(xtfrm(values), as.character(series),
+        FUN = function(z) match(z, sort(unique(z))))))
+    }
+    match(values, unique(values))
+  }
+  for (role in c("trait", "series", "time", "replicate")) {
+    for (i in seq_along(fits)[-1L]) {
+      for (j in seq_len(i - 1L)) {
+        left <- column_names(fits[[j]])[[role]]
+        right <- column_names(fits[[i]])[[role]]
+        if (identical(left, right)) {
+          a <- row_values(fits[[j]], responses[[j]], left)
+          b <- row_values(fits[[i]], responses[[i]], right)
+          if (!is.null(a)) a <- as.character(a)
+          if (!is.null(b)) b <- as.character(b)
+        } else {
+          a <- row_order(fits[[j]], responses[[j]], role)
+          b <- row_order(fits[[i]], responses[[i]], role)
+        }
+        if (!is.null(a) && !is.null(b) && !identical(a, b)) {
+          .temporal_abort("Temporal candidates must use identical response rows and ordering.")
+        }
+      }
     }
   }
   objective <- vapply(fits, function(x) {

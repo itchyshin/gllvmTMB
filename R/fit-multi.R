@@ -652,7 +652,37 @@
 ## random starts do not help. `min_random_curvature` (fit_health) records it.
 .gllvmTMB_zi_degenerate_curvature_tol <- 1e-3
 
-.gllvmTMB_warn_zi_nonconvergence <- function(health, family_id_vec) {
+## The automatic zi_poisson AGHQ refit (#1330) is limited to models with at
+## most 2 latent factors (#2049: no automatic refit at 3 or more) that the
+## AGHQ engine can fit with an unasked `aghq = 9`: the latent scores are the
+## only random effects (nested AGHQ needs a number from the user). Returns
+## NULL when the fit qualifies, otherwise the reason it does not.
+.gllvmTMB_zi_poisson_aghq_block <- function(fit) {
+  d_B <- as.integer(fit$d_B %||% 0L)
+  if (!isTRUE(fit$use$rr_B) || d_B < 1L) {
+    return("the model has no unit-level latent() term")
+  }
+  if (d_B > 2L) {
+    return(paste0("the model has ", d_B, " latent factors (the limit is 2)"))
+  }
+  env <- fit$tmb_obj$env
+  if (!all(names(env$last.par)[env$random] == "z_B")) {
+    return(paste0(
+      "the model has random effects besides the latent scores ",
+      "(ordinary latent() adds them unless unique = FALSE)"
+    ))
+  }
+  data <- fit$tmb_data
+  if (isTRUE(as.integer(data$use_lv_B %||% 0L) == 1L) ||
+      isTRUE(as.integer(data$has_mi %||% 0L) == 1L) ||
+      any(as.integer(data$family_id_vec) %in% c(16L, 18L, 19L, 21L, 22L, 23L))) {
+    return("AGHQ does not support this model's families or predictors")
+  }
+  NULL
+}
+
+.gllvmTMB_warn_zi_nonconvergence <- function(health, family_id_vec,
+                                             suggest_aghq = FALSE) {
   if (!any(as.integer(family_id_vec) %in% c(17L, 18L, 19L), na.rm = TRUE)) {
     return(invisible(FALSE))
   }
@@ -673,7 +703,11 @@
       "The zero-inflated fit stopped where the Laplace approximation is degenerate (optimiser code {conv}, max |gradient| = {signif(grad, 3)}).",
       "i" = "The smallest curvature of a unit's latent scores is {signif(curv, 3)} (healthy fits are near 1). Zero inflation is not log-concave, so the Laplace log-likelihood grows without bound as that curvature cancels; the returned point is an artefact of the approximation, not a maximum.",
       "i" = "Estimates and {.fn logLik} from this fit are not reliable, and more random starts will not fix it.",
-      ">" = "Try {.code gllvmTMBcontrol(aghq = 9)} for {.fn zi_poisson}, a smaller {.arg d}, the non-inflated count family, or fewer zero-inflated traits."
+      ">" = paste0(
+        "Try ",
+        if (suggest_aghq) "{.code gllvmTMBcontrol(aghq = 9)}, ",
+        "a smaller {.arg d}, the non-inflated count family, or fewer zero-inflated traits."
+      )
     ), class = "gllvmTMB_zi_nonconvergence")
     return(invisible(TRUE))
   }
@@ -11967,7 +12001,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## caller knows which fit is returned.
   if (!isTRUE(control$zi_defer_nonconvergence_warning) &&
       !isTRUE(aghq_info$used)) {
-    .gllvmTMB_warn_zi_nonconvergence(fit$fit_health, family_id_vec)
+    .gllvmTMB_warn_zi_nonconvergence(
+      fit$fit_health, family_id_vec,
+      suggest_aghq = any(family_id_vec == 17L) &&
+        is.null(.gllvmTMB_zi_poisson_aghq_block(fit))
+    )
   }
   if (structured_rho_estimated) {
     structured_rho$value <- as.numeric(stats::plogis(fit$opt$par[names(fit$opt$par)=="eta_structured_rho"]))

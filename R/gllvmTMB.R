@@ -2261,8 +2261,16 @@ gllvmTMB <- function(
       .la_audit <- NULL
     }
   }
-  if (isTRUE(.control_fit$zi_defer_nonconvergence_warning) &&
-      !isTRUE(.fit$aghq$used)) {
+  ## A failed fit the rescue may not refit gets one warning saying why.
+  .zip_block <- if (!uses_exponential &&
+                    .gllvmTMB_zi_poisson_rescue_eligible(control) &&
+                    .gllvmTMB_zi_poisson_laplace_failed(.fit)) {
+    .gllvmTMB_zi_poisson_aghq_block(.fit)
+  }
+  if (!is.null(.zip_block)) {
+    .gllvmTMB_warn_zi_poisson_rescue_skipped(.fit, .zip_block)
+  } else if (isTRUE(.control_fit$zi_defer_nonconvergence_warning) &&
+             !isTRUE(.fit$aghq$used)) {
     .gllvmTMB_warn_zi_nonconvergence(
       .fit$fit_health,
       .fit$tmb_data$family_id_vec %||% integer(0)
@@ -2665,11 +2673,28 @@ gllvmTMB <- function(
   failed_opt || degenerate
 }
 
-## Returns `fit` unless a zi_poisson Laplace fit failed and the AGHQ refit
-## converges. A failed rescue leaves the Laplace fit, which then warns.
+## Also carries the `gllvmTMB_zi_nonconvergence` class, so callers that
+## collect non-converged zero-inflated fits see this one too.
+.gllvmTMB_warn_zi_poisson_rescue_skipped <- function(fit, reason) {
+  conv <- fit$opt$convergence
+  curv <- fit$fit_health$min_random_curvature %||% NA_real_
+  cli::cli_warn(c(
+    "The {.fn zi_poisson} Laplace fit failed or is degenerate, and it was not refitted with AGHQ.",
+    "x" = "Reason: {reason}.",
+    "i" = "Optimiser code {conv}; smallest curvature of a unit's latent scores {signif(curv, 3)} (healthy fits are near 1).",
+    "i" = "Estimates and {.fn logLik} from this fit are not reliable.",
+    ">" = "The automatic refit needs at most 2 latent factors and no other random effects, for example {.code latent(..., d = 2, unique = FALSE)}. Otherwise try the non-inflated count family or fewer zero-inflated traits."
+  ), class = c("gllvmTMB_zi_poisson_aghq_rescue_skipped",
+               "gllvmTMB_zi_nonconvergence"))
+}
+
+## Returns `fit` unless a zi_poisson Laplace fit failed, the model qualifies
+## (.gllvmTMB_zi_poisson_aghq_block) and the AGHQ refit converges. Otherwise
+## the Laplace fit is returned, and the caller warns.
 .gllvmTMB_zi_poisson_aghq_rescue <- function(fit, fit_once, control) {
   if (!.gllvmTMB_zi_poisson_rescue_eligible(control) ||
-      !.gllvmTMB_zi_poisson_laplace_failed(fit)) {
+      !.gllvmTMB_zi_poisson_laplace_failed(fit) ||
+      !is.null(.gllvmTMB_zi_poisson_aghq_block(fit))) {
     return(fit)
   }
   refit_control <- control
@@ -3669,8 +3694,11 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'
 #'   The same switch also covers `zi_poisson()`: a Laplace fit that did not
 #'   converge, or stopped where the approximation is degenerate, is refitted
-#'   with `aghq = 9` when AGHQ admits the model, without consulting the audit
-#'   (`laplace_warn_thresh` and `warn_runaway` do not apply). Provenance is in
+#'   with `aghq = 9`, without consulting the audit (`laplace_warn_thresh` and
+#'   `warn_runaway` do not apply). This is limited to models with at most 2
+#'   latent factors whose latent scores are the only random effects (e.g.
+#'   `latent(..., unique = FALSE)`); any other failed fit is returned as it is,
+#'   with a warning. Provenance is in
 #'   `fit$zi_poisson_aghq_rescue`, and `fit$aghq$converged` says whether the
 #'   quadrature search converged. If it did not, the Laplace fit is returned.
 #'   Setting `aghq`, `aghq_ridge`, another `integration` or

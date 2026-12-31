@@ -138,3 +138,120 @@ test_that("#1330 turning the rescue off still returns the failed Laplace fit", {
   expect_lt(fit$fit_health$min_random_curvature,
             gllvmTMB:::.gllvmTMB_zi_degenerate_curvature_tol)
 })
+
+## An iteration cap makes the Laplace optimiser fail (code 1), which is what
+## triggers the rescue; only the eligibility of the model differs below.
+.issue_1330_capped <- function(formula, dat, ...) {
+  gllvmTMB(
+    formula, data = dat, family = zi_poisson(), unit = "site",
+    control = gllvmTMBcontrol(
+      se = FALSE, n_init = 1L,
+      optArgs = list(control = list(iter.max = 2L)), ...
+    )
+  )
+}
+
+.issue_1330_run <- function(expr) {
+  warns <- list()
+  msgs <- list()
+  fit <- withCallingHandlers(
+    expr,
+    warning = function(w) {
+      warns[[length(warns) + 1L]] <<- w
+      invokeRestart("muffleWarning")
+    },
+    message = function(m) {
+      msgs[[length(msgs) + 1L]] <<- m
+      invokeRestart("muffleMessage")
+    }
+  )
+  list(fit = fit, warns = warns, msgs = msgs)
+}
+
+.issue_1330_count <- function(conds, class) {
+  sum(vapply(conds, inherits, logical(1), what = class))
+}
+
+test_that("#1330 the rescue runs for an eligible model with 2 latent factors", {
+  skip_on_cran()
+  dat <- .issue_1330_small(n_trait = 3L)
+  res <- .issue_1330_run(.issue_1330_capped(
+    value ~ 0 + trait + latent(0 + trait | site, d = 2, unique = FALSE), dat
+  ))
+  expect_identical(
+    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 0L
+  )
+  ## Attempted: the success or the failure message, depending on the refit.
+  expect_true(any(vapply(res$msgs, function(m) {
+    inherits(m, "gllvmTMB_zi_poisson_aghq_rescue") ||
+      inherits(m, "gllvmTMB_zi_poisson_aghq_rescue_failed")
+  }, logical(1))))
+})
+
+test_that("#1330 no rescue at 3 latent factors; one warning instead", {
+  skip_on_cran()
+  dat <- .issue_1330_small(n_trait = 3L)
+  res <- .issue_1330_run(.issue_1330_capped(
+    value ~ 0 + trait + latent(0 + trait | site, d = 3, unique = FALSE), dat
+  ))
+  expect_false(isTRUE(res$fit$aghq$used))
+  expect_null(res$fit$zi_poisson_aghq_rescue)
+  expect_identical(
+    .issue_1330_count(res$warns, "gllvmTMB_zi_nonconvergence"), 1L
+  )
+  expect_identical(
+    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 1L
+  )
+  expect_match(
+    paste(vapply(res$warns, conditionMessage, ""), collapse = " "),
+    "3 latent factors"
+  )
+})
+
+test_that("#1330 no rescue when AGHQ cannot fit ordinary latent()", {
+  skip_on_cran()
+  dat <- .issue_1330_small()
+  res <- .issue_1330_run(.issue_1330_capped(
+    value ~ 0 + trait + latent(0 + trait | site, d = 1), dat
+  ))
+  expect_false(isTRUE(res$fit$aghq$used))
+  expect_null(res$fit$zi_poisson_aghq_rescue)
+  expect_identical(
+    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 1L
+  )
+  ## The user never asked for AGHQ, so nothing may say that they did.
+  expect_identical(
+    .issue_1330_count(res$warns, "gllvmTMB_aghq_ineligible"), 0L
+  )
+  expect_identical(
+    .issue_1330_count(res$msgs, "gllvmTMB_zi_poisson_aghq_rescue_failed"), 0L
+  )
+})
+
+test_that("#1330 switching the rescue off gives no skipped-rescue warning", {
+  skip_on_cran()
+  dat <- .issue_1330_small()
+  res <- .issue_1330_run(.issue_1330_capped(
+    value ~ 0 + trait + latent(0 + trait | site, d = 1), dat,
+    laplace_auto_refit = FALSE
+  ))
+  expect_identical(
+    .issue_1330_count(res$warns, "gllvmTMB_zi_poisson_aghq_rescue_skipped"), 0L
+  )
+})
+
+test_that("#1330 aghq = 9 is suggested only where it can run", {
+  health <- list(
+    convergence = 1L, min_random_curvature = 1e-5,
+    objective = 100, max_gradient = 1e5
+  )
+  text <- function(...) {
+    w <- tryCatch(
+      gllvmTMB:::.gllvmTMB_warn_zi_nonconvergence(health, 17L, ...),
+      warning = function(w) w
+    )
+    conditionMessage(w)
+  }
+  expect_match(text(suggest_aghq = TRUE), "aghq = 9")
+  expect_false(grepl("aghq = 9", text()))
+})

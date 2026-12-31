@@ -57,8 +57,9 @@ interior values after \code{transform}. When the likelihood is one-sided at a
 natural boundary (deviance asymptotes), the affected bound is the
 transformed limit (e.g. \code{lower = 0} with \code{transform = exp}; see
 \strong{Boundary behaviour}). \code{NA} marks a bound that could not be located
-(truncated profile search or \code{tmbprofile()} failure), not a one-sided
-asymptote at the parameter boundary.
+(truncated profile search, \code{tmbprofile()} failure, or a profile that fell
+below the fitted objective), not a one-sided asymptote at the parameter
+boundary.
 }
 \description{
 Wraps \code{TMB::tmbprofile()} with a chi-square root-finding step to return
@@ -74,7 +75,7 @@ Structured-term source-strength intervals are not supported: requests for
 its raw logit parameter, by name, index, or linear combination, are rejected.
 Nonlinear targets such as communality, full-covariance repeatability, and
 correlations are not routed through this function. The phylogenetic-signal
-extractor documents its narrower two-component profile route; other
+extractor documents its own profile route, which covers one model; other
 nonlinear extractors state explicitly when only Wald, bootstrap, or point
 estimates are available.
 }
@@ -98,11 +99,20 @@ looking. These two cases are separated from the trace itself -- an
 asymptoting profile's outward slope decays toward zero, a truncated
 one's does not -- and the truncated case returns \code{NA}.
 
-\code{NA} therefore covers both genuine profile failure (e.g. \code{tmbprofile()}
-threw an error or returned too few points) and a bound that could not
-be determined within the search budget. \code{.profile_bounds()} reports
-which via its \code{lower_status}/\code{upper_status} fields
-(\code{"crossed"}, \code{"asymptotic"}, \code{"truncated"}, \code{"failed"}).
+A third case also returns \code{NA}: the trace \strong{fell below the fitted
+objective} on that side, by more than 5\% of the cutoff, before it reached
+the cutoff. The fit is then not the lowest point along this parameter, the
+cutoff measured from it has no meaning, and a later climb back through the
+cutoff is not a confidence limit. This happens when the parameter is not
+identified separately from another one, so that the likelihood is flat
+along a ridge, or when the fit stopped at a local optimum.
+
+\code{NA} therefore covers genuine profile failure (e.g. \code{tmbprofile()}
+threw an error or returned too few points), a bound that could not
+be determined within the search budget, and a trace that fell below the
+fit. \code{.profile_bounds()} reports which via its
+\code{lower_status}/\code{upper_status} fields
+(\code{"crossed"}, \code{"asymptotic"}, \code{"truncated"}, \code{"below_fit"}, \code{"failed"}).
 }
 
 \keyword{internal}

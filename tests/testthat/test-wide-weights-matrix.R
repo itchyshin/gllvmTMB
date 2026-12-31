@@ -17,7 +17,8 @@
 ##     (meta-analytic case).
 ##   * `weights = scalar`: broadcast to a constant matrix.
 ##   * Anything else: cli::cli_abort.
-##   * NA-mask of weights matrix MUST match NA-mask of Y, else abort.
+##   * NA-mask of non-uniform weights matrix MUST match NA-mask of Y, else abort
+##     (uniform non-NA matrices are masked like scalar weights; Refs #2133).
 ##
 ## Disambiguation when nrow(Y) == ncol(Y): `length(dim(weights))` decides.
 ## `NULL` (1-d) → vector / row-broadcast; `c(n, m)` (2-d) → per-cell.
@@ -179,16 +180,33 @@ test_that("NA in weights at a non-NA Y cell errors (NA-mask mismatch)", {
   )
 })
 
-test_that("Missing NA in weights when Y is NA errors", {
+test_that("Missing NA in non-uniform weights when Y is NA errors", {
   Y <- make_small_Y(n_sites = 20, n_species = 4, seed = 9)
   Y[3, 2] <- NA_real_
-  W <- matrix(1, nrow(Y), ncol(Y))   # weights[3,2] is non-NA but Y[3,2] is NA
+  W <- matrix(seq_len(length(Y)) / 10, nrow(Y), ncol(Y))
   expect_error(
     suppressWarnings(suppressMessages(
       gllvmTMB::gllvmTMB_wide(Y, d = 1, weights = W)
     )),
     regexp = "NA"
   )
+})
+
+test_that("All-ones weight matrix matches scalar weight 1 on Y with NAs (Refs #2133)", {
+  Y <- make_small_Y(n_sites = 20, n_species = 4, seed = 9)
+  Y[3, 2] <- NA_real_
+  Y[10, 4] <- NA_real_
+  W_ones <- matrix(1, nrow(Y), ncol(Y))
+  fit_mat <- suppressMessages(suppressWarnings(
+    gllvmTMB::gllvmTMB_wide(Y, d = 1, weights = W_ones)
+  ))
+  fit_scalar <- suppressMessages(suppressWarnings(
+    gllvmTMB::gllvmTMB_wide(Y, d = 1, weights = 1)
+  ))
+  expect_equal(fit_mat$opt$convergence, 0L)
+  expect_equal(fit_mat$tmb_data$weights_i, fit_scalar$tmb_data$weights_i)
+  expect_equal(fit_mat$opt$objective, fit_scalar$opt$objective,
+               tolerance = 1e-10)
 })
 
 test_that("Non-numeric weights error with informative message", {

@@ -97,6 +97,7 @@ test_that("compiled Gaussian convolution preserves value, scores and cell uncert
   make <- function(collapsed) {
     dat <- td
     dat$integrate_gaussian_diag_B <- as.integer(collapsed)
+    dat$report_cell_mean_se <- 1L
     mp <- maps
     if (!collapsed) mp$s_B <- NULL
     TMB::MakeADFun(dat, tp, map = mp,
@@ -172,6 +173,7 @@ test_that("integrated cell uncertainty includes estimated unique variances", {
   make <- function(collapsed) {
     dat <- td
     dat$integrate_gaussian_diag_B <- as.integer(collapsed)
+    dat$report_cell_mean_se <- 1L
     mp <- maps
     if (!collapsed) mp$s_B <- NULL
     TMB::MakeADFun(dat, tp, map = mp,

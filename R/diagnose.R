@@ -420,7 +420,8 @@
     .gllvmTMB_dispersion_ceiling_params(object),
     .gllvmTMB_single_level_params(object),
     .gllvmTMB_slope_correlation_params(object),
-    .gllvmTMB_spatial_range_collapse_params(object)
+    .gllvmTMB_spatial_range_collapse_params(object),
+    .gllvmTMB_heywood_uniqueness_params(object)
   )
   boundary_params <- .gllvmTMB_boundary_params(boundary_flags, extra)
   pd_hessian <- .gllvmTMB_pd_hessian(object)
@@ -704,11 +705,17 @@
 ## ceiling (#1914), one `boundary_params` row each. Thresholds are the
 ## check_gllvmTMB() defaults; the Gamma shape is covered by
 ## `.gllvmTMB_boundary_flags()`.
+##
+## `floor` is the lower limit, set only where a dispersion of zero is the
+## simpler model. That is `nbinom1()` alone: Var(y) = mu * (1 + phi), so
+## phi -> 0 is Poisson (#1831). For every other family here the simpler model
+## is the ceiling (NB2, truncated NB2 and beta-binomial phi -> Inf, Student
+## df -> Inf).
 .gllvmTMB_dispersion_ceiling_params <- function(object) {
   specs <- list(
     list(fid = c(5L, 18L), report = "phi_nbinom2", thresh = 1e4),
     list(fid = 11L, report = "phi_truncnb2", thresh = 1e4),
-    list(fid = 15L, report = "phi_nbinom1", thresh = 1e4),
+    list(fid = 15L, report = "phi_nbinom1", thresh = 1e4, floor = 1e-3),
     list(fid = 9L, report = "df_student", thresh = 1e3),
     list(fid = 8L, report = "phi_betabinom", thresh = 1e4)
   )
@@ -726,7 +733,10 @@
     if (identical(sp$report, "df_student") && !is.null(df_map)) {
       traits <- traits[!is.na(df_map[traits])]
     }
-    traits <- traits[!is.finite(vals[traits]) | vals[traits] >= sp$thresh]
+    traits <- traits[
+      !is.finite(vals[traits]) | vals[traits] >= sp$thresh |
+        vals[traits] <= (sp$floor %||% -Inf)
+    ]
     for (t in traits) {
       out <- c(out, paste0(sp$report, "_", .gllvmTMB_trait_label(trait_names, t)))
     }
@@ -763,6 +773,159 @@
   }
   if (!length(out)) return(NULL)
   data.frame(name = out, kind = "other", stringsAsFactors = FALSE)
+}
+
+## Gaussian latent Heywood / near-zero uniqueness screen (Refs #2289).
+## Evaluates each eligible rank-deficient latent tier ("unit" / "unit_obs") on
+## Gaussian traits (family_id == 0L). A trait is flagged when its uniqueness
+## share psi_j / (lambda_j'lambda_j + psi_j + sigma_eps^2) < uniqueness_thresh
+## (or sigma_eps^2 / (lambda_j'lambda_j + sigma_eps^2) when unique = FALSE).
+.gllvmTMB_heywood_uniqueness_tiers <- function(
+  object,
+  uniqueness_thresh = 1e-3
+) {
+  rep <- object$report
+  if (is.null(rep)) return(list())
+  fids <- as.integer(object$tmb_data$family_id_vec %||% integer(0L))
+  tids <- as.integer(object$tmb_data$trait_id %||% integer(0L))
+  if (!length(fids) || length(tids) != length(fids)) return(list())
+  trait_names <- .gllvmTMB_trait_names(object)
+  use <- object$use %||% list()
+
+  tiers <- list(
+    list(
+      code = "B",
+      level = "unit",
+      rr = isTRUE(use$rr_B),
+      dep = isTRUE(use$dep_B),
+      diag = isTRUE(use$diag_B),
+      lam_name = "Lambda_B",
+      sd_name = "sd_B",
+      skip_name = "diag_B_skip"
+    ),
+    list(
+      code = "W",
+      level = "unit_obs",
+      rr = isTRUE(use$rr_W),
+      dep = isTRUE(use$dep_W),
+      diag = isTRUE(use$diag_W),
+      lam_name = "Lambda_W",
+      sd_name = "sd_W",
+      skip_name = "diag_W_skip"
+    )
+  )
+
+  out <- list()
+  for (sp in tiers) {
+    if (!sp$rr || sp$dep) next
+    Lam <- rep[[sp$lam_name]]
+    if (is.null(Lam)) next
+    Lam <- as.matrix(Lam)
+    n_tr <- nrow(Lam)
+    if (n_tr < 2L || ncol(Lam) < 1L || ncol(Lam) >= n_tr) next
+
+    gauss_idx <- integer(0L)
+    for (t in seq_len(n_tr)) {
+      fams_t <- unique(fids[tids == (t - 1L)])
+      if (length(fams_t) == 1L && identical(fams_t, 0L)) {
+        gauss_idx <- c(gauss_idx, t)
+      }
+    }
+    if (!length(gauss_idx)) next
+
+    eps_below_tier <- identical(sp$code, "B") &&
+      (isTRUE(use$rr_W) || isTRUE(use$diag_W))
+    eps_var <- NA_real_
+    if (!eps_below_tier) {
+      known_eps <- object$known_sigma_eps
+      has_known_eps <- is.numeric(known_eps) &&
+        length(known_eps) == 1L &&
+        is.finite(known_eps) &&
+        known_eps > 0
+      if (!.gllvmTMB_sigma_eps_mapped_off(object) || has_known_eps) {
+        sigma_eps <- as.numeric(rep$sigma_eps %||% numeric(0L))
+        if (!length(sigma_eps)) {
+          par <- object$opt$par %||% numeric(0L)
+          idx <- which(names(par) == "log_sigma_eps")
+          if (length(idx)) sigma_eps <- exp(unname(par[idx]))
+        }
+        if (!length(sigma_eps) && has_known_eps) {
+          sigma_eps <- known_eps
+        }
+        if (length(sigma_eps) && is.finite(sigma_eps[[1L]]) &&
+            sigma_eps[[1L]] >= 0) {
+          eps_var <- sigma_eps[[1L]]^2
+        }
+      }
+    }
+
+    if (sp$diag) {
+      sd_vec <- as.numeric(rep[[sp$sd_name]] %||% numeric(0L))
+      if (length(sd_vec) < n_tr) next
+      skip <- object$tmb_data[[sp$skip_name]]
+      if (!is.null(skip) && length(skip) == n_tr) {
+        gauss_idx <- gauss_idx[skip[gauss_idx] != 1L]
+      }
+      if (!length(gauss_idx)) next
+      uniq_var <- sd_vec^2
+      extra_eps <- if (is.finite(eps_var)) eps_var else 0
+    } else {
+      if (eps_below_tier || !is.finite(eps_var)) next
+      uniq_var <- rep(eps_var, n_tr)
+      extra_eps <- 0
+    }
+
+    shared_var <- rowSums(Lam^2)
+    s <- shared_var[gauss_idx]
+    u <- uniq_var[gauss_idx]
+    tot <- s + u + extra_eps
+    ok <- is.finite(s) & is.finite(u) & s > 0 & tot > 0
+    if (!any(ok)) next
+    gauss_idx <- gauss_idx[ok]
+    s <- s[ok]
+    u <- u[ok]
+    tot <- tot[ok]
+    uniqueness <- u / tot
+    communality <- s / tot
+    labels <- vapply(
+      gauss_idx,
+      function(t) .gllvmTMB_trait_label(trait_names, t),
+      character(1L)
+    )
+    flagged <- uniqueness < uniqueness_thresh
+    out[[length(out) + 1L]] <- list(
+      level = sp$level,
+      diag_used = sp$diag,
+      traits = labels,
+      communality = stats::setNames(communality, labels),
+      uniqueness = stats::setNames(uniqueness, labels),
+      flagged = stats::setNames(flagged, labels)
+    )
+  }
+  out
+}
+
+.gllvmTMB_heywood_uniqueness_params <- function(
+  object,
+  uniqueness_thresh = 1e-3
+) {
+  tiers <- .gllvmTMB_heywood_uniqueness_tiers(
+    object,
+    uniqueness_thresh = uniqueness_thresh
+  )
+  out <- character(0L)
+  for (tr in tiers) {
+    bad <- tr$traits[tr$flagged]
+    if (length(bad) > 0L) {
+      out <- c(out, paste0("uniqueness_", tr$level, "_", bad))
+    }
+  }
+  if (!length(out)) return(NULL)
+  data.frame(
+    name = out,
+    kind = "heywood_uniqueness",
+    stringsAsFactors = FALSE
+  )
 }
 
 .gllvmTMB_gamma_shape_at_ceiling <- function(object, ceiling) {
@@ -868,6 +1031,50 @@
   }
   rank <- tryCatch(qr(cov_fixed, tol = tol)$rank, error = function(e) NA_integer_)
   list(rank = rank, dimension = dimension)
+}
+
+## One covariance term is a p x p matrix, so it holds at most p(p + 1)/2
+## quantities, whatever else is in the model. A term with more free parameters
+## than that has directions along which the likelihood does not change.
+## Kernel, spatial, temporal and random-slope terms are not counted. Neither is
+## a unit-level term with latent-score predictors, whose loadings also enter
+## the mean.
+.gllvmTMB_covariance_counts <- function(object) {
+  free <- names(object$opt$par)
+  count <- function(...) sum(free %in% c(...))
+  p <- object$tmb_data$n_traits
+  tiers <- list(
+    if (!isTRUE(object$use$lv_B)) {
+      list(term = "unit", loadings = "theta_rr_B", unique = "theta_diag_B")
+    },
+    list(term = "unit_obs", loadings = "theta_rr_W", unique = "theta_diag_W"),
+    list(term = "phylo", loadings = "theta_rr_phy", unique = "log_sd_phy_diag")
+  )
+  out <- list()
+  for (tier in tiers) {
+    if (is.null(tier) || count(tier$loadings) == 0L) next
+    n_par <- count(tier$loadings, tier$unique)
+    residual <- identical(tier$term, "unit") &&
+      .gllvmTMB_residual_in_unit_term(object)
+    out[[length(out) + 1L]] <- list(
+      term = tier$term,
+      parameters = n_par + if (residual) count("log_sigma_eps") else 0L,
+      limit = p * (p + 1) / 2,
+      residual = residual
+    )
+  }
+  out
+}
+
+## With one Gaussian row per trait and unit and equal weights, the residual
+## variance only adds to the diagonal of the unit-level covariance.
+.gllvmTMB_residual_in_unit_term <- function(object) {
+  dat <- object$tmb_data
+  weights <- dat$weights_i
+  all(dat$family_id_vec == 0L) &&
+    !isTRUE(object$use$equalto) &&
+    (is.null(weights) || length(unique(as.numeric(weights))) <= 1L) &&
+    !anyDuplicated(paste(dat$trait_id, dat$site_id))
 }
 
 .gllvmTMB_report_matrix <- function(object, name) {
@@ -1460,12 +1667,11 @@
   trait_names <- .gllvmTMB_trait_names(object)
   ids <- which(is_mn)
   labels <- vapply(
-    ids, function(id) .gllvmTMB_trait_label(trait_names, id), character(1)
+    seq_along(mnK), function(id) .gllvmTMB_trait_label(trait_names, id), character(1)
   )
-  ## Group K-1 contrast pseudo-traits into one response's block by their
-  ## shared "<base>:" prefix (expand_multinomial_response() names each
-  ## contrast "<base>:<category>").
-  block <- sub(":[^:]*$", "", labels)
+  ## Group the K-1 contrast pseudo-traits of one response into a block.
+  mn <- .multinomial_blocks(labels, tmb, object$multinomial_meta$categories)
+  block <- mn$base[match(mn$block, mn$block)][ids]
 
   ## Tiers read DIRECTLY from the report -- see roxygen Details above for why
   ## `.gllvmTMB_latent_specs()` is not used here.
@@ -1997,6 +2203,15 @@
 #' known-DGP simulations will decide when broader interval or
 #' rank-selection claims can move beyond diagnostic status.
 #'
+#' The `covariance_parameters_*` rows count the free parameters of a
+#' `latent()`, `dep()` or phylogenetic term. A covariance matrix for `p` traits
+#' has only `p(p + 1)/2` distinct entries, so a term with more parameters than
+#' that cannot be determined by any amount of data. For example, four traits
+#' with `latent(d = 2)` have 11 parameters for 10 entries. The covariance
+#' itself can still be estimated, but its split into loadings and unique
+#' variances cannot. A pass does not show that the model is well estimated.
+#' Kernel, spatial, temporal and random-slope terms are not counted.
+#'
 #' For a Gaussian fit whose only random effect is one
 #' `spatial_indep()` field, the `spatial_no_field_plateau` row
 #' is `"FAIL"` when the range and field scales never left their starting
@@ -2015,6 +2230,16 @@
 #' `convergence_status = "boundary"`. A collapsed range means the spatial
 #' field is effectively independent noise at the observed locations; check
 #' mesh resolution and whether the data support a spatial term.
+#'
+#' For an `ordinal_probit()` or `ordinal_logit()` trait whose response is a
+#' factor with unused top levels, an `ordinal_unused_top_level_<trait>` row is
+#' `"WARN"`. The fit has fewer categories than the factor declares and
+#' estimates nothing for the unused levels, which no fitted parameter can
+#' show. In wide [traits()] data, `droplevels()` on the trait's own column
+#' removes them. In long data it does so only if no other trait uses them;
+#' otherwise supply integer codes 1 to K or keep the data as they are. The row
+#' is not available for integer-coded responses, which do
+#' not say how many categories were intended.
 #'
 #' A `WARN` row, including `pdHess = FALSE`, means that Wald standard
 #' errors or curvature-based inference need more care; it is not by
@@ -2188,9 +2413,28 @@
 #'   `boundary_phi_betabinom_<trait>` warning. For the truncated NB2 and
 #'   beta-binomial this is the Poisson / binomial limit, where the extra
 #'   dispersion is no longer identified; for `nbinom1()` it is a degenerate
-#'   heavy-tailed limit. The Poisson limit of `nbinom1()` is a dispersion near
-#'   zero. It is not flagged, here or in `fit$fit_health$convergence_status`, so
-#'   check for a dispersion estimate near zero yourself.
+#'   heavy-tailed limit. The Poisson limit of `nbinom1()` is at the other end,
+#'   a dispersion near zero; see `phi_nbinom1_floor_thresh`.
+#' @param phi_nbinom1_floor_thresh Numeric scalar. An `nbinom1()` dispersion
+#'   estimate at or below this value is reported as a
+#'   `boundary_phi_nbinom1_<trait>` warning: the trait has run to the Poisson
+#'   limit, because `Var(y) = mu * (1 + phi)` and `phi` near zero leaves no
+#'   overdispersion beyond what any random effects in the model already carry.
+#'   The data themselves can still be overdispersed. The standard error of
+#'   `phi` is not usable there. Refitting that trait with `poisson()` and the
+#'   same random effects gives essentially the same fit. Default `1e-3`, a variance
+#'   within 0.1% of Poisson. In a simulation of 7200 trait fits without random
+#'   effects (50, 200 or 1000 units; true `phi` of 0, 0.1, 0.5 or 2) no fit at
+#'   or below `1e-3` gained more than 0.003 log-likelihood units over the
+#'   Poisson fit, no trait with a true `phi` of 0.5 or more was flagged at 200
+#'   or 1000 units, and every fit that gained nothing over Poisson was at or
+#'   below `1e-3`. With a latent term the random effect can take up the
+#'   overdispersion, so traits with a true `phi` of 0.5 to 2 are flagged fairly
+#'   often (in the same study, at 200 units with
+#'   `latent(d = 1, unique = FALSE)`, 28 of 60 fits of the high-mean trait at
+#'   `phi` = 0.5). `nbinom1()` is the only family whose simpler model sits at a
+#'   dispersion of zero; for the others it is the ceiling. The same value sets
+#'   `fit$fit_health$convergence_status` to `"boundary"` at fit time.
 #' @param df_student_ceiling_thresh Numeric scalar. A `student()` degrees-of-freedom
 #'   estimate at or above this value is reported as a
 #'   `boundary_df_student_<trait>` warning: the trait has run to the Gaussian
@@ -2274,6 +2518,7 @@ check_gllvmTMB <- function(
   phi_gamma_ceiling_thresh = 1e8,
   phi_truncnb2_ceiling_thresh = 1e4,
   phi_nbinom1_ceiling_thresh = 1e4,
+  phi_nbinom1_floor_thresh = 1e-3,
   df_student_ceiling_thresh = 1e3,
   phi_betabinom_ceiling_thresh = 1e4,
   laplace_accuracy = TRUE,
@@ -2436,6 +2681,31 @@ check_gllvmTMB <- function(
     )
   )
 
+  for (tier in if (is_mspl) list() else .gllvmTMB_covariance_counts(object)) {
+    too_many <- tier$parameters > tier$limit
+    rows <- c(rows, list(.gllvmTMB_check_row(
+      paste0("covariance_parameters_", tier$term),
+      if (too_many) "WARN" else "PASS",
+      tier$parameters,
+      paste0("<= ", tier$limit),
+      paste0(
+        "free parameters of this covariance term",
+        if (tier$residual) " and the residual variance", ", against the ",
+        "number of distinct entries in its trait-by-trait covariance matrix",
+        if (too_many) {
+          "; different values of these parameters fit the data equally well"
+        }
+      ),
+      if (!too_many) {
+        "none needed; this count alone does not show that every parameter is well estimated"
+      } else if (tier$residual) {
+        "do not interpret the loadings, unique variances or residual variance separately; lower d, use unique = FALSE, or measure units more than once"
+      } else {
+        "do not interpret the loadings or unique variances separately; lower d, use unique = FALSE, or add traits"
+      }
+    )))
+  }
+
   if (isTRUE(health$premature_termination)) {
     rows <- c(rows, list(.gllvmTMB_check_row(
       "premature_termination",
@@ -2552,6 +2822,13 @@ check_gllvmTMB <- function(
   ## Same restart rule: a collapsed spatial range is a check-time flag only.
   if (!is.null(.gllvmTMB_spatial_range_collapse_params(object))) {
     flags <- c(flags, "boundary_kappa_spde")
+  }
+  heywood_tiers <- .gllvmTMB_heywood_uniqueness_tiers(object)
+  for (tr in heywood_tiers) {
+    bad <- tr$traits[tr$flagged]
+    if (length(bad) > 0L) {
+      flags <- c(flags, paste0("heywood_uniqueness_", tr$level, "_", bad))
+    }
   }
   if (length(flags) == 0L) {
     rows <- c(
@@ -2716,6 +2993,22 @@ check_gllvmTMB <- function(
   if (!is.null(ordinal_row)) {
     rows <- c(rows, list(ordinal_row))
   }
+  ## Unused top level of a factor response (refs #1397). The fit has fewer
+  ## categories than the response declares; no fitted parameter shows it, so
+  ## the row reads what the fit recorded at fit time.
+  unused_top <- object$ordinal_unused_top
+  if (is.data.frame(unused_top)) {
+    for (i in seq_len(nrow(unused_top))) {
+      rows <- c(rows, list(.gllvmTMB_check_row(
+        paste0("ordinal_unused_top_level_", unused_top$trait[[i]]),
+        "WARN",
+        paste0("unused: ", unused_top$unused[[i]], "; fitted K = ", unused_top$K[[i]]),
+        "every level observed",
+        "the response factor has top levels with no observations for this trait, so the fit has fewer categories than the factor declares and estimates nothing for them",
+        "remove the unused levels with droplevels() on the trait's own column (wide data) or, if no other trait uses them, on the response (long data); otherwise supply integer codes 1 to K, or keep the data as they are; report that the top category was not observed; ignore this row if the trait has fewer categories by design"
+      )))
+    }
+  }
 
   psi_specs <- c(
     unit = "sd_B",
@@ -2775,6 +3068,52 @@ check_gllvmTMB <- function(
         "check whether the trait-specific component is intentionally mapped off, boundary-pinned, or redundant"
       ))
     )
+  }
+
+  ## Gaussian latent Heywood / near-zero uniqueness rows (Refs #2289).
+  for (tr in heywood_tiers) {
+    bad <- tr$traits[tr$flagged]
+    min_u <- min(tr$uniqueness)
+    max_c2 <- max(tr$communality)
+    if (length(bad) > 0L) {
+      rows <- c(
+        rows,
+        list(.gllvmTMB_check_row(
+          paste0("heywood_uniqueness_", tr$level),
+          "WARN",
+          sprintf("%s (%s)", .gllvmTMB_fmt_num(min_u, digits = 4L),
+                  paste(bad, collapse = ", ")),
+          ">= 0.001 (communality <= 0.999)",
+          sprintf(
+            paste0(
+              "Heywood / near-zero uniqueness at %s level for Gaussian trait(s): %s ",
+              "(min uniqueness = %s, max communality = %.5f); the latent factor ",
+              "absorbs nearly all variance of those trait(s)"
+            ),
+            tr$level,
+            paste(bad, collapse = ", "),
+            .gllvmTMB_fmt_num(min_u, digits = 4L),
+            max_c2
+          ),
+          "standardise or transform mixed-scale traits, refit with latent(..., unique = TRUE) for per-trait uniqueness, or reduce latent rank d"
+        ))
+      )
+    } else {
+      rows <- c(
+        rows,
+        list(.gllvmTMB_check_row(
+          paste0("heywood_uniqueness_", tr$level),
+          "PASS",
+          .gllvmTMB_fmt_num(min_u, digits = 4L),
+          ">= 0.001 (communality <= 0.999)",
+          sprintf(
+            "minimum Gaussian latent uniqueness at %s level (no Heywood boundary detected)",
+            tr$level
+          ),
+          "none"
+        ))
+      )
+    }
   }
 
   sigma_eps <- as.numeric(object$report$sigma_eps %||% numeric(0L))
@@ -2939,9 +3278,12 @@ check_gllvmTMB <- function(
     list(
       fid = 15L, report = "phi_nbinom1", prefix = "boundary_phi_nbinom1_",
       thresh = phi_nbinom1_ceiling_thresh,
+      floor = phi_nbinom1_floor_thresh,
       what = "NB1 dispersion (phi)",
       limit = "a degenerate heavy-tailed limit (NB size mu / phi -> 0)",
-      action = "if phi is at the ceiling, the NB1 variance Var(y) = mu * (1 + phi) is not identified for this trait; consider nbinom2(), or check for outliers and a misspecified mean"
+      floor_limit = "the Poisson limit (phi -> 0)",
+      action = "if phi is at the ceiling, the NB1 variance Var(y) = mu * (1 + phi) is not identified for this trait; consider nbinom2(), or check for outliers and a misspecified mean",
+      floor_action = "phi is at zero: this trait shows no overdispersion beyond what any random effects in the model already carry; refitting it with poisson() and the same random effects gives essentially the same fit; do not read the standard error of phi"
     ),
     list(
       fid = 9L, report = "df_student", prefix = "boundary_df_student_",
@@ -2967,20 +3309,26 @@ check_gllvmTMB <- function(
       for (t in traits) {
         v_t <- vals[t + 1L]
         at_ceiling <- !is.finite(v_t) || v_t >= sp$thresh
+        ## Lower limit, only where the spec has one (nbinom1: phi -> 0 is
+        ## Poisson).
+        at_floor <- !at_ceiling && !is.null(sp$floor) && v_t <= sp$floor
         rows <- c(rows, list(.gllvmTMB_check_row(
           paste0(sp$prefix, .gllvmTMB_trait_label(trait_names_ceil, t + 1L)),
-          if (at_ceiling) "WARN" else "PASS",
+          if (at_ceiling || at_floor) "WARN" else "PASS",
           .gllvmTMB_fmt_num(v_t, digits = 4L),
-          sp$thresh,
+          if (at_floor) sp$floor else sp$thresh,
           if (!is.finite(v_t)) {
             paste(sp$what, "is not finite")
           } else if (at_ceiling) {
             paste0(sp$what, " has run to the numerical ceiling: the fit is indistinguishable from ",
                    sp$limit, " for this trait")
+          } else if (at_floor) {
+            paste0(sp$what, " has run to zero: the fit is indistinguishable from ",
+                   sp$floor_limit, " for this trait")
           } else {
             paste(sp$what, "is within the sane range")
           },
-          sp$action
+          if (at_floor) sp$floor_action else sp$action
         )))
       }
     }
@@ -3011,7 +3359,7 @@ check_gllvmTMB <- function(
       paste(vapply(rows[phi_idx], function(r) r$component[[1L]], character(1L)),
             collapse = ", "),
       "none",
-      "a dispersion parameter has run to its numerical ceiling (see the boundary_phi_* rows)",
+      "a dispersion parameter has run to its numerical limit (see the boundary_phi_* rows)",
       "see the boundary_phi_* rows for the per-trait action; the dispersion is not identified for those traits at this sample size"
     )
   }
@@ -3210,12 +3558,10 @@ gllvmTMB_diagnose <- function(
   ## ---- Pillar 3: biological summaries ------------------------------
   ## Same scale as the communalities and the extract_Sigma() defaults: the
   ## per-trait link residual is included on non-Gaussian fits (#1586). The
-  ## advisory message that says so is only shown in the verbose report.
-  quiet <- function(expr) {
-    if (verbose) expr else suppressMessages(expr)
-  }
+  ## advisory message that says so is shown once per call in the verbose report
+  ## (deduplicated like summary(); Refs #2289).
   legacy_payload <- function(level) {
-    out <- quiet(extract_Sigma(object, level = level))
+    out <- extract_Sigma(object, level = level)
     if (is.null(out)) {
       return(NULL)
     }
@@ -3225,20 +3571,30 @@ gllvmTMB_diagnose <- function(
       c(paste0("Sigma_", suffix), paste0("R_", suffix))
     )
   }
-  out_Sigma_B <- tryCatch(legacy_payload("unit"), error = function(e) NULL)
-  out_Sigma_W <- tryCatch(legacy_payload("unit_obs"), error = function(e) NULL)
-  ICC_site <- tryCatch(
-    quiet(extract_ICC_site(object)),
-    error = function(e) NULL
-  )
-  comm_B <- tryCatch(
-    quiet(extract_communality(object, "unit")),
-    error = function(e) NULL
-  )
-  comm_W <- tryCatch(
-    quiet(extract_communality(object, "unit_obs")),
-    error = function(e) NULL
-  )
+  pillar3_eval <- function() {
+    list(
+      out_Sigma_B = tryCatch(legacy_payload("unit"), error = function(e) NULL),
+      out_Sigma_W = tryCatch(legacy_payload("unit_obs"), error = function(e) NULL),
+      ICC_site = tryCatch(extract_ICC_site(object), error = function(e) NULL),
+      comm_B = tryCatch(extract_communality(object, "unit"), error = function(e) NULL),
+      comm_W = tryCatch(extract_communality(object, "unit_obs"), error = function(e) NULL)
+    )
+  }
+  p3 <- NULL
+  if (verbose) {
+    .summary_unique_messages({
+      p3 <- pillar3_eval()
+    })
+  } else {
+    suppressMessages({
+      p3 <- pillar3_eval()
+    })
+  }
+  out_Sigma_B <- p3$out_Sigma_B
+  out_Sigma_W <- p3$out_Sigma_W
+  ICC_site <- p3$ICC_site
+  comm_B <- p3$comm_B
+  comm_W <- p3$comm_W
 
   if (verbose) {
     cli::cli_h2("3. Biological summaries")
@@ -3316,7 +3672,8 @@ gllvmTMB_diagnose <- function(
       hints,
       paste(
         "Optimiser did NOT converge.",
-        "Try `gllvmTMBcontrol(n_init = 5, optimizer = \"optim\",",
+        sprintf("Try `gllvmTMBcontrol(n_init = %d, optimizer = \"optim\",",
+                .gllvmTMB_more_starts(object$restart_history)),
         "optArgs = list(method = \"BFGS\"))`, more starts with modest",
         "jitter, or `start_method = list(method = \"indep\")`",
         "for simpler-model warm starts."
@@ -3354,7 +3711,8 @@ gllvmTMB_diagnose <- function(
           gradient_thresh
         ),
         "Optimum may not be tight; try multiple starts via",
-        "`gllvmTMBcontrol(n_init = 5)` or rescale predictors."
+        sprintf("`gllvmTMBcontrol(n_init = %d)` or rescale predictors.",
+                .gllvmTMB_more_starts(object$restart_history))
       )
     )
   }
@@ -3409,7 +3767,8 @@ gllvmTMB_diagnose <- function(
   chk_warn <- chk[
     chk$status == "WARN" &
       (chk$component == "boundary_flags" |
-        grepl("^near_zero_psi_", chk$component)),
+        grepl("^near_zero_psi_", chk$component) |
+        grepl("^heywood_uniqueness_", chk$component)),
     ,
     drop = FALSE
   ]
@@ -3440,7 +3799,7 @@ gllvmTMB_diagnose <- function(
       cli::cli_inform(c("v" = "Nothing flagged. Fit looks healthy."))
     } else {
       for (h in hints) {
-        cli::cli_inform(c("*" = h))
+        cli::cli_inform(c("*" = .gllvmTMB_cli_escape(h)))
       }
     }
   }

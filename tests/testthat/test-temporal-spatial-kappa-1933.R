@@ -107,3 +107,48 @@ test_that("a healthy spatial_indep fit keeps a usable range and stays converged"
   chk <- check_gllvmTMB(fit, laplace_accuracy = FALSE)
   expect_identical(chk$status[chk$component == "spatial_range_collapse"], "PASS")
 })
+
+test_that("spatial random-slope fields are not screened for range collapse", {
+  skip_if_not_installed("TMB")
+  skip_if_not_installed("fmesher")
+  skip_on_cran()
+  dat <- read.csv(test_path("fixtures", "spatial-plateau.csv"))
+  dat$site <- factor(dat$site)
+  dat$trait <- factor(dat$trait)
+  set.seed(1933)
+  dat$x_cov <- rnorm(nlevels(dat$site))[as.integer(dat$site)]
+  mesh <- make_mesh(dat, c("x", "y"), cutoff = 0.1)
+  fit <- suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + spatial_indep(1 + x_cov | coords),
+    data = dat, unit = "site", mesh = mesh, family = gaussian(),
+    control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+  ))
+  expect_false(isTRUE(fit$use$spde))
+  expect_false("kappa_spde" %in% fit$fit_health$boundary_params$name)
+  chk <- check_gllvmTMB(fit, laplace_accuracy = FALSE)
+  expect_false("spatial_range_collapse" %in% chk$component)
+})
+
+test_that("check_gllvmTMB help limits the range screen to intercept-only fields", {
+  for (path in list(
+    gllvmTMB_pkg_file("man", "check_gllvmTMB.Rd"),
+    gllvmTMB_pkg_file("R", "diagnose.R")
+  )) {
+    skip_if_not(!is.na(path) && file.exists(path), "package source not found")
+    text <- paste(readLines(path, warn = FALSE), collapse = " ")
+    text <- gsub("[[:space:]]+", " ", gsub("#'", " ", text, fixed = TRUE))
+    expect_match(text, "For a fit with an intercept-only spatial field", fixed = TRUE)
+    expect_match(text, "random slopes are not screened", fixed = TRUE)
+    expect_false(grepl("For any fit with an SPDE spatial term", text, fixed = TRUE))
+  }
+})
+
+test_that("NEWS records the intercept-only spatial range boundary rule", {
+  path <- gllvmTMB_pkg_file("NEWS.md")
+  skip_if_not(!is.na(path) && file.exists(path), "package source not found")
+  news <- readLines(path, warn = FALSE)
+  entry <- grep("spatial_range_collapse", news, fixed = TRUE, value = TRUE)
+  expect_length(entry, 1L)
+  expect_match(entry, "intercept-only spatial field", fixed = TRUE)
+  expect_match(entry, "convergence_status = \"boundary\"", fixed = TRUE)
+})

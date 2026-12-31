@@ -3193,6 +3193,9 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   and do not change `n_init`. Agreement among the original default
 #'   restarts is still not proof of the best optimum; compare
 #'   `restart_history` and, if needed, raise `n_init`.
+#'   An extra start replaces an ordinary one only when it lowers the
+#'   objective by more than 1e-6 of its size; on a tie the ordinary fit,
+#'   and its health status, are returned.
 #'   Set `second_term_starts = FALSE` to skip the extra starts.
 #'
 #'   These extra starts are for Gaussian fits only. For `nbinom2()` fits,

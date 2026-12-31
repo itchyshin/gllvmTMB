@@ -9868,11 +9868,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ## #1331: no later restart (svd or jitter) displaces a converged fit
     ## with a non-converged one: on zero-inflated data (#1330) a
     ## non-converged stop can sit at a LOWER objective because it is a
-    ## Laplace artefact, not a better optimum. The svd start also replaces an
-    ## earlier restart only on a material improvement, so a tie (the same
-    ## optimum reached from both starts) keeps the default start's fit
-    ## exactly.
-    improve_tol <- if (identical(start_labels[i], "svd")) {
+    ## Laplace artefact, not a better optimum. The svd start and the #2293
+    ## extra starts also replace an earlier restart only on a material
+    ## improvement, so a tie (the same optimum reached from two starts) keeps
+    ## the earlier start's fit exactly. Without this an extra start could win
+    ## by 1e-8 further along a flat direction, where the Hessian is no longer
+    ## positive definite.
+    improve_tol <- if (start_labels[i] %in% c("svd", extra_start_labels)) {
       1e-6 * max(1, abs(best_obj[is.finite(best_obj)]))
     } else 0
     converged_blocked <- !is.null(best_opt) &&

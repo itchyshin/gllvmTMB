@@ -774,10 +774,13 @@
   par
 }
 
-## When a unique_k start wins, a non-finite unique variance or a Hessian
-## that is not positive definite is reported through the existing
-## boundary / Heywood fields. No new status is introduced.
-.gllvmTMB_unique_start_boundary_check <- function(fit) {
+## When a unique_k start wins, its trait's unit uniqueness is reported through
+## the existing boundary / Heywood fields if it is non-finite or near zero, on
+## the same share scale and cut-off as `.gllvmTMB_heywood_uniqueness_tiers()`.
+## A Hessian that is not positive definite says nothing about which parameter
+## is flat, so it does not flag the uniqueness. No new status is introduced.
+.gllvmTMB_unique_start_boundary_check <- function(fit,
+                                                  uniqueness_thresh = 1e-3) {
   hist <- fit$restart_history
   if (is.null(hist) || !nrow(hist) || !"selected" %in% names(hist) ||
       !any(hist$selected)) {
@@ -794,16 +797,12 @@
   } else {
     NA_real_
   }
-  pd <- fit$fit_health$pd_hessian
-  if (is.na(pd)) {
-    pd <- tryCatch({
-      H <- stats::optimHess(fit$opt$par, fn = fit$tmb_obj$fn, gr = fit$tmb_obj$gr)
-      ev <- eigen((H + t(H)) / 2, symmetric = TRUE, only.values = TRUE)$values
-      cutoff <- sqrt(.Machine$double.eps) * max(1, max(abs(ev), na.rm = TRUE))
-      all(is.finite(ev)) && min(ev) > cutoff
-    }, error = function(e) FALSE)
-  }
-  if (isTRUE(is.finite(psi_k)) && isTRUE(pd)) {
+  Lambda <- fit$report$Lambda_B
+  shared_k <- if (!is.null(Lambda)) sum(as.matrix(Lambda)[k, ]^2) else 0
+  eps <- as.numeric(fit$report$sigma_eps %||% numeric(0))
+  eps2 <- if (length(eps) && is.finite(eps[[1L]])) eps[[1L]]^2 else 0
+  share <- psi_k / (shared_k + psi_k + eps2)
+  if (isTRUE(share >= uniqueness_thresh)) {
     return(fit)
   }
   trait_names <- .gllvmTMB_trait_names(fit)

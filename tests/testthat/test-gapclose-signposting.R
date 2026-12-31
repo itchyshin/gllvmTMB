@@ -7,8 +7,8 @@
 ##     named `phylo_slope()`/`animal_slope()` for ANY non-trait grouping,
 ##     including ordinary columns (`site`) that have no relatedness
 ##     structure -- a route that REFUSES. Current contract: trait RHS ->
-##     response-column slope grammar (`slope()`/`phylo_slope()`/
-##     `animal_slope()`); single-slope non-trait, non-spatial RHS ->
+##     response-column coefficient helpers (`column_coef()`/`phylo_coef()`/
+##     `animal_coef()`, #1277); single-slope non-trait, non-spatial RHS ->
 ##     `latent()`/`unique()`'s own augmented random-regression engine
 ##     (verified fitting); more than one slope covariate, or a spatial
 ##     keyword's non-trait RHS -> no supported single-term route, stated
@@ -39,18 +39,18 @@
 
 ## ---- (a) .assert_no_augmented_lhs: trait-RHS branch -------------------
 
-test_that("indep(1 + x | trait) redirects to the response-column slope grammar", {
+test_that("indep(1 + x | trait) redirects to the response-column coefficient helpers", {
   expect_snapshot(
     error = TRUE,
     gllvmTMB:::desugar_brms_sugar(value ~ 0 + trait + indep(1 + x | trait))
   )
 })
 
-test_that("phylo_slope(x | trait, tree = tree) -- the named route -- fits", {
+test_that("phylo_coef(0 + x | trait, tree = tree, rho = 1) -- the named route -- fits", {
   fx <- .gapclose_signposting_fixture()
   tree_trait <- fx$tree_trait
   fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
-    value ~ 0 + trait + phylo_slope(x | trait, tree = tree_trait),
+    value ~ 0 + trait + phylo_coef(0 + x | trait, tree = tree_trait, rho = 1),
     data = fx$data, unit = "site"
   )))
   expect_equal(fit$opt$convergence, 0L)
@@ -114,7 +114,7 @@ test_that("spatial_dep(1 + x1 + x2 | coords) says so plainly, names no phylo/ani
 
 ## ---- (a) phylo_indep's own augmented-LHS check: trait-RHS branch ------
 
-test_that("phylo_indep(0 + trait + trait:x | trait) redirects to the response-column slope grammar", {
+test_that("phylo_indep(0 + trait + trait:x | trait) redirects to the response-column coefficient helpers", {
   expect_snapshot(
     error = TRUE,
     gllvmTMB:::desugar_brms_sugar(

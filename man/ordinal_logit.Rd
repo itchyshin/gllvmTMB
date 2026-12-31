@@ -62,15 +62,28 @@ cross-engine note on \code{\link[=ordinal_probit]{ordinal_probit()}}).
 The per-cell log-probability is floored at \code{log(1e-300)} only to avoid
 \code{-Inf} from underflow; this does not change fits in the ordinary range.
 
-\strong{Known limitation — unobserved top category.} For each ordinal trait the
-engine sets K from the largest observed integer response (masked rows do
-not count). If the highest category in your coding never appears, the fit
-uses a smaller K without a fit-time warning. Empty \emph{intermediate} categories
-are warned at fit time instead. Before fitting, merge an unused top level
-into a neighbour or recode to consecutive integers \code{1..K} so every level
-you intend to model has at least one observation.
-The \code{boundary_ordinal_cutpoint} flag in \code{\link[=check_gllvmTMB]{check_gllvmTMB()}} covers a collapsed
-intermediate cutpoint only, so it does not catch an unused top level either.
+\strong{Order of the categories.} The categories of a factor response are its
+\code{levels()}, in that order, for ordered and unordered factors alike. In wide
+\code{\link[=traits]{traits()}} data each trait uses the levels of its own column. In long data
+all traits share one response column, so its \code{levels()} must be in the right
+order for every trait; combining factors with different levels (for example
+with \code{\link[=c]{c()}} or \code{pivot_longer()}) can change the order, so check it with
+\code{levels()}. Text that is not made of numbers has no known order and stops
+with an error.
+
+\strong{Unobserved top category.} For each ordinal trait the engine sets K from
+the largest observed response (masked rows do not count). If the highest
+category in your coding never appears, the fit uses a smaller K and
+estimates nothing for that category. When the response is a factor, the fit
+warns (class \code{gllvmTMB_ordinal_unused_top_level}) and names the unused top
+levels, and \code{\link[=check_gllvmTMB]{check_gllvmTMB()}} shows an \verb{ordinal_unused_top_level_<trait>}
+row. Integer codes do not say how many categories were intended, so for an
+integer response the smaller K is used without a warning: this remains a
+known limitation. Empty \emph{intermediate} categories are warned at fit time for
+both. Before fitting, merge an unused top level into a neighbour or recode
+to consecutive integers \code{1..K} so every level you intend to model has at
+least one observation. The \code{boundary_ordinal_cutpoint} flag in
+\code{\link[=check_gllvmTMB]{check_gllvmTMB()}} covers a collapsed intermediate cutpoint only.
 }
 \examples{
 ordinal_logit()

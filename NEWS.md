@@ -2,6 +2,8 @@
 
 * Gaussian maximum-likelihood fits that have ordinary unique variances and a second covariance term now also try a split SVD start and up to five unique-SD starts. Each unique-SD start sets one trait's unique SD to that trait's response SD times `exp(-6)`. The five traits are those with the smallest uniqueness share after the ordinary starts. These extra starts do not change `n_init`. `gllvmTMBcontrol(second_term_starts = FALSE)` keeps the previous starts (refs #2293).
 
+* **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
+
 * `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).
 * Parametric bootstrap refits (`bootstrap_Sigma()` and loading CIs) now stop with a clear message on right-censored `censored_poisson()` fits instead of refitting uncensored draws (refs #2177).
 * `gllvmTMB_wide()` now accepts a uniform non-`NA` weight matrix when the wide response matrix contains `NA` entries (refs #2133).

@@ -114,7 +114,7 @@ test_that("#1924 a single fixed effect, named b_fix, is withheld too", {
   withr::local_options(gllvmTMB.quiet_grammar_notes = TRUE, lifecycle_verbosity = "quiet")
   set.seed(1924)
   d <- data.frame(unit = factor(1:40), trait = factor("a"), value = stats::rnorm(40))
-  fit <- suppressMessages(gllvmTMB(value ~ 0 + trait, data = d, unit = "unit"))
+  fit <- suppressMessages(gllvmTMB(value ~ 1, data = d, unit = "unit"))
   expect_true("b_fix" %in% profile_targets(fit)$parm)
   ## Mark the only coefficient as below the fit; this checks the label mapping.
   testthat::local_mocked_bindings(

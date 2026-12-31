@@ -19,3 +19,22 @@ test_that("two-tier gaussian oracle gap at k = 5000 (refs #872 diagnostic)", {
   expect_lt(probe$rel_par_dist, 0.05)
   expect_lt(probe$max_grad_oracle, 1e-3)
 })
+
+test_that("the two-tier polish leaves good fits and collapsed SDs alone (refs #872)", {
+  ## A quadratic in b plus a standard deviation that has collapsed to zero.
+  obj <- list(
+    fn = function(p) (p[[1L]] - 100)^2 / 200 + exp(2 * p[[2L]]),
+    gr = function(p) c((p[[1L]] - 100) / 100, 2 * exp(2 * p[[2L]]))
+  )
+  ## Far from the optimum: the coefficient moves, the collapsed log SD does not.
+  out <- gllvmTMB:::.gllvmTMB_newton_polish(obj, c(b_fix = 60, theta_diag_B = -6))
+  expect_equal(out$par[["b_fix"]], 100, tolerance = 1e-4)
+  expect_identical(out$par[["theta_diag_B"]], -6)
+  ## Scaled gradient below the limit, and predicted gain below the limit.
+  expect_null(gllvmTMB:::.gllvmTMB_newton_polish(
+    obj, c(b_fix = 99.99, theta_diag_B = -6)
+  ))
+  expect_null(gllvmTMB:::.gllvmTMB_newton_polish(
+    obj, c(b_fix = 99.9, theta_diag_B = -6)
+  ))
+})

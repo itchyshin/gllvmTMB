@@ -11844,9 +11844,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
   ## Two-tier fits (a between-unit and a within-unit block) can sit on a
   ## surface so flat that nlminb stops with a small relative change while the
-  ## absolute gradient still buys a real drop in the objective (#872). Polish
-  ## with Newton steps on the same objective; keep the result only when the
-  ## objective is strictly lower and the gradient is no larger. The optimiser's
+  ## gradient still buys a real drop in the objective (#872). Polish with Newton
+  ## steps on the same objective, only when the fit is clearly short (see
+  ## .gllvmTMB_newton_polish); keep the result only when the objective is
+  ## strictly lower and the gradient is no larger. The optimiser's
   ## convergence code is left as it was: collation alone can turn the same
   ## stop into code 0 or code 1, so the code does not gate the polish.
   two_tier <- (isTRUE(use_rr_B) || isTRUE(use_diag_B)) &&
@@ -12224,32 +12225,58 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   raw
 }
 
-## Damped Newton iterations for a fit whose absolute gradient is
-## still above `gradient_tol` (#872). Returns NULL unless the final point has a
-## strictly lower objective and a gradient no larger than the starting one.
-.gllvmTMB_newton_polish <- function(obj, par, gradient_tol = 1e-4,
-                                    max_iter = 5L) {
+## Damped Newton iterations for a two-tier fit that stopped short (#872).
+## Two tests must both pass before the fit moves, so that ordinary fits are
+## returned exactly as the optimiser left them:
+## 1. the scaled gradient, max(|g| * max(1, |par|)), is above
+##    `scaled_gradient_tol`. A plain gradient limit does not work: on a
+##    large-scale response the coefficients are large and their gradients tiny.
+## 2. the gain predicted by the first Newton step, g' H^-1 g / 2, is above
+##    `gain_tol` log-likelihood units.
+## A collapsed standard deviation is never stepped. Returns NULL unless the
+## final point has a strictly lower objective and a gradient no larger than the
+## starting one.
+.gllvmTMB_newton_polish <- function(obj, par, scaled_gradient_tol = 0.05,
+                                    gain_tol = 1e-3, max_iter = 5L) {
+  objective_at <- function(p) {
+    tryCatch(suppressWarnings(as.numeric(obj$fn(p))[1L]),
+             error = function(e) NA_real_)
+  }
   evaluate <- function(p) {
-    value <- tryCatch(as.numeric(obj$fn(p))[1L], error = function(e) NA_real_)
+    value <- objective_at(p)
     gradient <- tryCatch(as.numeric(obj$gr(p)), error = function(e) NA_real_)
     if (!is.finite(value) || !all(is.finite(gradient))) return(NULL)
     list(par = p, objective = value, gradient = gradient)
   }
   start <- evaluate(par)
-  if (is.null(start) || max(abs(start$gradient)) <= gradient_tol) return(NULL)
+  if (is.null(start) ||
+      max(abs(start$gradient) * pmax(1, abs(par))) <= scaled_gradient_tol) {
+    return(NULL)
+  }
+  log_sd <- grep("^(theta_diag|theta_temporal_diag|log_sd_|log_sigma)",
+                 names(par))
+  held <- logical(length(par))
   current <- start
   for (i in seq_len(max_iter)) {
-    if (max(abs(current$gradient)) <= gradient_tol) break
-    ## chol() fails on a flat or indefinite Hessian, which stops the polish.
-    ## A coordinate with a numerically zero gradient (a standard deviation
-    ## collapsed to zero) is held fixed: the objective cannot be differenced
-    ## there and moving it cannot lower it.
-    free <- which(abs(current$gradient) > 1e-8)
+    ## A standard deviation is collapsed when making it e^2 times smaller
+    ## hardly changes the objective (or cannot be evaluated). Its log then
+    ## drifts under Newton steps and inflates its standard error, so it stays
+    ## where the optimiser left it. So does any coordinate with a numerically
+    ## zero gradient.
+    for (j in log_sd[!held[log_sd]]) {
+      lower <- current$par
+      lower[j] <- lower[j] - 2
+      change <- objective_at(lower) - current$objective
+      held[j] <- !is.finite(change) || abs(change) < 1e-3
+    }
+    free <- which(!held & abs(current$gradient) > 1e-8)
+    if (length(free) == 0L) break
     move <- function(value) {
       full <- current$par
       full[free] <- value
       full
     }
+    ## chol() fails on a flat or indefinite Hessian, which stops the polish.
     step <- tryCatch({
       hessian <- stats::optimHess(
         current$par[free],
@@ -12259,6 +12286,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       as.numeric(chol2inv(chol(hessian)) %*% current$gradient[free])
     }, error = function(e) NULL)
     if (is.null(step) || !all(is.finite(step))) break
+    gain <- sum(current$gradient[free] * step) / 2
+    if (gain <= (if (i == 1L) gain_tol else 1e-6)) break
     accepted <- NULL
     for (alpha in 0.5^(0:6)) {
       candidate <- evaluate(move(current$par[free] - alpha * step))

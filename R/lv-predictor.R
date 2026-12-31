@@ -428,7 +428,7 @@ gll_prepare_lv_predictor_setup <- function(
     error = function(err) {
       cli::cli_abort(c(
         "Could not build the {.arg lv} model frame.",
-        "x" = conditionMessage(err)
+        "x" = .gllvmTMB_cli_escape(conditionMessage(err))
       ))
     }
   )
@@ -437,7 +437,7 @@ gll_prepare_lv_predictor_setup <- function(
     error = function(err) {
       cli::cli_abort(c(
         "Could not build the {.arg lv} model matrix.",
-        "x" = conditionMessage(err)
+        "x" = .gllvmTMB_cli_escape(conditionMessage(err))
       ))
     }
   )

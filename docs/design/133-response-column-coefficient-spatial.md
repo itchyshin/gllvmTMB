@@ -139,4 +139,5 @@ interval calibration, spatial-plus-IID rho mixtures, estimated spatial rho,
 multiple coefficient sources, simultaneous spatial axes, latent coefficient
 covariance, transformed/factor coefficient bases, or prediction on new
 response-column locations. `spatial_slope()` remains exported, current,
-warning-free, and non-deprecated.
+warning-free, and non-deprecated; new code uses `spatial_coef()` (#1277,
+Design 130 section 5.1).

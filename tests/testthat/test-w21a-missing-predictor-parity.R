@@ -38,15 +38,18 @@ test_that("discrete tags and family dispatch agree with the fitted models", {
   expect_mi_guidance(impute_model(x ~ z, stats::binomial("probit")), "logit")
 })
 
-test_that("standardization checks the contents of existing model objects", {
-  model <- impute_model(x ~ z)
-  model$family_type <- "ordinal"
-  expect_mi_guidance(gll_standardize_impute_model(model), "family")
-  model <- impute_model(x ~ z)
-  model$family <- stats::binomial()
-  expect_mi_guidance(gll_standardize_impute_model(model), "family")
-  expect_mi_guidance(gll_standardize_impute_model(
-    structure(1, class = "gllvmTMB_impute_model")), "impute")
+test_that("standardization refuses only unusable or misread model objects", {
+  for (bad in list(1, list(), list(family_type = "gaussian"))) {
+    expect_mi_guidance(gll_standardize_impute_model(
+      structure(bad, class = "gllvmTMB_impute_model")), "impute")
+  }
+  ## A binomial family with no family type would be fitted as Gaussian.
+  for (family in list(stats::binomial(), stats::binomial("probit"))) {
+    model <- impute_model(x ~ z)
+    model$family <- family
+    model$family_type <- NULL
+    expect_mi_guidance(gll_standardize_impute_model(model), "binomial")
+  }
 })
 
 test_that("setup pairs exactly one additive mi term with its covariate model", {
@@ -121,12 +124,67 @@ test_that("hand-built families are still read by their family name", {
   expect_identical(gll_impute_family_type(tag), "categorical")
 })
 
-test_that("edited model objects that still agree are accepted", {
-  model <- impute_model(x ~ z)
-  model$family <- NULL
-  expect_identical(gll_standardize_impute_model(model), model)
-  model$family <- "gaussian"
-  expect_identical(gll_standardize_impute_model(model), model)
+## The fit reads `family_type` alone: "bernoulli", "ordinal" and "categorical"
+## select those models and anything else is Gaussian.
+edited_model <- function(formula = x ~ z, ...) {
+  structure(list(formula = formula, ...), class = "gllvmTMB_impute_model")
+}
+
+test_that("edited model objects are returned unchanged and read by family_type", {
+  gaussian <- stats::gaussian()
+  cases <- list(
+    list(edited_model(), NULL),
+    list(edited_model(family = gaussian), NULL),
+    list(edited_model(family_type = "gaussian"), "gaussian"),
+    list(edited_model(family = "gaussian", family_type = "gaussian"), "gaussian"),
+    list(edited_model(family = gaussian, family_type = NA_character_), NA_character_),
+    list(edited_model(family = gaussian, family_type = "Gaussian"), "Gaussian"),
+    list(edited_model(family = gaussian, family_type = c(a = "gaussian")),
+         c(a = "gaussian")),
+    list(edited_model(family = stats::Gamma(), family_type = "gaussian"), "gaussian"),
+    list(edited_model(family = categorical(), family_type = "gaussian"), "gaussian"),
+    list(edited_model(family = stats::binomial(), family_type = "gaussian"), "gaussian"),
+    list(edited_model(family = gaussian, family_type = "bernoulli"), "bernoulli"),
+    list(edited_model(family = gaussian, family_type = "ordinal"), "ordinal"),
+    list(edited_model(family = gaussian, family_type = "categorical"), "categorical"),
+    list(edited_model(family = stats::binomial("probit"), family_type = "bernoulli"),
+         "bernoulli")
+  )
+  for (case in cases) {
+    model <- case[[1L]]
+    expect_identical(gll_standardize_impute_model(model), model)
+    setup <- gll_prepare_mi_setup(quote(mi(x)), list(x = model),
+                                  miss_control(predictor = "model"))
+    expect_true(setup$enabled)
+    expect_identical(setup$family, case[[2L]])
+  }
+})
+
+test_that("model objects without a usable family type fit as Gaussian", {
+  set.seed(1)
+  n <- 40L
+  unit <- data.frame(site = factor(seq_len(n)), z = stats::rnorm(n))
+  unit$x <- 0.5 * unit$z + stats::rnorm(n)
+  data <- unit[rep(seq_len(n), each = 2L), ]
+  data$trait <- factor(rep(c("t1", "t2"), n))
+  data$y <- 0.8 * data$x + stats::rnorm(2L * n, sd = 0.4)
+  data$x[data$site %in% c(5, 14, 27)] <- NA
+  loglik <- function(model) {
+    fit <- suppressMessages(gllvmTMB(
+      y ~ 0 + trait + z + mi(x), data = data, family = stats::gaussian(),
+      impute = list(x = model), missing = miss_control(predictor = "model"),
+      control = gllvmTMBcontrol(se = FALSE)
+    ))
+    as.numeric(stats::logLik(fit))
+  }
+  expected <- loglik(x ~ z)
+  for (model in list(
+    edited_model(),
+    edited_model(family = stats::gaussian(), family_type = "Gaussian"),
+    edited_model(family = stats::binomial(), family_type = "gaussian")
+  )) {
+    expect_equal(loglik(model), expected)
+  }
 })
 
 test_that("hand-written missing lists keep the default policy", {

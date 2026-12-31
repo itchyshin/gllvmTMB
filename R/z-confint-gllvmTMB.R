@@ -1585,6 +1585,21 @@
       upper[i] <- transform_fun(link_est + z * se)
     }
   }
+  ## Same withhold as the fixed-effect Wald path, for fixed effects named
+  ## as `b_fix[k]` (#1924). `k` counts free coefficients only, so map it to
+  ## the fixed-effect row the helper reports.
+  is_bfix <- chosen$tmb_parameter %in% "b_fix"
+  if (any(is_bfix)) {
+    below <- .gllvmTMB_fixef_profile_below_fit(object, level = level)
+    row_of_k <- match(chosen$index, .gllvmTMB_b_fix_profile_which(object))
+    hit <- is_bfix & below[row_of_k] %in% TRUE &
+      is.finite(lower) & is.finite(upper)
+    if (any(hit)) {
+      lower[hit] <- NA_real_
+      upper[hit] <- NA_real_
+      .gllvmTMB_warn_wald_below_fit(chosen$parm[hit])
+    }
+  }
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
   .confint_finalize_matrix(out, level)

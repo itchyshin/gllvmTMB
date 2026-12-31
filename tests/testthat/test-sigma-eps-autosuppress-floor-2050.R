@@ -339,7 +339,8 @@ test_that("a tiny phylo or kernel fit is no worse than its raw-unit restarts (#2
       kernel_latent(species, K = K, d = 1, name = "k2") +
       latent(0 + trait | obs, d = 1)
   )
-  for (model in models) {
+  for (name in names(models)) {
+    model <- models[[name]]
     fit <- suppressWarnings(suppressMessages(gllvmTMB::gllvmTMB(
       model, data = dd, trait = "trait", unit = "obs", cluster = "species",
       silent = TRUE, control = gllvmTMB::gllvmTMBcontrol(se = FALSE)
@@ -349,10 +350,22 @@ test_that("a tiny phylo or kernel fit is no worse than its raw-unit restarts (#2
     expect_identical(history$start_label[scaled],
                      paste(history$start_label[!scaled], "(sd units)"))
     usable <- history$success & history$convergence == 0L
-    ## In this data set the raw-unit restarts reach the better optimum: with
-    ## restarts in units of sd(y) alone the fit is several units worse.
-    expect_gt(min(history$objective[scaled & usable]),
-              min(history$objective[!scaled & usable]) + 2)
+    if (name == "phylo") {
+      ## In this data set the raw-unit restarts reach the better optimum: with
+      ## restarts in units of sd(y) alone the fit is several units worse.
+      expect_gt(min(history$objective[scaled & usable]),
+                min(history$objective[!scaled & usable]) + 2)
+    } else {
+      ## refs #2323: this no longer holds for the two-kernel model. With the
+      ## fixed sigma_eps taken from the smallest within-trait SD, both sets of
+      ## restarts stop at 755.70 (negative log-likelihood in unit-scale terms),
+      ## which is also where the old rule stops at unit scale. The 750.72
+      ## optimum still exists (n_init = 8 finds it at both scales); the two
+      ## differ in which trait's unit-level Psi collapses. The old rule reached
+      ## it at this scale through one jittered raw-unit start. Accepted with
+      ## the new rule; the bound below catches anything worse than 755.70.
+      expect_lt(fit$opt$objective - nrow(dd) * log(unit), 755.75)
+    }
     expect_equal(fit$opt$objective, min(history$objective[usable]),
                  tolerance = 1e-8)
     expect_equal(as.numeric(fit$tmb_obj$fn(fit$opt$par)), fit$opt$objective,

@@ -2223,13 +2223,17 @@
 #' Gauss-Hermite fits, weighted or penalised fits, or models with more than
 #' one spatial term or any other random effect.
 #'
-#' For any fit with an SPDE spatial term, the `spatial_range_collapse` row
+#' For a fit with an intercept-only spatial field (for example
+#' `spatial_indep(0 + trait | coords)`), the `spatial_range_collapse` row
 #' is `"WARN"` when the practical range (`sqrt(8) / kappa`) is below 2% of
 #' the coordinate-domain diameter, or below 0.02 in absolute coordinate
 #' units when the mesh coordinates are missing. That fit then has
 #' `convergence_status = "boundary"`. A collapsed range means the spatial
 #' field is effectively independent noise at the observed locations; check
-#' mesh resolution and whether the data support a spatial term.
+#' mesh resolution and whether the data support a spatial term. Fields with
+#' random slopes are not screened (`1 + x | coords`): they get no
+#' `spatial_range_collapse` row from this rule, and its absence does not
+#' show that the range is adequate.
 #'
 #' For an `ordinal_probit()` or `ordinal_logit()` trait whose response is a
 #' factor with unused top levels, an `ordinal_unused_top_level_<trait>` row is

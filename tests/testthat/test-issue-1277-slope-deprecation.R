@@ -26,7 +26,7 @@
 ## Returns the deprecation warnings raised by one fit, and no others.
 .slope_dep_warnings <- function(fx, term, family = gaussian(),
                                 fixed = "0 + trait", data = fx$data,
-                                reset = TRUE) {
+                                reset = TRUE, ...) {
   withr::local_options(gllvmTMB.quiet_grammar_notes = FALSE)
   if (reset) {
     seen <- gllvmTMB:::.gllvmTMB_deprecation_seen
@@ -37,7 +37,7 @@
   withCallingHandlers(
     suppressMessages(gllvmTMB(
       f, data = data, trait = "trait", unit = "unit", family = family,
-      control = gllvmTMBcontrol(se = FALSE), silent = TRUE
+      control = gllvmTMBcontrol(se = FALSE), silent = TRUE, ...
     )),
     warning = function(w) {
       if (inherits(w, "gllvmTMB_slope_helper_deprecated")) {
@@ -126,6 +126,42 @@ test_that("no warning where no *_coef() call fits the same model (#1277)", {
   none("column_coef(0 + x | trait)")
   none("kernel_coef(0 + x | trait, K = K, rho = 1)")
   none("animal_coef(0 + x | trait, A = A, rho = 1)")
+})
+
+test_that("no warning where the dense source labels differ (#1277)", {
+  ## phylo_coef() needs labels that match the response columns exactly; the
+  ## slope helper subsets a larger matrix.
+  fx <- .slope_dep_fixture()
+  big <- paste0("sp", 1:8)
+  fx$env$KB <- 0.5^abs(outer(1:8, 1:8, "-"))
+  dimnames(fx$env$KB) <- list(big, big)
+  fewer <- droplevels(fx$data[fx$data$trait != "sp6", ])
+  none <- function(...) expect_length(.slope_dep_warnings(fx, ...), 0L)
+  none("phylo_slope(x | trait, vcv = KB)")
+  none("phylo_slope(x | trait, A = KB)")
+  none("phylo_slope(x | trait, vcv = K)", data = fewer)
+  none("phylo_slope(x | trait)", phylo_vcv = fx$env$KB)
+  ## animal_coef() accepts extra labels, so its advice still runs.
+  expect_length(.slope_dep_warnings(fx, "animal_slope(x | trait, A = KB)"), 1L)
+})
+
+test_that("a top-level source is named as a matrix or a tree (#1277)", {
+  skip_if_not_installed("ape")
+  fx <- .slope_dep_fixture()
+  tree <- withr::with_seed(1L, ape::rcoal(6L, tip.label = fx$columns))
+  w <- .slope_dep_warnings(fx, "phylo_slope(x | trait)", phylo_vcv = fx$env$K)
+  expect_length(w, 1L)
+  expect_match(w, "phylo_coef(0 + x | trait, vcv = <your matrix>, rho = 1)",
+               fixed = TRUE)
+  w <- .slope_dep_warnings(fx, "phylo_slope(x | trait)", phylo_tree = tree)
+  expect_length(w, 1L)
+  expect_match(w, "phylo_coef(0 + x | trait, tree = <your tree>, rho = 1)",
+               fixed = TRUE)
+  ## A top-level tree wins over `A`, and animal_coef() takes no tree.
+  expect_length(
+    .slope_dep_warnings(fx, "animal_slope(x | trait, A = A)", phylo_tree = tree),
+    0L
+  )
 })
 
 test_that("each slope helper warns once per session (#1277)", {

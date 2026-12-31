@@ -683,7 +683,8 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
 
 ## The *_coef() term that replaces one slope-helper call as the user wrote it,
 ## or NULL when there is none for these data.
-.slope_helper_new_term <- function(call, formula, data, trait_col) {
+.slope_helper_new_term <- function(call, formula, data, trait_col,
+                                   phylo_tree = NULL, phylo_vcv = NULL) {
   helper <- as.character(call[[1L]])
   ## Refits pass back the engine's own marked form (`.column_slope_mode` etc.).
   if (any(startsWith(names(call) %||% "", "."))) return(NULL)
@@ -717,6 +718,9 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   )
   if (!isTRUE(fits)) return(NULL)
 
+  ## animal_coef() takes no tree, so it cannot follow a top-level one.
+  if (identical(helper, "animal_slope") && !is.null(phylo_tree)) return(NULL)
+
   text <- function(x) paste(deparse(x, width.cutoff = 500L), collapse = " ")
   source <- as.list(call)[-(1:2)]
   if (identical(helper, "phylo_slope") && length(source)) {
@@ -728,22 +732,63 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
       source$vcv <- as.call(list(source$vcv, call$Ainv, sparse = TRUE))
     }
   }
+  sourced <- helper %in% c("phylo_slope", "animal_slope")
+  if (sourced && !.slope_helper_source_runs(
+    call, source, formula, data, trait_col, new, phylo_tree, phylo_vcv
+  )) return(NULL)
+  ## A slope call can take its source from a top-level argument; the new term
+  ## cannot, so name what the user has to pass to it.
+  placeholder <- if (sourced && !length(source)) {
+    if (identical(helper, "animal_slope")) "A = <your matrix>"
+    else if (!is.null(phylo_tree)) "tree = <your tree>"
+    else "vcv = <your matrix>"
+  }
   args <- c(
     paste0("0 + ", paste(predictors, collapse = " + "), " ",
            as.character(bar[[1L]]), " ", trait_col),
     if (length(source)) paste(names(source), "=", vapply(source, text, "")),
-    ## A slope call can take its source from elsewhere; the new term cannot.
-    if (!length(source) && !identical(helper, "slope")) {
-      switch(helper, phylo_slope = "tree = <your tree>",
-             animal_slope = "A = <your matrix>")
-    },
+    placeholder,
     if (helper %in% c("phylo_slope", "animal_slope", "kernel_slope")) "rho = 1"
   )
   paste0(new, "(", paste(args, collapse = ", "), ")")
 }
 
+## TRUE when the source passes the checks that phylo_coef()/animal_coef() run.
+## phylo_slope() subsets a dense matrix with extra labels; phylo_coef() refuses
+## it. A source borrowed from a sibling term is not checked, so FALSE.
+.slope_helper_source_runs <- function(call, source, formula, data, trait_col,
+                                      new, phylo_tree, phylo_vcv) {
+  animal <- identical(new, "animal_coef")
+  runs <- function(tree, vcv) {
+    .resolve_phylo_coef_precision(
+      phylo_tree = tree, phylo_vcv = vcv, data = data, group = trait_col,
+      rho = 1, allow_label_superset = animal, helper = new
+    )
+    TRUE
+  }
+  tryCatch({
+    envir <- environment(formula)
+    tree <- vcv <- NULL
+    if (length(source)) {
+      if (animal) {
+        vcv <- eval(.column_coef_animal_source_expr(call), envir)
+      } else {
+        tree <- eval(source$tree, envir)
+        vcv <- eval(source$vcv, envir)
+      }
+      runs(tree, vcv)
+    }
+    ## A top-level argument takes precedence over the in-term source.
+    if (!is.null(phylo_tree) || !is.null(phylo_vcv)) {
+      runs(phylo_tree %||% tree, phylo_vcv %||% vcv)
+    }
+    length(source) > 0L || !is.null(phylo_tree) || !is.null(phylo_vcv)
+  }, error = function(e) FALSE)
+}
+
 .gllvmTMB_warn_slope_helpers_deprecated <- function(formula, data, trait_col,
-                                                    family) {
+                                                    family, phylo_tree = NULL,
+                                                    phylo_vcv = NULL) {
   if (isTRUE(getOption("gllvmTMB.quiet_grammar_notes", FALSE))) {
     return(invisible(NULL))
   }
@@ -757,7 +802,9 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
       error = function(e) FALSE
     )
     if (!isTRUE(gaussian_fit)) next
-    new_term <- .slope_helper_new_term(call, formula, data, trait_col)
+    new_term <- .slope_helper_new_term(
+      call, formula, data, trait_col, phylo_tree, phylo_vcv
+    )
     if (is.null(new_term)) next
     new_term <- .gllvmTMB_cli_escape(new_term)
     cli::cli_warn(c(

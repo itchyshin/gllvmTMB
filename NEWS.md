@@ -84,8 +84,9 @@
   new helper fits the same model (Gaussian data with one coefficient per
   response column), and warn once per session with the new call. There is no
   warning for other families, for groups that are not the response columns, or
-  when the fixed part already has a separate slope for each response column
-  (refs #1277). The formula keyword grid article and the help pages show the matching
+  when the fixed part already has a separate slope for each response column.
+  Nor is there one when the new call would refuse your matrix, for example a
+  dense `vcv` with more species than response columns (refs #1277). The formula keyword grid article and the help pages show the matching
   new call for each. Keep `rho = 1` when you replace `phylo_slope()` or
   `kernel_slope()`, because the new helpers estimate `rho` otherwise. For other
   families, and for groups that are not the response columns, keep using

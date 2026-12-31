@@ -2444,7 +2444,9 @@ gllvmTMB <- function(
   ## The *_coef() helpers have no variational engine, so there is no
   ## replacement to point to there.
   if (!inherits(.fit, "gllvmTMB_va")) {
-    .gllvmTMB_warn_slope_helpers_deprecated(user_formula, data, trait, family)
+    .gllvmTMB_warn_slope_helpers_deprecated(
+      user_formula, data, trait, family, phylo_tree, phylo_vcv
+    )
   }
   .fit
 }

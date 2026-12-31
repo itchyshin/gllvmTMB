@@ -11844,15 +11844,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
   ## Two-tier fits (a between-unit and a within-unit block) can sit on a
   ## surface so flat that nlminb stops with a small relative change while the
-  ## gradient still buys a real drop in the objective (#872). Polish with Newton
-  ## steps on the same objective, only when the fit is clearly short (see
+  ## gradient still buys a real drop in the objective (#872). Opt-in through
+  ## gllvmTMBcontrol(newton_polish = TRUE): polish with Newton steps on the
+  ## same objective, only when the fit is clearly short (see
   ## .gllvmTMB_newton_polish); keep the result only when the objective is
   ## strictly lower and the gradient is no larger. The optimiser's
   ## convergence code is left as it was: collation alone can turn the same
   ## stop into code 0 or code 1, so the code does not gate the polish.
   two_tier <- (isTRUE(use_rr_B) || isTRUE(use_diag_B)) &&
     (isTRUE(use_rr_W) || isTRUE(use_diag_W))
-  if (two_tier && internal_continuation && !isTRUE(isdm_internal) &&
+  if (isTRUE(control$newton_polish) && two_tier && internal_continuation &&
+      !isTRUE(isdm_internal) &&
       !identical(estimator, "mspl") && !isTRUE(aghq_info$used) &&
       is.null(laplace_ridge_tau) && !exact_pair_marginal &&
       is.null(spatial_start) && is.null(control$optArgs$lower) &&

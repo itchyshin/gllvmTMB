@@ -230,21 +230,22 @@ gll_impute_family_type <- function(family) {
 ## Bare formula -> Gaussian impute_model sugar (drmTMB drm_standardize_impute_model).
 gll_standardize_impute_model <- function(x) {
   if (inherits(x, "gllvmTMB_impute_model")) {
-    if (!is.list(x) || is.null(x$formula) || is.null(x$family_type)) {
+    if (!is.list(x) || is.null(x$formula)) {
       cli::cli_abort(c(
         "Malformed {.arg impute} model.",
         ">" = "Rebuild the entry with {.code impute_model(x ~ z, family = gaussian())}."
       ))
     }
     impute_model(x$formula)
-    ## The fit uses `family_type`. Refuse only a stored family object that says
-    ## something else.
+    ## The fit reads `family_type` alone (anything but "bernoulli", "ordinal"
+    ## or "categorical" is Gaussian), so hand edits elsewhere are left as they
+    ## are. A binomial family with no `family_type` would be fitted as Gaussian.
     family <- x[["family"]]
-    if (inherits(family, c("family", "gllvmTMB_impute_family")) &&
-        !identical(gll_impute_family_type(family), x$family_type)) {
+    if (is.null(x$family_type) && inherits(family, "family") &&
+        identical(family$family, "binomial")) {
       cli::cli_abort(c(
-        "The stored {.arg impute} family type does not match the family.",
-        ">" = "Rebuild the entry with {.fn impute_model} and the intended family."
+        "The {.arg impute} model has a binomial family but no family type, so it would be fitted as Gaussian.",
+        ">" = "Rebuild the entry with {.code impute_model(x ~ z, family = binomial())}."
       ))
     }
     return(x)

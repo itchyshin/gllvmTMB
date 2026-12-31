@@ -16,7 +16,7 @@ verify before acting on them.
 - 2029: document and close
 - 2090: no TimeZones dependency; document UTC and close
 - 1991 2018 2069 2129: standing rule, refusals allowed only under rule=:drmtmb, naming the working Julia call
-- 1792: ON HOLD. Later check: fitted() and residuals() already match drmTMB; only an internal field and row layout differ. Awaiting reconfirmation.
+- 1792: accept the remaining differences and close (done). Reconfirmed 31 Dec.
 - 2033: document the sort-order difference and close
 - 2136: corpair, mvbind, zerocorr all experimental
 
@@ -41,7 +41,7 @@ verify before acting on them.
 - 2303: wait
 
 ## gllvmTMB (second fact check finished 31 Dec; only 2049 changed)
-- 2049: ON HOLD. Answered 'no automatic refit at 3+ factors; warn', but a later fact check advised keeping the refit and adding a message first. Awaiting reconfirmation.
+- 2049: keep the automatic refit and add a message before it starts (PR 2334). Reconfirmed 31 Dec.
 - 2323 2324: accept PR 2327's rule; update the two failing tests with a written reason
 - 2293 2326: merge PR 2311 (default restart count unchanged); document the negative binomial case
 - 872: polishing step opt-in (PR 2331)

@@ -164,6 +164,22 @@ test_that("a top-level source is named as a matrix or a tree (#1277)", {
   )
 })
 
+test_that("no warning where a top-level tree replaces the term's source (#1277)", {
+  ## The slope helper uses the top-level tree; a *_coef() term would not.
+  skip_if_not_installed("ape")
+  fx <- .slope_dep_fixture()
+  fx$env$TR <- withr::with_seed(1L, ape::rcoal(6L, tip.label = fx$columns))
+  TR2 <- withr::with_seed(2L, ape::rcoal(6L, tip.label = fx$columns))
+  none <- function(...) expect_length(.slope_dep_warnings(fx, ...), 0L)
+  none("phylo_slope(x | trait, tree = TR)", phylo_tree = TR2)
+  none("phylo_slope(x | trait, vcv = K)", phylo_tree = fx$env$TR)
+  ## The same tree in both places is the model the replacement fits.
+  w <- .slope_dep_warnings(fx, "phylo_slope(x | trait, tree = TR)",
+                           phylo_tree = fx$env$TR)
+  expect_length(w, 1L)
+  expect_match(w, "phylo_coef(0 + x | trait, tree = TR, rho = 1)", fixed = TRUE)
+})
+
 test_that("each slope helper warns once per session (#1277)", {
   fx <- .slope_dep_fixture()
   expect_length(.slope_dep_warnings(fx, "slope(x | trait)"), 1L)

@@ -755,7 +755,9 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
 
 ## TRUE when the source passes the checks that phylo_coef()/animal_coef() run.
 ## phylo_slope() subsets a dense matrix with extra labels; phylo_coef() refuses
-## it. A source borrowed from a sibling term is not checked, so FALSE.
+## it. A source borrowed from a sibling term is not checked, so FALSE. A
+## top-level tree replaces the term's own source in the slope fit, so that is
+## FALSE too unless the two are the same tree.
 .slope_helper_source_runs <- function(call, source, formula, data, trait_col,
                                       new, phylo_tree, phylo_vcv) {
   animal <- identical(new, "animal_coef")
@@ -776,6 +778,7 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
         tree <- eval(source$tree, envir)
         vcv <- eval(source$vcv, envir)
       }
+      if (!is.null(phylo_tree) && !identical(tree, phylo_tree)) return(FALSE)
       runs(tree, vcv)
     }
     ## A top-level argument takes precedence over the in-term source.

@@ -32,10 +32,12 @@ residuals.}
 
 \item{seed}{Optional RNG seed.}
 
-\item{trait}{Optional character vector of trait names to keep.}
+\item{trait}{Optional vector of trait names to keep. Factors and numbers are
+matched by their printed value. Every entry must name a trait of the fit.}
 
 \item{condition_on_RE}{Logical. Passed to \code{\link[=simulate.gllvmTMB_multi]{simulate.gllvmTMB_multi()}} for
-simulation-rank residuals.}
+simulation-rank residuals, where \code{NULL} and \code{NA} act as \code{FALSE}. Ignored by
+exact randomized-quantile residuals.}
 
 \item{...}{Currently unused.}
 }

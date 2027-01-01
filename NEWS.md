@@ -1,6 +1,6 @@
 # gllvmTMB (development version)
 
-* **Changed suggestion:** `suggest_lambda_constraint()` and `suggest_lambda_constraints()`, with `convention = "varimax_threshold"` or `"wald_retention"`, now reorder the columns of the returned matrix (keeping their labels) when the original order would leave a trait with no estimated loading in `gllvmTMB()` and another order avoids it. They used to warn and return the original order; they still warn when no order helps (refs #1585).
+* **Changed suggestion:** `suggest_lambda_constraint()` and `suggest_lambda_constraints()`, with `convention = "varimax_threshold"` or `"wald_retention"`, now reorder the columns of the returned matrix (keeping their labels) when the original order would leave a trait with no estimated loading in `gllvmTMB()` and another order avoids it. They used to warn and return the original order; with more than seven factors no reordering is tried and they still warn (refs #1585).
 
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).
 

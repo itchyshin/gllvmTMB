@@ -124,9 +124,9 @@
 #'       `"varimax_threshold"` and `"wald_retention"` the columns are in the
 #'       varimax axis order, unless that order would leave a trait with no
 #'       estimated loading: [gllvmTMB()] holds entries above the diagonal at
-#'       0. The columns are then reordered, keeping their labels, when another
-#'       order avoids this (a message says so); otherwise a warning names the
-#'       trait.}
+#'       0. The columns are then reordered, keeping their labels, so that no
+#'       trait is lost (a message says so). With more than seven factors no
+#'       reordering is tried and a warning names the trait.}
 #'     \item{`convention`}{The chosen convention.}
 #'     \item{`d`}{The number of factors `K`.}
 #'     \item{`n_pins`}{Number of pinned entries.}

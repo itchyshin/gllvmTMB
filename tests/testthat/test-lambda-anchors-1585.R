@@ -247,17 +247,15 @@ test_that("mapped theta_rr_B starts free loadings below a 0-pinned diagonal at 0
   expect_equal(full[!is.na(packed$map)], free_vals)
 })
 
-test_that("a loss no column order can fix still warns (#1585)", {
-  ## Neither trait 1 nor trait 2 loads on anything: no order helps.
-  Lambda <- matrix(c(0.1, 0.1,
-                     0.8, 0.1,
-                     0.1, 0.7), nrow = 3L, byrow = TRUE)
-  trait_names <- paste0("trait_", 1:3)
+test_that("no reordering is tried beyond seven factors, so it warns (#1585)", {
+  Lambda <- diag(0.8, 8L)
+  Lambda[1L, ] <- c(0.1, 0.8, rep(0.1, 6L))
+  trait_names <- paste0("trait_", 1:8)
   mock_fit <- structure(
     list(
       use = list(rr_B = TRUE),
-      d_B = 2L,
-      n_traits = 3L,
+      d_B = 8L,
+      n_traits = 8L,
       trait_col = "trait",
       data = data.frame(trait = factor(trait_names, levels = trait_names))
     ),
@@ -274,5 +272,5 @@ test_that("a loss no column order can fix still warns (#1585)", {
     ),
     "trait_1.*no estimated loading"
   )
-  expect_identical(colnames(out$constraint), c("f1", "f2"))
+  expect_identical(colnames(out$constraint), paste0("f", 1:8))
 })

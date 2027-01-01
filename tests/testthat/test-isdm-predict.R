@@ -273,18 +273,19 @@ test_that("#1132 defect 1: a tier that cannot be re-added is named, not dropped 
   C <- 0.5^abs(outer(seq_along(sp), seq_along(sp), "-"))
   dimnames(C) <- list(sp, sp)
 
-  ## A phylogenetic intercept-plus-slope tier, which is NOT re-added.
-  ## This test originally used `re_int` as its example, then the unit-level
-  ## `latent(1 + x | site)`, until #1138 made each of them reconstructible.
-  ## Keep it pointed at something still genuinely unhandled.
+  ## A tier that cannot be rebuilt from this `newdata`: the slope covariate
+  ## `x` is left out. The examples used before (`re_int`, `latent(1 + x | site)`,
+  ## `phylo_indep(1 + x | species)`, `phylo_latent(1 + x | species)`) are all
+  ## re-added since #1138.
   fit <- suppressMessages(suppressWarnings(gllvmTMB::gllvmTMB(
-    value ~ 0 + trait + phylo_indep(1 + x | species, vcv = C),
+    value ~ 0 + trait + phylo_latent(1 + x | species, vcv = C, d = 1),
     data = df, cluster = "species", silent = TRUE
   )))
-  expect_identical(as.integer(fit$tmb_data$use_phylo_slope_correlated), 1L)
+  expect_identical(as.integer(fit$tmb_data$use_phylo_latent_slope), 1L)
 
   expect_warning(
-    suppressMessages(predict(fit, newdata = df)),
+    suppressMessages(predict(fit, newdata = df[setdiff(names(df), "x")])),
+    "phylo_latent_slope",
     class = "gllvmTMB_predict_newdata_re_dropped"
   )
 

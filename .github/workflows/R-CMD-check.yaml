@@ -1,17 +1,20 @@
+
 on:
   push:
     branches: [main, master]
     tags: ["v*"]
   pull_request:
     branches: [main, master]
-    # Plan A (2026-11-18): ready_for_review re-runs full CI when a draft becomes ready.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       full_matrix:
-        description: "Also run macOS + Windows (pre-release / CRAN check)"
+        description: Also run macOS + Windows (pre-release / CRAN check)
         type: boolean
         default: false
+  schedule:
+    - cron: 10 4 * * 0
+
 
 name: R-CMD-check
 
@@ -26,88 +29,32 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+
   R-CMD-check:
-    runs-on: ${{ matrix.config.os }}
-    # Main run 40489901964 hit the 75-minute limit twice on shard 1. On its
-    # retry, Ubuntu system-package installation took 46 minutes and the job
-    # reached R CMD check only eight minutes before timeout. The same shard's
-    # complete check took 23 minutes in run 40443072779. Allow 120 minutes so
-    # slow dependency mirrors do not routinely cancel a healthy full check.
-    # This is a ceiling, not a reduction in the checks or test coverage.
-    # Earlier Windows runs 26656376351 and 26682886014 also exceeded the old
-    # 45-minute ceiling after the Phase B test-matrix expansion.
-    # Ignored-source/process PRs still skip the expensive dependency/check
-    # steps below while preserving this OS-named check for branch-protection
-    # compatibility.
+    runs-on: ${{ vars.USE_TOTORO == 'true' && startsWith(matrix.config.os, 'ubuntu') && github.event_name != 'pull_request' && fromJSON('["self-hosted","totoro"]') || matrix.config.os }}
     timeout-minutes: 120
-
-    name: ${{ matrix.config.os }} (${{ matrix.config.r }})${{ matrix.shard != 0 && format(' shard {0}/4', matrix.shard) || '' }}
-    # 1 Jan 2027 (Shinichi: Actions only as the final check): draft PRs skip the
-    # check entirely; marking the PR ready fires ready_for_review and runs it.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-
+    name: ${{ format('{0} ({1})', matrix.config.os, matrix.config.r) }}${{ matrix.shard != 0 && format(' shard {0}/4', matrix.shard) || '' }}
+    if: ${{ (github.event_name != 'pull_request') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft)) }}
     strategy:
       fail-fast: false
-      # Routine runs (push / PR) are ubuntu-only: the full suite (~180 TMB
-      # fits) exceeds the Windows runner time ceiling, and macOS/Windows bill
-      # 10x / 2x. Run all three OSes only before a release via
-      # workflow_dispatch -> full_matrix = true. (main is not branch-protected,
-      # so there are no required OS-named checks to preserve.)
-      #
-      # This is the FAST check. The slow recovery/matrix/profile/bootstrap
-      # tests are gated behind the GLLVMTMB_HEAVY_TESTS env flag (see
-      # tests/testthat/setup.R::skip_if_not_heavy). It is intentionally NOT set
-      # here, so those tests skip and routine PR CI stays fast (~12 min). The
-      # bounded full heavy package-regression suite runs nightly and on demand
-      # on Ubuntu via .github/workflows/full-check.yaml; release tags run its
-      # three-OS matrix. Scientific recovery/coverage/power campaigns are never
-      # GitHub Actions jobs (D-50): they run on Totoro/DRAC with local keepers.
-      matrix:
-        config: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.full_matrix) && '[{"os":"ubuntu-latest","r":"release"},{"os":"macos-latest","r":"release"},{"os":"windows-latest","r":"release"}]' || '[{"os":"ubuntu-latest","r":"release"}]') }}
-        # Routine runs shard the (already heavy-gated) suite 4 ways; the
-        # full_matrix/pre-release runs stay unsharded (shard 0), one job per OS.
-        #
-        # Measured 2026-09-03, because the comment above had drifted: this
-        # workflow says routine PR CI is "~12 min", but the last 12 successful
-        # R-CMD-check runs took 42-47 min on BOTH push and pull_request, and the
-        # check log for run 33701375238 puts `checking tests` at 31m37s
-        # (01:04:39 -> 01:36:16) against 186s to install and 49s of examples.
-        # The heavy-test gate is working; the fast suite simply grew.
-        # Draft PRs: one ubuntu shard (smoke). Ready PRs / main / tags: full partition.
-        # All four shards stay on ready PRs: branch protection requires
-        # "ubuntu-latest (release) shard 1/4" .. "4/4", so dropping shards on PRs
-        # would leave required checks pending and block merges.
-        shard: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.full_matrix) && '[0]' || '[1,2,3,4]') }}
-
+      matrix: ${{ fromJSON((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) && '{"include":[{"config":{"os":"ubuntu-latest","r":"release"},"shard":1},{"config":{"os":"ubuntu-latest","r":"release"},"shard":2},{"config":{"os":"ubuntu-latest","r":"release"},"shard":3},{"config":{"os":"ubuntu-latest","r":"release"},"shard":4}]}' || '{"include":[{"config":{"os":"ubuntu-latest","r":"release"},"shard":1},{"config":{"os":"ubuntu-latest","r":"release"},"shard":2},{"config":{"os":"ubuntu-latest","r":"release"},"shard":3},{"config":{"os":"ubuntu-latest","r":"release"},"shard":4},{"config":{"os":"macos-latest","r":"release"},"shard":0},{"config":{"os":"windows-latest","r":"release"},"shard":0},{"config":{"os":"ubuntu-latest","r":"oldrel-1"},"shard":1},{"config":{"os":"ubuntu-latest","r":"oldrel-1"},"shard":2},{"config":{"os":"ubuntu-latest","r":"oldrel-1"},"shard":3},{"config":{"os":"ubuntu-latest","r":"oldrel-1"},"shard":4}]}') }}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-      R_KEEP_PKG_SOURCE: yes
-      # "k/4" on routine runs, empty on the unsharded pre-release combos above.
-      # tests/testthat.R treats an unset/empty value as "run everything", so
-      # devtools::test() and full-check.yaml are unaffected.
+      R_KEEP_PKG_SOURCE: "yes"
       GLLVMTMB_TEST_SHARD: ${{ matrix.shard != 0 && format('{0}/4', matrix.shard) || '' }}
-
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
       - name: Check reader-facing public surface
         shell: bash
         run: bash tools/check-reader-surface.sh
-
       - name: Enforce GitHub Actions compute boundary
         shell: bash
         run: bash tools/check-actions-boundary.sh
-
-      # test_codecov_workflow.py is wired in the same change that added
-      # test-coverage.yaml / codecov-upload.yaml. It reads those files and
-      # fails if the producer gains OIDC or a Codecov token, or if the
-      # uploader is no longer a main-only workflow_run OIDC job.
       - name: Guard Codecov producer/uploader split
         shell: bash
         run: python3 -m unittest tools/tests/test_codecov_workflow.py
-
       - name: Classify R CMD check scope
         id: scope
         shell: bash
@@ -224,37 +171,50 @@ jobs:
               done
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
       - uses: r-lib/actions/setup-pandoc@v2
-        if: steps.scope.outputs.full_required == 'true'
-
+        if: ${{ (steps.scope.outputs.full_required == 'true') && (runner.environment != 'self-hosted') }}
       - uses: r-lib/actions/setup-r@v2
-        if: steps.scope.outputs.full_required == 'true'
+        if: ${{ (steps.scope.outputs.full_required == 'true') && (runner.environment != 'self-hosted') }}
         with:
           r-version: ${{ matrix.config.r }}
           use-public-rspm: true
-
       - uses: r-lib/actions/setup-r@v2
-        if: steps.scope.outputs.full_required != 'true' && steps.scope.outputs.light_r_required == 'true'
+        if: ${{ (steps.scope.outputs.full_required != 'true' && steps.scope.outputs.light_r_required == 'true') && (runner.environment != 'self-hosted') }}
         with:
           r-version: ${{ matrix.config.r }}
           use-public-rspm: true
-
+      - name: Use preinstalled R and Pandoc on Totoro
+        if: ${{ (steps.scope.outputs.full_required != 'true' && steps.scope.outputs.light_r_required == 'true') && (runner.environment == 'self-hosted') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v R
+          command -v Rscript
+          R --version | head -n 1
+          { echo "TZ=UTC"; echo "NOT_CRAN=true"; echo "_R_CHECK_SYSTEM_CLOCK_=FALSE"; } >> "$GITHUB_ENV"
       - uses: r-lib/actions/setup-r-dependencies@v2
-        if: steps.scope.outputs.full_required == 'true'
+        if: ${{ (steps.scope.outputs.full_required == 'true') && (runner.environment != 'self-hosted') }}
         with:
           extra-packages: any::rcmdcheck
           needs: check
-
+      - name: Use preinstalled R and Pandoc on Totoro
+        if: ${{ (steps.scope.outputs.full_required == 'true') && (runner.environment == 'self-hosted') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v R
+          command -v Rscript
+          command -v pandoc
+          Rscript -e 'p <- c("rcmdcheck"); missing <- p[!vapply(p, requireNamespace, logical(1), quietly=TRUE)]; if (length(missing)) stop("Missing preinstalled R packages on Totoro: ", paste(missing, collapse=", "))'
+          R --version | head -n 1
+          { echo "TZ=UTC"; echo "NOT_CRAN=true"; echo "_R_CHECK_SYSTEM_CLOCK_=FALSE"; } >> "$GITHUB_ENV"
       - uses: r-lib/actions/check-r-package@v2
         if: steps.scope.outputs.full_required == 'true'
         with:
           upload-snapshots: false
           upload-results: never
-          # Routine PRs: fail only on real errors; cosmetic CRAN warnings
-          # (non-ASCII, NEWS format) are caught by the nightly full-check.yaml.
-          error-on: '"error"'
-
+          error-on: "\"error\""
+          args: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))) && 'c("--no-manual", "--as-cran")' || 'c("--no-manual")' }}
       - name: Fast pass for ignored-source/process change
         if: steps.scope.outputs.full_required != 'true'
         shell: bash
@@ -319,3 +279,90 @@ jobs:
               echo "- \`Rscript parse(file = ...)\` for changed ignored dev R scripts"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  pr-tests:
+    name: tests-pass
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && github.event_name != 'pull_request' && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    timeout-minutes: 360
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      NOT_CRAN: "true"
+      R_KEEP_PKG_SOURCE: "yes"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: changed-files
+        id: changed-files
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags origin "$BASE_SHA" || true
+          python3 .github/ci/select_tests.py R gllvmTMB
+      - name: Documentation-only change
+        if: steps.changed-files.outputs.mode == 'skip'
+        shell: bash
+        run: |
+          echo "Documentation-only change; tests skipped."
+      - uses: r-lib/actions/setup-pandoc@v2
+        if: ${{ (steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != '') && (runner.environment != 'self-hosted') }}
+      - uses: r-lib/actions/setup-r@v2
+        if: ${{ (steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != '') && (runner.environment != 'self-hosted') }}
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        if: ${{ (steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != '') && (runner.environment != 'self-hosted') }}
+        with:
+          extra-packages: any::pkgload, any::testthat
+          needs: check
+      - name: Use preinstalled R and Pandoc on Totoro
+        if: ${{ (steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != '') && (runner.environment == 'self-hosted') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v R
+          command -v Rscript
+          command -v pandoc
+          Rscript -e 'p <- c("pkgload", "testthat"); missing <- p[!vapply(p, requireNamespace, logical(1), quietly=TRUE)]; if (length(missing)) stop("Missing preinstalled R packages on Totoro: ", paste(missing, collapse=", "))'
+          R --version | head -n 1
+          { echo "TZ=UTC"; echo "NOT_CRAN=true"; echo "_R_CHECK_SYSTEM_CLOCK_=FALSE"; } >> "$GITHUB_ENV"
+      - name: Run tests related to changed files
+        if: steps.changed-files.outputs.mode == 'selected'
+        shell: bash
+        timeout-minutes: 30
+        env:
+          CI_TEST_MODE: ${{ steps.changed-files.outputs.mode }}
+          CI_TEST_FILTER: ${{ steps.changed-files.outputs.test_filter }}
+        run: |
+          Rscript .github/ci/run-pr-tests.R gllvmTMB
+      - name: Run full suite (fallback)
+        if: steps.changed-files.outputs.mode == 'full'
+        shell: bash
+        env:
+          CI_TEST_MODE: ${{ steps.changed-files.outputs.mode }}
+          CI_TEST_FILTER: ${{ steps.changed-files.outputs.test_filter }}
+        run: |
+          Rscript .github/ci/run-pr-tests.R gllvmTMB
+
+  tests-pass:
+    name: ${{ github.event_name == 'pull_request' && 'tests-pass (non-PR)' || 'tests-pass' }}
+    needs: [R-CMD-check]
+    if: ${{ (always() && github.event_name != 'pull_request') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every test job to succeed
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          results = json.loads(os.environ["RESULTS"])
+          for name, value in results.items():
+              print(name, value["result"])
+          sys.exit(0 if results and all(v["result"] == "success" for v in results.values()) else 1)
+          PY

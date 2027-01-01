@@ -179,7 +179,7 @@ variance_lrt <- function(ll_full, ll_reduced, n_boundary = 1L) {
     cli::cli_abort(
       c(
         "{.arg ll_full} and {.arg ll_reduced} must each be a single, non-missing numeric value.",
-        ">" = "Pass numeric log-likelihoods or unpenalised {.cls logLik} objects, e.g. {.code logLik(fit_full)} and {.code logLik(fit_reduced)}."
+        ">" = "Pass plain numbers, e.g. {.code as.numeric(logLik(fit_full))} and {.code as.numeric(logLik(fit_reduced))}, or unpenalised {.cls logLik} objects."
       ),
       class = "gllvmTMB_variance_lrt_bad_loglik"
     )

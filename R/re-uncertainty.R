@@ -266,7 +266,7 @@ getREsd <- function(
     cli::cli_abort(c(
       "Could not locate the {.field {spec$par_name}} random-effect block in {.code sd_report$par.random}.",
       "i" = "{.field fit$use${block}} is {.code TRUE} but the parameter is absent from the fit's {.field sd_report}.",
-      ">" = "Refit and retry with the matching {.field sd_report} and {.field tmb_obj}."
+      ">" = "This usually means the fit's {.field sd_report} is stale relative to its {.field tmb_obj}; refit and retry."
     ), class = "gllvmTMB_getREsd_block_missing")
   }
   ## TMB repeats each block name once per coordinate; duplication is expected.
@@ -398,7 +398,7 @@ getREsd <- function(
     cli::cli_abort(c(
       "Could not reshape the {.field {spec$par_name}} standard errors.",
       "i" = "Expected {spec$nrow * spec$ncol} entries ({spec$nrow} x {spec$ncol}); found {length(idx)}.",
-      ">" = "Refit and retry with the matching {.field sd_report} and {.field tmb_obj}."
+      ">" = "This usually means the fit's {.field sd_report} is stale relative to its {.field tmb_obj}; refit and retry."
     ), class = "gllvmTMB_getREsd_block_mismatch")
   }
   matrix(se_vec, nrow = spec$nrow, ncol = spec$ncol)

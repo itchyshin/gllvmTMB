@@ -143,6 +143,7 @@ test_that('standard_errors keeps the reporting path and wraps reporting failures
 test_that('standard_errors returns updated health and preserves extra health fields', {
   local_mocked_bindings(
     .gllvmTMB_sdreport_loading_ridge = function(obj, par, ridge_tau,
+                                                exact_hessian,
                                                 getJointPrecision,
                                                 getReportCovariance) {
       expect_identical(par, c(beta = 1))

@@ -15,7 +15,7 @@
 ##   - (Future: T = 20-30, d = 3 vignette fixture is post-CRAN.)
 ##
 ## Each fixture pairs:
-##   - a deterministic data frame (60 sites x T traits in long format,
+##   - a deterministic data frame (60 or 240 sites x T traits in long format,
 ##     with a `family` column for per-row family dispatch),
 ##   - the DGP truth (`Lambda_B`, `psi_B`, trait-to-family mapping,
 ##     n_traits, d_B, seed),
@@ -38,6 +38,22 @@
 ## regenerated via `data-raw/mixed-family-fixture.R` whenever the DGP
 ## changes. See `R/data-mixed-family.R` for the API.
 
+.mixed_fixture_integer <- function(x) {
+  is.numeric(x) && !is.object(x) && is.null(dim(x)) && length(x) == 1L &&
+    is.finite(x) && abs(x) <= .Machine$integer.max && x == trunc(x)
+}
+
+.mixed_fixture_count <- function(n_families) {
+  if (identical(n_families, c(3L, 5L))) return(3L)
+  if (!.mixed_fixture_integer(n_families) || !n_families %in% c(3L, 5L)) {
+    cli::cli_abort(c(
+      "x" = "{.arg n_families} must be a single integer, 3 or 5.",
+      ">" = "Use {.code n_families = 3L} or {.code n_families = 5L}."
+    ))
+  }
+  as.integer(n_families)
+}
+
 ## ---- Internal: DGP builder for the 3-family and 5-family fixtures ----
 
 #' Build the mixed-family fixture from scratch (DGP only, no fit).
@@ -50,7 +66,7 @@
 #'
 #' @param n_families Integer, 3 or 5. Selects the 3-family
 #'   (Gaussian + binomial + Poisson) or 5-family (+ Gamma + nbinom2)
-#'   variant.
+#'   variant. Defaults to 3.
 #' @param seed Integer; defaults to 20260517L (M1 milestone date).
 #'
 #' @return A list with elements `data` (long data frame),
@@ -62,8 +78,14 @@
 #' @noRd
 .build_mixed_family_fixture <- function(n_families = c(3L, 5L),
                                         seed = 20260517L) {
-  n_families <- as.integer(match.arg(as.character(n_families),
-                                     choices = c("3", "5")))
+  n_families <- .mixed_fixture_count(n_families)
+
+  if (!.mixed_fixture_integer(seed)) {
+    cli::cli_abort(c(
+      "x" = "{.arg seed} must be a single finite integer between -2147483647 and 2147483647.",
+      ">" = "Use {.code seed = 20260517L} to reproduce the default fixture."
+    ))
+  }
 
   ## Three-tier fixture design (maintainer 2026-05-17):
   ## - 3-family: T = 3 traits across 3 unique families, d = 1.
@@ -149,7 +171,10 @@
       "poisson"  = pmax(0L, as.integer(round(v - mean(v) + 2))), # mean ~2
       "Gamma"    = exp(v - mean(v)),                    # mean ~1, positive
       "nbinom2"  = pmax(0L, as.integer(round(exp(v - mean(v) + 1.5)))),  # mean ~4-5, overdispersed
-      stop(sprintf("Unsupported family in fixture: %s", fam))
+      cli::cli_abort(c(
+        "x" = "Unsupported family in fixture: {fam}.",
+        ">" = "Check the family list against the response conversions in {.fn .build_mixed_family_fixture}."
+      ))
     )
   }
 
@@ -191,7 +216,7 @@
 #'
 #' @param n_families Integer, 3 or 5. Selects the 3-family
 #'   (Gaussian + binomial + Poisson) or 5-family (+ Gamma + nbinom2)
-#'   variant.
+#'   variant. Defaults to 3.
 #'
 #' @return A list with elements `data` (long data frame),
 #'   `truth` (DGP parameters), `family_list` (the `family =` argument
@@ -203,8 +228,7 @@
 #' @keywords internal
 #' @noRd
 load_mixed_family_fixture <- function(n_families = c(3L, 5L)) {
-  n_families <- as.integer(match.arg(as.character(n_families),
-                                     choices = c("3", "5")))
+  n_families <- .mixed_fixture_count(n_families)
   rds_path <- system.file("extdata", "mixed-family-fixture.rds",
                           package = "gllvmTMB")
   if (rds_path == "" || !file.exists(rds_path)) {
@@ -221,8 +245,8 @@ load_mixed_family_fixture <- function(n_families = c(3L, 5L)) {
 #' Fit a mixed-family GLLVM on the cached M1 fixture
 #'
 #' Wrapper that loads the cached fixture and fits the standard
-#' M1 model: `value ~ 0 + trait + latent(0 + trait | site, d = 2)`
-#' on the per-row family dispatch encoded in the fixture.
+#' M1 model: `value ~ 0 + trait + latent(0 + trait | site, d = 1)`
+#' (d = 2 for five families) on the per-row family dispatch encoded in the fixture.
 #'
 #' Used by M1.3 / M1.4 / M1.5 / M1.6 / M1.7 / M1.8 extractor-test
 #' suites. Convergence is verified inside the function; an error is
@@ -236,12 +260,15 @@ load_mixed_family_fixture <- function(n_families = c(3L, 5L)) {
 fit_mixed_family_fixture <- function(n_families = c(3L, 5L)) {
   fixture <- load_mixed_family_fixture(n_families = n_families)
   d_B <- fixture$truth$d_B
-  formula <- if (d_B == 1L) {
+  formula <- if (isTRUE(d_B == 1L)) {
     value ~ 0 + trait + latent(0 + trait | site, d = 1)
-  } else if (d_B == 2L) {
+  } else if (isTRUE(d_B == 2L)) {
     value ~ 0 + trait + latent(0 + trait | site, d = 2)
   } else {
-    stop(sprintf("Unsupported d_B in fixture: %d", d_B))
+    cli::cli_abort(c(
+      "x" = "Unsupported d_B in fixture: expected 1 or 2.",
+      ">" = "Rebuild the fixture cache with {.file data-raw/mixed-family-fixture.R}."
+    ))
   }
   fit <- suppressMessages(suppressWarnings(
     gllvmTMB::gllvmTMB(
@@ -252,10 +279,12 @@ fit_mixed_family_fixture <- function(n_families = c(3L, 5L)) {
     )
   ))
   if (!isTRUE(fit$opt$convergence == 0L)) {
-    stop(sprintf(
-      "Mixed-family fixture (%d-family, T = %d, d = %d) fit failed to converge: convergence = %s",
-      n_families, fixture$truth$n_traits, d_B,
-      as.character(fit$opt$convergence)
+    count <- length(fixture$family_list)
+    code <- fit$opt$convergence
+    if (!length(code)) code <- "missing"
+    cli::cli_abort(c(
+      "x" = "Mixed-family fixture ({count}-family, T = {fixture$truth$n_traits}, d = {d_B}) fit failed to converge: convergence = {code}.",
+      ">" = "Refit with {.fn gllvmTMB} using the fixture data and family list to inspect optimizer warnings."
     ))
   }
   fit

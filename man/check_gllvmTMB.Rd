@@ -294,6 +294,15 @@ or prove the selected latent rank by itself. Target-explicit
 known-DGP simulations will decide when broader interval or
 rank-selection claims can move beyond diagnostic status.
 
+The \verb{covariance_parameters_*} rows count the free parameters of a
+\code{latent()}, \code{dep()} or phylogenetic term. A covariance matrix for \code{p} traits
+has only \code{p(p + 1)/2} distinct entries, so a term with more parameters than
+that cannot be determined by any amount of data. For example, four traits
+with \code{latent(d = 2)} have 11 parameters for 10 entries. The covariance
+itself can still be estimated, but its split into loadings and unique
+variances cannot. A pass does not show that the model is well estimated.
+Kernel, spatial, temporal and random-slope terms are not counted.
+
 For a Gaussian fit whose only random effect is one
 \code{spatial_indep()} field, the \code{spatial_no_field_plateau} row
 is \code{"FAIL"} when the range and field scales never left their starting

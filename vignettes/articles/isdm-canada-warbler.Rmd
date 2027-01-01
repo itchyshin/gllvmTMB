@@ -280,7 +280,9 @@ target.** One row per species per location. `cell_id` gives every location a
 label so its species rows can be identified together; it is not used as a
 predictor, as [the reference section](#reference-four-things-that-do-not-do-what-you-would-guess)
 shows. `trait` is the species. `isdm_source`
-says which dataset the row came from. `value` is the count on the
+says which dataset the row came from: the column must have exactly this name,
+and its values must be the names you give `isdm_sources()` (here `ebird` and
+`abmi`, with the same spelling and case). `value` is the count on the
 opportunistic rows and detected/not-detected (1/0) on the survey rows.
 `log_effort` is the log of whatever measures how hard that row was looked for
 — checklist duration, point-count minutes — and any known detectability

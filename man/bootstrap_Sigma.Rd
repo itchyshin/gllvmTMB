@@ -172,9 +172,10 @@ which is what makes these intervals span between-unit variability.
 CIs reflect parametric simulate-refit variability, not a
 Bayesian posterior distribution for variance components.
 \item \strong{Intervals are too narrow when the simulator cannot redraw a
-tier.} Redraw is not implemented for every random-effect tier —
-notably the slope-augmented SPDE spatial blocks. The phylogenetic,
-diagonal phylogenetic and plain SPDE spatial tiers are redrawn.
+tier.} Redraw is not implemented for every random-effect tier. The
+phylogenetic, diagonal phylogenetic and SPDE spatial tiers (with or
+without slopes) are redrawn. \code{level} has no spatial entry, so this
+function returns no intervals for a spatial covariance itself.
 For a fit using an unhandled tier, \code{\link[=simulate.gllvmTMB_multi]{simulate.gllvmTMB_multi()}} falls back
 to reusing the fitted random-effect modes and emits a one-shot
 warning. That fallback understates between-unit variability, so the

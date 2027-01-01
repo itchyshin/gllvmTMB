@@ -11,7 +11,8 @@ latent(formula, d = 1, unique = TRUE, common = FALSE, lv = NULL)
 factor, typically \code{0 + trait}; RHS is the grouping factor).}
 
 \item{d}{Number of latent factors, or \code{"auto"} to compare ranks for a
-single ordinary \code{latent()} term. The numeric rank guard only requires
+single ordinary \code{latent()} term. Write one \code{latent()} term for each
+grouping; a second one stops with an error. The numeric rank guard only requires
 \code{d <= n_traits} (the number of traits), but that is not the limit of what
 the data can identify. With the default \code{unique = TRUE}, each unit-trait
 cell observed once, and \eqn{T} traits, the covariance

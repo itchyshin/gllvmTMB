@@ -1,18 +1,49 @@
 # gllvmTMB (development version)
 
+* **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).
+
+* **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
+
+* `extract_communality()` now includes the shared observation residual `sigma_eps^2` for Gaussian and lognormal `latent(..., unique = FALSE)` fits, and `check_gllvmTMB()` / `gllvmTMB_diagnose()` flag Gaussian latent Heywood uniqueness shares below `1e-3` (refs #2289).
+* Parametric bootstrap refits (`bootstrap_Sigma()` and loading CIs) now stop with a clear message on right-censored `censored_poisson()` fits instead of refitting uncensored draws (refs #2177).
+* `gllvmTMB_wide()` now accepts a uniform non-`NA` weight matrix when the wide response matrix contains `NA` entries (refs #2133).
+* `suggest_lambda_constraint(..., convention = "pin_top_one")` now warns that a `+1` anchor adds an extra restriction, and suggested column orders now first minimise the number of rows with no estimable loading (Refs #1585).
+
+* **Faster fits, same model:** simple Gaussian fits, by maximum likelihood or `REML = TRUE`, now use exact second derivatives to search for the optimum. In simulated data with 20 and 40 traits, 200 units and two latent axes, whole default fits with standard errors took a quarter to a sixth of the time with REML, and about half to two thirds with maximum likelihood. This applies to complete, unweighted data with one row per trait and unit and one ordinary `latent()` or `dep()` term as the only covariance term; other fits, and very large ones, are unchanged. Estimates agree up to the optimiser's tolerance. When a small dataset has several local optima, the new search can stop at a different one from before, in either direction; more starts (`n_init`) reduce that risk for both. `gllvmTMBcontrol(gaussian_hessian = FALSE)` gives the earlier search.
+
+* **Faster maximum-likelihood fits:** Gaussian fits no longer work out a standard error for every trait-by-unit effect when the model is fitted. `getREsd(fit, "diag_unit")` works them out when you ask for them, with the same values. That call now takes longer. In simulated data with 40 traits and 200 units, a whole fit with standard errors took 0.8 seconds instead of 9.4.
+
+* **Faster standard errors:** simple Gaussian fits that use the exact search now also use its exact second derivatives for the standard errors. In simulated `REML = TRUE` fits with 40 traits and 200 units, that step took about 0.3 seconds instead of about 6.6; the gain for maximum likelihood is small. Standard errors agree with the earlier ones where the data determine the parameter. For a trait variance estimated at zero, the standard error of its log can differ, and it is not meaningful either way. In some such fits every standard error used to be missing; they are now given.
+
+* **Faster search:** simple Gaussian fits that use the exact search now also use exact formulas for the likelihood and its slope while searching. TMB confirms both at the end; if it cannot, that start is searched again as before. In simulated `REML = TRUE` fits with 40 traits and 200 units, a whole fit took 2.1 seconds instead of 3.8.
+
+* **More starts for small data sets:** simple Gaussian fits that use the exact search and have at most 1000 observations now try 10 starting points by default instead of 3. Small data sets often have several optima, so some fits will reach a higher log-likelihood and give different estimates. `gllvmTMBcontrol(n_init = 3)` gives the previous number of starts.
+
+* **Changed results:** when one column was named for two of `unit`, `unit_obs`, `cluster` and `cluster2`, a term on that column was entered in the model twice. `extract_Sigma()` and related functions could then report only part of the variance, and standard errors could be missing. Each term is now entered once, for the first of those groupings that the column fills. The pair `unit` and `cluster` was already correct. Refit models that used another pair before relying on their variances.
+
 * **Changed predictions:** `predict()` with `newdata` now includes the random slopes of `phylo_latent(1 + x | species)` and `animal_latent(1 + x | id)`. Before, it left them out, with a warning, so those predictions should be recomputed. Species not in the fit get no phylogenetic contribution. With `unique = TRUE` the separate companion slope part is still left out, and `predict()` still warns (refs #1138).
 
 * **Changed results:** a `phylo_vcv` or `phylo_tree` supplied to `compare_dep_vs_two_psi()` or `compare_indep_vs_two_psi()` now replaces the phylogeny stored on the fit, as the help says. A matrix supplied for a fit made with a tree used to be ignored. Older fits without a stored phylogeny used to stop even when one was supplied, and now work.
 
+* **New error:** `latent()` and `dep()` on the `cluster` grouping now stop with a message. Before, `latent()` there was fitted without its loadings, and `dep()`, `latent(unique = FALSE)` and `latent(1 + x | ...)` were left out of the model, all without a message. Refit any such model: use `indep()` on that grouping for separate trait variances, or make it the `unit` grouping for covariance between traits.
+
 * A random-effect or covariance-structure term with a minus sign, such as `- (1 | batch)` or `- latent(...)`, now stops with an error (class `gllvmTMB_subtracted_covstruct`). It used to be added to the model as if written with `+`.
 
+* **New error:** two `latent()` terms on the same grouping, or two `spatial_latent()` terms, now stop with a message. Before, only the first was fitted and the second was ignored without a message, so `latent(..., d = 1) + latent(..., d = 2)` gave the `d = 1` model. Use one term, with `d` set to the total number of latent variables.
+
 * A prior table row that names a `trait` or `kernel` for anything other than `unique_variance` now stops with an error. On loading rows the choice used to be ignored, and the prior was applied to all of them.
+
+* **New error:** a variance term written twice on one grouping now stops with a message. This covers `indep()`, `dep()`, `(1 | group)`, `spatial_indep()` and `spatial_dep()`. Before, only the first `indep()` counted, so `indep(..., common = TRUE) + indep(...)` was fitted with one shared variance. A repeated `(1 | group)` was entered twice, and its two variances could not be told apart. Keep one of the terms and refit.
 
 * `pedigree_to_A()` now stops when an individual ID is missing or empty. A missing ID used to give a relatedness matrix that was wrong, for example with founders related to each other.
 
 * `rotate_loadings()` now works when a trait has all its loadings fixed at zero; it used to stop with an error about infinite or missing values. The rotation, loading-uncertainty and ordination-ellipse helpers also check their inputs and say what is wrong.
 
+* **Corrected iteration count:** `fit$opt$iterations` and `fit$opt$passes_accepted` were twice the true number for fits that use the default optimizer, `nlminb`. Estimates are unchanged.
+
 * `aghq_psi_profile()` (Poisson only) now stops with a clear message, and says what to try, when a fit has non-finite parameters.
+
+* **New check:** `check_gllvmTMB()` now warns when a covariance term has more parameters than any data could determine, in the new `covariance_parameters_*` rows. Four traits with `latent(d = 2)`, for example, have 11 parameters for a covariance matrix with 10 distinct entries. Such fits could pass every earlier check. The covariance matrix can still be used; the separate loadings and unique variances cannot. Kernel, spatial, temporal and random-slope terms are not counted yet.
 
 * `gllvm::ordiplot()` now finds the method for a `gllvmTMB()` fit even when
   gllvm was not available while gllvmTMB was being installed. `R CMD check
@@ -485,6 +516,7 @@
 
 * `phylo_*()` bar markers with an omitted `cluster`, as in `phylo_latent(0 + trait | taxon, tree = tree)` or `phylo_unique(1 + x | taxon, tree = tree)`, now group by the column on the right of the bar when it is in `data`, matching an explicit `cluster = "taxon"`. Previously the fit used a placeholder `species` column and checked the tree against that. A bar column missing from `data`, or `phylo_*()` terms that name different columns with `cluster` omitted, stop with a message naming the column or asking for one `cluster`. An explicit `cluster` is unchanged, and `kernel_*()` and `animal_*()` bar forms keep their existing behaviour (refs #1766).
 
+* `estimator = "mspl"` fits with `binomial("cloglog")` no longer stop with "The LA-MSPL objective failed its penalty-off decomposition check" at low prevalence and many units. For a 0 response, the MSPL cloglog kernel held log(1 - p) constant once eta fell below log(1e-4), so the inner Laplace solve could not settle and the objective depended on where that solve started. It now uses log(1 - p) = -exp(eta) for every eta, which is the ML formula. Cloglog MSPL estimates shift wherever a 0 response has eta below log(1e-4): slightly in well-behaved fits, but possibly by a lot in degenerate fits with runaway loadings. Some fits that stopped with that error now return such a degenerate solution, usually with a warning. Logit and probit MSPL fits and all ML fits are unchanged (refs #1020).
 * `simulate()` now stops when the stored per-row binomial trial-count vector length does not match the model rows, and `engine = "julia"` fits refuse a `N` matrix that is not traits x units. Correctly sized trial counts are unchanged (refs #1865).
 * `known_sigma_eps = 0` is now admitted for a narrowly defined native TMB Gaussian model with exactly two named `kernel_latent(..., unique = TRUE)` tiers, one observation per unit-trait cell, trait-specific intercepts, unit weights, and unpenalized ML with Laplace integration. The likelihood uses the supplied kernels without a diagonal floor and omits the observation-error covariance exactly. One-kernel, Julia, non-Gaussian, predictor, offset, prior, penalty, and non-unit-weight variants remain unsupported. Initial fixed-seed fits show substantial component-recovery error, so this route is experimental; interval calibration and broad recovery are not established.
 

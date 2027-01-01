@@ -361,6 +361,31 @@
 #'   responses, all rows of each unit group must share a fold label.
 #'
 #' @details
+#' # Caution: rank selection for count data
+#' In simulations recorded in December 2026 with gllvmTMB 0.9.3 (commit
+#' `95afecf75`), `d_max` sweeps with `criterion = "bic"` often missed the
+#' true rank for counts. The data had 8 traits and a true rank of 1 to 3,
+#' with 100 simulated datasets per setting. Rates below are pooled over the
+#' settings with 150 sites. "Default" is `latent(..., unique = TRUE)`.
+#'
+#' | Family, 150 sites | Default | `unique = FALSE` |
+#' |---|---|---|
+#' | Poisson | 0.70 right, 0.05 too high | 0.52 right, 0.44 too high |
+#' | Poisson with trait SD 0.5 | 0.70 right | 0.12 right, 0.88 too high |
+#' | NB2 | 0.24 right, 0.26 no eligible rank | 0.52 right, 0.13 stopped at 8 GB of memory |
+#' | Gaussian, for comparison | 0.89 right | 0.94 right |
+#'
+#' Rates depended strongly on the setting. With the default, the share right
+#' across 12 settings ranged from 0.12 to 1.00 for Poisson, 0.04 to 0.55
+#' for NB2 and 0.38 to 1.00 for Gaussian responses. Neither choice of
+#' `unique` was better for all count data. Ranks 0 and 4, more traits or
+#' sites, missing data and phylogenetic or spatial terms were not studied.
+#'
+#' The simulations ran before the sweep began to stop when eligible ranks
+#' were fitted by different methods (see below). That stop would have
+#' applied to 377 of 1,200 Poisson `unique = FALSE` sweeps at 150 sites, so
+#' the `unique = FALSE` Poisson rates do not describe what later code returns.
+#'
 #' # Scope
 #' The `d_max` sweep uses ordinary maximum likelihood and rejects
 #' `REML = TRUE`. When a selection is possible, the sweep warns about

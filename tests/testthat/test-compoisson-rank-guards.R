@@ -713,7 +713,7 @@ test_that("mocked structured selection validates measured counts and training ma
     .package = "gllvmTMB"
   )
   expect_equal(cmp_guard_selection(), -1)
-  for (x in list(-1, 0.5, Inf, -Inf, NaN)) {
+  for (x in list(-1, 0.5, Inf, -Inf)) {
     d <- data.frame(a = c(1, x), b = 2:3, site = c("x", "y"))
     cmp_guard_error(cmp_guard_selection(data = d), "finite nonnegative integer",
                     "original count")

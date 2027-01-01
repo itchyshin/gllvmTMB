@@ -35,8 +35,8 @@ jobs:
     # This is a ceiling, not a reduction in the checks or test coverage.
     # Earlier Windows runs 26656376351 and 26682886014 also exceeded the old
     # 45-minute ceiling after the Phase B test-matrix expansion.
-    # Ignored-source/process PRs still skip the expensive dependency/check
-    # steps below while preserving this OS-named check for branch-protection
+    # Prose-only PRs still skip the expensive dependency/check steps below
+    # while preserving this OS-named check for branch-protection
     # compatibility.
     timeout-minutes: 120
 
@@ -110,94 +110,75 @@ jobs:
           full_required=true
           reason="R CMD check required by default."
 
+          # Prose that no test, build or check step reads. Anything not listed
+          # here runs the full check. NOT listed on purpose, because tests read
+          # them: README.md, NEWS.md, cran-comments.md, dev/ (found through
+          # GITHUB_WORKSPACE or by walking up from the test directory),
+          # docs/design/ and parts of docs/dev-log/.
           is_fast_path_allowed() {
             case "$1" in
+              docs/dev-log/artifacts/*) return 1 ;;
+              docs/dev-log/research/*) return 1 ;;
+              docs/dev-log/release/*) return 1 ;;
+              docs/dev-log/simulation-artifacts/*) return 1 ;;
+              docs/dev-log/known-limitations.md) return 1 ;;
+              docs/dev-log/*.md) return 0 ;;
+              docs/paper-drafts/*.md) return 0 ;;
+              LOOP/*.md) return 0 ;;
+              lanes/*.md) return 0 ;;
               AGENTS.md) return 0 ;;
               CLAUDE.md) return 0 ;;
-              .github/pull_request_template.md) return 0 ;;
               CONTRIBUTING.md) return 0 ;;
               ROADMAP.md) return 0 ;;
-              docs/*) return 0 ;;
-              docs/**) return 0 ;;
-              dev/*) return 0 ;;
-              dev/**) return 0 ;;
-              docs/dev-log/check-log.md) return 0 ;;
-              docs/dev-log/coordination-board.md) return 0 ;;
-              docs/dev-log/team-improvements.md) return 0 ;;
-              docs/dev-log/after-task/*) return 0 ;;
-              docs/dev-log/shannon-audits/*) return 0 ;;
-              docs/dev-log/while-away/*) return 0 ;;
-              docs/dev-log/recovery-checkpoints/*) return 0 ;;
-              *) return 1 ;;
-            esac
-          }
-
-          requires_light_r_parse() {
-            case "$1" in
-              dev/*.R) return 0 ;;
-              dev/**/*.R) return 0 ;;
+              .github/pull_request_template.md) return 0 ;;
+              .github/ISSUE_TEMPLATE/*) return 0 ;;
               *) return 1 ;;
             esac
           }
 
           changed_file_args=()
-          light_r_required=false
 
-          collect_changed_files() {
-            changed_file_args=()
-            while IFS= read -r path; do
-              [[ -n "$path" ]] && changed_file_args+=("$path")
-            done < <(git diff --name-only "$@")
-          }
-
+          # Only pull requests can take the fast path. Push, tag and manual
+          # runs check everything, and so does any PR whose diff cannot be
+          # computed. --no-renames lists both sides of a rename; a deletion
+          # always runs the full check (tests assert that cited files exist).
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            git fetch --no-tags origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
             base_ref="origin/${{ github.base_ref }}"
-            collect_changed_files "${base_ref}...HEAD"
-            full_required=false
-            reason="PR changes are limited to ignored-source/process paths."
-          elif [[ "${{ github.event_name }}" == "push" && "${{ github.ref_type }}" != "tag" ]]; then
-            before="${{ github.event.before }}"
-            if [[ "$before" =~ ^0+$ ]]; then
-              changed_file_args=()
-              full_required=true
-              reason="Push has no usable before SHA; running full R CMD check."
+            changed_list="${RUNNER_TEMP}/changed-files.txt"
+            deleted_list="${RUNNER_TEMP}/deleted-files.txt"
+            if git fetch --no-tags origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}" \
+              && git diff --no-renames --name-only "${base_ref}...HEAD" > "$changed_list" \
+              && git diff --no-renames --name-only --diff-filter=D "${base_ref}...HEAD" > "$deleted_list"; then
+              while IFS= read -r path; do
+                [[ -n "$path" ]] && changed_file_args+=("$path")
+              done < "$changed_list"
+              if [[ ${#changed_file_args[@]} -eq 0 ]]; then
+                reason="No changed files detected; running full R CMD check."
+              elif [[ -s "$deleted_list" ]]; then
+                reason="PR deletes or renames files; running full R CMD check."
+              else
+                full_required=false
+                reason="PR changes are limited to prose that tests and the build do not read."
+              fi
             else
-              collect_changed_files "$before" "${{ github.sha }}"
-              full_required=false
-              reason="Push changes are limited to ignored-source/process paths."
+              reason="Could not compute the PR diff; running full R CMD check."
             fi
           else
-            changed_file_args=()
-            full_required=true
-            reason="Manual dispatch or tag build; running full R CMD check."
-          fi
-
-          if [[ ${#changed_file_args[@]} -eq 0 && "$full_required" == "false" ]]; then
-            full_required=true
-            reason="No changed files detected; running full R CMD check."
+            reason="Push, tag or manual run; running full R CMD check."
           fi
 
           if [[ "$full_required" == "false" ]]; then
             for path in "${changed_file_args[@]}"; do
               if ! is_fast_path_allowed "$path"; then
                 full_required=true
-                reason="R CMD check required because '${path}' is outside ignored-source/process paths."
+                reason="R CMD check required because '${path}' is not on the prose-only list."
                 break
-              fi
-              if requires_light_r_parse "$path" && [[ -f "$path" ]]; then
-                light_r_required=true
               fi
             done
           fi
 
-          if [[ "$full_required" == "true" ]]; then
-            light_r_required=false
-          fi
-
           {
             echo "full_required=${full_required}"
-            echo "light_r_required=${light_r_required}"
             echo "reason=${reason}"
           } >> "$GITHUB_OUTPUT"
 
@@ -205,7 +186,6 @@ jobs:
             echo "### R CMD check scope"
             echo
             echo "- Full R CMD check required: \`${full_required}\`"
-            echo "- Light R parse required: \`${light_r_required}\`"
             echo "- Reason: ${reason}"
             echo
             echo "Changed files:"
@@ -227,12 +207,6 @@ jobs:
           r-version: ${{ matrix.config.r }}
           use-public-rspm: true
 
-      - uses: r-lib/actions/setup-r@v2
-        if: steps.scope.outputs.full_required != 'true' && steps.scope.outputs.light_r_required == 'true'
-        with:
-          r-version: ${{ matrix.config.r }}
-          use-public-rspm: true
-
       - uses: r-lib/actions/setup-r-dependencies@v2
         if: steps.scope.outputs.full_required == 'true'
         with:
@@ -248,58 +222,14 @@ jobs:
           # (non-ASCII, NEWS format) are caught by the nightly full-check.yaml.
           error-on: '"error"'
 
-      - name: Fast pass for ignored-source/process change
+      - name: Fast pass for prose-only change
         if: steps.scope.outputs.full_required != 'true'
         shell: bash
         run: |
           set -euo pipefail
 
-          changed_file_args=()
-          collect_changed_files() {
-            changed_file_args=()
-            while IFS= read -r path; do
-              [[ -n "$path" ]] && changed_file_args+=("$path")
-            done < <(git diff --name-only "$@")
-          }
-
-          diff_check() {
-            git diff --check "$@"
-          }
-
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            git fetch --no-tags origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
-            base_ref="origin/${{ github.base_ref }}"
-            collect_changed_files "${base_ref}...HEAD"
-            diff_check "${base_ref}...HEAD"
-          elif [[ "${{ github.event_name }}" == "push" && "${{ github.ref_type }}" != "tag" ]]; then
-            before="${{ github.event.before }}"
-            if [[ "$before" =~ ^0+$ ]]; then
-              echo "No fast-path diff available for this event; classifier should have required full R CMD check."
-              exit 1
-            fi
-            collect_changed_files "$before" "${{ github.sha }}"
-            diff_check "$before" "${{ github.sha }}"
-          else
-            echo "No fast-path diff available for this event; classifier should have required full R CMD check."
-            exit 1
-          fi
-
-          r_files=()
-          for path in "${changed_file_args[@]}"; do
-            case "$path" in
-              dev/*.R|dev/**/*.R)
-                [[ -f "$path" ]] && r_files+=("$path")
-                ;;
-            esac
-          done
-
-          if [[ "${{ steps.scope.outputs.light_r_required }}" == "true" ]]; then
-            if [[ ${#r_files[@]} -eq 0 ]]; then
-              echo "Expected changed dev/*.R files but found none."
-              exit 1
-            fi
-            Rscript --vanilla -e 'files <- commandArgs(TRUE); for (f in files) parse(file = f)' "${r_files[@]}"
-          fi
+          # Only pull requests reach this step; the classifier fetched the base.
+          git diff --check "origin/${{ github.base_ref }}...HEAD"
 
           {
             echo "### Fast-path validation"
@@ -308,7 +238,4 @@ jobs:
             echo
             echo "Validation run:"
             echo "- \`git diff --check\` on the changed-file range"
-            if [[ ${#r_files[@]} -gt 0 ]]; then
-              echo "- \`Rscript parse(file = ...)\` for changed ignored dev R scripts"
-            fi
           } >> "$GITHUB_STEP_SUMMARY"

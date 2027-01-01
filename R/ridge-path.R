@@ -489,7 +489,7 @@ print.gllvmTMB_ridge_path <- function(
   .ridge_path_check_thresholds(elasticity_thresh, boundary_rel_thresh)
   required <- c("trait", "tau", "max_loading")
   if (!is.data.frame(x) || !all(required %in% names(x)) ||
-      anyDuplicated(names(x)) || nrow(x) == 0L) {
+      anyDuplicated(names(x)[names(x) %in% required]) || nrow(x) == 0L) {
     rlang::abort(c(
       "A ridge path must be a nonempty data frame with trait, tau and max_loading columns.",
       ">" = "Print the complete ridge_path() result with uniquely named columns."

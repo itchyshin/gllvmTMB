@@ -233,7 +233,8 @@ gll_prepare_lv_predictor_setup <- function(
       ">" = "Supply one link ID for every family ID in the same row order."
     ))
   }
-  if (!is.data.frame(data) || !nrow(data) || anyDuplicated(names(data)) ||
+  if (!is.data.frame(data) || !nrow(data) ||
+      anyDuplicated(names(data)[names(data) %in% c(trait, site)]) ||
       !all(c(trait, site) %in% names(data)) || length(family_id_vec) != nrow(data)) {
     rlang::abort(c(
       "Internal error: family/link rows must align with the trait-stacked data.",

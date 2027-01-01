@@ -29,7 +29,7 @@ jobs:
 
   heavy-coverage:
     if: github.event_name != 'workflow_dispatch' || inputs.test_shard == 'all'
-    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     name: ubuntu-latest (release) heavy coverage shard ${{ matrix.shard }}/8
     strategy:
@@ -101,7 +101,7 @@ jobs:
 
   heavy-coverage-partial:
     if: github.event_name == 'workflow_dispatch' && inputs.test_shard != 'all'
-    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     name: ubuntu-latest (release) heavy coverage shard ${{ inputs.test_shard }}
     env:

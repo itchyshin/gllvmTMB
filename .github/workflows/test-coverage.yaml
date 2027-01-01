@@ -72,7 +72,7 @@ jobs:
   test-coverage:
     needs: changes
     if: always() && !cancelled() && needs.changes.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'pull_request' || needs.changes.outputs.coverage == 'true')
-    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 300
     name: ubuntu-latest (release) coverage shard ${{ matrix.shard }}/4
     strategy:

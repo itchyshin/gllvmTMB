@@ -31,7 +31,7 @@ concurrency:
 jobs:
 
   R-CMD-check:
-    runs-on: ${{ vars.USE_TOTORO == 'true' && startsWith(matrix.config.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || matrix.config.os }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && startsWith(matrix.config.os, 'ubuntu') && github.event_name != 'pull_request' && fromJSON('["self-hosted","totoro"]') || matrix.config.os }}
     timeout-minutes: 120
     name: ${{ format('{0} ({1})', matrix.config.os, matrix.config.r) }}${{ matrix.shard != 0 && format(' shard {0}/4', matrix.shard) || '' }}
     if: ${{ (github.event_name != 'pull_request') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft)) }}
@@ -283,7 +283,7 @@ jobs:
   pr-tests:
     name: tests-pass
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
-    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && github.event_name != 'pull_request' && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
     timeout-minutes: 360
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}

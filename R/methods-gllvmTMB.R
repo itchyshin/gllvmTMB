@@ -461,7 +461,7 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
     error = function(e) {
       cli::cli_abort(c(
         "Cannot build the fixed-effect design for {.arg newdata}.",
-        "x" = conditionMessage(e),
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
         "i" = "Use the training factor levels and the same transforms as the fitted formula."
       ), parent = e, class = "gllvmTMB_predict_newdata_design")
     }
@@ -556,16 +556,17 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
 ## the per-observation softmax over all K categories (baseline first).
 ##   type = "response": K rows per observation, est = P(category); sums to 1.
 ##   type = "link":     K-1 rows per observation, est = baseline-category logit.
-.predict_multinomial <- function(object, type) {
-  eta       <- as.numeric(object$report$eta)
+.predict_multinomial <- function(object, type,
+                                 eta = as.numeric(object$report$eta)) {
   gid       <- object$data[[".multinom_group_"]]
   unit_lbl  <- if (!is.null(object$unit_col)) object$unit_col else "site"
   trait_lbl <- if (!is.null(object$trait_col)) object$trait_col else "trait"
   units     <- object$data[[unit_lbl]]
   ptrait    <- as.character(object$data[[trait_lbl]])   # "<orig-trait>:<category>"
-  row_cat   <- sub("^.*:", "", ptrait)                  # non-baseline category label
-  orig_tr   <- sub(":[^:]*$", "", ptrait)               # original trait name
-  base      <- object$multinomial_meta$baseline
+  part      <- .predict_multinomial_labels(object, ptrait)
+  row_cat   <- part$category                            # non-baseline category label
+  orig_tr   <- part$trait                               # original trait name
+  base      <- object$multinomial_meta$baseline %||% NA_character_
 
   if (identical(type, "link")) {
     out <- data.frame(units, orig_tr, row_cat, est = eta, stringsAsFactors = FALSE)
@@ -589,6 +590,56 @@ sigma.gllvmTMB_va <- sigma.gllvmTMB_multi
   })
   out <- do.call(rbind, parts)
   names(out)[1:2] <- c(unit_lbl, trait_lbl)
+  rownames(out) <- NULL
+  out
+}
+
+## Trait and category of the "<trait>:<category>" labels in `ptrait`.
+.predict_multinomial_labels <- function(object, ptrait) {
+  trait_names <- .gllvmTMB_trait_names(object)
+  part <- .multinomial_blocks(trait_names, object$tmb_data,
+                              object$multinomial_meta$categories)
+  at <- match(ptrait, trait_names)
+  list(trait = part$base[at], category = part$category[at])
+}
+
+## The same for a family list that contains multinomial(). `out` is the
+## ordinary per-row prediction (labels plus `est`), right for every row that is
+## not multinomial, and `eta` the linear predictor. Those rows are kept, one
+## each, with category NA. They all carry group id -1, so they must never
+## enter the softmax. As in .predict_multinomial(), `type = "response"` gives
+## K rows per multinomial observation, after the other rows.
+.predict_multinomial_mixed <- function(object, type, out, eta) {
+  gid <- object$data[[".multinom_group_"]]
+  mn <- which(object$tmb_data$family_id_vec == 16L)
+  other <- setdiff(seq_len(nrow(out)), mn)
+  trait_lbl <- object$trait_col %||% "trait"
+  labels <- out[setdiff(names(out), "est")]
+  ptrait <- as.character(labels[[trait_lbl]])
+  category <- rep(NA_character_, nrow(out))
+  part <- .predict_multinomial_labels(object, ptrait[mn])
+  category[mn] <- part$category
+  ptrait[mn] <- part$trait
+  labels[[trait_lbl]] <- ptrait
+  est <- out$est
+  row <- seq_len(nrow(out))
+  if (identical(type, "response")) {
+    parts <- lapply(split(mn, gid[mn]), function(rows) {
+      e <- c(0, eta[rows])
+      p <- exp(e - max(e))
+      list(row = rows[c(1L, seq_along(rows))],
+           category = c(object$multinomial_meta$baseline %||% NA_character_,
+                        category[rows]),
+           est = p / sum(p))
+    })
+    pull <- function(name) unlist(lapply(parts, `[[`, name), use.names = FALSE)
+    row <- c(other, pull("row"))
+    category <- c(category[other], pull("category"))
+    est <- c(est[other], pull("est"))
+  }
+  out <- labels[row, , drop = FALSE]
+  out$category <- category
+  out$est <- est
   rownames(out) <- NULL
   out
 }
@@ -2119,15 +2170,15 @@ tidy.gllvmTMB_multi <- function(
 #'   parametric bootstrap. Redraw is currently implemented for the
 #'   `rr_B`, `diag_B`, `rr_W`, `diag_W`, `propto`, `lv_B`, `phylo_rr`,
 #'   `phylo_diag`, `diag_species`, the SPDE spatial fields of
-#'   `spatial_indep()`, `spatial_scalar()` and `spatial_latent()`, and the
-#'   native temporal tier. A temporal fit redraws its
+#'   `spatial_unique()`, `spatial_indep()`, `spatial_scalar()`,
+#'   `spatial_dep()`, `spatial_latent()` (with or without a slope) and
+#'   `spatial_slope()`, and the native temporal tier. A temporal fit redraws its
 #'   recursive temporal state together with every supported ordinary/source
 #'   tier; it does not retain fitted ordinary modes in an unconditional draw.
 #'
-#'   **Not every tier is covered.** The slope-augmented SPDE spatial forms
-#'   (for example `spatial_indep(1 + x | coords)`) fall back to conditional
-#'   simulation and emit a one-shot warning naming the unhandled
-#'   tiers. Because conditional simulation reuses the fitted random-
+#'   **Not every tier is covered.** A tier that cannot be redrawn makes the
+#'   draw fall back to conditional simulation, with a one-shot warning naming
+#'   the unhandled tiers. Because conditional simulation reuses the fitted random-
 #'   effect modes rather than redrawing them, it understates
 #'   between-unit variability: intervals derived from it (for example
 #'   via [bootstrap_Sigma()]) are **too narrow** and should not be read
@@ -2325,9 +2376,9 @@ simulate.gllvmTMB_multi <- function(
   ## parametric simulate-refit uncertainty.
   ##
   ## Currently handles: rr_B, diag_B, rr_W, diag_W, propto, lv_B, phylo_rr,
-  ## phylo_diag, diag_species and the plain SPDE field tiers -- see
+  ## phylo_diag, diag_species and the SPDE field tiers -- see
   ## .check_simulate_unconditional(), which is the single source of truth for
-  ## this list. Other tiers (notably the slope-augmented spde blocks) fall back
+  ## this list. Other tiers fall back
   ## to conditional with a one-shot warning.
   ok <- .check_simulate_unconditional(object)
   if (!ok$can_redraw) {
@@ -2379,7 +2430,7 @@ simulate.gllvmTMB_multi <- function(
   }, character(1))
   msg <- c(
     "{.fn simulate} ignored {length(items)} unused argument{?s} passed in {.arg ...}.",
-    stats::setNames(gsub("([{}])", "\\1\\1", bullets), rep("!", length(bullets)))
+    stats::setNames(.gllvmTMB_cli_escape(bullets), rep("!", length(bullets)))
   )
   if ("family" %in% items) {
     msg <- c(msg, "i" = "{.fn simulate} always uses the family fitted to each row.")
@@ -2890,25 +2941,26 @@ simulate.gllvmTMB_multi <- function(
 
 #' Is the fit's SPDE spatial tier one that `simulate()` can redraw?
 #'
-#' Redrawable: the per-trait field (`spatial_indep()`, `spatial_scalar()`), and
-#' the low-rank `spatial_latent()` fields with or without the per-trait unique
-#' companion. Not redrawable here: the slope-augmented SPDE blocks and the
-#' column-slope block (each adds a further field with its own covariance), and
-#' rho-enabled spatial fits, which carry their own redraw route.
+#' Redrawable: the per-trait field (`spatial_indep()`, `spatial_scalar()`), the
+#' low-rank `spatial_latent()` fields with or without the per-trait unique
+#' companion, the slope-augmented blocks, and the `spatial_slope()`
+#' response-column field. Rho-enabled spatial fits carry their own redraw route.
 #'
 #' @keywords internal
 #' @noRd
 .spde_redrawable <- function(fit) {
-  td <- fit$tmb_data
-  if (!isTRUE(fit$use$spde) || !is.null(fit$source_strength) || !is.list(td)) {
+  if (!is.null(fit$source_strength) || !is.list(fit$tmb_data)) {
     return(FALSE)
   }
-  slope_flags <- c("use_spde_slope", "use_spde_dep_slope",
-                   "use_spde_latent_slope", "use_spatial_column_slope")
-  !any(vapply(slope_flags, function(n) {
-    v <- td[[n]]
-    length(v) == 1L && !is.na(v) && as.integer(v) == 1L
-  }, logical(1)))
+  isTRUE(fit$use$spde) || .spde_slope_on(fit, "use_spde_slope") ||
+    .spde_slope_on(fit, "use_spde_latent_slope")
+}
+
+#' @keywords internal
+#' @noRd
+.spde_slope_on <- function(fit, flag) {
+  v <- fit$tmb_data[[flag]]
+  length(v) == 1L && !is.na(v) && as.integer(v) == 1L
 }
 
 #' Draw the SPDE spatial contribution to the linear predictor
@@ -2918,6 +2970,13 @@ simulate.gllvmTMB_multi <- function(
 #' shared fields `~ N(0, Q^-1)` (tau is absorbed into `Lambda_spde`) and maps
 #' them through `Lambda_spde`, adding the per-trait field when
 #' `spde_lv_unique == 1`. Mirrors the template's eta construction.
+#'
+#' Slope-augmented blocks: the `C` fields are jointly
+#' `N(0, Sigma_field (x) Q^-1)` and enter eta through `Z_spde_aug`
+#' (`spatial_slope()` also rescales each response's projection to unit
+#' variance). The `spatial_latent(1 + x)` fields are independent `N(0, Q^-1)`,
+#' mapped through `Lambda_spde_slope` and `Z_spde_lat`. When both slope
+#' blocks are on, their contributions add.
 #'
 #' @keywords internal
 #' @noRd
@@ -2942,8 +3001,56 @@ simulate.gllvmTMB_multi <- function(
       call. = FALSE)
   }
   trait <- td$trait_id + 1L
-  n_lv <- as.integer(td$spde_lv_k %||% 0L)
   out <- numeric(length(trait))
+  ## Projected draws of `n` independent fields with precision Q.
+  draw_fields <- function(n) {
+    as.matrix(td$A_proj %*%
+      backsolve(U, matrix(stats::rnorm(n_mesh * n), n_mesh, n)))
+  }
+  ## The two slope engines can be on together (`spatial_latent(1 + x,
+  ## unique = TRUE)`, or the explicit latent + unique pair): the template adds
+  ## both to eta, so accumulate and return only after both.
+  slope_on <- .spde_slope_on(fit, "use_spde_slope")
+  latent_slope_on <- .spde_slope_on(fit, "use_spde_latent_slope")
+  if (slope_on) {
+    if (.spde_slope_on(fit, "use_spde_dep_slope")) {
+      S <- as.matrix(fit$report$Sigma_field)
+    } else {
+      S <- diag(as.numeric(fit$report$sd_spde_b)^2,
+        nrow = length(fit$report$sd_spde_b))
+      if (nrow(S) == 2L) {
+        S[1L, 2L] <- S[2L, 1L] <-
+          as.numeric(fit$report$cor_spde_b) * sqrt(S[1L, 1L] * S[2L, 2L])
+      }
+    }
+    ## Symmetric square root: stays defined when a correlation is near 1.
+    e <- eigen(S, symmetric = TRUE)
+    root <- e$vectors %*% (sqrt(pmax(e$values, 0)) * t(e$vectors))
+    fields <- draw_fields(nrow(S)) %*% root
+    contrib <- rowSums(fields * td$Z_spde_aug)
+    if (.spde_slope_on(fit, "use_spatial_column_slope")) {
+      contrib <- contrib /
+        sqrt(as.numeric(fit$report$spatial_column_variance_raw)[trait])
+    }
+    out <- out + contrib
+  }
+  if (latent_slope_on) {
+    d <- as.integer(td$d_spde_slope)
+    n_lhs <- as.integer(td$n_lhs_cols_spde_lat)
+    Lambda <- array(as.numeric(fit$report$Lambda_spde_slope),
+      c(td$n_traits, d, n_lhs))
+    for (k in seq_len(n_lhs)) {
+      fields <- draw_fields(d)
+      for (f in seq_len(d)) {
+        out <- out + td$Z_spde_lat[, k] * Lambda[trait, f, k] * fields[, f]
+      }
+    }
+  }
+  ## A slope block replaces the intercept-only tier.
+  if (slope_on || latent_slope_on) {
+    return(out)
+  }
+  n_lv <- as.integer(td$spde_lv_k %||% 0L)
   if (n_lv == 0L || identical(as.integer(td$spde_lv_unique %||% 0L), 1L)) {
     tau <- exp(as.numeric(par$log_tau_spde))
     if (length(tau) != td$n_traits) {
@@ -2981,6 +3088,10 @@ simulate.gllvmTMB_multi <- function(
   if (identical(fit$source_strength$source, "spatial") ||
       .spde_redrawable(fit)) {
     handled <- c(handled, "spde")
+  }
+  if (.spde_redrawable(fit)) {
+    handled <- c(handled, "spde_slope", "spde_dep_slope",
+                 "spde_latent_slope", "spatial_column_slope")
   }
   if (is.list(fit$tmb_data)) {
     # Mode descriptors do not add another field. Actual engine flags are the
@@ -3325,6 +3436,31 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
     ))
   }
 
+  ## 6. Gaussian latent Heywood / near-zero uniqueness (Refs #2289)
+  heywood_tiers <- tryCatch(
+    .gllvmTMB_heywood_uniqueness_tiers(object),
+    error = function(e) list()
+  )
+  heywood_flagged <- character(0L)
+  for (tr in heywood_tiers) {
+    bad <- tr$traits[tr$flagged]
+    if (length(bad) > 0L) {
+      heywood_flagged <- c(
+        heywood_flagged,
+        paste0(tr$level, ": ", paste(bad, collapse = ", "))
+      )
+    }
+  }
+  if (length(heywood_flagged) > 0L) {
+    flags$heywood_uniqueness <- heywood_flagged
+    cat(sprintf(
+      "%-44s WARN (%s)
+",
+      "Gaussian latent Heywood uniqueness:",
+      paste(heywood_flagged, collapse = "; ")
+    ))
+  }
+
   invisible(flags)
 }
 
@@ -3392,7 +3528,7 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   }, character(1))
   cli::cli_warn(c(
     "{.fn predict} ignored {length(items)} unused argument{?s} passed in {.arg ...}.",
-    stats::setNames(gsub("([{}])", "\\1\\1", bullets), rep("!", length(bullets)))
+    stats::setNames(.gllvmTMB_cli_escape(bullets), rep("!", length(bullets)))
   ), class = "gllvmTMB_predict_unused_arg")
   invisible(NULL)
 }
@@ -3836,6 +3972,115 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
   contrib
 }
 
+#' Reduced-rank phylogenetic random-regression contribution at `newdata` rows
+#'
+#' The `phylo_latent_slope` tier of `phylo_latent(1 + x | species, d = K)`
+#' and `animal_latent(1 + x | id, d = K, ...)` (#1138). The template states
+#' the layout:
+#'
+#' * `g_phy_slope` is `n_aug_phy x d_phy_slope x n_lhs_cols_lat`
+#'   (src/gllvmTMB.cpp:1721), with `n_lhs_cols_lat == 2` (column 1 = intercept,
+#'   column 2 = slope on `x`);
+#' * `Lambda_phy_slope` is `n_traits x d_phy_slope x n_lhs_cols_lat`
+#'   (src/gllvmTMB.cpp:3057-3086, REPORTed);
+#' * `Z_phy_lat` is `n_obs x 2`, `(1, x)` (R/fit-multi.R:6641-6644);
+#' * per row `o`, eta gets
+#'   `sum_k Z_phy_lat(o, k) * sum_f Lambda_phy_slope(t, f, k) * g_phy_slope(species_aug_id(o), f, k)`
+#'   (src/gllvmTMB.cpp:3713-3725).
+#'
+#' The augmented node index of each observed species/individual level is read
+#' off the training rows (`tmb_data$species_aug_id`), which covers trees with
+#' internal nodes and unobserved tips as well as sparse pedigrees and dense
+#' VCV matrices without a second lookup. Unseen species levels (including
+#' unobserved tips of the tree) get zero contribution. The two sums run in the
+#' template's order: over factors `f` inside, over design columns `k` outside.
+#'
+#' Returns `NULL` when the tier is not active or cannot be rebuilt (`newdata`
+#' without the grouping or covariate column, or parameter/report blocks whose
+#' sizes do not match the layout above), leaving the caller to name the tier
+#' as omitted. Otherwise returns `list(contrib = <numeric>, any_matched = <logical>)`.
+#' A matched row whose covariate is `NA` gets an `NA` contribution.
+#'
+#' @keywords internal
+#' @noRd
+.gllvmTMB_phylo_latent_slope_newdata_contrib <- function(object, nd, tr_id) {
+  td <- object$tmb_data
+  if (!is.list(td)) return(NULL)
+  flag <- td$use_phylo_latent_slope
+  if (length(flag) != 1L || is.na(flag) || as.integer(flag) != 1L) return(NULL)
+  d <- as.integer(td$d_phy_slope %||% 0L)
+  n_lhs <- as.integer(td$n_lhs_cols_lat %||% 0L)
+  n_aug <- as.integer(td$n_aug_phy %||% 0L)
+  n_traits <- as.integer(object$n_traits)
+  if (length(d) != 1L || is.na(d) || d < 1L ||
+        !identical(n_lhs, 2L) ||
+        length(n_aug) != 1L || is.na(n_aug) || n_aug < 1L ||
+        length(n_traits) != 1L || is.na(n_traits) || n_traits < 1L) {
+    return(NULL)
+  }
+
+  ## The slope covariate is the one the fit read: `extra$slope_col` on the
+  ## augmented phylo_rr term (R/fit-multi.R:3583-3628).
+  is_aug <- vapply(object$covstructs %||% list(), function(cs) {
+    identical(cs$kind, "phylo_rr") && isTRUE(cs$extra[[".latent_slope"]])
+  }, logical(1L))
+  if (sum(is_aug) != 1L) return(NULL)
+  x_col <- object$covstructs[[which(is_aug)]]$extra$slope_col
+  g_col <- object$species_col
+  if (!is.character(x_col) || length(x_col) != 1L || is.na(x_col) ||
+        !nzchar(x_col) || !x_col %in% names(nd) ||
+        !is.character(g_col) || length(g_col) != 1L || is.na(g_col) ||
+        !nzchar(g_col) || !g_col %in% names(nd) ||
+        !g_col %in% names(object$data)) {
+    return(NULL)
+  }
+
+  par <- object$tmb_obj$env$last.par.best
+  g <- par[names(par) == "g_phy_slope"]
+  lam <- object$report$Lambda_phy_slope
+  node_train <- as.integer(td$species_aug_id)
+  if (is.null(lam) || length(lam) != n_traits * d * n_lhs ||
+        length(g) != n_aug * d * n_lhs ||
+        length(node_train) != NROW(object$data) ||
+        anyNA(node_train)) {
+    return(NULL)
+  }
+
+  g_train <- as.character(object$data[[g_col]])
+  if (anyNA(g_train)) return(NULL)
+  lv_pls <- unique(g_train)
+  node_lv <- node_train[match(lv_pls, g_train)]
+  ## Refuse to guess if the stored rows and nodes do not line up as
+  ## one node per level.
+  if (!identical(node_lv[match(g_train, lv_pls)], node_train)) {
+    return(NULL)
+  }
+  node <- node_lv[match(as.character(nd[[g_col]]), lv_pls)]
+
+  g <- array(g, dim = c(n_aug, d, n_lhs))
+  lam <- array(as.numeric(lam), dim = c(n_traits, d, n_lhs))
+  Z <- cbind(rep(1, nrow(nd)), as.numeric(nd[[x_col]]))
+
+  contrib <- numeric(nrow(nd))
+  t1 <- tr_id + 1L
+  ok <- !is.na(node) & node >= 0L & node < n_aug &
+    !is.na(t1) & t1 >= 1L & t1 <= n_traits
+  if (!any(ok)) {
+    return(list(contrib = contrib, any_matched = FALSE))
+  }
+  rows <- which(ok)
+  n1 <- node[rows] + 1L
+  tr_rows <- t1[rows]
+  for (k in seq_len(n_lhs)) {
+    u <- numeric(length(rows))
+    for (f in seq_len(d)) {
+      u <- u + lam[tr_rows, f, k] * g[n1, f, k]
+    }
+    contrib[rows] <- contrib[rows] + Z[rows, k] * u
+  }
+  list(contrib = contrib, any_matched = TRUE)
+}
+
 #' Active random-effect tiers this predict path cannot re-add
 #'
 #' `predict(newdata=)` rebuilds eta in R and re-adds a named subset of the
@@ -4001,6 +4246,13 @@ sanity_multi <- function(object, gradient_thresh = 1e-2, se_thresh = 100) {
 #'   with and without `newdata`, and `se.fit` is the delta-method standard
 #'   error of that expected category.
 #'
+#'   For a [multinomial()] trait the output has a `category` column.
+#'   `"response"` gives one row per category of each observation, with the
+#'   category probability; `"link"` gives one row per non-baseline category,
+#'   with its logit against the baseline. In a family list, each row of the
+#'   other traits is returned once, on the scale of its own family, with
+#'   `category = NA`; for `"response"` these rows come first.
+#'
 #'   On a mixed-family fit the returned `est` column mixes scales by design
 #'   (expected counts beside probabilities). The fit's family/source column
 #'   is returned alongside it so each row's scale is identifiable.
@@ -4112,15 +4364,24 @@ predict.gllvmTMB_multi <- function(
   ## would be silently wrong, so predict() is fenced for multinomial fits until
   ## the per-category-probability path lands. Fixed-effect coefficients (the
   ## Tier-1 estimand) are available via summary() / broom::tidy().
-  if (!is.null(object$tmb_data$family_id_vec) &&
-      any(object$tmb_data$family_id_vec == 16L)) {
+  has_multinomial <- any(object$tmb_data$family_id_vec == 16L)
+  if (has_multinomial) {
     if (!is.null(newdata)) {
       cli::cli_abort(c(
         "{.fn predict} with {.arg newdata} is not yet supported for {.fn multinomial} fits.",
         "i" = "Training-row per-category predictions are available with the default {.code newdata = NULL}."
       ), class = "gllvmTMB_multinomial_predict_newdata")
     }
-    return(.predict_multinomial(object, type))
+    ## In a family list the other traits follow the ordinary route below.
+    if (all(object$tmb_data$family_id_vec == 16L)) {
+      if (!.gllvmTMB_re_form_is_zero(re_form)) {
+        return(.predict_multinomial(object, type))
+      }
+      return(.predict_multinomial(
+        object, type,
+        eta = .gllvmTMB_predict_fixed_eta(object, .gllvmTMB_training_X_fix(object))
+      ))
+    }
   }
   ## #1132: `re_form` is normalised once, for BOTH branches. It used to be
   ## read only on the newdata path, and there only as the literal `~0`, so on
@@ -4652,6 +4913,19 @@ predict.gllvmTMB_multi <- function(
         }
       }
 
+      ## phylo_latent_slope: reduced-rank phylogenetic / animal random
+      ## regression, `phylo_latent(1 + x | species, d = K)` or
+      ## `animal_latent(1 + x | id, d = K, ...)` (#1138). The template adds
+      ## this block straight after `phylo_slope` and before `re_int`
+      ## (src/gllvmTMB.cpp:3713-3725); the same order is kept here.
+      phylo_latent_slope_res <-
+        .gllvmTMB_phylo_latent_slope_newdata_contrib(object, nd, tr_id)
+      if (!is.null(phylo_latent_slope_res) &&
+            isTRUE(phylo_latent_slope_res$any_matched)) {
+        eta <- eta + phylo_latent_slope_res$contrib
+        added <- c(added, "phylo_latent_slope")
+      }
+
       ## re_int: ordinary `(1 | group)` random intercepts.
       ## src/gllvmTMB.cpp:2609 -- eta(o) += u_re_int(re_int_offsets(term) + gid),
       ## where gid indexes the term's own grouping factor and the terms are
@@ -4729,6 +5003,13 @@ predict.gllvmTMB_multi <- function(
         added <- c(added, "spde_latent_slope")
       }
       handled <- added
+      if (!is.null(phylo_latent_slope_res) &&
+            !isTRUE(phylo_latent_slope_res$any_matched)) {
+        ## Every row had an unseen or missing species level while both the
+        ## grouping and covariate columns were present: zero contribution is
+        ## intentional, not an omitted tier.
+        handled <- c(handled, "phylo_latent_slope")
+      }
       if (length(unit_index_tiers) && !any(unit_ok) &&
             !is.null(unit_lbl) && unit_lbl %in% names(nd)) {
         ## Every row had an unseen or missing unit level: tiers were intentionally skipped,
@@ -4896,6 +5177,9 @@ predict.gllvmTMB_multi <- function(
       }
     }
   }
+  if (has_multinomial) {
+    return(.predict_multinomial_mixed(object, type, out, eta))
+  }
   if (isTRUE(se.fit)) {
     ## `.gllvmTMB_predict_se_guard()` already required `newdata = NULL`, so
     ## `eta` here is the training-row link-scale predictor built above --
@@ -4961,7 +5245,8 @@ predict.gllvmTMB_multi <- function(
 #'   `predict()`, with `se.fit.scale` and `se.fit.conditional` copied from
 #'   that call. **For a `multinomial()` fit** the vector follows
 #'   `.predict_multinomial()`'s row order (K values per observation on
-#'   `type = "response"`, K-1 on `type = "link"`).
+#'   `type = "response"`, K-1 on `type = "link"`). In a family list with a
+#'   `multinomial()` trait it follows the rows of `predict()`.
 #' @export
 fitted.gllvmTMB_multi <- function(object, type = c("response", "link"), ...) {
   type <- match.arg(type)
@@ -6049,7 +6334,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
 #' @param type One of `"link"` (default; the linear predictor) or
 #'   `"response"` (the inverse-link conditional mean; for
 #'   [ordinal_probit()] / [ordinal_logit()] traits, the expected category
-#'   instead -- see Details).
+#'   instead -- see Details). `"response"` stops for a fit with a
+#'   [multinomial()] trait; use `predict(fit, type = "response")` there.
 #' @param se EXPERIMENTAL, internal-only. If `TRUE`, appends `se_confidence`
 #'   (delta-method SE of the reconstructed mean) and `se_prediction`
 #'   (`se_confidence` combined with the family noise variance) columns.
@@ -6083,7 +6369,8 @@ deviance.gllvmTMB_multi <- function(object, ...) {
 #'   `original_row` (the supplied long-data row, the supplied wide-data row
 #'   before `traits()` stacking, or -- for a [multinomial()] fit -- the
 #'   pre-expansion row of the user's data that the K-1 category-contrast
-#'   pseudo-row belongs to),
+#'   pseudo-row belongs to; `NA`, with a warning, for a [multinomial()] fit
+#'   saved by a version that did not keep these rows),
 #'   `model_row` (the row index into the fitted long-format data / response),
 #'   the unit / cluster / trait identifier columns, `est` (the prediction
 #'   on the requested scale), and, when `se = TRUE`, `se_confidence` and
@@ -6126,6 +6413,14 @@ predict_missing <- function(
                  "gllvmTMB_aghq_missing_se_unsupported"))
   }
 
+  if (identical(type, "response") && any(object$tmb_data$family_id_vec == 16L)) {
+    cli::cli_abort(c(
+      "{.fn predict_missing} has no {.code type = \"response\"} for a fit with a {.fn multinomial} trait.",
+      "i" = "A missing multinomial response has one probability per category, not one value per model row.",
+      ">" = "Use {.code predict(fit, type = \"response\")}, which also returns the missing cells, or {.code type = \"link\"}."
+    ), class = "gllvmTMB_predict_missing_multinomial_response")
+  }
+
   md <- object$missing_data
   iyo <- object$tmb_data$is_y_observed
   ## Full per-model-row prediction (eta or response), aligned with the long
@@ -6161,19 +6456,26 @@ predict_missing <- function(
   }
 
   ## Multinomial (fid 16) fits expand each observation into K-1
-  ## category-contrast pseudo-rows before fitting; `md$original_row` above
-  ## is computed on the ALREADY-EXPANDED data, so it degenerates to
-  ## `model_row` for these rows and does not map back to the user's
-  ## pre-expansion data row. `.multinom_group_` (0-based, set by
-  ## `expand_multinomial_response()`) is exactly that pre-expansion row
-  ## index and survives on `object$data`, so use it to override
-  ## `original_row` for the multinomial pseudo-rows (`-1` tags a
-  ## non-multinomial row in a mixed-family fit and is left untouched).
-  mn_gid <- object$data[[".multinom_group_"]]
-  if (!is.null(mn_gid) && length(mn_gid) == n_model) {
-    mn_gid <- as.integer(mn_gid)
-    is_mn_row <- !is.na(mn_gid) & mn_gid >= 0L
-    original_row[is_mn_row] <- mn_gid[is_mn_row] + 1L
+  ## category-contrast pseudo-rows before fitting, and a family list also
+  ## moves those rows behind the other traits. `md$original_row` above counts
+  ## rows of the ALREADY-EXPANDED data, so go back through the row map of the
+  ## expansion, and then to the wide row for `traits()` input. Data that the
+  ## user expanded have no map and need none. A fit saved by a version that
+  ## expanded the data but kept no map (it has `categories`) cannot be mapped.
+  expansion_row <- object$multinomial_meta$source_row
+  if (!is.null(expansion_row)) {
+    long_row <- expansion_row[as.integer(md$original_row)]
+    original_row <- if (is.null(wide_source_row)) long_row else
+      as.integer(wide_source_row)[long_row]
+  } else if (!is.null(object$multinomial_meta$categories)) {
+    original_row <- rep(NA_integer_, n_model)
+    if (length(masked) > 0L) {
+      cli::cli_warn(c(
+        "{.field original_row} is {.val {NA}}: this fit was saved by an older version of gllvmTMB, which did not keep the row numbers of a {.fn multinomial} trait.",
+        "i" = "The predictions are right.",
+        ">" = "Refit the model to get {.field original_row}."
+      ), class = "gllvmTMB_multinomial_original_row_unknown")
+    }
   }
 
   ## Cell identifiers: reuse the user's column names where available.

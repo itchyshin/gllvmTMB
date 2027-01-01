@@ -26,6 +26,10 @@ coefficient models and interval inference are not available in this
 release. \code{\link[=phylo_coef]{phylo_coef()}} and \code{\link[=animal_coef]{animal_coef()}} are the pedigree/tree sources;
 \code{\link[=kernel_coef]{kernel_coef()}} supplies a labelled dense kernel; and \code{\link[=spatial_coef]{spatial_coef()}}
 supplies a labelled response-column mesh.
+
+New code should use this helper for one coefficient per response column.
+\code{\link[=slope]{slope()}} still works without a warning: \code{slope(x | trait)} is the same model
+as \code{column_coef(0 + x | trait)}.
 }
 \examples{
 set.seed(1)

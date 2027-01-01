@@ -30,7 +30,7 @@ solver, an exposed optimizer-status ledger, and target-specific calibration.
 | `unit_obs` | observation / within-unit covariance | `T x T` | direct log-SD covered; selected simple `Sigma` routes partial; nonlinear derived profiles blocked |
 | `cluster` | first extra diagonal grouping tier | diagonal `T` | direct log-SD covered; diagonal-only `Sigma_cluster` token partial; proportions blocked |
 | `cluster2` | second extra diagonal grouping tier | diagonal `T` | direct log-SD covered; diagonal-only `Sigma_cluster2` token partial; proportions blocked |
-| `phy` | phylogenetic source tier | `T x T` | direct scales covered and retained simple phylogenetic-signal route partial; nonlinear derived profiles blocked |
+| `phy` | phylogenetic source tier | `T x T` | direct scales covered; phylogenetic signal partial (exact constraint when `phylo_indep()` and `indep()` are the only species-level terms, numeric Wald otherwise); nonlinear derived profiles blocked |
 | `spatial` | SPDE source tier | `T x T` | direct scale covered; selected simple `Sigma` routes partial; nonlinear derived profiles blocked |
 | `kernel_named` | fitted named `kernel_*()` tier | `T x T` | blocked for profile/confint; point covariance can be extracted by fitted name |
 | augmented split tiers | unit/source random-regression blocks | split or augmented block | Design 74 declares target symbols; profile routes remain blocked until implementation and calibration gates |
@@ -44,7 +44,7 @@ solver, an exposed optimizer-status ledger, and target-specific calibration.
 | Communality | none | blocked; former fix-and-refit prototype is internal only |
 | Correlation `rho` | none | nonlinear profile is blocked; point, Fisher-z/Wald, and route-specific bootstrap behavior retain separate contracts; cluster/cluster2 correlations remain structural zeros |
 | Repeatability | none | blocked; former nonlinear penalty-profile prototype is internal only |
-| Phylogenetic signal | retained two-component simple route | partial; richer PGLLVM decompositions use separately labelled numeric Wald fallback |
+| Phylogenetic signal | exact constraint when `phylo_indep()` and `indep()` are the only species-level terms | partial; every other fit, including `phylo_latent(unique = TRUE)`, uses separately labelled numeric Wald fallback |
 | Proportions | none | blocked; no component or denominator inherits admission from direct scale profiles |
 | Augmented split targets | Design 74 target table only | implementation, boundary handling, and calibration required before any profile route is promoted |
 
@@ -63,7 +63,7 @@ share.
 | `unit_obs` | covered | partial | blocked | blocked | blocked | nonlinear profiles withdrawn |
 | `cluster` | covered | partial | not applicable | point-only | blocked | diagonal tier only; off-diagonal rho is structural zero |
 | `cluster2` | covered | partial | not applicable | point-only | blocked | diagonal tier only; off-diagonal rho is structural zero |
-| `phy` | covered | partial | blocked | blocked | blocked | simple phylogenetic signal partial |
+| `phy` | covered | partial | blocked | blocked | blocked | phylogenetic signal partial (`phylo_indep()` + `indep()` exact, Wald otherwise) |
 | `spatial` | covered | partial | blocked | blocked | blocked | total spatial covariance remains separate |
 | `kernel_named` | blocked | blocked | blocked | blocked | blocked | point extraction only through `extract_Sigma()` / `extract_Sigma_table()` |
 | `unit_slope` | not claimed | blocked | blocked | blocked | blocked | former Gaussian selected-entry canary is internal negative evidence only |

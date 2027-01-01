@@ -92,7 +92,7 @@
 #' @export
 chibar2_pvalue <- function(LRT, q) {
   if (missing(q) || !is.numeric(q) || length(q) != 1L ||
-      !is.null(dim(q)) || !is.finite(q) || q < 1 ||
+      !is.finite(q) || q < 1 ||
       q > .Machine$integer.max || q != floor(q)) {
     cli::cli_abort(
       c(
@@ -102,11 +102,10 @@ chibar2_pvalue <- function(LRT, q) {
       class = "gllvmTMB_chibar2_bad_q"
     )
   }
-  if (missing(LRT) || !is.numeric(LRT) || length(LRT) != 1L ||
-      !is.null(dim(LRT)) || !is.finite(LRT)) {
+  if (missing(LRT) || !is.numeric(LRT) || length(LRT) != 1L || is.na(LRT)) {
     cli::cli_abort(
       c(
-        "{.arg LRT} must be a single, non-missing numeric value that is finite.",
+        "{.arg LRT} must be a single, non-missing numeric value.",
         ">" = "Pass one likelihood-ratio statistic, e.g. {.code 2 * (as.numeric(logLik(fit_full)) - as.numeric(logLik(fit_reduced)))}."
       ),
       class = "gllvmTMB_chibar2_bad_LRT"
@@ -175,14 +174,12 @@ variance_lrt <- function(ll_full, ll_reduced, n_boundary = 1L) {
       ">" = "Refit both models without priors or penalties before a likelihood-ratio comparison."
     ), class = "gllvmTMB_variance_lrt_penalised_unsupported")
   }
-  if (!all(vapply(list(ll_full, ll_reduced), function(x) {
-    is.numeric(x) && length(x) == 1L &&
-      is.null(dim(x)) && is.finite(x)
-  }, logical(1)))) {
+  if (!is.numeric(ll_full) || length(ll_full) != 1L || is.na(ll_full) ||
+      !is.numeric(ll_reduced) || length(ll_reduced) != 1L || is.na(ll_reduced)) {
     cli::cli_abort(
       c(
-        "{.arg ll_full} and {.arg ll_reduced} must each be a single, non-missing numeric value that is finite.",
-        ">" = "Pass finite numeric log-likelihoods or unpenalised {.cls logLik} objects, e.g. {.code logLik(fit_full)} and {.code logLik(fit_reduced)}."
+        "{.arg ll_full} and {.arg ll_reduced} must each be a single, non-missing numeric value.",
+        ">" = "Pass numeric log-likelihoods or unpenalised {.cls logLik} objects, e.g. {.code logLik(fit_full)} and {.code logLik(fit_reduced)}."
       ),
       class = "gllvmTMB_variance_lrt_bad_loglik"
     )
@@ -190,12 +187,6 @@ variance_lrt <- function(ll_full, ll_reduced, n_boundary = 1L) {
   ## Subtract in double precision: integer subtraction can overflow before
   ## multiplication by 2. Strip logLik attributes after the penalty check.
   LRT <- 2 * (as.numeric(ll_full) - as.numeric(ll_reduced))
-  if (!is.finite(LRT)) {
-    cli::cli_abort(c(
-      "The likelihood-ratio statistic is not finite.",
-      ">" = "Check that the supplied log-likelihoods and twice their difference are representable finite numbers."
-    ), class = "gllvmTMB_variance_lrt_bad_loglik")
-  }
   list(
     LRT = LRT,
     pvalue = chibar2_pvalue(LRT, n_boundary),

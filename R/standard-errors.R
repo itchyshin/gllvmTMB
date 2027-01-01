@@ -193,6 +193,7 @@ standard_errors <- function(fit) {
 
   sd_rep <- tryCatch(
     .gllvmTMB_sdreport_loading_ridge(obj, par, fit$aghq$ridge_tau,
+      exact_hessian = .gllvmTMB_fit_exact_hessian(fit),
       getJointPrecision = FALSE,
       getReportCovariance = !isTRUE(fit$integrated_gaussian_diag_B)),
     error = function(e) {

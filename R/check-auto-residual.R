@@ -91,9 +91,9 @@ check_auto_residual <- function(fit) {
       mixed_details <- c(
         mixed_details,
         paste0(
-          "Trait {.val ",
-          trait_names[t],
-          "} has rows from families ",
+          "Trait {.val {mixed_traits[[",
+          length(mixed_traits),
+          "]]}} has rows from families ",
           paste(.family_name_from_id(fams_t), collapse = ", "),
           "."
         )

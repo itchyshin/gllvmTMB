@@ -8398,6 +8398,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
       .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd)
+      .warn_sigma_eps_pin_large(
+        small_eps, y, trait_id, family_id_vec, is_y_observed,
+        levels(data[[trait]])
+      )
       sigma_eps_autosuppressed <- TRUE
     }
   }
@@ -14303,6 +14307,47 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ),
     "*" = "Fixed at {fixed_at} to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
+}
+
+## #2323, #2324: the fixed value comes from sd(y) pooled over traits, on the
+## raw response. It can be large next to one trait's own spread (trait means or
+## units differ), and for lognormal traits it is used as a log-scale SD, so it
+## depends on the units of y. Warn when it exceeds a tenth of a trait's
+## within-trait SD (of log(y) for lognormal rows). The fit is not changed.
+## Constant traits are skipped. The within-trait SD ignores covariates.
+.warn_sigma_eps_pin_large <- function(small_eps, y, trait_id, family_id_vec,
+                                      is_y_observed, trait_names) {
+  ## `small_eps` holds (gaussian, lognormal) when both are present, else one.
+  pin_of <- c(gaussian = small_eps[1L], lognormal = small_eps[length(small_eps)])
+  fids <- c(gaussian = 0L, lognormal = 3L)
+  hit <- character(0)
+  hit_lognormal <- FALSE
+  for (fam in names(fids)) {
+    use <- family_id_vec == fids[[fam]] & is_y_observed == 1L
+    if (!any(use)) next
+    z <- if (fam == "lognormal") log(y[use]) else y[use]
+    within <- vapply(split(z, trait_id[use]), stats::sd, numeric(1))
+    large <- is.finite(within) & within > 0 & pin_of[[fam]] > 0.1 * within
+    if (!any(large)) next
+    hit <- c(hit, trait_names[as.integer(names(within)[large]) + 1L])
+    if (fam == "lognormal") hit_lognormal <- TRUE
+  }
+  hit <- unique(hit)
+  if (length(hit) == 0L) return(invisible(character(0)))
+  cli::cli_warn(
+    c(
+      "The fixed {.code sigma_eps} is large next to the spread of {cli::qty(length(hit))}trait{?s} {.val {hit}}.",
+      "x" = "It exceeds a tenth of the within-trait SD, so it can act as a floor on the residual SD and distort estimates and the log-likelihood, even when the fit reports convergence.",
+      "i" = "The value is 1/1000 of {.code sd(y)} pooled over all traits, before any log transform.",
+      if (hit_lognormal) {
+        c(">" = "For {.fn lognormal} traits, rescale the response (for example to a median near 1) and refit.")
+      } else {
+        c(">" = "Put the traits on comparable scales (for example centre and scale each trait) and refit.")
+      }
+    ),
+    class = "gllvmTMB_sigma_eps_pin_large"
+  )
+  invisible(hit)
 }
 
 # Direct optimisation is restricted to complete unit-by-trait Bernoulli

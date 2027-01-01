@@ -77,9 +77,10 @@
       ">" = "Refit with a constraint list keyed by loading level."
     ))
   M <- constraints[[internal_level]]
-  if (!is.null(M) && (!is.matrix(M) ||
-      !(is.numeric(M) || (is.logical(M) && all(is.na(M)))) ||
-      !identical(dim(M), dim(Lambda)) || any(is.nan(M)) ||
+  ## Same reading as the engine: NA or NaN is free, and a logical matrix
+  ## (e.g. from diag(NA, 3, 2), which holds FALSE) pins to 0 or 1.
+  if (!is.null(M) && (!is.matrix(M) || !(is.numeric(M) || is.logical(M)) ||
+      !identical(dim(M), dim(Lambda)) ||
       any(!is.na(M) & !is.finite(M))))
     cli::cli_abort(c(
       "{.code lambda_constraint} must match the dimensions of {.code {lam_name}} and contain only finite pins or NA.",

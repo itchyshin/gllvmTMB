@@ -93,7 +93,7 @@ test_that('loading reports and constraints are exact, finite, conformable matric
     loading_guard_error(read(bad, 'B', 'profile'), 'Lambda_B', 'Check the fitted')
   }
   for (v in list(matrix(NA_real_, 2, 3), 1:6, matrix(Inf, 3, 2),
-                 matrix(NaN, 3, 2), matrix('0', 3, 2))) {
+                 matrix('0', 3, 2))) {
     bad <- fit
     bad$lambda_constraint$B <- v
     loading_guard_error(read(bad, 'B', 'profile'), 'lambda_constraint',
@@ -112,6 +112,11 @@ test_that('loading reports and constraints are exact, finite, conformable matric
   bad <- fit
   bad$lambda_constraint$B <- matrix(NA, 3, 2)
   expect_true(all(is.na(read(bad, 'B', 'profile')$M)))
+  ## The engine accepts these as constraints, so the helpers must too.
+  for (v in list(matrix(NaN, 3, 2), diag(NA, 3, 2))) {
+    bad$lambda_constraint$B <- v
+    expect_identical(read(bad, 'B', 'profile')$M, v)
+  }
 })
 
 test_that('non-PD estimates retain column-major ordering and exact Hessian slots', {

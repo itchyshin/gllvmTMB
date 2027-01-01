@@ -52,6 +52,8 @@ navbar:
         href: articles/current-limits.html
       - text: Function map and cheat sheet
         href: articles/function-map-cheatsheet.html
+      - text: R and Julia function map
+        href: articles/r-julia-api-map.html
     general_guides:
       text: General model guides
       menu:
@@ -158,6 +160,7 @@ articles:
     - gllvmTMB
     - articles/current-limits
     - articles/function-map-cheatsheet
+    - articles/r-julia-api-map
 
   - title: General model guides
     desc: >

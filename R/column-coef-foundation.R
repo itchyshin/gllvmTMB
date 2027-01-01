@@ -14,6 +14,10 @@
 #' [kernel_coef()] supplies a labelled dense kernel; and [spatial_coef()]
 #' supplies a labelled response-column mesh.
 #'
+#' New code should use this helper for one coefficient per response column.
+#' [slope()] still works without a warning: `slope(x | trait)` is the same model
+#' as `column_coef(0 + x | trait)`.
+#'
 #' @param formula A coefficient-basis bar expression such as
 #'   `1 + x | trait`, `0 + x | trait`, or `1 + x || trait`.
 #' @return A formula marker; never evaluated directly.
@@ -45,7 +49,11 @@ column_coef <- function(formula) invisible(NULL)
 #' interior `rho` are supported. Interval inference and non-Gaussian coefficient
 #' models remain unavailable; [animal_coef()], [kernel_coef()], and
 #' [spatial_coef()] cover their bounded public source regimes.
-#' Existing `phylo_slope()` remains current and warning-free.
+#'
+#' New code should use this helper for one coefficient per response column.
+#' [phylo_slope()] still works without a warning: `phylo_slope(x | trait, tree =
+#' tree)` is the same model as
+#' `phylo_coef(0 + x | trait, tree = tree, rho = 1)`.
 #'
 #' For exact compatibility with the released slope engine, a no-intercept
 #' dense-`vcv` fit with `rho = 1` uses the existing [phylo_slope()]
@@ -92,8 +100,12 @@ phylo_coef <- function(formula, tree = NULL, vcv = NULL, rho = NULL) {
 #' This point-model route is covered for Gaussian multivariate data in long or
 #' `traits(...)` wide form. The first public version accepts a fixed numeric
 #' `rho` in `[0, 1]`. Estimated source strength, interval inference, and
-#' non-Gaussian coefficient models are not available. Existing
-#' [animal_slope()] remains current and warning-free.
+#' non-Gaussian coefficient models are not available.
+#'
+#' New code should use this helper for one coefficient per response column.
+#' [animal_slope()] still works without a warning:
+#' `animal_slope(x | trait, A = A)` is the same model as
+#' `animal_coef(0 + x | trait, A = A, rho = 1)`.
 #'
 #' For exact compatibility with the released slope engine, a no-intercept
 #' dense-`A` fit with `rho = 1` uses the existing [animal_slope()] conditioning
@@ -142,7 +154,12 @@ animal_coef <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL,
 #' `traits(...)` wide form, with one dense positive-definite kernel and bare
 #' numeric row predictors. Interval inference, non-Gaussian coefficient models,
 #' simultaneous coefficient sources, and sparse kernel inputs are not
-#' available. Existing [kernel_slope()] remains current and warning-free.
+#' available.
+#'
+#' New code should use this helper for one coefficient per response column.
+#' [kernel_slope()] still works without a warning:
+#' `kernel_slope(x | trait, K = K)` is the same model as
+#' `kernel_coef(0 + x | trait, K = K, rho = 1)`.
 #'
 #' A no-intercept `rho = 1` fit uses the released [kernel_slope()] route exactly
 #' and therefore uses raw `K` without the dense phylogenetic ridge.
@@ -182,8 +199,12 @@ kernel_coef <- function(formula, K, name = "kernel", rho = NULL) invisible(NULL)
 #' numeric row predictors. The first public version fixes the spatial source
 #' strength at `rho = 1`; IID mixtures, estimated source strength, interval
 #' inference, non-Gaussian coefficient models, and simultaneous spatial axes
-#' are not available. Existing [spatial_slope()] remains current and
-#' warning-free.
+#' are not available.
+#'
+#' New code should use this helper for one coefficient per response column.
+#' [spatial_slope()] still works without a warning:
+#' `spatial_slope(x | trait, mesh = mesh)` is the same model as
+#' `spatial_coef(0 + x | trait, mesh = mesh)`.
 #'
 #' A no-intercept `rho = 1` fit uses the released [spatial_slope()] route
 #' exactly. Intercept-bearing fits use the same projected-SPDE likelihood with
@@ -241,30 +262,18 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   if (is.null(column_data)) return(NULL)
   if (!is.data.frame(column_data))
     .column_data_abort("{.arg column_data} must be a data frame.")
-  if (anyNA(names(column_data)) || any(!nzchar(trimws(names(column_data)))) ||
-      anyDuplicated(names(column_data)))
-    .column_data_abort(c(
-      "{.arg column_data} must have unique, non-empty column names.",
-      ">" = "Rename blank or duplicated fields, including the key column."
-    ))
   trait_levels <- as.character(trait_levels)
   if (!length(trait_levels) || anyNA(trait_levels) ||
-      any(!nzchar(trimws(trait_levels))) || anyDuplicated(trait_levels))
+      any(!nzchar(trait_levels)) || anyDuplicated(trait_levels))
     .column_data_abort("The resolved response-column levels are not a unique, non-empty key set.")
   if (!trait_col %in% names(column_data))
     .column_data_abort(c(
       "{.arg column_data} has no key column named {.field {trait_col}}.",
       "i" = "Its key column must have the same name as {.arg trait}."
     ))
-  key <- column_data[[trait_col]]
-  if (!is.atomic(key) || !is.null(dim(key)))
-    .column_data_abort(c(
-      "{.arg column_data}${trait_col} must contain one key per row.",
-      ">" = "Use a vector of response-column labels as the key."
-    ))
-  key <- as.character(key)
+  key <- as.character(column_data[[trait_col]])
   if (anyNA(key)) .column_data_abort("{.arg column_data}${trait_col} contains missing keys.")
-  if (any(!nzchar(trimws(key)))) .column_data_abort("{.arg column_data}${trait_col} contains empty keys.")
+  if (any(!nzchar(key))) .column_data_abort("{.arg column_data}${trait_col} contains empty keys.")
   if (anyDuplicated(key)) {
     dup <- unique(key[duplicated(key)])
     .column_data_abort("{.arg column_data}${trait_col} contains duplicate key{?s}: {.val {dup}}.")
@@ -501,10 +510,10 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
         ), class = "gllvmTMB_column_coef_source_invalid")
       )
       if (!is.character(name_value) || length(name_value) != 1L ||
-          !is.null(dim(name_value)) || is.na(name_value) || !nzchar(trimws(name_value))) {
+          is.na(name_value) || !nzchar(name_value)) {
         .column_coef_abort(
           c("{.arg name} in {.fn kernel_coef} must be one non-empty string.",
-            ">" = "Supply a non-blank name or omit it to use the default."),
+            ">" = "Supply a non-empty name or omit it to use the default."),
           class = "gllvmTMB_column_coef_source_invalid"
         )
       }
@@ -536,7 +545,7 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
       ), class = "gllvmTMB_column_coef_rho_not_admitted")
     rho_mode <- if (helper == "column_coef") "none" else "estimated"
   } else {
-    if (!is.numeric(rho) || length(rho) != 1L || !is.null(dim(rho)) ||
+    if (!is.numeric(rho) || length(rho) != 1L ||
         !is.finite(rho) || rho < 0 || rho > 1)
       .column_coef_abort(c(
         "{.arg rho} must be one numeric value in [0, 1] when fixed.",
@@ -626,7 +635,8 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
     cli::cli_abort(c(
       "Fixed effects already span the response-column coefficient space requested by {.fn {spec$helper}}.",
       "x" = "Duplicated space: {labels[saturated]}.",
-      "i" = "Keep a coarser fixed mean, or remove the duplicate random coefficient."
+      "i" = "Keep a coarser fixed mean, or remove the duplicate random coefficient.",
+      "i" = "In wide {.fn traits} data, {.code 1} and {.code x} give each response column its own fixed effect; {.code shared(1)} and {.code shared(x)} give one common effect."
     ), class = "gllvmTMB_column_coef_fixed_overlap")
   invisible(TRUE)
 }

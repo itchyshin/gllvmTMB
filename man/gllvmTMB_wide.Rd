@@ -49,9 +49,10 @@ by \code{\link[=gllvmTMB]{gllvmTMB()}} and the wide data-frame \code{\link[=trai
 \item \code{numeric(nrow(Y))}: row vector. Each cell \verb{(i, j)} inherits
 \code{weights[i]} for every column \code{j}. The common case (per-row sample
 size, per-individual study weight, per-site sampling intensity).
-\item \code{matrix} of \code{dim(Y)}: per-cell weights. NA cells in \code{Y} MUST be NA
-in \code{weights} (the only meaningful alignment); a mismatch errors.
-Use this for meta-analytic / per-cell-uncertainty weighting.
+\item \code{matrix} of \code{dim(Y)}: per-cell weights. NA cells in \code{Y} must be NA
+in \code{weights} (except for a uniform non-NA matrix, which is masked
+like a scalar weight); a mismatch errors. Use this for
+meta-analytic / per-cell-uncertainty weighting.
 \item single positive numeric (length 1): broadcast to all cells.
 Disambiguation when \code{nrow(Y) == ncol(Y)}: \code{length(dim(weights))}
 decides -- \code{NULL} (1-d) -> vector, row-broadcast; \code{c(n, m)} (2-d) ->

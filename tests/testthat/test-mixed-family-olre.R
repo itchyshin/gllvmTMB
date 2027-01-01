@@ -188,9 +188,9 @@ test_that("ordinal_probit OLRE: theta_diag_W mapped off (scale absorbed by cutpo
   ## Bernoulli.
   ##
   ## Test fixture mirrors the K=4 recovery test in test-ordinal-probit.R:
-  ## one row per (individual, trait), so `indep(0 + trait | individual)`
-  ## IS at per-row resolution for the W tier and the auto-suppress
-  ## block fires.
+  ## one row per (individual, trait), with an `obs` column at the per-row
+  ## level, so `indep(0 + trait | obs)` IS at per-row resolution for the W
+  ## tier and the auto-suppress block fires.
   set.seed(951)
   n_ind  <- 300L
   Tn     <- 2L
@@ -204,11 +204,12 @@ test_that("ordinal_probit OLRE: theta_diag_W mapped off (scale absorbed by cutpo
     trait      = factor(rep(trait_names, n_ind), levels = trait_names),
     value      = c(t(cbind(y_a, y_b)))
   )
+  df$obs <- factor(seq_len(nrow(df)))
 
   msgs <- testthat::capture_messages(
     fit <- suppressWarnings(gllvmTMB(
-      value ~ 0 + trait + indep(0 + trait | individual),
-      data = df, unit = "individual", unit_obs = "individual",
+      value ~ 0 + trait + indep(0 + trait | obs),
+      data = df, unit = "individual", unit_obs = "obs",
       family = ordinal_probit()
     ))
   )

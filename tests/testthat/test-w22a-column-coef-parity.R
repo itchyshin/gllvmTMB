@@ -35,9 +35,12 @@ test_that("only non-NULL sources reach the phylo and animal rewrites", {
 
 test_that("kernel names and matrices have scalar and square shapes", {
   K <- diag(2)
-  for (label in list(" \t", NA_character_, matrix("x"), c("a", "b"))) {
+  for (label in list(" ", matrix("x"))) {
+    expect_no_error(.parse_w22a(y ~ kernel_coef(1 | trait, K, name = label)))
+  }
+  for (label in list("", NA_character_, c("a", "b"))) {
     expect_error(.parse_w22a(y ~ kernel_coef(1 | trait, K, name = label)),
-                 "non-blank", class = "gllvmTMB_column_coef_source_invalid")
+                 "non-empty", class = "gllvmTMB_column_coef_source_invalid")
   }
   for (bad in list(1:2, matrix(1, 2, 3), matrix("x"))) {
     expect_error(.parse_w22a(y ~ kernel_coef(1 | trait, bad)), "square numeric",
@@ -48,7 +51,7 @@ test_that("kernel names and matrices have scalar and square shapes", {
 
 test_that("rho distinguishes fixed scalars from NULL in the formula environment", {
   K <- diag(2)
-  for (r in list(TRUE, Inf, NaN, matrix(0.5), numeric(), -1, 2)) {
+  for (r in list(TRUE, Inf, NaN, numeric(), -1, 2)) {
     expect_error(.parse_w22a(y ~ kernel_coef(1 | trait, K, rho = r)),
                  "finite scalar", class = "gllvmTMB_column_coef_invalid_syntax")
   }
@@ -61,15 +64,14 @@ test_that("rho distinguishes fixed scalars from NULL in the formula environment"
   expect_identical(.parse_w22a(y ~ animal_coef(1 | trait, A = K, rho = 0L))$rho, 0)
 })
 
-test_that("column_data keys and field names must be unambiguous", {
+test_that("column_data keys are checked and unused odd fields are left alone", {
   prepare <- function(d) .column_data_prepare(d, "trait", c("a", "b"), "y")
   d <- data.frame(trait = factor(c("b", "a")), x = 1:2)
   expect_identical(prepare(d)$data$x, 2:1)
-  expect_error(prepare(setNames(d, c("trait", "trait"))), "Rename",
-               class = "gllvmTMB_column_data_invalid")
-  expect_error(prepare(setNames(d, c("trait", " "))), "Rename")
+  expect_no_error(prepare(setNames(d, c("trait", " "))))
+  expect_no_error(prepare(cbind(d, x = 3:4)))
   d$trait <- matrix(c("a", "b"), 2)
-  expect_error(prepare(d), "vector", class = "gllvmTMB_column_data_invalid")
-  d$trait <- c("a", "  ")
-  expect_error(prepare(d), "empty keys")
+  expect_identical(prepare(d)$data$x, 1:2)
+  d$trait <- c("a", "")
+  expect_error(prepare(d), "empty keys", class = "gllvmTMB_column_data_invalid")
 })

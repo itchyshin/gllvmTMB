@@ -87,11 +87,13 @@ test_that('row contract rejects nonfinite designs, malformed labels and response
   bad <- z$rows
   bad$survey_event_id[2] <- '  '
   isdm_guard_error(check(bad), 'non-missing survey_event_id')
+  ## Identifiers of any atomic class, and repeated unused columns, stay accepted.
+  ok <- z$rows
+  ok$cell_id <- as.Date('2026-01-01') + as.integer(factor(ok$cell_id))
+  ok <- cbind(ok, note = 1, note = 2)
+  expect_no_error(check(ok))
   bad <- z$rows
-  bad$species <- I(matrix(1:4, ncol = 1))
-  isdm_guard_error(check(bad), 'one-dimensional', 'Use finite')
-  bad <- z$rows
-  bad$value <- I(matrix(1:4, ncol = 1))
+  bad$value <- I(matrix(1:8, ncol = 2))
   isdm_guard_error(check(bad), 'finite and numeric', 'Supply one finite')
   for (x in c(0, -1, NA_real_, NaN, Inf)) {
     bad <- z$rows

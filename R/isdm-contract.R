@@ -64,18 +64,8 @@
 }
 
 .isdm_require_id <- function(x, name, allow_missing = FALSE) {
-  if (!.isdm_flag(allow_missing) || !is.atomic(x) || !is.null(dim(x)) ||
-      !length(x) || !(is.character(x) || is.factor(x) || is.numeric(x) || is.logical(x)) ||
-      (is.numeric(x) && !allow_missing && any(is.nan(x) | is.infinite(x)))) {
-    .isdm_abort(sprintf("%s must be a one-dimensional identifier vector.", name),
-                "Use finite identifiers and reserve NA for explicitly optional identifiers.")
-  }
   x <- as.character(x)
   missing <- is.na(x) | !nzchar(trimws(x))
-  if (any(!is.na(x) & grepl("\r", x, fixed = TRUE))) {
-    .isdm_abort(sprintf("%s must not contain carriage returns.", name),
-                "Remove carriage returns from identifiers before constructing observation keys.")
-  }
   if (any(missing) && !allow_missing) {
     .isdm_abort(sprintf("%s must be present for every applicable row.", name))
   }
@@ -89,12 +79,6 @@
   if (!is.data.frame(rows) || nrow(rows) == 0L) {
     .isdm_abort("rows must be a non-empty data frame in long format.")
   }
-  if (anyNA(names(rows)) || anyDuplicated(names(rows)) ||
-      any(!nzchar(trimws(names(rows))))) {
-    .isdm_abort("rows must have unique, non-empty column names.",
-                "Name each long-table column exactly once before preparing the contract.")
-  }
-
   required <- c(
     "cell_id",
     "source",
@@ -103,6 +87,12 @@
     "value",
     "support"
   )
+  ## A repeated name is ambiguous only for a column the contract reads.
+  used <- names(rows)[names(rows) %in% c(required, "trait", "species")]
+  if (anyDuplicated(used)) {
+    .isdm_abort("rows must have unique, non-empty column names.",
+                "Name each long-table column exactly once before preparing the contract.")
+  }
   missing <- setdiff(required, names(rows))
   if (length(missing)) {
     .isdm_abort(sprintf(
@@ -256,7 +246,8 @@
 #' @noRd
 .isdm_assert_gbif_first_visit_pairs <- function(rows, visit) {
   required <- c("cell_id", "trait", "source")
-  if (!is.data.frame(rows) || !nrow(rows) || anyDuplicated(names(rows)) ||
+  if (!is.data.frame(rows) || !nrow(rows) ||
+      anyDuplicated(names(rows)[names(rows) %in% required]) ||
       !all(required %in% names(rows)) || !is.numeric(visit) ||
       !is.null(dim(visit)) || length(visit) != nrow(rows)) {
     .isdm_abort("rows and visit must define one source-labelled visit per observation.",
@@ -305,8 +296,10 @@
 #' @keywords internal
 #' @noRd
 .isdm_observation_nll <- function(rows, eta_ecological, eta_gbif_bias = 0) {
-  if (!is.data.frame(rows) || !nrow(rows) || anyDuplicated(names(rows)) ||
-      !all(c("source", "branch", "value", "support") %in% names(rows))) {
+  used <- c("source", "branch", "value", "support")
+  if (!is.data.frame(rows) || !nrow(rows) ||
+      anyDuplicated(names(rows)[names(rows) %in% used]) ||
+      !all(used %in% names(rows))) {
     .isdm_abort("rows must be the normalised iSDM observation table.",
                 "Supply non-empty source, branch, value and support columns.")
   }

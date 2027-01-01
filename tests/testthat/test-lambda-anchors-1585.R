@@ -5,7 +5,8 @@
 ##     warns that +1 anchors add an extra restriction because latent axes
 ##     already have unit variance.
 ##  3. Varimax-frame pins warn when a trait loses its only estimable loading
-##     under lower-triangular packing and name a valid column order;
+##     under lower-triangular packing only if no column order avoids it (the
+##     columns are reordered otherwise);
 ##     .gllvmTMB_boundary_flags() skips pinned diagonals; mapped theta_rr_B
 ##     starts free loadings below a 0-pinned diagonal off zero and unmaps
 ##     cleanly for svd-restart checks.
@@ -118,7 +119,7 @@ test_that("suggest_lambda_constraint(convention = 'pin_top_one') is opt-in and w
   expect_identical(cmp$recommended_method, "lower_triangular")
 })
 
-test_that("varimax-frame pins warn on lost loadings and engine-frame order avoids them (#1585)", {
+test_that("varimax-frame pins are reordered when that keeps every loading (#1585)", {
   Lambda <- matrix(c(0.1, 0.8, 0.7, 0.1), nrow = 2L, byrow = TRUE)
   trait_names <- c("trait_1", "trait_2")
   mock_fit <- structure(
@@ -142,27 +143,26 @@ test_that("varimax-frame pins warn on lost loadings and engine-frame order avoid
     .package = "gllvmTMB"
   )
 
-  expect_warning(
-    out_vt <- suggest_lambda_constraint(
-      mock_fit, convention = "varimax_threshold", threshold = 0.3
-    ),
-    "trait_1.*no estimated loading"
-  )
-  expect_warning(
-    out_wr <- suggest_lambda_constraint(
-      mock_fit, convention = "wald_retention",
-      threshold = 0.3, retention_prob = 0.9
-    ),
-    "constraint\\[, c\\(2, 1\\)\\]"
-  )
-  expect_identical(
-    gllvmTMB:::.lambda_unestimable_rows(out_vt$constraint),
-    1L
-  )
-  expect_identical(
-    gllvmTMB:::.lambda_unestimable_rows(out_wr$constraint),
-    1L
-  )
+  for (convention in c("varimax_threshold", "wald_retention")) {
+    expect_message(
+      out <- suggest_lambda_constraint(
+        mock_fit, convention = convention,
+        threshold = 0.3, retention_prob = 0.9
+      ),
+      "Reordered the columns"
+    )
+    ## The returned matrix is the reordered one, labels moving with columns.
+    expect_identical(colnames(out$constraint), c("f2", "f1"))
+    expect_identical(
+      unname(out$constraint),
+      matrix(c(NA, 0, 0, NA), nrow = 2L)
+    )
+    expect_length(
+      gllvmTMB:::.lambda_unestimable_rows(out$constraint),
+      0L
+    )
+    expect_match(out$note, "reordered")
+  }
 
   ## Minimising unestimable rows must take precedence over upper-triangle NAs
   ## when two permutations tie on upper-triangle NAs (K = 4 regression).
@@ -245,4 +245,34 @@ test_that("mapped theta_rr_B starts free loadings below a 0-pinned diagonal at 0
   expect_length(full, length(theta_default))
   expect_equal(full[is.na(packed$map)], packed$init[is.na(packed$map)])
   expect_equal(full[!is.na(packed$map)], free_vals)
+})
+
+test_that("a loss no column order can fix still warns (#1585)", {
+  ## Neither trait 1 nor trait 2 loads on anything: no order helps.
+  Lambda <- matrix(c(0.1, 0.1,
+                     0.8, 0.1,
+                     0.1, 0.7), nrow = 3L, byrow = TRUE)
+  trait_names <- paste0("trait_", 1:3)
+  mock_fit <- structure(
+    list(
+      use = list(rr_B = TRUE),
+      d_B = 2L,
+      n_traits = 3L,
+      trait_col = "trait",
+      data = data.frame(trait = factor(trait_names, levels = trait_names))
+    ),
+    class = "gllvmTMB_multi"
+  )
+  testthat::local_mocked_bindings(
+    getLoadings = function(object, level, rotate) Lambda,
+    .standardize_loadings_by_total_variance = function(fit, Lambda, level) Lambda,
+    .package = "gllvmTMB"
+  )
+  expect_warning(
+    out <- suggest_lambda_constraint(
+      mock_fit, convention = "varimax_threshold", threshold = 0.3
+    ),
+    "trait_1.*no estimated loading"
+  )
+  expect_identical(colnames(out$constraint), c("f1", "f2"))
 })

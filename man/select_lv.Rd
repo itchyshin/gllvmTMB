@@ -235,6 +235,13 @@ necessarily all, so the chosen rank, or whether any rank is eligible,
 can still change. Check \code{table$pd_hessian} and \code{table$converged} before
 relying on the choice.
 
+\code{pd_hessian = TRUE} does not mean that the standard errors are usable. A
+rank shown as \code{TRUE}, including the selected one, can have TMB's
+\code{pdHess = FALSE} and non-finite standard errors, and \code{select_lv()} does not
+warn about this. Before reporting standard errors or intervals from
+\code{selected_fit}, check \code{selected_fit$sd_report$pdHess} and that
+\code{sqrt(diag(selected_fit$sd_report$cov.fixed))} is finite.
+
 With \code{ranks}, a common grouping column can be inferred from the formula.
 Supply \code{unit} through \code{...} when the formula does not determine one.
 Supported structured information criteria use unweighted TMB Laplace

@@ -45,8 +45,9 @@ change.
 
 Decision: keep the documented rule that a confirmed non-positive-definite
 Hessian is ineligible, and define "confirmed" with an eigenvalue
-tolerance. Pros: the chosen rank no longer depends on row order; clearly
-indefinite Hessians stay out; mock tests that set `pdHess = FALSE`
+tolerance. Pros: fewer changes of the chosen rank with row order (it can
+still change, as can whether any rank is eligible); clearly indefinite
+Hessians stay out; mock tests that set `pdHess = FALSE`
 without a Hessian keep the old rule. Cons: a rank whose table flag used
 to flip can now stay in the comparison, so a dataset that previously
 errored or picked a higher rank can now pick a lower eligible rank.
@@ -148,6 +149,11 @@ Log-likelihoods still agreed.
   fit's own `pdHess` is `FALSE`. The help page states that difference.
 
 ## 10. Known Limitations And Next Actions
+
+The chosen rank can still depend on row order. A rank shown as
+`pd_hessian = TRUE`, including the selected one, can have TMB
+`pdHess = FALSE` and non-finite standard errors, with no warning from
+`select_lv()`.
 
 A clearly negative Hessian, such as rank 1 on the issue example
 (`min_eig ≈ -4.23e-4`), is still ineligible even when that rank has the

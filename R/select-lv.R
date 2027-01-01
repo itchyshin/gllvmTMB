@@ -385,6 +385,13 @@
 #' can still change. Check `table$pd_hessian` and `table$converged` before
 #' relying on the choice.
 #'
+#' `pd_hessian = TRUE` does not mean that the standard errors are usable. A
+#' rank shown as `TRUE`, including the selected one, can have TMB's
+#' `pdHess = FALSE` and non-finite standard errors, and `select_lv()` does not
+#' warn about this. Before reporting standard errors or intervals from
+#' `selected_fit`, check `selected_fit$sd_report$pdHess` and that
+#' `sqrt(diag(selected_fit$sd_report$cov.fixed))` is finite.
+#'
 #' With `ranks`, a common grouping column can be inferred from the formula.
 #' Supply `unit` through `...` when the formula does not determine one.
 #' Supported structured information criteria use unweighted TMB Laplace

@@ -233,8 +233,8 @@ test_that("start_from validates target and source structures without copying inc
     expect_wrl_guard(apply_start(NULL, bad), "tmb_params")
   }
   expect_wrl_guard(apply_start(NULL, verbose = NA), "verbose")
-  expect_wrl_guard(apply_start(list()), "fitted gllvmTMB")
-  expect_wrl_guard(apply_start(structure(1, class = "gllvmTMB")), "fitted gllvmTMB")
+  expect_wrl_guard(apply_start(list()), "fitted .*gllvmTMB")
+  expect_wrl_guard(apply_start(structure(1, class = "gllvmTMB")), "fitted .*gllvmTMB")
   for (bad in list(list(), list(tmb_obj = 1, opt = list(par = 1)),
                    list(tmb_obj = list(env = 1), opt = list(par = 1)),
                    list(tmb_obj = list(env = list()), opt = 1),

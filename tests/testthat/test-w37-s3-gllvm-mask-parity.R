@@ -147,7 +147,11 @@ test_that("registration is repeatable and restores only missing or stale entries
   tab$getLV.gllvmTMB <- identity
   register()
   expect_identical(ns$writes, writes + 2L)
-  expect_identical(tab$getLV.gllvmTMB, .gllvm_mask_getLV)
+  ## Compare with the table registration reads from: covr instruments namespace
+  ## bindings but not the function copies stored in that list.
+  expect_identical(tab$getLV.gllvmTMB, .gllvm_mask_methods$getLV)
+  fit <- mask_parity_fit()
+  expect_identical(tab$getLV.gllvmTMB(fit), getLV(fit))
   expect_true(is.function(tab$ordiplot.gllvmTMB_multi))
 })
 

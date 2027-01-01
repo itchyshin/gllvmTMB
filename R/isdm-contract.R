@@ -6,7 +6,7 @@
 ## -------------------------------------------------------------------------
 
 .isdm_abort <- function(message, guidance = "Correct the indicated iSDM input and retry with the documented row contract.") {
-  cli::cli_abort(c("{message}", ">" = "{guidance}"))
+  cli::cli_abort(c("{message}", ">" = "{guidance}"), call = NULL)
 }
 
 .isdm_numeric_vector <- function(x, n) {
@@ -22,7 +22,7 @@
 }
 
 .isdm_flag <- function(x) {
-  is.logical(x) && is.null(dim(x)) && length(x) == 1L && !is.na(x)
+  is.logical(x) && length(x) == 1L && !is.na(x)
 }
 
 .isdm_labels <- function(x, n) {

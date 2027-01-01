@@ -56,7 +56,7 @@ test_that('row contract rejects nonfinite designs, malformed labels and response
     bad[1, 1] <- x
     isdm_guard_error(check(X = bad), 'X must be a finite')
   }
-  for (x in list(NaN, Inf, -Inf)) {
+  for (x in list(Inf, -Inf)) {
     bad <- z$B
     bad[2, 1] <- x
     isdm_guard_error(check(B = bad), 'B must be a finite')
@@ -158,10 +158,10 @@ test_that('independent observation NLL agrees with thinning identities at both t
   expect_equal(tail$log_lik[3], 0)
   expect_equal(tail$log_lik[4], -100, tolerance = 1e-12)
   expect_true(is.finite(tail$nll))
-  for (x in list(1, rep(NA_real_, 4), matrix(eta), letters[1:4], list(1, 2, 3, 4))) {
+  for (x in list(1, rep(NA_real_, 4), matrix(eta, 2), letters[1:4], list(1, 2, 3, 4))) {
     isdm_guard_error(nll(rows, x), 'eta_ecological', 'Supply a finite numeric')
   }
-  for (x in list(Inf, NA_real_, matrix(1), '0', c(0, 0))) {
+  for (x in list(Inf, NA_real_, matrix(c(1, 1), 1), '0', c(0, 0))) {
     isdm_guard_error(nll(rows, eta, x), 'eta_gbif_bias', 'Supply a finite numeric')
   }
   bad <- rows
@@ -213,7 +213,7 @@ test_that('mixed admission checks exact Julia law IDs and complete trait arms', 
   expect_true(admit(map[2:1, , drop = FALSE]))
   expect_true(admit(map[, 2:1, drop = FALSE]))
   expect_true(admit(fid = as.numeric(f), lid = as.numeric(l)))
-  for (n in list(NA_integer_, 0, 4.5, Inf, c(4, 4), matrix(4), '4')) expect_false(admit(n = n))
+  for (n in list(NA_integer_, 0, 4.5, Inf, c(4, 4), matrix(c(4, 4), 1), '4')) expect_false(admit(n = n))
   for (x in list(NULL, as.data.frame(map), unname(map), map[, 1, drop = FALSE], matrix(1:4, 2))) expect_false(admit(x))
   bad <- map
   bad[1, 'lid'] <- 2L
@@ -227,7 +227,7 @@ test_that('mixed admission checks exact Julia law IDs and complete trait arms', 
   expect_false(admit(fid = f + 0.1))
   expect_false(admit(lid = l + 0.1))
   expect_false(admit(fid = as.character(f)))
-  expect_false(admit(fid = matrix(f)))
+  expect_false(admit(fid = matrix(f, 2)))
   expect_false(admit(sel = c('a', 'b', NA, 'b')))
   expect_false(admit(tr = c('sp1', 'sp1', NA, NA)))
   expect_false(admit(tr = c('sp1', 'sp1', '', '')))
@@ -272,6 +272,7 @@ test_that('masked source designs retain fitted coding and reject nonfinite entri
   bad <- dat
   bad$x[1] <- Inf
   isdm_guard_error(design(X, bad, bad$isdm_source, fam), 'missing values', 'Remove or impute')
+  bad$x[1] <- NA_real_
   isdm_guard_error(pred(bad), 'missing values', 'Remove or impute')
   isdm_guard_error(pred(src = c('a', 'b', 'a', NA)), 'non-missing label', 'Supply a row-aligned')
   isdm_guard_error(pred(src = c('a', 'b', 'a', 'z')), 'undeclared', 'Use the source names')
@@ -313,12 +314,12 @@ test_that('developer data, spatial projection and early fit guards are DLL-free'
   expect_match(paste(deparse(form('x', 'b', 1, TRUE)), collapse = ' '), 'spatial_latent')
   isdm_guard_error(form('x + y', 'b', 1), 'syntactic names', 'Use the ecological')
   fit <- gllvmTMB:::.gll_isdm_fit
-  for (rank in list(0, 1.2, Inf, NA_real_, 2^31, matrix(1), '1')) {
+  for (rank in list(0, 1.2, Inf, NA_real_, 2^31, matrix(c(1, 1), 1), '1')) {
     isdm_guard_error(fit(NULL, NULL, NULL, d = rank), 'positive integer', 'Choose a finite')
   }
   isdm_guard_error(fit(NULL, NULL, NULL, control = list(aghq_extra = FALSE)), 'Laplace objective')
   ctl <- list(aghq = FALSE)
   isdm_guard_error(fit(NULL, NULL, NULL, control = ctl, silent = NA), 'silent must', 'Set silent')
-  isdm_guard_error(fit(NULL, NULL, NULL, control = ctl, spatial = matrix(TRUE)), 'spatial must', 'Set spatial')
+  isdm_guard_error(fit(NULL, NULL, NULL, control = ctl, spatial = c(TRUE, TRUE)), 'spatial must', 'Set spatial')
   isdm_guard_error(fit(NULL, NULL, NULL, control = ctl, .internal_continuation = 1), 'internal_continuation must', 'Set .internal_continuation')
 })

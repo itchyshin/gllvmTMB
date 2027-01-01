@@ -92,6 +92,9 @@ print.gllvmTMB_va <- function(x, digits = 3, ...) {
               if (!is.null(hnodes)) paste0(", H = ", hnodes) else "",
               formatC(.va_elbo(x), format = "f", digits = 4)))
   cat(sprintf("  status: %s\n", x$status))
+  if (!is.null(x$convergence_status)) {
+    cat(sprintf("  convergence_status = %s\n", x$convergence_status))
+  }
   h <- x$engine_result$health
   if (!is.null(h)) {
     cat(sprintf("  %d/%d starts healthy, max|gradient| = %s\n",
@@ -117,6 +120,7 @@ summary.gllvmTMB_va <- function(object, ...) {
       objective_type = object$objective_type,
       elbo = .va_elbo(object),
       status = object$status,
+      convergence_status = object$convergence_status %||% NA_character_,
       calibrated = object$calibrated
     ),
     ## Point estimates only. There is deliberately NO Std. Error column: its
@@ -145,6 +149,9 @@ print.summary.gllvmTMB_va <- function(x, digits = 3, ...) {
   cat(sprintf("  %s = %s   [NOT a log-likelihood]\n",
               h$objective_type, formatC(h$elbo, format = "f", digits = 4)))
   cat(sprintf("  status: %s\n", h$status))
+  if (!is.null(h$convergence_status) && !is.na(h$convergence_status)) {
+    cat(sprintf("  convergence_status = %s\n", h$convergence_status))
+  }
   if (!is.null(x$estimates)) {
     est <- x$estimates
     est$estimate <- round(est$estimate, digits)

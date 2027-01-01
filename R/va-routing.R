@@ -693,6 +693,20 @@
   ## unavailable.
   fit$calibrated <- FALSE
   fit$package_version <- utils::packageVersion("gllvmTMB")
+  ## Returned VA fits have already passed the engine health gate. The
+  ## Laplace four-check rule does not apply to an ELBO, so the shared
+  ## fields record that gate rather than inventing a Hessian verdict.
+  fit$converged <- identical(fit$status, "healthy")
+  fit$convergence_status <- if (isTRUE(fit$converged)) {
+    "converged"
+  } else {
+    "not_converged"
+  }
+  fit$boundary_params <- data.frame(
+    name = character(), kind = character(), stringsAsFactors = FALSE
+  )
+  fit$max_gradient <- fit$diagnostics$max_abs_gradient %||% NA_real_
+  fit$pd_hessian <- NA
   class(fit) <- c("gllvmTMB_va", "gllvmTMB")
   ## Same free-power boundary warning as the Laplace return. A pinned
   ## power is not free. The VA object has no TMB map; the fixed-power

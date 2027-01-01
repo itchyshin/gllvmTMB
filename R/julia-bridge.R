@@ -3584,6 +3584,28 @@ gllvm_julia_fit <- function(
     res$response_mask <- mask
   }
   class(res) <- c("gllvmTMB_julia", "list")
+  .gllvm_julia_attach_convergence(res)
+}
+
+## Julia bridge fits already carry `converged`. Attach the 18 Nov 2026
+## fields, keeping a status the Julia payload already shipped.
+.gllvm_julia_attach_convergence <- function(res) {
+  allowed <- c("converged", "not_converged", "boundary", "degenerate")
+  status <- res$convergence_status
+  if (!is.character(status) || length(status) != 1L || is.na(status) ||
+      !status %in% allowed) {
+    status <- if (isTRUE(res$converged)) "converged" else "not_converged"
+  }
+  res$convergence_status <- status
+  bp <- res$boundary_params
+  if (!is.data.frame(bp) || !all(c("name", "kind") %in% names(bp))) {
+    bp <- data.frame(
+      name = character(), kind = character(), stringsAsFactors = FALSE
+    )
+  } else {
+    bp <- bp[, c("name", "kind"), drop = FALSE]
+  }
+  res$boundary_params <- bp
   res
 }
 
@@ -3696,6 +3718,9 @@ print.gllvmTMB_julia <- function(x, ...) {
     x$bic,
     x$converged
   ))
+  if (!is.null(x$convergence_status)) {
+    cat(sprintf("  convergence_status = %s\n", x$convergence_status))
+  }
   invisible(x)
 }
 
@@ -4327,6 +4352,8 @@ summary.gllvmTMB_julia <- function(object, ...) {
       AIC = object$aic %||% NA_real_,
       BIC = object$bic %||% NA_real_,
       converged = object$converged %||% NA,
+      convergence_status = object$convergence_status %||% NA_character_,
+      boundary_params = object$boundary_params,
       message = object$message %||% NA_character_,
       missing_response = isTRUE(object$missing_response)
     ),
@@ -4383,6 +4410,9 @@ print.summary.gllvmTMB_julia <- function(x, digits = 3, ...) {
     h$converged,
     h$missing_response
   ))
+  if (!is.null(h$convergence_status) && !is.na(h$convergence_status)) {
+    cat(sprintf("  convergence_status = %s\n", h$convergence_status))
+  }
 
   co <- x$coefficients
   if (!is.null(co$alpha)) {

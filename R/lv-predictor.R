@@ -16,27 +16,6 @@ gll_lv_integer_codes <- function(x) {
     all(x >= 0 & x <= .Machine$integer.max & x == trunc(x))
 }
 
-gll_lv_check_covstruct <- function(cs) {
-  if (!is.list(cs) || is.data.frame(cs) || !is.null(dim(cs)) ||
-      anyDuplicated(names(cs)) || !gll_lv_string(cs[["kind"]])) {
-    rlang::abort(c(
-      "Each covariance structure must be a list with one nonempty kind.",
-      ">" = "Use the covariance structures produced by the formula parser."
-    ))
-  }
-  extra <- cs[["extra"]]
-  if (!is.null(extra) && (!is.list(extra) || is.data.frame(extra) ||
-      !is.null(dim(extra)) || (length(extra) && (is.null(names(extra)) ||
-      anyNA(names(extra)) || any(!nzchar(trimws(names(extra)))) ||
-      anyDuplicated(names(extra)))))) {
-    rlang::abort(c(
-      "Covariance structure extra metadata must be a uniquely named list.",
-      ">" = "Store lv and its modifiers in the parsed term's extra list."
-    ))
-  }
-  invisible(cs)
-}
-
 gll_lv_check_formula <- function(formula) {
   if (!inherits(formula, "formula") || !is.call(formula) ||
       length(formula) != 2L || !identical(formula[[1L]], as.name("~")) ||
@@ -59,7 +38,6 @@ gll_lv_covstruct_indices <- function(covstructs) {
   which(vapply(
     covstructs,
     function(cs) {
-      gll_lv_check_covstruct(cs)
       !is.null(cs$extra[["lv_formula"]]) || !is.null(cs$extra[["lv"]])
     },
     logical(1L)
@@ -67,7 +45,6 @@ gll_lv_covstruct_indices <- function(covstructs) {
 }
 
 gll_lv_term_label <- function(cs) {
-  gll_lv_check_covstruct(cs)
   if (identical(cs$kind, "rr")) {
     mode <- cs$extra[[".kernel_mode"]]
     if (!is.null(mode) && identical(as.character(mode), "latent")) {
@@ -89,7 +66,6 @@ gll_lv_term_label <- function(cs) {
 }
 
 gll_lv_formula <- function(cs) {
-  gll_lv_check_covstruct(cs)
   cs$extra[["lv_formula"]] %||% cs$extra[["lv"]]
 }
 
@@ -135,9 +111,9 @@ gll_prepare_lv_predictor_setup <- function(
       gll_lv_term_label,
       character(1L)
     )
-    rlang::abort(c(
-      "Only one lv predictor-informed latent-score term is allowed.",
-      "x" = paste0("Found terms: ", paste(unique(labels), collapse = ", "), "."),
+    cli::cli_abort(c(
+      "Only one {.arg lv} predictor-informed latent-score term is allowed.",
+      "x" = "Found terms: {paste(unique(labels), collapse = ', ')}.",
       ">" = "Use one ordinary unit-tier latent block with an lv formula."
     ))
   }

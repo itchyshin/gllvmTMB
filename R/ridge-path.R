@@ -156,9 +156,9 @@ ridge_path <- function(
 ) {
   if (!is.numeric(tau) || length(tau) < 1L ||
       anyNA(tau) || any(tau <= 0)) {
-    rlang::abort(c(
-      "tau must be one or more positive numbers (Inf is allowed).",
-      ">" = "Pass a numeric vector such as tau = c(0.5, 2, 8, Inf)."
+    cli::cli_abort(c(
+      "{.arg tau} must be one or more positive numbers ({.code Inf} is allowed).",
+      ">" = "Pass a numeric vector such as {.code tau = c(0.5, 2, 8, Inf)}."
     ))
   }
   if (!is.list(control) || is.data.frame(control) || !is.null(dim(control)) ||
@@ -337,8 +337,8 @@ ridge_path <- function(
   }
   if (!is.null(convergence)) {
     if (length(convergence) != length(tau)) {
-      rlang::abort(c(
-        "convergence must have one value per tau.",
+      cli::cli_abort(c(
+        "{.arg convergence} must have one value per {.arg tau}.",
         ">" = "Pass one convergence code for every tau, in the same order."
       ))
     }
@@ -487,24 +487,6 @@ print.gllvmTMB_ridge_path <- function(
   boundary_rel_thresh = 0.10
 ) {
   .ridge_path_check_thresholds(elasticity_thresh, boundary_rel_thresh)
-  required <- c("trait", "tau", "max_loading")
-  if (!is.data.frame(x) || !all(required %in% names(x)) ||
-      anyDuplicated(names(x)[names(x) %in% required]) || nrow(x) == 0L) {
-    rlang::abort(c(
-      "A ridge path must be a nonempty data frame with trait, tau and max_loading columns.",
-      ">" = "Print the complete ridge_path() result with uniquely named columns."
-    ))
-  }
-  if ((!is.character(x$trait) && !is.factor(x$trait)) ||
-      !is.null(dim(x$trait)) || anyNA(x$trait) ||
-      anyNA(as.character(x$trait)) ||
-      any(!nzchar(trimws(as.character(x$trait))))) {
-    rlang::abort(c(
-      "The ridge path trait column must contain nonempty trait labels.",
-      ">" = "Use a character or factor column with one non-missing trait label per row."
-    ))
-  }
-  .ridge_path_check_vectors(x$tau, x$max_loading, x[["convergence"]])
   cat("gllvmTMB ridge-path sensitivity table\n")
   print.data.frame(as.data.frame(unclass(x)), ..., row.names = FALSE)
   cat("\nPer-trait classification (see ?ridge_path for the boundary/elasticity rule):\n")

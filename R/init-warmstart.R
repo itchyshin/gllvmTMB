@@ -537,8 +537,8 @@
     return(list(params = tmb_params, copied = character(0)))
   }
   if (!inherits(start_from, "gllvmTMB") || !is.list(start_from)) {
-    rlang::abort(c(
-      "start_from must be a fitted gllvmTMB object.",
+    cli::cli_abort(c(
+      "{.arg start_from} must be a fitted {.cls gllvmTMB} object.",
       ">" = "Supply a fitted gllvmTMB model or leave start_from NULL."
     ))
   }
@@ -548,8 +548,8 @@
   finite_par <- function(x) is.numeric(x) && is.null(dim(x)) && all(is.finite(x))
   if (!container(obj) || !container(opt) || !container(obj[["env"]]) ||
       !finite_par(opt[["par"]])) {
-    rlang::abort(c(
-      "start_from does not contain the TMB object and optimizer result needed for warm starts.",
+    cli::cli_abort(c(
+      "{.arg start_from} does not contain the TMB object and optimizer result needed for warm starts.",
       ">" = "Use an intact fitted model with its TMB environment and finite optimizer parameters."
     ))
   }
@@ -565,8 +565,8 @@
     } else NULL
   }, error = function(e) NULL)
   if (!named_params(source_params) || !length(source_params)) {
-    rlang::abort(c(
-      "Could not extract TMB parameters from start_from.",
+    cli::cli_abort(c(
+      "Could not extract TMB parameters from {.arg start_from}.",
       ">" = "Refit the source model with a working TMB tape and named parameter blocks."
     ))
   }
@@ -641,12 +641,6 @@
 
 .gllvmTMB_loading_start_scale <- function(resid, floor = 1e-3) {
   .gllvmTMB_start_scale(floor, "floor")
-  if (!is.numeric(resid)) {
-    rlang::abort(c(
-      "Residuals for the loading scale must be numeric.",
-      ">" = "Pass numeric working residuals, not factor codes or character values."
-    ))
-  }
   s <- suppressWarnings(stats::sd(as.numeric(resid)))
   if (!is.finite(s) || s <= 0) return(1.0)
   max(s, floor)

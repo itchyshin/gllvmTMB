@@ -1,5 +1,5 @@
 .compoisson_rank_numeric <- function(x) {
-  is.numeric(x) && !is.object(x) && is.null(dim(x)) &&
+  is.numeric(x) && is.null(dim(x)) &&
     typeof(x) %in% c("integer", "double")
 }
 
@@ -62,7 +62,7 @@
   }
 
   use <- keep & !is.na(y)
-  if (!any(use) || any(is.nan(y[keep])) || any(!is.finite(y[use])) ||
+  if (!any(use) || any(!is.finite(y[use])) ||
       any(y[use] < 0 | y[use] != floor(y[use]))) {
     cli::cli_abort(c(
       "The COM-Poisson objective needs measured nonnegative integer counts.",

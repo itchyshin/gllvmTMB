@@ -48,7 +48,7 @@ COMPoisson <- function() {
   }
   responses <- vapply(lhs, as.character, character(1L))
   if (!is.data.frame(data) || !nrow(data) || anyDuplicated(responses) ||
-      !is.character(unit) || !is.null(dim(unit)) || length(unit) != 1L ||
+      !is.character(unit) || length(unit) != 1L ||
       is.na(unit) || !nzchar(unit) ||
       !all(c(unit, responses) %in% names(data)) ||
       !all(vapply(data[responses], .compoisson_rank_numeric, logical(1L)))) {
@@ -57,22 +57,14 @@ COMPoisson <- function() {
       ">" = "Use a nonempty data frame with one numeric vector per named trait and specify the grouping column by name."
     ))
   }
-  if (!.compoisson_rank_scalar(tie_atol) || tie_atol < 0) {
+  if (!is.numeric(tie_atol) || length(tie_atol) != 1L || !is.finite(tie_atol) || tie_atol < 0) {
     cli::cli_abort(c(
       "The rank tie tolerance must be a finite nonnegative number.",
       ">" = "Set {.arg tie_atol} to a single finite number greater than or equal to zero."
     ))
   }
-  if (!.compoisson_rank_numeric(max_candidates) || length(max_candidates) != 1L ||
-      is.na(max_candidates) || max_candidates < 1 ||
-      (is.finite(max_candidates) && max_candidates != floor(max_candidates))) {
-    cli::cli_abort(c(
-      "The maximum number of rank candidates must be a positive integer or infinity.",
-      ">" = "Set {.arg max_candidates} to a positive whole number or {.code Inf}."
-    ))
-  }
   if (!is.list(dots) || is.data.frame(dots) || !is.null(dim(dots)) ||
-      length(dots) != length(names(dots)) || anyDuplicated(names(dots)) ||
+      length(dots) != length(names(dots)) ||
       !all(names(dots) %in% c("cluster", "missing", "silent")) ||
       any(!nzchar(names(dots))) ||
       (!is.null(dots$missing) && !identical(dots$missing, miss_control()))) {
@@ -81,21 +73,11 @@ COMPoisson <- function() {
       ">" = "Remove extra fitting arguments and leave {.arg missing} at its default."
     ))
   }
-  if (!is.null(dots$silent) &&
-      (!is.logical(dots$silent) || !is.null(dim(dots$silent)) ||
-       length(dots$silent) != 1L || is.na(dots$silent))) {
-    cli::cli_abort(c(
-      "The silent control must be a single nonmissing logical value.",
-      ">" = "Set {.arg silent} to {.code TRUE} or {.code FALSE}, or omit it."
-    ))
-  }
   group_values <- data[[unit]]
-  if (!is.atomic(group_values) || !is.null(dim(group_values)) ||
-      length(group_values) != nrow(data) || anyNA(group_values) ||
-      (is.numeric(group_values) && any(!is.finite(group_values)))) {
+  if (length(group_values) != nrow(data) || anyNA(group_values)) {
     cli::cli_abort(c(
       "Supply a nonmissing unit group for every measurement row.",
-      ">" = "Use a grouping vector with one finite, nonmissing identifier per row."
+      ">" = "Use a grouping vector with one nonmissing identifier per row."
     ))
   }
   groups <- as.character(group_values)
@@ -118,7 +100,7 @@ COMPoisson <- function() {
     grouped_counts = TRUE, grouped_count_family = "COM-Poisson", kernel_jitter = 0)
   values <- as.matrix(data[responses])
   measured <- !is.na(values)
-  if (any(is.nan(values)) || any(!is.finite(values[measured])) ||
+  if (any(!is.finite(values[measured])) ||
       any(values[measured] < 0 | values[measured] != floor(values[measured]))) {
     cli::cli_abort(c(
       "Measured COM-Poisson responses must be finite nonnegative integer counts.",

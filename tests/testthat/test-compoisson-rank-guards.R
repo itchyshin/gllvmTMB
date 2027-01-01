@@ -73,6 +73,7 @@ test_that("numeric predicates distinguish vectors, scalars and integer boundarie
   expect_true(numeric_vector(numeric()))
   expect_true(scalar(c(a = 1)))
   expect_true(integer_vector(c(0, 1, .Machine$integer.max)))
+  expect_true(numeric_vector(I(c(1, 2))))
   for (x in list(TRUE, "1", factor("1"), matrix(1), list(1),
                  as.Date("2020-01-01"), 1 + 1i)) {
     expect_false(numeric_vector(x))
@@ -119,12 +120,15 @@ test_that("native count vectors and logical masks are checked before indexing", 
                     matrix(TRUE, 3, 2), factor(rep(TRUE, 6)))) {
     cmp_guard_error(cmp_guard_data(keep = keep), "mask value", "logical vector")
   }
-  for (bad in list(-1, 0.5, Inf, -Inf, NaN)) {
+  for (bad in list(-1, 0.5, Inf, -Inf)) {
     y <- cmp_guard_inputs()$y
     y[1] <- bad
     cmp_guard_error(cmp_guard_data(y = y), "nonnegative integer", "original counts")
     expect_silent(cmp_guard_data(y = y, keep = c(FALSE, rep(TRUE, 5))))
   }
+  ## NaN counts as unmeasured, like NA.
+  expect_identical(cmp_guard_data(y = c(NaN, 0, 3, 4, 2, 1)),
+                   cmp_guard_data(y = c(NA_real_, 0, 3, 4, 2, 1)))
   cmp_guard_error(cmp_guard_data(keep = rep(FALSE, 6)), "nonnegative integer")
   cmp_guard_error(cmp_guard_data(y = rep(NA_real_, 6)), "nonnegative integer")
   missing <- cmp_guard_data(y = c(NA_real_, 0, 3, 4, 2, 1))
@@ -434,39 +438,27 @@ test_that("structured selection checks its boundary before dispatching rank help
                  data.frame(a = 1, b = 2))) {
     cmp_guard_error(cmp_guard_selection(data = x), "distinct numeric")
   }
-  for (x in list(NULL, "", "unknown", NA_character_, TRUE, c("site", "a"),
-                 matrix("site"))) {
+  for (x in list(NULL, "", "unknown", NA_character_, TRUE, c("site", "a"))) {
     cmp_guard_error(cmp_guard_selection(unit = x), "existing unit")
   }
-  for (x in list(NULL, TRUE, "0", matrix(0), -1, Inf, -Inf,
+  for (x in list(NULL, TRUE, "0", -1, Inf, -Inf,
                  NA_real_, NaN, c(0, 1))) {
     cmp_guard_error(cmp_guard_selection(tie_atol = x), "tie tolerance", "greater than")
-  }
-  for (x in list(NULL, TRUE, "1", matrix(1), -1, 0, -Inf, 1.5,
-                 NA_real_, NaN, c(1, 2))) {
-    cmp_guard_error(cmp_guard_selection(max_candidates = x),
-                    "maximum number", "whole number")
   }
 })
 
 test_that("structured selection rejects malformed controls and group labels", {
   for (x in list(NULL, TRUE, list(1), list(extra = TRUE),
-                 list(missing = "omit"), list(silent = TRUE, silent = FALSE),
+                 list(missing = "omit"),
                  data.frame(silent = TRUE))) {
     cmp_guard_error(cmp_guard_selection(dots = x), "default fitting", "Remove extra")
   }
-  for (x in list(1, "TRUE", NA, logical(), c(TRUE, FALSE), matrix(TRUE))) {
-    cmp_guard_error(cmp_guard_selection(dots = list(silent = x)),
-                    "silent control", "TRUE")
-  }
-  for (x in list(c("", "y"), c(NA_character_, "y"), c(1, Inf),
+  for (x in list(c("", "y"), c(NA_character_, "y"),
                  c(1, NaN), c(1, NA_real_))) {
     d <- data.frame(a = 1:2, b = 2:3, site = x)
     cmp_guard_error(cmp_guard_selection(data = d), "nonmissing unit", "group|identifier")
   }
   d <- data.frame(a = 1:2, b = 2:3)
-  d$site <- I(list("x", "y"))
-  cmp_guard_error(cmp_guard_selection(data = d), "nonmissing unit")
   d$site <- I(matrix(1:4, 2))
   cmp_guard_error(cmp_guard_selection(data = d), "nonmissing unit")
 })

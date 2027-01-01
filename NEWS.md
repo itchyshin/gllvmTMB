@@ -23,7 +23,7 @@
 
 * **Changed results:** when one column was named for two of `unit`, `unit_obs`, `cluster` and `cluster2`, a term on that column was entered in the model twice. `extract_Sigma()` and related functions could then report only part of the variance, and standard errors could be missing. Each term is now entered once, for the first of those groupings that the column fills. The pair `unit` and `cluster` was already correct. Refit models that used another pair before relying on their variances.
 
-* **Changed predictions:** `predict()` with `newdata` now includes the random slopes of `phylo_latent(1 + x | species)` and `animal_latent(1 + x | id)`. Before, it left them out, with a warning, so those predictions should be recomputed. Species not in the fit get no phylogenetic contribution. With `unique = TRUE` the separate companion slope part is still left out, and `predict()` still warns (refs #1138).
+* **Changed predictions:** `predict()` with `newdata` now includes the random slopes of `phylo_latent(1 + x | species)` and `animal_latent(1 + x | id)`. Before, it left them out, with a warning, so those predictions should be recomputed. Species not in the fit get no phylogenetic contribution. With `unique = TRUE` the separate companion slope part is included too (see the entry on `phylo_unique()` slopes above; refs #1138).
 
 * **Changed results:** a `phylo_vcv` or `phylo_tree` supplied to `compare_dep_vs_two_psi()` or `compare_indep_vs_two_psi()` now replaces the phylogeny stored on the fit, as the help says. A matrix supplied for a fit made with a tree used to be ignored. Older fits without a stored phylogeny used to stop even when one was supplied, and now work.
 

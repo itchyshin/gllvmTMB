@@ -23,11 +23,10 @@
 }
 
 .lv_check_rank_limit <- function(max_candidates) {
-  if (!is.numeric(max_candidates) || !is.null(dim(max_candidates)) ||
-      length(max_candidates) != 1L || is.na(max_candidates) ||
-      max_candidates < 1 || max_candidates != floor(max_candidates)) {
+  if (!is.numeric(max_candidates) || length(max_candidates) != 1L ||
+      is.na(max_candidates) || max_candidates < 1) {
     cli::cli_abort(c(
-      "max_candidates must be a positive integer or Inf.",
+      "max_candidates must be a number of at least 1, or Inf.",
       ">" = "Set max_candidates to the largest grid size you can fit, or use Inf for no limit."
     ))
   }
@@ -42,7 +41,7 @@
       ">" = "Choose one of {.val {choices}}."
     ))
   }
-  if (!is.numeric(tie_atol) || !is.null(dim(tie_atol)) || length(tie_atol) != 1L ||
+  if (!is.numeric(tie_atol) || length(tie_atol) != 1L ||
       !is.finite(tie_atol) || tie_atol < 0) {
     cli::cli_abort(c(
       "tie_atol must be finite and nonnegative.",
@@ -307,7 +306,6 @@
   left_out <- which(table$status != "ok")
   if (!length(left_out)) return(invisible(NULL))
   shorten <- function(x, width) ifelse(nchar(x) > width, paste0(substr(x, 1L, width - 3L), "..."), x)
-  escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE), fixed = TRUE)
   label <- do.call(paste, c(unname(Map(paste, names(grid), "=", grid)), sep = ", "))
   detail <- gsub("\\s+", " ", cli::ansi_strip(table$message))
   prefix <- c(error = "could not be fitted or checked", nonconverged = "the optimizer did not converge",
@@ -328,11 +326,11 @@
   reasons <- vapply(utils::head(groups, 3L), function(rows) {
     shown <- utils::head(rows, 4L)
     paste0(
-      escape(shorten(paste(label[shown], collapse = "; "), 120L)),
+      .gllvmTMB_cli_escape(shorten(paste(label[shown], collapse = "; "), 120L)),
       if (length(rows) > 4L) paste(" and", length(rows) - 4L, "more"), ": ", prefix[rows[1L]],
       if (is.na(detail[rows[1L]])) "." else {
         paste0(if (length(unique(detail[rows])) > 1L) ", for example", ": ",
-               escape(shorten(detail[rows[1L]], 160L)))
+               .gllvmTMB_cli_escape(shorten(detail[rows[1L]], 160L)))
       }
     )
   }, character(1L))
@@ -1402,6 +1400,7 @@
                                   max_candidates = Inf, gaussian_restarts = FALSE,
                                   nb1_restarts = FALSE, count_restarts = FALSE, site_groups = NULL,
                                   delta_restarts = FALSE) {
+  criterion <- match.arg(criterion, c("aic", "bic", "bic_sites", "blocked_cv"))
   .lv_check_rank_selection(criterion, tie_atol, allow_blocked = TRUE)
   .lv_check_rank_limit(max_candidates)
   if (!is.null(site_groups) && criterion != "bic_sites") {

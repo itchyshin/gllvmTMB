@@ -794,7 +794,12 @@ Type gll_mspl_bernoulli_loglik(Type y, Type eta, int link_id)
     Type a_hi = exp(hi);
     Type delta = CppAD::CondExpGt(eta, hi, eta - hi, Type(0.0));
     Type p0_tail = -a_hi - a_hi * log(Type(1.0) + delta);
-    Type p0_regular = -exp(eta_direct);
+    // log(1 - p) = -exp(eta) is exact and smooth for every eta below hi.
+    // It must not reuse eta_direct, whose floor at `cut` exists only for
+    // the y = 1 branch: a floored y = 0 row has zero slope below log(1e-4),
+    // a kink the inner Laplace solve cannot converge across (#1020).
+    Type eta_p0 = CppAD::CondExpGt(eta, hi, hi, eta);
+    Type p0_regular = -exp(eta_p0);
     log_p0 = CppAD::CondExpGt(eta, hi, p0_tail, p0_regular);
   } else {
     error("gllvmTMB_multi: MSPL supports only logit, probit, and cloglog links");
@@ -1050,6 +1055,12 @@ Type objective_function<Type>::operator()()
       error("gllvmTMB_multi: integrate_gaussian_diag_B must be 0 or 1");
     integrate_gaussian_diag_B = static_cast<int>(flag);
   }
+  // Standard errors of the reconstructed cell means are costly (one per trait
+  // and unit), so new R fits leave them to getREsd(). Absent = report them.
+  SEXP cell_mean_se_flag = getListElement(
+    TMB_OBJECTIVE_PTR->data, "report_cell_mean_se");
+  bool report_cell_mean_se = Rf_isNull(cell_mean_se_flag) ||
+    Rf_asReal(cell_mean_se_flag) != 0.0;
   // Per-trait mask (length n_traits): 1 = this trait's between-unit Psi was
   // pinned off by the R-side identifiability gate (single-trial binary /
   // categorical traits), 0 = free. A pinned trait has s_B(t,.) fixed at 0 and
@@ -5104,7 +5115,7 @@ Type objective_function<Type>::operator()()
       eta(o) += s_B_conditional_mean(t, s);
     }
     REPORT(s_B_conditional_mean);
-    ADREPORT(s_B_conditional_mean);
+    if (report_cell_mean_se) ADREPORT(s_B_conditional_mean);
     REPORT(s_B_conditional_variance);
   }
   REPORT(eta);

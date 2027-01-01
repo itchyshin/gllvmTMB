@@ -34,7 +34,12 @@ This point-model route is covered for Gaussian multivariate data in long or
 \code{traits(...)} wide form, with one dense positive-definite kernel and bare
 numeric row predictors. Interval inference, non-Gaussian coefficient models,
 simultaneous coefficient sources, and sparse kernel inputs are not
-available. Existing \code{\link[=kernel_slope]{kernel_slope()}} remains current and warning-free.
+available.
+
+New code should use this helper for one coefficient per response column.
+\code{\link[=kernel_slope]{kernel_slope()}} still works without a warning:
+\code{kernel_slope(x | trait, K = K)} is the same model as
+\code{kernel_coef(0 + x | trait, K = K, rho = 1)}.
 
 A no-intercept \code{rho = 1} fit uses the released \code{\link[=kernel_slope]{kernel_slope()}} route exactly
 and therefore uses raw \code{K} without the dense phylogenetic ridge.

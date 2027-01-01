@@ -48,9 +48,10 @@
 #'   * `numeric(nrow(Y))`: row vector. Each cell `(i, j)` inherits
 #'     `weights[i]` for every column `j`. The common case (per-row sample
 #'     size, per-individual study weight, per-site sampling intensity).
-#'   * `matrix` of `dim(Y)`: per-cell weights. NA cells in `Y` MUST be NA
-#'     in `weights` (the only meaningful alignment); a mismatch errors.
-#'     Use this for meta-analytic / per-cell-uncertainty weighting.
+#'   * `matrix` of `dim(Y)`: per-cell weights. NA cells in `Y` must be NA
+#'     in `weights` (except for a uniform non-NA matrix, which is masked
+#'     like a scalar weight); a mismatch errors. Use this for
+#'     meta-analytic / per-cell-uncertainty weighting.
 #'   * single positive numeric (length 1): broadcast to all cells.
 #'   Disambiguation when `nrow(Y) == ncol(Y)`: `length(dim(weights))`
 #'   decides -- `NULL` (1-d) -> vector, row-broadcast; `c(n, m)` (2-d) ->

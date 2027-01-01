@@ -65,16 +65,19 @@ test_that("K = 1 returns an all-NA matrix with explanatory note", {
   expect_match(res$note, "K = 1")
 })
 
-test_that("convention = 'pin_top_one' returns M[1, 1] = 1 and rest NA", {
+test_that("convention = 'pin_top_one' returns M[1, 1] = 1 and rest NA with warning", {
   d <- data.frame(
     trait = factor(rep(paste0("t", 1:4), 4)),
     site = factor(rep(paste0("s", 1:4), each = 4)),
     value = rnorm(16)
   )
-  res <- suggest_lambda_constraint(
-    value ~ 0 + trait + latent(0 + trait | site, d = 2),
-    data = d,
-    convention = "pin_top_one"
+  expect_warning(
+    res <- suggest_lambda_constraint(
+      value ~ 0 + trait + latent(0 + trait | site, d = 2),
+      data = d,
+      convention = "pin_top_one"
+    ),
+    "unit variance"
   )
   expect_equal(res$constraint[1, 1], 1)
   expect_equal(sum(!is.na(res$constraint)), 1L)
@@ -141,10 +144,13 @@ test_that("suggest_lambda_constraints() compares several conventions", {
     site = factor(rep(paste0("s", 1:4), each = 4)),
     value = rnorm(16)
   )
-  res <- suggest_lambda_constraints(
-    value ~ 0 + trait + latent(0 + trait | site, d = 2),
-    data = d,
-    methods = c("none", "pin_top_one", "lower_triangular")
+  expect_warning(
+    res <- suggest_lambda_constraints(
+      value ~ 0 + trait + latent(0 + trait | site, d = 2),
+      data = d,
+      methods = c("none", "pin_top_one", "lower_triangular")
+    ),
+    "unit variance"
   )
 
   expect_s3_class(res, "gllvmTMB_lambda_constraint_suggestions")

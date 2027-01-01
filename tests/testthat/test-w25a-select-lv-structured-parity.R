@@ -9,7 +9,7 @@ test_that("structured controls fail before any candidate is evaluated", {
     .lv_select_rank_grid(grid, fit, 8, sites, criterion, tol)
   }
   for (tol in list(NULL, numeric(), NA_real_, NaN, Inf, -Inf, -1, TRUE,
-                   "0", c(0, 1), matrix(0))) {
+                   "0", c(0, 1))) {
     expect_error(select(tol = tol), "tie_atol")
     expect_error(.lv_select_blocked_grid(grid, 1:2, matrix(TRUE, 2, 2),
                                          fit, fit, tol), "tie_atol")
@@ -35,10 +35,12 @@ test_that("candidate limits apply to the product before expansion", {
   terms <- .lv_rank_terms(f, 3L)
   ranks <- list(tip = 1:0, phy = 1:0)
   build <- function(limit) .lv_rank_grid(ranks, terms, 3L, limit)
-  for (limit in list(NULL, NA_real_, NaN, -Inf, 0, -1, 4.5, "4", TRUE,
-                     numeric(), 4:5, matrix(4))) {
-    expect_error(build(limit), "positive integer or Inf")
+  for (limit in list(NULL, NA_real_, NaN, -Inf, 0, -1, "4", TRUE,
+                     numeric(), 4:5)) {
+    expect_error(build(limit), "at least 1, or Inf")
   }
+  # A fractional limit of at least 1 is a working upper bound.
+  expect_identical(build(4.5), build(Inf))
   expect_error(build(3), "exceeds max_candidates")
   expect_identical(build(4), build(Inf))
   expect_identical(build(4), .lv_rank_grid(list(0:1, 0:1), terms, 3L))

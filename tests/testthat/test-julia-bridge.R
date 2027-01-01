@@ -3213,11 +3213,11 @@ test_that("control$julia_bridge is a validated flag, default FALSE, and opt-in d
     nm[match("allow_nongaussian_reml", nm) + 1L],
     "loading_ridge"
   )
-  ## `second_term_starts` (#2293) is appended after `gaussian_hessian`, so no
-  ## earlier argument changes position.
+  ## `newton_polish` (#872) and then `second_term_starts` (#2293) are appended
+  ## after `gaussian_hessian`, so no earlier argument changes position.
   expect_identical(
-    nm[pos + 1:3],
-    c("gaussian_hessian", "second_term_starts", "...")
+    nm[pos + 1:4],
+    c("gaussian_hessian", "newton_polish", "second_term_starts", "...")
   )
 
   ## Default: the X-family refusal message does not list the opt-in families.

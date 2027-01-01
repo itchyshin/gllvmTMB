@@ -45,6 +45,7 @@ gllvmTMBcontrol(
   priors = NULL,
   julia_bridge = FALSE,
   gaussian_hessian = TRUE,
+  newton_polish = FALSE,
   ...,
   opt
 )
@@ -568,6 +569,19 @@ has several local optima, the two searches can stop at different ones;
 \code{FALSE} gives the search of earlier versions. \code{fit$opt$gaussian_hessian} is
 \code{"used"}, or \code{"fallback"} when the ordinary search had to take over, and
 absent when the exact derivatives do not apply.}
+
+\item{newton_polish}{Logical. If \code{TRUE}, a fit with both a between-unit and a
+within-unit term that stops clearly short of its optimum is polished with
+up to five damped Newton steps. The default \code{FALSE} leaves every fit as the
+optimiser returned it. The polish runs only when both the scaled gradient,
+\verb{max(|g| * max(1, |par|))}, is above 0.05 and the gain predicted by the
+first step is above 0.001 log-likelihood units. Collapsed standard
+deviations are held fixed, and a result is kept only if the objective is
+strictly lower and the largest gradient is no larger. The optimiser's
+convergence code is not changed; an accepted polish is noted in
+\code{fit$opt$message}. It adds run time when it fires. It is ignored for other
+model structures, for VA, AGHQ, MSPL, ridge-penalised and some internal
+fitting routes, and when \code{optArgs} supplies \code{lower} or \code{upper} bounds.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning,
 except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}

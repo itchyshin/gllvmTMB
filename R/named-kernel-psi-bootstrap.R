@@ -1,4 +1,20 @@
+.validate_psi_bootstrap_level <- function(level) {
+  if (
+    !is.numeric(level) ||
+      length(level) != 1L ||
+      !is.finite(level) ||
+      level <= 0 ||
+      level >= 1
+  ) {
+    cli::cli_abort(c(
+      "{.arg level} must be one finite number strictly between 0 and 1.",
+      ">" = "Use {.code level = 0.95} for a 95% confidence interval."
+    ))
+  }
+}
+
 .psi_bootstrap_summary <- function(estimate, draws, level) {
+  .validate_psi_bootstrap_level(level)
   valid <- vapply(
     draws,
     function(x) {
@@ -33,6 +49,33 @@
 }
 
 .confint_named_kernel_psi_bootstrap <- function(object, level, nsim, seed) {
+  .validate_psi_bootstrap_level(level)
+  if (
+    !is.numeric(nsim) ||
+      length(nsim) != 1L ||
+      !is.finite(nsim) ||
+      nsim < 2 ||
+      nsim > .Machine$integer.max ||
+      nsim != floor(nsim)
+  ) {
+    cli::cli_abort(c(
+      "The Psi bootstrap needs at least two draws.",
+      ">" = "Supply a finite integer {.arg nsim} of at least two."
+    ))
+  }
+  if (!is.null(seed) && (
+    !is.numeric(seed) ||
+      length(seed) != 1L ||
+      !is.finite(seed) ||
+      abs(seed) > .Machine$integer.max ||
+      seed != floor(seed)
+  )) {
+    cli::cli_abort(c(
+      "{.arg seed} must be NULL or one integer between -2147483647 and 2147483647.",
+      ">" = "Use {.code seed = 42L} for reproducible draws or {.code seed = NULL}."
+    ))
+  }
+
   data <- object$tmb_data
   if (
     !identical(as.integer(data$use_exact_pair_marginal), 1L) ||
@@ -48,19 +91,6 @@
       ),
       class = "gllvmTMB_kernel_derived_interval_unsupported"
     )
-  }
-  if (
-    !is.numeric(nsim) ||
-      length(nsim) != 1L ||
-      !is.finite(nsim) ||
-      nsim < 2 ||
-      nsim > .Machine$integer.max ||
-      nsim != floor(nsim)
-  ) {
-    cli::cli_abort(c(
-      "The Psi bootstrap needs at least two draws.",
-      ">" = "Supply a finite integer {.arg nsim} of at least two."
-    ))
   }
   kernels <- as.character(object$kernel_levels$name)
   units <- rownames(object$kernel_matrices[[1L]])
@@ -82,7 +112,10 @@
     if (
       !all(vapply(by_tier, function(x) identical(names(x), traits), logical(1)))
     ) {
-      stop("Bootstrap Psi trait order differs from the parent.", call. = FALSE)
+      cli::cli_abort(c(
+        "Bootstrap Psi trait order differs from the parent.",
+        ">" = "Refit with the traits in the same order as in the original model."
+      ))
     }
     unlist(stats::setNames(by_tier, kernels))
   }

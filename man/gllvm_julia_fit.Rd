@@ -59,7 +59,10 @@ this positional mask after the expanded fixed-effect design is known.}
 as \code{y}; \code{TRUE} cells contribute to the likelihood and \code{FALSE} cells are
 ignored. Currently routed for one-part no-X non-Gaussian point fits, with
 masked no-X CI payloads for Poisson, Bernoulli binomial, NB2, NB1, Beta,
-and Gamma.}
+and Gamma. A Gaussian fit with any \code{FALSE} cell is refused, because the
+bridge does not yet estimate the trait intercepts jointly with the
+covariance; use \code{\link[=gllvmTMB]{gllvmTMB()}} with \code{engine = "tmb"}. An all-\code{TRUE} mask is
+accepted.}
 
 \item{sources}{Optional structured-source payload forwarded to the Julia
 bridge. This is used by the internal \code{engine = "julia"} routing layer;

@@ -469,9 +469,10 @@
 #'     CIs reflect parametric simulate-refit variability, not a
 #'     Bayesian posterior distribution for variance components.
 #'   \item **Intervals are too narrow when the simulator cannot redraw a
-#'     tier.** Redraw is not implemented for every random-effect tier —
-#'     notably the slope-augmented SPDE spatial blocks. The phylogenetic,
-#'     diagonal phylogenetic and plain SPDE spatial tiers are redrawn.
+#'     tier.** Redraw is not implemented for every random-effect tier. The
+#'     phylogenetic, diagonal phylogenetic and SPDE spatial tiers (with or
+#'     without slopes) are redrawn. `level` has no spatial entry, so this
+#'     function returns no intervals for a spatial covariance itself.
 #'     For a fit using an unhandled tier, [simulate.gllvmTMB_multi()] falls back
 #'     to reusing the fitted random-effect modes and emits a one-shot
 #'     warning. That fallback understates between-unit variability, so the
@@ -666,6 +667,9 @@ bootstrap_Sigma <- function(
       attr(failed, "reason") <- reason
       return(failed)
     }
+    ## The refit sees expanded data, so it has no category labels of its own;
+    ## with them it names a multinomial trait as the point estimate does.
+    out$multinomial_meta <- fit$multinomial_meta
     extract_fn(out, level = level, what = what, link_residual = link_residual)
   }
 

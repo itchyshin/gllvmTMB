@@ -123,7 +123,6 @@ loading_profile <- function(fit,
   .gllvmTMB_require_unweighted_inference(fit, "loading_profile")
   level <- .loading_choice(level, c("unit", "unit_obs", "B", "W"), "level")
   .loading_check_conf_level(conf_level)
-  .loading_check_count(n_grid, "n_grid", minimum = 3L)
   if (!.loading_finite_scalar(grid_extent) || grid_extent <= 0)
     cli::cli_abort(c(
       "{.arg grid_extent} must be a single finite positive number.",
@@ -155,18 +154,14 @@ loading_profile <- function(fit,
   if (is.null(entries)) {
     free_idx <- which(!is_pinned, arr.ind = TRUE)
   } else {
-    if ((!is.matrix(entries) && !is.data.frame(entries)) || ncol(entries) != 2L)
+    if ((!is.matrix(entries) && !is.data.frame(entries)) || ncol(entries) < 2L)
       cli::cli_abort(c(
         "{.arg entries} must be a 2-column matrix or data.frame of (i, k).",
         ">" = "Use one row per loading, with trait index first and axis index second."
       ))
-    if (is.data.frame(entries) && !all(vapply(entries, function(v)
-        is.numeric(v) && is.null(dim(v)), logical(1))))
-      cli::cli_abort(c(
-        "{.arg entries} must contain finite integer indices.",
-        ">" = "Use two numeric columns of one-based trait and axis indices."
-      ))
-    free_idx <- as.matrix(entries)
+    free_idx <- as.matrix(entries[, 1:2, drop = FALSE])
+    if (is.character(free_idx))
+      suppressWarnings(storage.mode(free_idx) <- "double")
     if (!is.numeric(free_idx) || any(!is.finite(free_idx)) ||
         any(free_idx != floor(free_idx)) || any(free_idx < 1) ||
         any(free_idx[, 1L] > n_traits) || any(free_idx[, 2L] > K))
@@ -199,7 +194,6 @@ loading_profile <- function(fit,
   ## grid usually brackets the LR crit on both sides).
   pd_ok <- .loading_pd_ok(fit)
   if (pd_ok) {
-    .loading_check_vcov(fit)
     se_info  <- .lambda_se_at_mle(fit, internal_level)
     se_mat   <- se_info[["se_lambda"]]
     if (!is.matrix(se_mat) || !is.numeric(se_mat) ||
@@ -233,6 +227,7 @@ loading_profile <- function(fit,
   ## correlation and SPDE mesh (#594, #1584, #1393). Only lambda_constraint
   ## changes per grid point.
   refit_args <- .bootstrap_refit_args(fit, "loading_profile")
+  refit_args$control <- .gllvmTMB_match_starts(refit_args$control, fit)
 
   ## A ridged fit minimises the likelihood plus 0.5 * sum(theta^2) / tau^2 over
   ## its FREE ordinary loadings. The held loading is not free in a refit, so
@@ -510,18 +505,9 @@ loading_profile <- function(fit,
 #'
 #' @export
 plot.profile_loadings <- function(x, interval = TRUE, ...) {
-  if (!is.logical(interval) || length(interval) != 1L ||
-      !is.null(dim(interval)) || is.na(interval))
-    cli::cli_abort(c(
-      "{.arg interval} must be a single nonmissing logical value.",
-      ">" = "Use TRUE to draw bounds or FALSE to omit them."
-    ))
-  conf_level <- .loading_profile_level(x)
   if (!requireNamespace("ggplot2", quietly = TRUE))
-    cli::cli_abort(c(
-      "{.pkg ggplot2} is required for {.fn plot.profile_loadings}.",
-      ">" = "Install ggplot2 before plotting a loading profile."
-    ))
+    cli::cli_abort("{.pkg ggplot2} is required for {.fn plot.profile_loadings}.")
+  conf_level <- attr(x, "conf_level") %||% unique(x$conf_level)
   cutoff <- stats::qchisq(conf_level, df = 1L)
   estimates <- unique(x[, c("trait", "axis", "i", "k", "estimate"), drop = FALSE])
   estimates$.facet <- paste(estimates$trait, estimates$axis, sep = " | ")

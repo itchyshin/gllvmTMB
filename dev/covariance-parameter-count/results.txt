@@ -1,0 +1,112 @@
+P phyD:g p 3 K 1 r 1 n 100 s 1 limit 6 qB 0 qW 0 qP 6 eps 1 ok mineig 0.43 pd TRUE flags:  
+P phyD:g p 3 K 1 r 1 n 100 s 2 limit 6 qB 0 qW 0 qP 6 eps 1 ok mineig 0.088 pd TRUE flags:  
+P phyD:g p 3 K 1 r 1 n 100 s 3 limit 6 qB 0 qW 0 qP 6 eps 1 ok mineig 0.031 pd TRUE flags:  
+P phyD:g p 3 K 1 r 1 n 100 s 4 limit 6 qB 0 qW 0 qP 6 eps 1 ok mineig 0.0074 pd TRUE flags:  
+P phyL:g p 4 K 1 r 1 n 100 s 1 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.14 pd TRUE flags:  
+P phyL:g p 4 K 1 r 1 n 100 s 2 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.045 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL:g p 4 K 1 r 1 n 100 s 3 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.042 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL:g p 4 K 1 r 1 n 100 s 4 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.14 pd TRUE flags:  
+P phyL:g p 4 K 1 r 2 n 100 s 1 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.16 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL:g p 4 K 1 r 2 n 100 s 2 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.31 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL:g p 4 K 1 r 2 n 100 s 3 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.24 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL:g p 4 K 1 r 2 n 100 s 4 limit 10 qB 0 qW 0 qP 8 eps 1 ok mineig 0.33 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL:g p 4 K 2 r 2 n 100 s 1 limit 10 qB 0 qW 0 qP 11 eps 1 WARN mineig -2.4e-06 pd FALSE flags: convergence_status,pd_hessian 
+P phyL:g p 4 K 2 r 2 n 100 s 2 limit 10 qB 0 qW 0 qP 11 eps 1 WARN mineig 1.3e-06 pd TRUE flags:  
+P phyL:g p 4 K 2 r 2 n 100 s 3 limit 10 qB 0 qW 0 qP 11 eps 1 WARN mineig -0.00069 pd FALSE flags: convergence_status,pd_hessian 
+P phyL:g p 4 K 2 r 2 n 100 s 4 limit 10 qB 0 qW 0 qP 11 eps 1 WARN mineig 3.4e-06 pd TRUE flags:  
+P phyL+unitI:g p 4 K 1 r 2 n 150 s 1 limit 10 qB 4 qW 0 qP 8 eps 1 ok mineig 0.019 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL+unitI:g p 4 K 1 r 2 n 150 s 2 limit 10 qB 4 qW 0 qP 8 eps 1 ok mineig 0.39 pd TRUE flags: near_zero_psi_phylo 
+P phyL+unitI:g p 4 K 1 r 2 n 150 s 3 limit 10 qB 4 qW 0 qP 8 eps 1 ok mineig 0.097 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL+unitI:g p 4 K 1 r 2 n 150 s 4 limit 10 qB 4 qW 0 qP 8 eps 1 ok mineig 0.066 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL+unitI:g p 4 K 2 r 2 n 100 s 1 limit 10 qB 4 qW 0 qP 11 eps 1 WARN mineig 0 pd TRUE flags: optimizer_convergence,convergence_status,pd_hessian,hessian_rank,max_fixed_se,boundary_flags,near_zero_psi_phylo 
+P phyL+unitI:g p 4 K 2 r 2 n 100 s 2 limit 10 qB 4 qW 0 qP 11 eps 1 WARN mineig 0.048 pd TRUE flags: convergence_status,pd_hessian,hessian_rank,max_fixed_se,boundary_flags,near_zero_psi_phylo 
+P phyL+unitI:g p 4 K 2 r 2 n 100 s 3 limit 10 qB 4 qW 0 qP 11 eps 1 WARN mineig 0.0065 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P phyL+unitI:g p 4 K 2 r 2 n 100 s 4 limit 10 qB 4 qW 0 qP 11 eps 1 WARN mineig 0.029 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_phylo 
+P unitD:g p 3 K 1 r 1 n 100 s 1 limit 6 qB 6 qW 0 qP 0 eps 1 WARN mineig 3.9e-11 pd TRUE flags: hessian_rank 
+P unitD:g p 3 K 1 r 1 n 100 s 2 limit 6 qB 6 qW 0 qP 0 eps 1 WARN mineig 2.3e-09 pd TRUE flags: hessian_rank 
+P unitD:g p 3 K 1 r 1 n 100 s 3 limit 6 qB 6 qW 0 qP 0 eps 1 WARN mineig 8.6e-11 pd TRUE flags: hessian_rank,weak_axis_unit 
+P unitD:g p 3 K 1 r 1 n 100 s 4 limit 6 qB 6 qW 0 qP 0 eps 1 WARN mineig -2.2e-09 pd FALSE flags: convergence_status,pd_hessian,hessian_rank,weak_axis_unit 
+P unitD:g p 6 K 1 r 2 n 5 s 1 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.028 pd TRUE flags: convergence_status,boundary_flags,weak_axis_unit 
+P unitD:g p 6 K 1 r 2 n 5 s 2 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.027 pd TRUE flags: convergence_status,boundary_flags,weak_axis_unit 
+P unitD:g p 6 K 1 r 2 n 5 s 3 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.027 pd TRUE flags: convergence_status,boundary_flags,weak_axis_unit 
+P unitD:g p 6 K 1 r 2 n 5 s 4 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.0098 pd TRUE flags: convergence_status,boundary_flags,weak_axis_unit,cross_loading_structure_unit 
+P unitL:g p 10 K 2 r 2 n 6 s 1 limit 55 qB 29 qW 0 qP 0 eps 1 ok mineig 0.021 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 10 K 2 r 2 n 6 s 2 limit 55 qB 29 qW 0 qP 0 eps 1 ok mineig 0.0052 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 10 K 2 r 2 n 6 s 3 limit 55 qB 29 qW 0 qP 0 eps 1 ok mineig 0.023 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 10 K 2 r 2 n 6 s 4 limit 55 qB 29 qW 0 qP 0 eps 1 ok mineig 0.021 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 2 K 1 r 2 n 100 s 1 limit 3 qB 4 qW 0 qP 0 eps 1 WARN mineig 2.5e-06 pd TRUE flags:  
+P unitL:g p 2 K 1 r 2 n 100 s 2 limit 3 qB 4 qW 0 qP 0 eps 1 WARN mineig 9.6e-07 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 2 K 1 r 2 n 100 s 3 limit 3 qB 4 qW 0 qP 0 eps 1 WARN mineig -1.4e-05 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 2 K 1 r 2 n 100 s 4 limit 3 qB 4 qW 0 qP 0 eps 1 WARN mineig 1.6e-07 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 3 K 1 r 2 n 100 s 1 limit 6 qB 6 qW 0 qP 0 eps 1 ok mineig 0.13 pd TRUE flags:  
+P unitL:g p 3 K 1 r 2 n 100 s 2 limit 6 qB 6 qW 0 qP 0 eps 1 ok mineig 0.54 pd TRUE flags: near_zero_psi_unit 
+P unitL:g p 3 K 1 r 2 n 100 s 3 limit 6 qB 6 qW 0 qP 0 eps 1 ok mineig 0.0071 pd TRUE flags:  
+P unitL:g p 3 K 1 r 2 n 100 s 4 limit 6 qB 6 qW 0 qP 0 eps 1 ok mineig 0.099 pd TRUE flags:  
+P unitL:g p 3 K 2 r 2 n 100 s 1 limit 6 qB 8 qW 0 qP 0 eps 1 WARN mineig -4.8e-07 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 3 K 2 r 2 n 100 s 2 limit 6 qB 8 qW 0 qP 0 eps 1 WARN mineig -6.9e-06 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 3 K 2 r 2 n 100 s 3 limit 6 qB 8 qW 0 qP 0 eps 1 WARN mineig -1.7e-05 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 3 K 2 r 2 n 100 s 4 limit 6 qB 8 qW 0 qP 0 eps 1 WARN mineig -7.1e-06 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 4 K 2 r 1 n 100 s 1 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig -2.6e-12 pd TRUE flags: hessian_rank 
+P unitL:g p 4 K 2 r 1 n 100 s 2 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 1.1e-11 pd TRUE flags: hessian_rank 
+P unitL:g p 4 K 2 r 1 n 100 s 3 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 1.3e-11 pd TRUE flags: hessian_rank 
+P unitL:g p 4 K 2 r 1 n 100 s 4 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig -2.1e-12 pd TRUE flags: hessian_rank 
+P unitL:g p 4 K 2 r 2 n 8 s 1 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig 0.0011 pd TRUE flags: near_zero_psi_unit 
+P unitL:g p 4 K 2 r 2 n 8 s 2 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig -1 pd FALSE flags: convergence_status,pd_hessian,hessian_rank,max_fixed_se,boundary_flags,near_zero_psi_unit 
+P unitL:g p 4 K 2 r 2 n 8 s 3 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig 0.076 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 4 K 2 r 2 n 8 s 4 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig -1 pd FALSE flags: convergence_status,pd_hessian,boundary_flags,near_zero_psi_unit 
+P unitL:g p 6 K 3 r 2 n 100 s 1 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.018 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 6 K 3 r 2 n 100 s 2 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.14 pd FALSE flags: convergence_status,pd_hessian,boundary_flags,near_zero_psi_unit 
+P unitL:g p 6 K 3 r 2 n 100 s 3 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.064 pd TRUE flags: near_zero_psi_unit 
+P unitL:g p 6 K 3 r 2 n 100 s 4 limit 21 qB 21 qW 0 qP 0 eps 1 ok mineig 0.091 pd TRUE flags: near_zero_psi_unit 
+P unitL:g p 6 K 4 r 2 n 100 s 1 limit 21 qB 24 qW 0 qP 0 eps 1 WARN mineig -1e-05 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 6 K 4 r 2 n 100 s 2 limit 21 qB 24 qW 0 qP 0 eps 1 WARN mineig -3.4e-05 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 6 K 4 r 2 n 100 s 3 limit 21 qB 24 qW 0 qP 0 eps 1 WARN mineig -3.1e-06 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:g p 6 K 4 r 2 n 100 s 4 limit 21 qB 24 qW 0 qP 0 eps 1 WARN mineig -5.8e-06 pd FALSE flags: convergence_status,pd_hessian,weak_axis_unit 
+P unitL:g p 8 K 1 r 2 n 6 s 1 limit 36 qB 16 qW 0 qP 0 eps 1 ok mineig 0.061 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 8 K 1 r 2 n 6 s 2 limit 36 qB 16 qW 0 qP 0 eps 1 ok mineig 0.2 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 8 K 1 r 2 n 6 s 3 limit 36 qB 16 qW 0 qP 0 eps 1 ok mineig 0.12 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:g p 8 K 1 r 2 n 6 s 4 limit 36 qB 16 qW 0 qP 0 eps 1 ok mineig 0.067 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:nb p 4 K 1 r 2 n 150 s 1 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.17 pd TRUE flags:  
+P unitL:nb p 4 K 1 r 2 n 150 s 2 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.041 pd TRUE flags:  
+P unitL:nb p 4 K 1 r 2 n 150 s 3 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.42 pd TRUE flags: near_zero_psi_unit 
+P unitL:nb p 4 K 1 r 2 n 150 s 4 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.33 pd TRUE flags: near_zero_psi_unit 
+P unitL:nb p 4 K 2 r 2 n 150 s 1 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 2.7e-05 pd TRUE flags:  
+P unitL:nb p 4 K 2 r 2 n 150 s 2 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig -1.3e-05 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:nb p 4 K 2 r 2 n 150 s 3 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 5.4e-05 pd TRUE flags:  
+P unitL:nb p 4 K 2 r 2 n 150 s 4 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 6.6e-06 pd TRUE flags:  
+P unitLn:g p 3 K 2 r 1 n 100 s 1 limit 6 qB 5 qW 0 qP 0 eps 1 ok mineig 0.49 pd TRUE flags:  
+P unitLn:g p 3 K 2 r 1 n 100 s 2 limit 6 qB 5 qW 0 qP 0 eps 1 ok mineig 0.22 pd TRUE flags: weak_axis_unit 
+P unitLn:g p 3 K 2 r 1 n 100 s 3 limit 6 qB 5 qW 0 qP 0 eps 1 ok mineig 0.5 pd TRUE flags:  
+P unitLn:g p 3 K 2 r 1 n 100 s 4 limit 6 qB 5 qW 0 qP 0 eps 1 ok mineig 0.12 pd TRUE flags:  
+P unitLn:g p 4 K 2 r 1 n 100 s 1 limit 10 qB 7 qW 0 qP 0 eps 1 ok mineig 0.45 pd TRUE flags:  
+P unitLn:g p 4 K 2 r 1 n 100 s 2 limit 10 qB 7 qW 0 qP 0 eps 1 ok mineig 0.14 pd TRUE flags:  
+P unitLn:g p 4 K 2 r 1 n 100 s 3 limit 10 qB 7 qW 0 qP 0 eps 1 ok mineig 0.55 pd TRUE flags:  
+P unitLn:g p 4 K 2 r 1 n 100 s 4 limit 10 qB 7 qW 0 qP 0 eps 1 ok mineig 0.21 pd TRUE flags:  
+P unitLn:g p 4 K 3 r 1 n 100 s 1 limit 10 qB 9 qW 0 qP 0 eps 1 ok mineig 0.091 pd TRUE flags:  
+P unitLn:g p 4 K 3 r 1 n 100 s 2 limit 10 qB 9 qW 0 qP 0 eps 1 ok mineig 0.02 pd TRUE flags: weak_axis_unit 
+P unitLn:g p 4 K 3 r 1 n 100 s 3 limit 10 qB 9 qW 0 qP 0 eps 1 ok mineig 0.044 pd TRUE flags:  
+P unitLn:g p 4 K 3 r 1 n 100 s 4 limit 10 qB 9 qW 0 qP 0 eps 1 ok mineig 0.24 pd TRUE flags:  
+P unitL+occL:g p 4 K 1 r 2 n 150 s 1 limit 10 qB 8 qW 8 qP 0 eps 0 ok mineig 0.19 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL+occL:g p 4 K 1 r 2 n 150 s 2 limit 10 qB 8 qW 8 qP 0 eps 0 ok mineig 0.06 pd TRUE flags:  
+P unitL+occL:g p 4 K 1 r 2 n 150 s 3 limit 10 qB 8 qW 8 qP 0 eps 0 ok mineig 0.008 pd TRUE flags:  
+P unitL+occL:g p 4 K 1 r 2 n 150 s 4 limit 10 qB 8 qW 8 qP 0 eps 0 ok mineig 0.17 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL+occL:g p 4 K 2 r 3 n 100 s 1 limit 10 qB 11 qW 11 qP 0 eps 0 WARN mineig -1 pd FALSE flags: convergence_status,pd_hessian,boundary_flags,near_zero_psi_unit 
+P unitL+occL:g p 4 K 2 r 3 n 100 s 2 limit 10 qB 11 qW 11 qP 0 eps 0 WARN mineig -7.8e-07 pd FALSE flags: convergence_status,pd_hessian 
+P unitL+occL:g p 4 K 2 r 3 n 100 s 3 limit 10 qB 11 qW 11 qP 0 eps 0 WARN mineig -1.3e-05 pd FALSE flags: convergence_status,pd_hessian 
+P unitL+occL:g p 4 K 2 r 3 n 100 s 4 limit 10 qB 11 qW 11 qP 0 eps 0 WARN mineig -1.8e-05 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:pois p 4 K 1 r 2 n 150 s 1 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.25 pd TRUE flags:  
+P unitL:pois p 4 K 1 r 2 n 150 s 2 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.52 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:pois p 4 K 1 r 2 n 150 s 3 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.25 pd TRUE flags:  
+P unitL:pois p 4 K 1 r 2 n 150 s 4 limit 10 qB 8 qW 0 qP 0 eps 0 ok mineig 0.059 pd TRUE flags:  
+P unitL:pois p 4 K 2 r 2 n 150 s 1 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 0.44 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL:pois p 4 K 2 r 2 n 150 s 2 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig -6.9e-06 pd FALSE flags: convergence_status,pd_hessian 
+P unitL:pois p 4 K 2 r 2 n 150 s 3 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 1.1e-05 pd TRUE flags:  
+P unitL:pois p 4 K 2 r 2 n 150 s 4 limit 10 qB 11 qW 0 qP 0 eps 0 WARN mineig 1e-05 pd TRUE flags:  
+P unitL+siteI:g p 4 K 1 r 2 n 100 s 1 limit 10 qB 8 qW 0 qP 0 eps 1 ok mineig 0.091 pd TRUE flags:  
+P unitL+siteI:g p 4 K 1 r 2 n 100 s 2 limit 10 qB 8 qW 0 qP 0 eps 1 ok mineig 0.055 pd TRUE flags:  
+P unitL+siteI:g p 4 K 1 r 2 n 100 s 3 limit 10 qB 8 qW 0 qP 0 eps 1 ok mineig 0.53 pd TRUE flags: convergence_status,boundary_flags,near_zero_psi_unit 
+P unitL+siteI:g p 4 K 1 r 2 n 100 s 4 limit 10 qB 8 qW 0 qP 0 eps 1 ok mineig 0.17 pd TRUE flags:  
+P unitL+siteI:g p 4 K 2 r 2 n 100 s 1 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig 7.9e-06 pd TRUE flags:  
+P unitL+siteI:g p 4 K 2 r 2 n 100 s 2 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig 4.7e-05 pd TRUE flags:  
+P unitL+siteI:g p 4 K 2 r 2 n 100 s 3 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig 7.3e-05 pd TRUE flags:  
+P unitL+siteI:g p 4 K 2 r 2 n 100 s 4 limit 10 qB 11 qW 0 qP 0 eps 1 WARN mineig 8.4e-06 pd TRUE flags:  

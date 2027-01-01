@@ -25,7 +25,7 @@
 
 ## Shared guards for the Wald, profile and bootstrap loading paths.
 .loading_finite_scalar <- function(x) {
-  is.numeric(x) && is.null(dim(x)) && length(x) == 1L && is.finite(x)
+  is.numeric(x) && length(x) == 1L && is.finite(x)
 }
 
 .loading_check_conf_level <- function(conf_level) {
@@ -35,22 +35,6 @@
       ">" = "Use a finite scalar such as {.code conf_level = 0.95}."
     ))
   invisible(conf_level)
-}
-
-.loading_check_count <- function(x, arg, minimum = 1L) {
-  if (!.loading_finite_scalar(x) || x < minimum ||
-      x > .Machine$integer.max || x != floor(x)) {
-    if (identical(arg, "nsim"))
-      cli::cli_abort(c(
-        "{.code nsim} must be a single positive integer.",
-        ">" = "Use a whole number between 1 and {.val {(.Machine$integer.max)}}."
-      ))
-    cli::cli_abort(c(
-      "{.arg {arg}} must be a single integer of at least {minimum}.",
-      ">" = "Use a whole number between {minimum} and {.val {(.Machine$integer.max)}}."
-    ))
-  }
-  as.integer(x)
 }
 
 .loading_choice <- function(x, choices, arg) {
@@ -127,22 +111,6 @@
 .loading_pd_ok <- function(fit) {
   sd <- fit[["sd_report"]]
   is.list(sd) && isTRUE(sd[["pdHess"]])
-}
-
-.loading_check_vcov <- function(fit) {
-  sd <- fit[["sd_report"]]
-  V <- if (is.list(sd)) sd[["cov.fixed"]] else NULL
-  par <- if (is.list(sd)) sd[["par.fixed"]] else NULL
-  if (!.loading_valid_matrix(V) || nrow(V) != ncol(V) ||
-      (!is.null(par) && (length(par) != nrow(V) || !is.numeric(par) ||
-                         !is.null(dim(par)) || any(!is.finite(par)))) ||
-      !isSymmetric(unname(V), tol = sqrt(.Machine$double.eps)) ||
-      any(diag(V) < 0))
-    cli::cli_abort(c(
-      "{.code sd_report$cov.fixed} must be a finite symmetric square covariance matrix matching the fixed parameters.",
-      ">" = "Check the fixed estimates and recompute the fit's sdreport before Wald inference."
-    ))
-  invisible(V)
 }
 
 #' Confidence intervals on individual entries of the loading matrix
@@ -263,7 +231,7 @@
 #' ci[, c("trait", "axis", "estimate", "se", "lower", "upper", "pinned")]
 #'
 #' # Standardized loadings divide each loading by the species' total
-#' # latent-scale standard deviation (shared part plus the probit residual
+#' # liability-scale standard deviation (shared part plus the probit residual
 #' # of 1), so they read as the correlation between the species' liability
 #' # and the axis.
 #' ci_std <- loading_ci(fit, loading_scale = "standardized")
@@ -357,11 +325,6 @@ loading_ci <- function(fit,
   } else {
     Lambda
   }
-  if (!.loading_valid_matrix(Lambda_out) || !identical(dim(Lambda_out), dim(Lambda)))
-    cli::cli_abort(c(
-      "Loading estimates must be finite and match the reported loading dimensions.",
-      ">" = "Check that every model-implied total variance is finite and strictly positive."
-    ))
   est    <- as.numeric(Lambda_out)
   pinned <- as.logical(!is.na(M))
 
@@ -430,25 +393,13 @@ loading_ci <- function(fit,
   }
 
   ## ---- Delta-method SE on the requested loading scale ----
-  .loading_check_vcov(fit)
   delta_info <- .loading_delta_at_mle(
     fit = fit,
     internal_level = internal_level,
     loading_scale = loading_scale
   )
-  delta_est <- delta_info[["Lambda"]]
-  delta_se <- delta_info[["se"]]
-  if (!is.numeric(delta_est) || !is.numeric(delta_se) ||
-      length(delta_est) != length(Lambda) || length(delta_se) != length(Lambda) ||
-      (!is.null(dim(delta_est)) && !identical(dim(delta_est), dim(Lambda))) ||
-      (!is.null(dim(delta_se)) && !identical(dim(delta_se), dim(Lambda))) ||
-      any(!is.finite(delta_est)) || any(!is.finite(delta_se)) || any(delta_se < 0))
-    cli::cli_abort(c(
-      "Loading delta-method estimates and standard errors must be finite, correctly sized and have nonnegative standard errors.",
-      ">" = "Check the covariance, loading Jacobian and total variances before requesting Wald intervals."
-    ))
-  est <- as.numeric(delta_est)
-  se_lambda <- as.numeric(delta_se)
+  est <- as.numeric(delta_info$Lambda)
+  se_lambda <- as.numeric(delta_info$se)
   ## A raw pinned loading is fixed exactly. A standardised loading can still
   ## vary through other axes, Psi, or a parameter-dependent link residual;
   ## retain `pinned = TRUE` as provenance without forcing its derived SE to 0.
@@ -467,13 +418,6 @@ loading_ci <- function(fit,
     lower <- asym$lower
     upper <- asym$upper
   }
-  if (length(lower) != length(est) || length(upper) != length(est) ||
-      any(!is.finite(lower)) || any(!is.finite(upper)) || any(lower > upper))
-    cli::cli_abort(c(
-      "Wald loading bounds must be finite and ordered.",
-      ">" = "Check the loading scale, standard errors and confidence level."
-    ))
-
   data.frame(
     trait      = factor(rep(trait_names, times = d), levels = trait_names),
     axis       = factor(rep(axis_names,  each = n_traits), levels = axis_names),
@@ -563,50 +507,32 @@ flag_unreliable_loadings <- function(fit,
                                      conf_level  = 0.95,
                                      loading_scale = NULL) {
 
-  if (!is.numeric(null_region) || !is.null(dim(null_region)) ||
-      length(null_region) != 2L || any(!is.finite(null_region)) ||
-      null_region[1] >= null_region[2])
-    cli::cli_abort(c(
-      "{.code null_region} must be a length-2 numeric vector with {.code null_region[1] < null_region[2]}.",
-      ">" = "Use two finite increasing endpoints, for example {.code c(-0.1, 0.1)}."
-    ))
+  if (!is.numeric(null_region) || length(null_region) != 2L ||
+      anyNA(null_region) || null_region[1] >= null_region[2])
+    cli::cli_abort(
+      "{.code null_region} must be a length-2 numeric vector with {.code null_region[1] < null_region[2]}."
+    )
 
   if (is.data.frame(fit)) {
     needed <- c("estimate", "lower", "upper", "pinned", "loading_scale")
-    if (!all(needed %in% names(fit)) || anyDuplicated(names(fit)[names(fit) %in% needed]))
-      cli::cli_abort(c(
-        "Data-frame input must have columns {.code {needed}} (output of {.fn loading_ci}).",
-        ">" = "Use the unmodified loading_ci result with one copy of each required column."
-      ))
+    if (!all(needed %in% names(fit)))
+      cli::cli_abort(
+        "Data-frame input must have columns {.code {needed}} (output of {.fn loading_ci})."
+      )
     df <- fit
-    scale_col <- df[["loading_scale"]]
-    observed_scale <- if ((is.character(scale_col) || is.factor(scale_col)) &&
-                          is.null(dim(scale_col))) unique(as.character(scale_col)) else NULL
-    if (length(observed_scale) != 1L || anyNA(observed_scale) ||
+    observed_scale <- unique(as.character(df$loading_scale))
+    observed_scale <- observed_scale[!is.na(observed_scale)]
+    if (length(observed_scale) != 1L ||
         !observed_scale %in% c("raw", "standardized"))
-      cli::cli_abort(c(
-        "Data-frame input must contain one unambiguous {.code loading_scale}: {.val raw} or {.val standardized}.",
-        ">" = "Use a nonempty table with a single nonmissing loading scale."
-      ))
-    numeric_cols <- c("estimate", "lower", "upper")
-    if (!all(vapply(numeric_cols, function(nm) {
-        v <- df[[nm]]
-        is.numeric(v) && is.null(dim(v)) && !any(is.nan(v) | is.infinite(v))
-      }, logical(1))) ||
-        anyNA(df[["estimate"]]) || !is.logical(df[["pinned"]]) ||
-        !is.null(dim(df[["pinned"]])) || anyNA(df[["pinned"]]) ||
-        any(df[["lower"]] > df[["upper"]], na.rm = TRUE))
-      cli::cli_abort(c(
-        "Loading intervals require finite numeric estimates, ordered numeric bounds and nonmissing logical pinned flags.",
-        ">" = "Use loading_ci output; unavailable bounds may be NA, but not NaN or infinite."
-      ))
+      cli::cli_abort(
+        "Data-frame input must contain one unambiguous {.code loading_scale}: {.val raw} or {.val standardized}."
+      )
     if (!is.null(loading_scale)) {
-      loading_scale <- .loading_choice(loading_scale, c("raw", "standardized"), "loading_scale")
+      loading_scale <- match.arg(loading_scale, c("raw", "standardized"))
       if (!identical(loading_scale, observed_scale))
         cli::cli_abort(c(
           "{.arg loading_scale} does not match the data-frame scale.",
-          x = "Requested {.val {loading_scale}} but the intervals are {.val {observed_scale}}.",
-          ">" = "Use the scale recorded in the interval table."
+          x = "Requested {.val {loading_scale}} but the intervals are {.val {observed_scale}}."
         ))
     }
   } else {

@@ -38,7 +38,7 @@ loading_guard_table <- function() {
 
 test_that('loading scalar guards reject non-scalars before any fitting', {
   bad <- list(NULL, numeric(), NA_real_, NaN, Inf, -Inf, TRUE, '0.95',
-              c(0.8, 0.9), matrix(0.95), 0, 1, -0.1, 1.1)
+              c(0.8, 0.9), 0, 1, -0.1, 1.1)
   for (v in bad) {
     loading_guard_error(gllvmTMB:::.loading_check_conf_level(v),
                         'conf_level', 'Use a finite scalar')
@@ -46,17 +46,7 @@ test_that('loading scalar guards reject non-scalars before any fitting', {
   expect_identical(gllvmTMB:::.loading_check_conf_level(0.95), 0.95)
   expect_equal(gllvmTMB:::.loading_check_conf_level(1e-8), 1e-8)
   expect_true(gllvmTMB:::.loading_finite_scalar(0L))
-  expect_false(gllvmTMB:::.loading_finite_scalar(matrix(1)))
   expect_false(gllvmTMB:::.loading_finite_scalar(1 + 2i))
-  for (v in list(0, -1, 1.5, NA_real_, Inf, numeric(), matrix(2),
-                 .Machine$integer.max + 1, TRUE)) {
-    loading_guard_error(gllvmTMB:::.loading_check_count(v, 'nsim'),
-                        'nsim', 'Use a whole number')
-  }
-  expect_identical(gllvmTMB:::.loading_check_count(1, 'nsim'), 1L)
-  expect_identical(gllvmTMB:::.loading_check_count(4, 'n_grid', 3L), 4L)
-  expect_identical(gllvmTMB:::.loading_check_count(.Machine$integer.max, 'nsim'),
-                   .Machine$integer.max)
 })
 
 test_that('choice matching preserves defaults, explicit NULL and forwarding', {
@@ -79,7 +69,7 @@ test_that('public loading entry points reject malformed fits with guidance', {
   loading_guard_error(loading_profile(list()), 'multi-trait', 'Use a fitted')
   loading_guard_error(gllvmTMB:::.loading_ci_bootstrap(1), 'multi-trait', 'Use a fitted')
   fit <- loading_guard_fit()
-  loading_guard_error(loading_ci(fit, conf_level = matrix(0.9)),
+  loading_guard_error(loading_ci(fit, conf_level = 2),
                       'conf_level', 'Use a finite scalar')
   loading_guard_error(loading_profile(fit, conf_level = NaN),
                       'conf_level', 'Use a finite scalar')
@@ -152,40 +142,20 @@ test_that('non-PD estimates retain column-major ordering and exact Hessian slots
   loading_guard_error(gllvmTMB:::.loading_labels(fit, L, NULL), 'labels', 'Check the loading')
 })
 
-test_that('fixed covariance must be symmetric, finite and conformable', {
-  fit <- loading_guard_fit()
-  V <- matrix(c(1, 0.2, 0.2, 2), 2L)
-  fit$sd_report <- list(pdHess = TRUE, cov.fixed = V, par.fixed = c(0, 1))
-  expect_identical(gllvmTMB:::.loading_check_vcov(fit), V)
-  for (v in list(NULL, matrix(1, 2, 3), diag(3), matrix(c(1, 2, 0, 1), 2),
-                 matrix(Inf, 2, 2), diag(c(1, -1)))) {
-    bad <- fit
-    bad$sd_report$cov.fixed <- v
-    loading_guard_error(gllvmTMB:::.loading_check_vcov(bad), 'cov.fixed', 'Check the fixed')
-  }
-  fit$sd_report$par.fixed[2] <- NA_real_
-  loading_guard_error(loading_ci(fit), 'cov.fixed', 'Check the fixed')
-})
-
 test_that('profile selectors are checked before coercion or refitting', {
   fit <- loading_guard_fit()
-  for (v in list(1:2, matrix(1, 2, 1), matrix(1, 1, 3))) {
+  for (v in list(1:2, matrix(1, 2, 1))) {
     loading_guard_error(loading_profile(fit, entries = v), '2-column', 'Use one row')
   }
   for (v in list(cbind(0, 1), cbind(4, 1), cbind(2, 3), cbind(1.5, 1),
-                 cbind(Inf, 1), cbind(NA_real_, 1), matrix(c('2', '1'), 1))) {
+                 cbind(Inf, 1), cbind(NA_real_, 1), matrix(c('b', '1'), 1))) {
     loading_guard_error(loading_profile(fit, entries = v), 'entries', 'Use trait indices')
   }
-  loading_guard_error(loading_profile(fit, entries = data.frame(i = factor('2'), k = 1)),
-                      'entries', 'Use two numeric')
   loading_guard_error(loading_profile(fit, entries = matrix(numeric(), 0, 2)),
                       'No free entries', 'Select at least')
   for (v in list(cbind(1, 1), cbind(1, 2), data.frame(i = 2, k = 2))) {
     err <- loading_guard_error(loading_profile(fit, entries = v), 'fixed loading', 'Drop those rows')
     expect_s3_class(err, 'gllvmTMB_loading_profile_fixed_entry')
-  }
-  for (v in list(0, 2, 3.5, Inf, matrix(5))) {
-    loading_guard_error(loading_profile(fit, n_grid = v), 'n_grid', 'Use a whole number')
   }
   for (v in list(0, -1, Inf, NA_real_, numeric())) {
     loading_guard_error(loading_profile(fit, grid_extent = v), 'grid_extent', 'Use a positive')
@@ -229,17 +199,12 @@ test_that('profile inversion uses the profile minimum and adjacent finite bracke
   x$objective <- NULL
   loading_guard_error(invert(x), 'required columns', 'Use the complete')
   loading_guard_error(invert(data.frame()), 'profile_loadings', 'Use the result')
-  loading_guard_error(gllvmTMB:::plot.profile_loadings(loading_guard_curve(), interval = NA),
-                      'interval', 'Use TRUE')
 })
 
 test_that('bootstrap arguments fail before simulation or RNG mutation', {
   fit <- loading_guard_fit()
   boot <- gllvmTMB:::.loading_ci_bootstrap
-  for (v in list(NA_real_, Inf, 1.2, c(1, 2), matrix(1), '1', .Machine$integer.max + 1)) {
-    loading_guard_error(boot(fit, seed = v), 'seed', 'Use a representable')
-  }
-  loading_guard_error(boot(fit, nsim = 2.2), 'nsim', 'Use a whole number')
+  loading_guard_error(boot(fit, nsim = 0), 'nsim', 'Use a whole number')
   loading_guard_error(boot(fit, conf_level = 1), 'conf_level', 'Use a finite scalar')
   fit$lambda_constraint <- NULL
   loading_guard_error(boot(fit, level = NULL, seed = 0L), 'confirmatory fits', 'Build a constraint')
@@ -258,16 +223,6 @@ test_that('Procrustes alignment preserves rotation-invariant covariance', {
   expect_equal(tcrossprod(align(rotated, L)), tcrossprod(rotated), tolerance = 1e-12)
   expect_equal(align(matrix(0, 3, 2), L), matrix(0, 3, 2))
   expect_equal(align(-L[, 1, drop = FALSE], L[, 1, drop = FALSE]), L[, 1, drop = FALSE])
-  for (v in list(NULL, 1:6, matrix(1, 2, 3), matrix(Inf, 3, 2), matrix('x', 3, 2))) {
-    loading_guard_error(align(v, L), 'identical dimensions', 'Use loading matrices')
-  }
-  scale <- gllvmTMB:::.loading_bootstrap_scale_guard
-  expect_equal(scale(L), 4)
-  expect_equal(scale(matrix(0, 2, 2)), 2)
-  expect_equal(scale(L, multiplier = 2, absolute_floor = 0), 1.6)
-  loading_guard_error(scale(matrix(NA_real_)), 'Lambda', 'Use the fitted')
-  loading_guard_error(scale(L, multiplier = 0), 'multiplier', 'Use a positive')
-  loading_guard_error(scale(L, absolute_floor = Inf), 'absolute_floor', 'Use a positive')
 })
 
 test_that('reliability flags preserve closed endpoints, pinned rows and missing bounds', {
@@ -280,19 +235,15 @@ test_that('reliability flags preserve closed endpoints, pinned rows and missing 
   x$loading_scale <- factor(x$loading_scale)
   expect_identical(flag_unreliable_loadings(x, loading_scale = 'r')$unreliable,
                    out$unreliable)
-  for (v in list(c(-Inf, 1), c(0, Inf), c(0, 0), matrix(c(-1, 1)), c(NA, 1))) {
+  for (v in list(c(0, 0), c(NA, 1), 0.1)) {
     loading_guard_error(flag_unreliable_loadings(x, null_region = v),
-                        'null_region', 'Use two finite')
+                        'null_region', 'null_region')
   }
   x <- loading_guard_table()
-  x$lower[1] <- 1
-  loading_guard_error(flag_unreliable_loadings(x), 'ordered numeric', 'Use loading_ci')
-  x <- loading_guard_table()
-  x$pinned[1] <- NA
-  loading_guard_error(flag_unreliable_loadings(x), 'pinned', 'Use loading_ci')
-  x <- loading_guard_table()
-  x$loading_scale[1] <- NA_character_
-  loading_guard_error(flag_unreliable_loadings(x), 'unambiguous', 'Use a nonempty')
+  expect_identical(flag_unreliable_loadings(x, null_region = c(-Inf, 0.1))$unreliable,
+                   c(TRUE, TRUE, NA, FALSE, NA))
+  x$loading_scale[] <- NA_character_
+  loading_guard_error(flag_unreliable_loadings(x), 'unambiguous', 'loading_scale')
   loading_guard_error(flag_unreliable_loadings(loading_guard_table(), loading_scale = 'standardized'),
-                      'does not match', 'Use the scale')
+                      'does not match', 'standardized')
 })

@@ -7,17 +7,33 @@
 ## `matrix(vec, nrow = <TMB-declared first dim>, ncol = <TMB-declared second
 ## dim>)` convention TMB itself uses to fill `PARAMETER_MATRIX()` slots
 ## (`src/gllvmTMB.cpp`). No refit and no extra `sdreport()` call are
-## required; this is unlocking numbers TMB already computed at fit time.
+## required; this is unlocking numbers TMB already computed at fit time. The
+## one exception is the `diag_unit` block of a Gaussian fit whose cell effects
+## were integrated out: `.gllvmTMB_cell_mean_sdreport()` computes it on request.
 
 #' Standard errors of random-effect blocks without a scores accessor
 #'
 #' [getLV()] exposes standard errors for the ordinary latent-variable score
 #' blocks (`z_B` / `z_W`). Several other random-effect families fitted by
-#' [gllvmTMB()] have the identical machinery available -- a marginal
-#' variance for every random-effect coordinate, already computed by the
-#' fit's TMB `sdreport()` -- but no accessor exposed it. `getREsd()` closes
-#' that gap for the blocks whose point-estimate reshape convention is
-#' already established elsewhere in the package (see `block` below).
+#' [gllvmTMB()] share the same Wald / `sdreport()` machinery. For most
+#' `block` choices below, each coordinate's marginal variance is already in
+#' `fit$sd_report$diag.cov.random` from the single production
+#' `sdreport()` run at fitting time when
+#' `control = gllvmTMBcontrol(se = TRUE)` (the default); `getREsd()` only
+#' reshapes those values and does not call `sdreport()` again. The exception
+#' is `block = "diag_unit"` on eligible all-Gaussian fits whose ordinary
+#' cell effects were integrated out (`fit$integrated_gaussian_diag_B`): the
+#' fit leaves `report_cell_mean_se` off so those standard errors are **not**
+#' stored at fit time; every `getREsd(fit, "diag_unit")` call runs an
+#' auxiliary `sdreport()` (via an internal helper), because the result is not
+#' saved in `fit`, and combines the propagated uncertainty of the
+#' reconstructed conditional means with
+#' `fit$report$s_B_conditional_variance`. If the Hessian is not
+#' positive-definite, no auxiliary run happens and the values are `NA`.
+#' Keep the returned matrix if you need it more than once. Nothing else in
+#' the package exposed these blocks before; `getREsd()` closes that gap where
+#' the point-estimate reshape convention is already established (see `block`
+#' below).
 #'
 #' @param fit A fitted multivariate model returned by [gllvmTMB()].
 #' @param block Which random-effect block to read. One of:
@@ -64,13 +80,17 @@
 #' NOT give cross-block or random-vs-fixed covariance (that needs
 #' `sdreport(getJointPrecision = TRUE)`, which this fit's single production
 #' `sdreport()` call does not request).
-#' For eligible Gaussian fits, the ordinary cell effects are integrated out
-#' analytically. Their standard errors combine the propagated uncertainty of
-#' their reconstructed conditional means with their conditional variances.
-#' This preserves the same first-order uncertainty convention.
-#' Their removed coordinates are not present in the reduced tape's raw joint
-#' precision; cross-covariances involving these cells also require conditional
-#' reconstruction, rather than only `getJointPrecision = TRUE`.
+#' When `block = "diag_unit"` and `fit$integrated_gaussian_diag_B` is true, the
+#' ordinary cell effects are integrated out analytically at fit time; their
+#' standard errors combine the propagated uncertainty of the reconstructed
+#' conditional means with `fit$report$s_B_conditional_variance`. That sum is
+#' **not** part of the production `sdreport()` at fit time; each such
+#' `getREsd()` call recomputes it with another `sdreport()`, so every call
+#' can take several seconds for many traits and sites.
+#' The integrated cell effects' removed coordinates are not present in the
+#' reduced tape's raw joint precision; cross-covariances involving these cells
+#' also require conditional reconstruction, rather than only `getJointPrecision = TRUE`.
+#' All other supported blocks read only from the existing `fit$sd_report`.
 #'
 #' Because of that fixed-effect-uncertainty propagation, a near-saturated or
 #' otherwise degenerate design (e.g. an `indep()` diagonal term at a grouping
@@ -88,8 +108,8 @@
 #' `cluster2`, `g_phy`, `g_phy_diag`, the SPDE spatial fields
 #' `omega_spde*`, the dense-kernel blocks `g_kernel*`, every augmented
 #' random-slope block, and the missing-predictor latent blocks `x_mis` /
-#' `u_mi_group` / `g_x`) are, in principle, reachable the same way -- the
-#' underlying `sdreport()` call already covers their marginal variances too
+#' `u_mi_group` / `g_x`) are, in principle, reachable the same way -- their
+#' marginal variances are ordinarily already in the fit-time `sdreport()`
 #' -- but either their point-estimate reshape convention is not yet
 #' established anywhere else in the package (so getting the row/column
 #' order right cannot be cross-checked against existing code), or their
@@ -212,6 +232,15 @@ getREsd <- function(
     isTRUE(fit$integrated_gaussian_diag_B)
   par_names <- if (integrated) names(sd_rep$value) else names(sd_rep$par.random)
   idx <- which(par_names == if (integrated) "s_B_conditional_mean" else spec$par_name)
+  if (length(idx) == 0L && integrated &&
+      isTRUE(fit$tmb_data$report_cell_mean_se == 0)) {
+    if (isTRUE(sd_rep$pdHess)) {
+      sd_rep <- .gllvmTMB_cell_mean_sdreport(fit)
+      idx <- which(names(sd_rep$value) == "s_B_conditional_mean")
+    } else {
+      idx <- seq_len(spec$nrow * spec$ncol) # every standard error is NA below
+    }
+  }
   if (length(idx) == 0L) {
     if (integrated) {
       cli::cli_abort("The sdreport lacks the reconstructed Gaussian cell means.")
@@ -288,4 +317,36 @@ getREsd <- function(
     ), class = "gllvmTMB_getREsd_block_mismatch")
   }
   matrix(se_vec, nrow = spec$nrow, ncol = spec$ncol)
+}
+
+## The fit leaves the standard errors of its reconstructed Gaussian cell means
+## to this call. The fitted covariance is reused, and the TMB object is put
+## back as it was.
+.gllvmTMB_cell_mean_sdreport <- function(fit) {
+  obj <- fit$tmb_obj
+  covariance <- fit$sd_report$cov.fixed
+  if (is.null(obj) || !all(is.finite(covariance))) {
+    cli::cli_abort(c(
+      "{.fn getREsd} cannot compute the standard errors of the cell effects.",
+      "x" = if (is.null(obj)) "This fit has no {.field tmb_obj}." else
+        "The covariance of this fit's parameters has missing values.",
+      ">" = "Refit the model, then call {.fn getREsd} again."
+    ), class = "gllvmTMB_getREsd_cell_failed")
+  }
+  env <- obj$env
+  old <- list(data = env$data, last.par = env$last.par,
+              last.par.best = env$last.par.best, value.best = env$value.best)
+  on.exit(for (nm in names(old)) assign(nm, old[[nm]], envir = env))
+  env$data$report_cell_mean_se <- 1L
+  par <- fit$opt$par
+  tryCatch(
+    TMB::sdreport(obj, par.fixed = par,
+                  hessian.fixed = .gllvmTMB_known_covariance(diag(length(par)), covariance),
+                  getReportCovariance = FALSE),
+    error = function(e) cli::cli_abort(c(
+      "{.fn getREsd} could not compute the standard errors of the cell effects.",
+      "x" = "TMB reported: {conditionMessage(e)}",
+      ">" = "Refit the model in this session, then call {.fn getREsd} again."
+    ), class = "gllvmTMB_getREsd_cell_failed")
+  )
 }

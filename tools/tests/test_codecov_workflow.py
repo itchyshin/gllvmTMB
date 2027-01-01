@@ -89,7 +89,7 @@ class CodecovWorkflowTest(unittest.TestCase):
         self.assertNotIn("pull_request_target", self.producer)
 
     def test_producer_partitions_one_os_four_shards(self) -> None:
-        self.assertIn('runs-on: ${{ vars.USE_TOTORO == \'true\' && (github.event_name != \'pull_request\' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(\'["self-hosted","totoro"]\') || \'ubuntu-latest\' }}', self.producer)
+        self.assertIn('runs-on: ubuntu-latest', self.producer)
         self.assertIn("shard: [1, 2, 3, 4]", self.producer)
         self.assertIn(
             "GLLVMTMB_TEST_SHARD: ${{ format('{0}/4', matrix.shard) }}",

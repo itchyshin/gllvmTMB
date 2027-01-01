@@ -482,10 +482,11 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   }
   arg_names <- names(marker)[-1L]
   n_sources <- length(intersect(sources, arg_names))
-  ## A source-free phylo marker can be inspected before fitting.
-  if (helper == "phylo_coef" && length(supplied) && n_sources != 1L)
+  ## A phylo marker without a source (including `tree = NULL`) is left to the
+  ## fit, which can take `phylo_tree` or `phylo_vcv` from gllvmTMB().
+  if (helper == "phylo_coef" && n_sources > 1L)
     .column_coef_abort(c(
-      "{.fn phylo_coef} requires exactly one non-NULL response-column source.",
+      "{.fn phylo_coef} accepts one response-column source, not both {.arg tree} and {.arg vcv}.",
       ">" = "Supply either {.arg tree} or {.arg vcv}."
     ), class = "gllvmTMB_column_coef_source_invalid")
   if (helper == "animal_coef" && n_sources != 1L)

@@ -22,8 +22,9 @@ test_that("only non-NULL sources reach the phylo and animal rewrites", {
   expect_identical(a$rho, 1)
   expect_identical(.parse_w22a(y ~ animal_coef(1 | trait, A = NULL, Ainv = M))$call[["Ainv"]],
                    quote(M))
-  for (f in list(y ~ phylo_coef(1 | trait, tree = NULL),
-                 y ~ phylo_coef(1 | trait, tree = M, vcv = M),
+  expect_identical(
+    names(.parse_w22a(y ~ phylo_coef(1 | trait, tree = NULL))$call)[-1], "formula")
+  for (f in list(y ~ phylo_coef(1 | trait, tree = M, vcv = M),
                  y ~ animal_coef(1 | trait, Ainv = empty),
                  y ~ animal_coef(1 | trait, pedigree = M, A = M),
                  y ~ kernel_coef(1 | trait, K = empty),

@@ -1073,7 +1073,8 @@ gllvmTMB <- function(
     ignored_control <- Filter(
       function(f) !identical(control[[f]], control_defaults[[f]]),
       c("optimizer", "optArgs", "init_jitter", "start_from", "se",
-        "d_B", "d_W", "init_strategy", "start_method", "aghq", "aghq_ridge")
+        "d_B", "d_W", "init_strategy", "start_method", "aghq", "aghq_ridge",
+        "newton_polish")
     )
     if (length(ignored_control) > 0L) {
       cli::cli_abort(c(
@@ -3221,6 +3222,18 @@ drop_missing_response_rows <- function(fixed_formula, data, weights = NULL,
 #'   pass. A later pass is retained only when it converges and does not increase
 #'   the objective. It is available for native Laplace fits with `aghq = FALSE`.
 #'   The setting is saved in the public call and replayed by [update()].
+#' @param newton_polish Logical. If `TRUE`, a fit with both a between-unit and a
+#'   within-unit term that stops clearly short of its optimum is polished with
+#'   up to five damped Newton steps. The default `FALSE` leaves every fit as the
+#'   optimiser returned it. The polish runs only when both the scaled gradient,
+#'   `max(|g| * max(1, |par|))`, is above 0.05 and the gain predicted by the
+#'   first step is above 0.001 log-likelihood units. Collapsed standard
+#'   deviations are held fixed, and a result is kept only if the objective is
+#'   strictly lower and the largest gradient is no larger. The optimiser's
+#'   convergence code is not changed; an accepted polish is noted in
+#'   `fit$opt$message`. It adds run time when it fires. It is ignored for other
+#'   model structures, for VA, AGHQ, MSPL, ridge-penalised and some internal
+#'   fitting routes, and when `optArgs` supplies `lower` or `upper` bounds.
 #' @param init_jitter Standard deviation of N(0, sigma) jitter applied to
 #'   the starting parameter vector across the `n_init` restarts.
 #'   Default 0.3.
@@ -3925,6 +3938,7 @@ gllvmTMBcontrol <- function(
   ## shift the position of any argument a caller may pass positionally.
   julia_bridge = FALSE,
   gaussian_hessian = TRUE,
+  newton_polish = FALSE,
   ...,
   ## Not a setting. R matches `opt =` to several arguments and stops before
   ## the body runs, so the misspelling of `optArgs` gets its own name after
@@ -3990,6 +4004,10 @@ gllvmTMBcontrol <- function(
   va_eval_method <- match.arg(va_eval_method)
   if (!is.logical(va_polish) || length(va_polish) != 1L || is.na(va_polish)) {
     cli::cli_abort("{.arg va_polish} must be one non-missing logical value.")
+  }
+  if (!is.logical(newton_polish) || length(newton_polish) != 1L ||
+      is.na(newton_polish)) {
+    cli::cli_abort("{.arg newton_polish} must be one non-missing logical value.")
   }
   if (identical(integration, "va")) {
     ## Validate method-native arguments at construction, before the VA route
@@ -4177,7 +4195,8 @@ gllvmTMBcontrol <- function(
     laplace_auto_refit = laplace_auto_refit,
     allow_nongaussian_reml = allow_nongaussian_reml,
     julia_bridge = julia_bridge,
-    gaussian_hessian = gaussian_hessian
+    gaussian_hessian = gaussian_hessian,
+    newton_polish = newton_polish
   )
   if (!is.null(priors)) {
     control$prior_table <- priors

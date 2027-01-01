@@ -1,14 +1,11 @@
+
 on:
-  # NOT on every successful main check any more. Measured 2026-09-03: each run
-  # is 13-16 min, and on a repo merging dozens of PRs a day the site rebuild
-  # becomes a backlog that is always behind and never useful. A daily build plus
-  # tags plus on-demand keeps the published site at most a day stale, and
-  # exactly current at every release.
   push:
     tags: ["v*"]
   schedule:
-    - cron: "17 11 * * *"   # daily, after the overnight lanes have landed
-  workflow_dispatch:
+    - cron: 10 5 * * 0
+  workflow_dispatch: null
+
 
 name: pkgdown
 

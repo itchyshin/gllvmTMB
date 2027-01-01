@@ -19,7 +19,8 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 1 Jan 2027: group by PR number so a newer push to the same PR cancels the older run.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   # Never cancel main integration runs — pkgdown deploys on their success.
   # Only supersede in-progress runs on PR / feature branches.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -41,6 +42,9 @@ jobs:
     timeout-minutes: 120
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }})${{ matrix.shard != 0 && format(' shard {0}/4', matrix.shard) || '' }}
+    # 1 Jan 2027 (Shinichi: Actions only as the final check): draft PRs skip the
+    # check entirely; marking the PR ready fires ready_for_review and runs it.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
 
     strategy:
       fail-fast: false
@@ -70,7 +74,10 @@ jobs:
         # (01:04:39 -> 01:36:16) against 186s to install and 49s of examples.
         # The heavy-test gate is working; the fast suite simply grew.
         # Draft PRs: one ubuntu shard (smoke). Ready PRs / main / tags: full partition.
-        shard: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.full_matrix) && '[0]' || (github.event_name == 'pull_request' && github.event.pull_request.draft) && '[1]' || '[1,2,3,4]') }}
+        # All four shards stay on ready PRs: branch protection requires
+        # "ubuntu-latest (release) shard 1/4" .. "4/4", so dropping shards on PRs
+        # would leave required checks pending and block merges.
+        shard: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.full_matrix) && '[0]' || '[1,2,3,4]') }}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}

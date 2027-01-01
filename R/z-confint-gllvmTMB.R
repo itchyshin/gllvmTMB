@@ -1315,6 +1315,10 @@
     "unique_cluster2",
     "shared_phy",
     "unique_phy",
+    "shared_spatial",
+    "unique_spatial",
+    "shared_temporal",
+    "unique_temporal",
     "residual",
     "link_residual"
   )
@@ -1832,7 +1836,9 @@
 #'       \code{"unique_unit"}, \code{"shared_unit_obs"},
 #'       \code{"unique_unit_obs"}, \code{"unique_cluster"},
 #'       \code{"unique_cluster2"}, \code{"shared_phy"},
-#'       \code{"unique_phy"}, \code{"residual"}, \code{"link_residual"}).
+#'       \code{"unique_phy"}, \code{"shared_spatial"},
+#'       \code{"unique_spatial"}, \code{"shared_temporal"},
+#'       \code{"unique_temporal"}, \code{"residual"}, \code{"link_residual"}).
 #'       Defaults to Wald;
 #'       bootstrap is available explicitly. The nonlinear profile prototype is
 #'       withheld.

@@ -18,7 +18,7 @@ spatial_latent(
 factor \code{0 + trait}; RHS is the \code{coords} placeholder symbol).}
 
 \item{d}{Integer; number of spatial latent factors (rank K). Defaults
-to 1.}
+to 1. A formula can have one \code{spatial_latent()} term.}
 
 \item{unique}{Logical; include a per-trait unique spatial diagonal
 companion. \code{FALSE} preserves the old low-rank-only

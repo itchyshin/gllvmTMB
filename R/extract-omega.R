@@ -164,21 +164,37 @@ extract_residual_split <- function(fit) {
   )
 }
 
-#' Total trait covariance Omega summed across requested tiers
+#' Total trait covariance and correlation across the levels of a model
 #'
-#' Sum of \eqn{\boldsymbol\Sigma_\text{tier}} matrices across the user-
-#' selected tiers. The canonical PGLLVM use case is the species-level
-#' three-piece decomposition:
-#' \deqn{\boldsymbol\Omega \;=\; \boldsymbol\Sigma_\text{phy} \;+\; \boldsymbol\Sigma_\text{non,shared} \;+\; \boldsymbol\Psi_\text{non}.}
-#' Here `tiers = c("phy", "B")` returns
-#' \eqn{\boldsymbol\Sigma_\text{phy} + \boldsymbol\Sigma_\text{B}} where
-#' \eqn{\boldsymbol\Sigma_B = \boldsymbol\Lambda_B \boldsymbol\Lambda_B^{\!\top} + \boldsymbol\Psi_B}
-#' aggregates the non-phylogenetic shared and unique components.
+#' Adds up the trait covariance matrices from the levels (tiers) of a fitted
+#' model and returns the total, both as a covariance matrix (`Omega`) and as a
+#' correlation matrix (`R_Omega`). Use it when you want one overall
+#' trait-by-trait summary rather than a separate matrix for each level.
 #'
-#' For two-level behavioural-syndrome fits, `tiers = c("B", "W")`
-#' returns the **phenotypic** trait covariance
-#' \eqn{\boldsymbol\Sigma_P = \boldsymbol\Sigma_B + \boldsymbol\Sigma_W}
-#' .
+#' What the total means depends on the tiers you add:
+#'
+#' * **Two-level model, `tiers = c("B", "W")`:** the **phenotypic** trait
+#'   covariance and correlation, between plus within,
+#'   \eqn{\boldsymbol\Sigma_P = \boldsymbol\Sigma_B + \boldsymbol\Sigma_W}.
+#'   For example, `B` can be individuals and `W` the repeated occasions within
+#'   them.
+#' * **Phylogenetic model, `tiers = c("phy", "B")`:** the **species-level**
+#'   total when `B` is the species level, not a phenotypic total. It adds the
+#'   phylogenetic part to the shared and trait-specific non-phylogenetic parts:
+#'   \deqn{\boldsymbol\Omega \;=\; \boldsymbol\Sigma_\text{phy} \;+\; \boldsymbol\Sigma_\text{non,shared} \;+\; \boldsymbol\Psi_\text{non},}
+#'   where
+#'   \eqn{\boldsymbol\Sigma_B = \boldsymbol\Lambda_B \boldsymbol\Lambda_B^{\!\top} + \boldsymbol\Psi_B}
+#'   holds the two non-phylogenetic parts.
+#'
+#' For non-Gaussian traits, the variance implied by the family and link is added
+#' once to the total, not once per tier (see `link_residual`).
+#'
+#' A Gaussian or lognormal residual variance that the model estimates
+#' separately (`sigma_eps`) is not included. The between plus within total is
+#' therefore the full phenotypic covariance only when the within tier already
+#' takes in the residual, as it does with one row per trait and occasion and a
+#' trait-specific term at the occasion level. [extract_proportions()] reports
+#' that residual as its own component.
 #'
 #' @param fit A fit returned by [gllvmTMB()].
 #' @param tiers Character vector. Subset of `c("B", "W", "phy")`. Default
@@ -355,7 +371,8 @@ extract_Omega <- function(
     ## so the full added residual is (pi^2/6)(I + J). Without this, Omega would
     ## silently disagree with extract_Sigma(level, part = "total").
     mn_off <- .multinomial_link_residual_offdiag(
-      trait_names, fit$tmb_data$multinom_K_per_trait
+      trait_names, fit$tmb_data$multinom_K_per_trait,
+      .multinomial_blocks(trait_names, fit$tmb_data)$block
     )
     if (any(mn_off != 0)) {
       Omega <- Omega + mn_off
@@ -399,7 +416,9 @@ extract_Omega <- function(
 #'     variation ("evolutionary conservatism"). When the model uses the folded
 #'     `phylo_latent(..., unique = TRUE)` decomposition, \eqn{\boldsymbol\Sigma_\text{phy}}
 #'     is the sum \eqn{\boldsymbol\Lambda_\text{phy} \boldsymbol\Lambda_\text{phy}^{\!\top} + \boldsymbol\Psi_\text{phy}}
-#'     and \eqn{H_t^2} reflects the *total* phylogenetic variance.}
+#'     and \eqn{H_t^2} reflects both parts. The variance of a
+#'     `phylo_scalar()`, `(1 | species)` or random-slope term is not included in
+#'     any of the three proportions, and a warning says so.}
 #'   \item{\eqn{C^2_{\text{non},t}}}{non-phylogenetic communality —
 #'     proportion of variance attributable to shared non-phylogenetic
 #'     axes ("coordinated tip-level lability" across traits).}
@@ -484,12 +503,14 @@ extract_Omega <- function(
 #'   compatibility.
 #' @param conf_level Confidence level when `ci = TRUE`. Default 0.95.
 #' @param method One of `"profile"` (default), `"wald"`, `"bootstrap"`.
-#'   Only used when `ci = TRUE`. For 2-component decompositions
-#'   (a phylo diagonal vs species-level diagonal component only) profile uses a linear
-#'   contrast; for 3-component decompositions (PGLLVM with
-#'   phylo_latent plus a species-level latent decomposition with Psi) the full
-#'   profile path is not yet implemented and falls back to numerical
-#'   delta-method Wald bounds labelled `"wald(numeric)"`.
+#'   Only used when `ci = TRUE`. Every method gives an interval for the
+#'   reported `H2`. A profile-likelihood interval is computed when
+#'   `phylo_indep(0 + trait | species)` and `indep(0 + trait | species)` are
+#'   the only species-level terms. For any other model, including
+#'   `phylo_latent(species, d, unique = TRUE)` with
+#'   `indep(0 + trait | species)`, `"profile"` says so and returns the
+#'   delta-method Wald interval; read the `H2_method` column, which is then
+#'   `"wald(numeric)"`.
 #' @param nsim Number of bootstrap replicates when
 #'   `method = "bootstrap"`. Default 500.
 #' @param seed Optional RNG seed for the bootstrap.
@@ -577,6 +598,10 @@ extract_phylo_signal <- function(
       ),
       class = "gllvmTMB_phylo_signal_no_phylo_tier"
     )
+  }
+  ## With `ci = TRUE` the interval route gives this warning.
+  if (!isTRUE(ci)) {
+    .phylo_signal_warn_omitted_terms(fit)
   }
   ## Liability-family advisory: for the fixed-latent-residual categorical
   ## families the conventional (Mizuno et al. 2025) H^2 denominator includes
@@ -817,10 +842,11 @@ extract_phylo_signal <- function(
 #'   For a Gaussian or lognormal trait with such a per-row term (including the
 #'   default `latent()` Psi when each unit has one observation per trait), the
 #'   package does not estimate \eqn{\sigma_\varepsilon}: it fixes it at 1/1000
-#'   of the standard deviation of all responses pooled on the raw scale, or at
-#'   1e-6 when that is larger. That fixed value is still part of the fitted
-#'   variance and appears as `residual`. It is negligible when the traits share a scale, but not when
-#'   trait scales differ widely or when lognormal responses are large.
+#'   of the standard deviation of all responses pooled on the raw scale, and for
+#'   lognormal traits at no less than 1e-6. That fixed value is still part of
+#'   the fitted variance and appears as `residual`. It is negligible when the
+#'   traits share a scale, but not when trait scales differ widely or when
+#'   lognormal responses are large.
 #' @seealso [extract_phylo_signal()] — the PGLLVM-specific shortcut;
 #'   [extract_communality()]; [extract_ICC_site()];
 #'   [extract_residual_split()] — explicit \eqn{\sigma^2_d / \sigma^2_e}

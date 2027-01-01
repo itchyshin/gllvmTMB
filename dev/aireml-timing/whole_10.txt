@@ -1,0 +1,6 @@
+10 1 shipped 0.70 s obj 3062.2799015 conv 0 hess 0 restarts 4
+10 1 curvature 0.26 s obj 3062.2799015 conv 0 hess 31 restarts 4
+10 2 shipped 0.94 s obj 3074.0641035 conv 0 hess 0 restarts 4
+10 2 curvature 0.28 s obj 3074.0641035 conv 0 hess 38 restarts 4
+10 3 shipped 0.91 s obj 3103.8974681 conv 0 hess 0 restarts 4
+10 3 curvature 0.27 s obj 3103.8974681 conv 0 hess 33 restarts 4

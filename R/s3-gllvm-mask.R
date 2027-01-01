@@ -114,6 +114,14 @@
       registerS3method(genname, cls, method, envir = ns)
     }
   }
+  ## NAMESPACE also registers ordiplot, but only if gllvm was visible when
+  ## gllvmTMB was installed. R CMD check --as-cran hides suggested packages.
+  if (exists("ordiplot", envir = ns, mode = "function", inherits = FALSE) &&
+      .gllvm_mask_is_generic(get("ordiplot", envir = ns, mode = "function"))) {
+    registerS3method(
+      "ordiplot", "gllvmTMB_multi", ordiplot.gllvmTMB_multi, envir = ns
+    )
+  }
   invisible(TRUE)
 }
 

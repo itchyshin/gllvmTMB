@@ -208,6 +208,32 @@ additional latent dimension (with the appropriate boundary correction, and
 an explicit refusal when that correction is not justified), see
 \code{\link[=anova.gllvmTMB_multi]{anova.gllvmTMB_multi()}}.
 }
+\section{Caution: rank selection for count data}{
+In simulations recorded in December 2026 with gllvmTMB 0.9.3 (commit
+\verb{95afecf75}), \code{d_max} sweeps with \code{criterion = "bic"} often missed the
+true rank for counts. The data had 8 traits and a true rank of 1 to 3,
+with 100 simulated datasets per setting. Rates below are pooled over the
+settings with 150 sites. "Default" is \code{latent(..., unique = TRUE)}.\tabular{lll}{
+   Family, 150 sites \tab Default \tab \code{unique = FALSE} \cr
+   Poisson \tab 0.70 right, 0.05 too high \tab 0.52 right, 0.44 too high \cr
+   Poisson with trait SD 0.5 \tab 0.70 right \tab 0.12 right, 0.88 too high \cr
+   NB2 \tab 0.24 right, 0.26 no eligible rank \tab 0.52 right, 0.13 stopped at 8 GB of memory \cr
+   Gaussian, for comparison \tab 0.89 right \tab 0.94 right \cr
+}
+
+
+Rates depended strongly on the setting. With the default, the share right
+across 12 settings ranged from 0.12 to 1.00 for Poisson, 0.04 to 0.55
+for NB2 and 0.38 to 1.00 for Gaussian responses. Neither choice of
+\code{unique} was better for all count data. Ranks 0 and 4, more traits or
+sites, missing data and phylogenetic or spatial terms were not studied.
+
+The simulations ran before the sweep began to stop when eligible ranks
+were fitted by different methods (see below). That stop would have
+applied to 377 of 1,200 Poisson \code{unique = FALSE} sweeps at 150 sites, so
+the \code{unique = FALSE} Poisson rates do not describe what later code returns.
+}
+
 \section{Scope}{
 The \code{d_max} sweep uses ordinary maximum likelihood and rejects
 \code{REML = TRUE}. When a selection is possible, the sweep warns about

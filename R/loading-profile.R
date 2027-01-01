@@ -197,6 +197,7 @@ loading_profile <- function(fit,
   ## correlation and SPDE mesh (#594, #1584, #1393). Only lambda_constraint
   ## changes per grid point.
   refit_args <- .bootstrap_refit_args(fit, "loading_profile")
+  refit_args$control <- .gllvmTMB_match_starts(refit_args$control, fit)
 
   ## A ridged fit minimises the likelihood plus 0.5 * sum(theta^2) / tau^2 over
   ## its FREE ordinary loadings. The held loading is not free in a refit, so

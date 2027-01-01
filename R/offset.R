@@ -103,15 +103,9 @@
       "The offset {.code {expr_text}} has length {length(off)} but {.arg newdata} has {n_obs} row{?s}.",
       ">" = "Supply a numeric offset of length 1 or {.code nrow(newdata)}."
     ))
-  off <- as.numeric(off)
-  bad_val <- !is.finite(off)
-  if (any(bad_val))
-    cli::cli_abort(c(
-      "The offset {.code {expr_text}} has {sum(bad_val)} non-finite value{?s} in {.arg newdata}.",
-      "x" = "First at row {which(bad_val)[1]}.",
-      "i" = "Supply finite offsets for prediction. Note {.code log(0)} is {.code -Inf}."
-    ))
-  off
+  ## Non-finite values pass through: a missing offset gives a missing
+  ## prediction, and `log(0)` gives a zero mean on the log link.
+  as.numeric(off)
 }
 
 #' Evaluate and validate a formula offset

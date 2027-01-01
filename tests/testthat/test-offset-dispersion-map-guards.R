@@ -22,19 +22,18 @@
   )
 }
 
-test_that("prediction rejects every kind of non-finite offset", {
+test_that("prediction passes non-finite offsets through; fitting rejects them", {
   predict_offset <- gllvmTMB:::.gllvmTMB_offset_newdata
   fit <- .odg_fit(quote(off))
   for (bad in c(NA_real_, NaN, Inf, -Inf)) {
     data <- data.frame(off = c(0, bad, 2))
-    expect_error(predict_offset(fit, data), "non-finite")
-    expect_error(predict_offset(fit, data), "First at row 2")
+    expect_identical(predict_offset(fit, data), c(0, bad, 2))
     expect_error(.odg_prepare(quote(off), data), "non-finite")
+    expect_error(.odg_prepare(quote(off), data), "First at row 2")
   }
-  data <- data.frame(effort = c(1, 0, 2, 0))
-  expect_error(predict_offset(.odg_fit(quote(log(effort))), data),
-               "2 non-finite")
-  expect_error(predict_offset(.odg_fit(quote(Inf)), data), "4 non-finite")
+  data <- data.frame(effort = c(1, 0, NA))
+  expect_identical(predict_offset(.odg_fit(quote(log(effort))), data),
+                   c(0, -Inf, NA_real_))
 })
 
 test_that("prediction preserves valid offsets, scalar expansion and empty rows", {
@@ -97,7 +96,7 @@ test_that("long and brace-containing offset expressions produce useful errors", 
   expect_error(predict_offset(.odg_fit(quote({ log(missing_effort) })), data),
                "missing the offset variable")
   expect_error(predict_offset(.odg_fit(quote({ c(1, 2) })), data), "length 2")
-  expect_error(predict_offset(.odg_fit(quote({ x / 0 })), data), "non-finite")
+  expect_identical(predict_offset(.odg_fit(quote({ x / 0 })), data), rep(Inf, 3))
 
   ## The underlying condition is a separate source of literal cli braces.
   fails <- quote({ stop("bad exposure {unbound_name}") })

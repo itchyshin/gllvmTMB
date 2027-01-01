@@ -3213,7 +3213,7 @@ test_that("control$julia_bridge is a validated flag, default FALSE, and opt-in d
     nm[match("allow_nongaussian_reml", nm) + 1L],
     "loading_ridge"
   )
-  expect_identical(nm[pos + 1:2], c("gaussian_hessian", "..."))
+  expect_identical(nm[pos + 1:3], c("gaussian_hessian", "newton_polish", "..."))
 
   ## Default: the X-family refusal message does not list the opt-in families.
   default_set <- .gllvm_julia_x_families_admitted(FALSE)

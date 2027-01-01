@@ -171,6 +171,7 @@ standard_errors <- function(fit) {
 
   sd_rep <- tryCatch(
     .gllvmTMB_sdreport_loading_ridge(obj, opt$par, fit$aghq$ridge_tau,
+      exact_hessian = .gllvmTMB_fit_exact_hessian(fit),
       getJointPrecision = FALSE,
       getReportCovariance = !isTRUE(fit$integrated_gaussian_diag_B)),
     error = function(e) {
@@ -195,4 +196,26 @@ standard_errors <- function(fit) {
   keep <- setdiff(names(old_health), names(fit$fit_health))
   fit$fit_health[keep] <- old_health[keep]
   fit
+}
+
+## TRUE when `standard_errors(fit)` would refuse, so no message may send the
+## user there (nested AGHQ, weighted objectives, MSPL).
+## What to do instead, by cause; "" where no refit gives standard errors.
+.gllvmTMB_no_standard_errors_advice <- function(fit) {
+  if (isTRUE(fit$aghq$nested_poisson)) {
+    " Refit with gllvmTMBcontrol(aghq = FALSE) for Laplace-based standard errors."
+  } else if (isTRUE(fit$likelihood_weights$active)) {
+    " Refit with unit likelihood weights for ordinary standard errors."
+  } else {
+    ""
+  }
+}
+
+.gllvmTMB_standard_errors_refused <- function(fit) {
+  inherits(tryCatch({
+    .gllvmTMB_mspl_assert_inference(fit, "standard_errors")
+    .gllvmTMB_require_unweighted_inference(fit, "standard_errors()",
+                                           prior_curvature = TRUE)
+    NULL
+  }, error = function(e) e), "error")
 }

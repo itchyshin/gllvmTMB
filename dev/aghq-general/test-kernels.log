@@ -1,0 +1,12 @@
+binomial_logit tail symmetry max err 1.05e-13
+binomial_probit tail symmetry max err 0.00e+00
+                           kernel       d1       d2     daux    max_d2 closed_form tails_finite   ok
+poisson_log           poisson_log 3.01e-10 5.13e-10       NA -6.14e-06    1.53e-16         TRUE TRUE
+binomial_logit     binomial_logit 8.44e-09 1.02e-09       NA -6.14e-06    2.97e-15         TRUE TRUE
+binomial_probit   binomial_probit 2.17e-10 1.44e-08       NA -2.58e-31    1.39e-15         TRUE TRUE
+binomial_cloglog binomial_cloglog 3.34e-10 1.70e-09       NA  0.00e+00    1.20e-15         TRUE TRUE
+nbinom2_log           nbinom2_log 8.70e-09 2.42e-09 1.12e-08 -5.53e-07    1.07e-14         TRUE TRUE
+gamma_log               gamma_log 7.49e-10 9.50e-10 2.55e-09 -1.84e-08    3.53e-16         TRUE TRUE
+negative control, broken poisson d1: ok = FALSE 
+negative control, broken binomial d2: ok = FALSE 
+KERNELS PASS

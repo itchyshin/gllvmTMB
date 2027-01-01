@@ -43,6 +43,9 @@ test_that("summary exposes predictor-informed LV coefficients at both ranks", {
     expect_match(output, "Fox_Nativeness")
     expect_match(output, "rotation dependent")
     expect_match(output, "Induced trait effects")
+    expect_match(output, "trait_intercept")
+    expect_equal(unname(sm$lv_effects$trait_intercept),
+                 unname(sm$fixef$Estimate))
     expect_match(output, "sdreport_skipped_no_lv_se")
     expect_match(output, "coverage is not validated")
 

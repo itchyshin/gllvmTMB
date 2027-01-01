@@ -10,7 +10,7 @@ test_that("G2n compiled unit preserves finite PA-cloglog objective derivatives",
   expect_equal(.compile_tmb_fixture(cpp), 0L)
   dll <- TMB::dynlib(file.path(scratch, "gllvmTMB_cloglog_tail"))
   dyn.load(dll)
-  on.exit(dyn.unload(dll), add = TRUE)
+  on.exit(.unload_tmb_fixture(dll, environment()), add = TRUE)
 
   obj <- TMB::MakeADFun(
     data = list(y = c(1, 2, 2), n_trials = rep(3, 3)),
@@ -34,6 +34,20 @@ test_that("G2n compiled unit preserves finite PA-cloglog objective derivatives",
   expect_true(is.finite(candidate_objective))
   expect_true(all(is.finite(candidate_gradient)))
   expect_true(all(is.finite(obj$he(obj$par))))
+
+  eta <- c(-20.01, -20, -19.97, -5.00001, -5, -4.99999)
+  transition <- TMB::MakeADFun(
+    data = list(y = rep(1, length(eta)), n_trials = rep(1, length(eta))),
+    parameters = list(eta = eta), DLL = "gllvmTMB_cloglog_tail", silent = TRUE
+  )
+  rate <- exp(eta)
+  score <- 1 - rate / 2 + rate^2 / 12 - rate^4 / 720 + rate^6 / 30240
+  weight <- rate / 2 - rate^2 / 6 + rate^4 / 180 - rate^6 / 5040
+  observed <- diag(transition$he(transition$par))
+  expect_equal(-transition$fn(transition$par), sum(log(-expm1(-rate))), tolerance = 1e-12)
+  expect_equal(-as.numeric(transition$gr(transition$par)), score, tolerance = 1e-12)
+  expect_true(all(observed > 0))
+  expect_lt(max(abs(observed / weight - 1)), 1e-8)
 
   ## This is a compiled, no-optimizer Case-B candidate/provenance unit: the
   ## production covariance-Newton helper receives an explicit SPD covariance,

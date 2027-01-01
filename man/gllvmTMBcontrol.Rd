@@ -42,7 +42,12 @@ gllvmTMBcontrol(
   optimizer_passes = 1L,
   svd_start = TRUE,
   va_polish = TRUE,
-  ...
+  priors = NULL,
+  julia_bridge = FALSE,
+  gaussian_hessian = TRUE,
+  newton_polish = FALSE,
+  ...,
+  opt
 )
 }
 \arguments{
@@ -62,13 +67,24 @@ starting values and keeping the fit with the lowest \code{-logLik}
 reduces the risk of settling on a suboptimal solution. Default
 3 (the default start and two jittered restarts, plus the \code{svd_start}
 restart when that applies); \code{n_init = 1L} restores a single start.
+Fits that use the exact search of \code{gaussian_hessian} and have at most 1000
+observations use 10 starts instead, unless you give \code{n_init}, \code{start_from}
+or \code{start_method}: small data sets often have several optima. Ten starts
+can still miss the best one, so with few units (about 30 or fewer) try
+\code{n_init = 20} and check that the log-likelihood does not improve.
+The default can differ between two models of the same data, so set the
+same \code{n_init} in both before a likelihood-ratio test or an AIC comparison.
 Increase to 5–10 for two-level rr models, and to check any fit whose
 log-likelihood will be compared: a single start can stop at a lower
 local optimum while reporting \code{convergence = 0}, a positive-definite
 Hessian and a small gradient. The jittered restarts
 are drawn under a fixed internal seed, so the same data and model
 give the same restarts, and the fit does not change or depend on the
-session random-number stream (\code{.Random.seed}).}
+session random-number stream (\code{.Random.seed}).
+For some maximum-likelihood Gaussian fits to a response with an SD below
+1e-3 every restart is run a second time in units of that SD
+(\code{restart_history} adds \code{"(sd units)"} to its label), also with
+\code{n_init = 1L}.}
 
 \item{optimizer}{Optimiser for the native Laplace and AGHQ routes. For the
 experimental VA route, omission keeps the family registry's automatic
@@ -265,7 +281,41 @@ gain does not justify the cost. \strong{Opt-in and experimental}: no capability
 claim is made for quadrature-fitted models, and eligibility is narrow — the
 random part must be a single ordinary \code{latent()} block on the unit tier.
 Check \code{fit$aghq$used} and \code{fit$aghq$converged}; a non-converged AGHQ fit
-warns that its estimates may be unreliable.}
+warns that its estimates may be unreliable.
+The route that runs depends on the model; \code{fit$aghq$route} names it
+(\code{"template"}, \code{"bernoulli_rank2"}, \code{"poisson_rank1"} or \code{"nested"}, and
+\code{"none"} for a Laplace fit). Only a node count you type selects the last
+two: \code{"auto"} and \code{TRUE} never do.
+On the \code{"nested"} route, \code{fit$aghq$starts_agree} says whether the starting
+points tried reached the same log-likelihood (\code{NA}: not known). \code{TRUE} does
+not show that no better optimum exists.
+
+\tabular{llllllll}{
+Route \tab Families \tab Ranks \tab Traits at least \tab Unique variances \tab Ridge \tab Standard errors \tab Nodes at least \cr
+loadings only \tab families the gate admits \tab 1 or more \tab none \tab none (\code{unique = FALSE}) \tab \code{aghq_ridge}, default 2 \tab Wald, nodes held fixed \tab 2 \cr
+rank-two Bernoulli \tab one trial, logit \tab 2 \tab none \tab none (\code{unique = FALSE}) \tab \code{aghq_ridge = Inf} only \tab Wald, nodes held fixed \tab 4 \cr
+rank-one Poisson \tab Poisson, log \tab 1 \tab 3 \tab free \tab \code{aghq_ridge}, default 2 \tab none \tab 2 \cr
+nested \tab Poisson (log) ranks 2 to 3; binomial (logit, 2 or more trials) ranks 1 to 3 \tab 1 to 3 \tab 3, 5, 6 for ranks 1, 2, 3 \tab free \tab none \tab none \tab 9 \cr
+}
+
+The two free-variance routes need a single ordinary \code{latent()} block with
+its default unique variances, at most one record per site and trait, unit
+weights, and unconstrained parameters. Only Poisson with two factors may
+have missing cells, as absent rows or \code{NA}. A missing cell means that the
+trait was not recorded at that site. If it was looked for and not found,
+the count is zero and needs its own row. Two factors also need enough
+pairs of traits recorded together; the Laplace fit is returned, with the
+reason, when there are too few. They return point estimates only:
+standard errors and intervals are unavailable (the estimates, covariances,
+correlations and predictions remain usable), and recovery evidence is
+limited to small simulated panels. The nested route refuses a finite
+ridge and returns the Laplace fit with a warning. On both free-variance
+routes, predictions, scores and \code{\link[=getLV]{getLV()}} are conditional modes at the
+AGHQ estimates (the joint mode of the scores and unique effects), not
+posterior means.
+The nested route is slow: rank three took 2 to 7 minutes on panels of 25
+to 80 sites, and typically 30 to 65 minutes with 200 sites and eight
+traits.}
 
 \item{aghq_iter_cap}{Optimiser iteration budget for the first adaptation
 pass. Default \code{1L}. Later passes escalate when continuation is enabled.}
@@ -276,8 +326,11 @@ pass. Default \code{1L}. Later passes escalate when continuation is enabled.}
 \code{Inf} disables it. Default \code{2}. Naming a numeric value explicitly also
 makes the \code{Laplace + ridge} control reachable without quadrature.
 The default does not penalise an ordinary Laplace fit unless the caller
-explicitly names \code{aghq_ridge}. AGHQ itself is opt-in, but once enabled it
-uses the default \code{tau = 2} penalised MAP route unless \code{Inf} is requested.
+explicitly names \code{aghq_ridge}. AGHQ itself is opt-in. Once enabled, the
+loadings-only and rank-one Poisson routes use the default \code{tau = 2}
+penalised MAP fit unless \code{Inf} is requested. The nested route applies no
+ridge, and a finite ridge named explicitly sends that model back to
+Laplace (see \code{aghq}). \code{fit$aghq$ridge_tau} is \code{Inf} when there is none.
 \code{"auto"} is an \strong{opt-in experimental} route for pure single-trial
 Bernoulli models with one ordinary unit-tier \code{latent()} block. It uses an
 unpenalised 9-node multi-start AGHQ pilot, then
@@ -297,17 +350,33 @@ explicit \code{aghq = FALSE} is incompatible.}
 
 \item{aghq_shift_tol, aghq_grad_tol, aghq_f_tol}{Convergence tolerances for the
 adaptation loop: the quadrature-point shift, the gradient at the adaptation
-point, and the change in objective. Defaults \code{1e-4}, \code{1e-4}, \code{1e-9}.}
+point, and the change in objective. Defaults \code{1e-4}, \code{1e-4}, \code{1e-9}.
+In the ordinary adaptation loop, \code{aghq_grad_tol} and \code{aghq_grad_tol_rel}
+are checked against the gradient with the quadrature points held fixed;
+the gradient of the full AGHQ objective can be larger. Two stops use the
+full objective's gradient instead: recovery after a cap-1 stall, and the
+direct solver (stop reason containing "fully adapted").}
 
 \item{aghq_grad_tol_rel}{Relative gradient tolerance, tested as
 \verb{max|grad| / max(1, |objective|)}. Default \code{1e-6}. The gradient of a
 likelihood summed over many observations grows with the sample, so the
 absolute \code{aghq_grad_tol} on its own becomes unreachable at scale. The two are
 combined with \code{OR}, so this can only ever admit more fits as converged, never
-fewer; set it to \code{0} to test the absolute tolerance only. Read
-\code{fit$aghq$converged} for the verdict — \strong{not} \code{fit$opt$convergence}, which
-on the quadrature path records the optimiser's per-pass iteration cap and so
-reports a limit even on a healthy fit.}
+fewer. Set it to \code{0} to test the absolute tolerance only. Check
+\code{fit$aghq$converged} and \code{fit$aghq$stop_reason}. A capped inner
+optimiser can report an iteration limit even after the outer loop converges.
+For complete Bernoulli logit panels with two latent dimensions, unit
+weights, unconstrained loadings, no priors, \code{aghq_ridge = Inf} and at
+least four nodes per dimension, the default multistart schedule can
+optimise the adaptive likelihood directly. The solver tries \code{nlminb}
+and can restart with BFGS. When a starting loading exceeds eight in
+absolute value, the direct solver rescales the starting loadings to a
+maximum absolute value of one and clips starting coefficients to
+\verb{[-4, 4]}. The fitted values remain unrestricted.
+A stop reason containing "fully adapted"
+means \code{fit$aghq$grad_max} includes node movement. The reporting tape
+holds nodes fixed, so its derivatives can differ. Check loading warnings
+and compare quadrature orders before interpreting rare-species effects.}
 
 \item{aghq_multistart}{If \code{TRUE} (default), the quadrature is run from two
 starting points — the Laplace optimum and a data-driven alternative that uses
@@ -315,7 +384,11 @@ no knowledge of the truth — and the fit with the better final objective is
 kept. \code{FALSE} uses the Laplace warm start only, reproducing the behaviour of
 earlier versions. The extra start costs one additional adaptation run, and
 exists because the Laplace optimum is sometimes itself a runaway that the
-quadrature would otherwise inherit.}
+quadrature would otherwise inherit. The \code{"nested"} route runs seven
+starts: the Laplace optimum, two variations of it, a fixed pattern and three
+with random loadings. The random ones are the same in every call and do not
+touch the session's random-number stream. On that route a start that ends with a
+unique SD near zero is refitted once from a larger value, also with \code{FALSE}.}
 
 \item{aghq_escalate_patience}{Number of accepted passes before the iteration
 cap is escalated. Default \code{3L}.}
@@ -412,8 +485,8 @@ with density on the natural standard deviation \code{sqrt(Psi[t,t])} for the
 named kernel and trait. The positive \code{scale} is expressed in response
 units. The density is evaluated with respect to the natural SD, so the
 objective uses \code{sigma = exp(log_sigma)} without an additional log-SD
-Jacobian. This prior is opt-in and cannot be combined with
-\code{fixed_effect_priors} or a loading penalty (\code{loading_ridge} or a finite
+Jacobian. This prior is opt-in and may be combined with fixed-effect
+priors, but not a loading penalty (\code{loading_ridge} or a finite
 \code{aghq_ridge}). It changes neither the default fit nor the loading penalty.
 Omitted kernel and trait pairs remain unpenalized. The half-normal density
 has its mode at zero and does not prevent near-zero estimates; treat it as
@@ -449,7 +522,71 @@ existing agreement rule are unchanged. BFGS uses a dense inverse-Hessian
 approximation, so its memory use grows quadratically with the parameter
 count; use it as an opt-in method for modest models.}
 
-\item{...}{Reserved for future use. Currently ignored with a warning.}
+\item{priors}{Optional unified prior table with \code{prior}, \code{class}, and \code{coef}
+character columns. \code{class = "fixef"} targets one exact response fixed-effect
+coefficient (\code{dpar = "mu"}, \code{scale = "link"}) and supports
+\code{normal(mean, sd)}, \code{student_t(location, scale, df)}, or the compatibility
+penalty \code{ridge(lambda)}. A single \code{class = "loading"} row supports only the
+existing blanket loading ridge, expressed as \code{ridge(lambda)}, \code{coef = "all"}, and \code{scale = "loading_coef"}; it does not select named loading
+coefficients. \code{class = "residual_sd"} admits one row
+\code{gamma(mean, shape)} targeting \code{dpar = "sigma"},
+\code{coef = "(Intercept)"}, and \code{scale = "natural_sd"}. It is currently
+limited to complete, unit-weight Gaussian fits with one estimated
+intercept-only residual SD under native TMB ML Laplace. The normalized
+Gamma density is on natural sigma and adds no log-sigma Jacobian; shape
+must exceed one. \code{class = "unique_variance"} also admits
+\code{gamma(mean, shape)} on a named kernel's trait-specific Psi SD, selected by
+\code{trait}, \code{kernel}, and \code{scale = "natural_sd"}; it requires a fitted
+\code{kernel_latent(..., unique = TRUE)} component. Its normalized density is
+on \code{sqrt(Psi[t,t])}, with no log-SD Jacobian. Fixed-effect, residual-SD,
+and unique-variance rows can be combined when their model-specific route
+constraints are met. Other group, block, response, latent-score,
+random-effect SD, correlation, and non-mean distributional targets are
+unsupported. The table cannot be combined with \code{fixed_effect_priors} for
+the same fixed targets or with a legacy loading-ridge control for the
+loading target. The original and resolved rows are retained in
+\code{fit$prior_table} and \code{fit$prior_table_resolved}. \code{update()} is supported
+for prior-table fits and replays the stored rows exactly. Other ordinary
+fits must be refit from their formula and data. Normal, Student-t and Gamma
+densities retain their normalizing constants; ridge rows reproduce the
+existing unnormalized quadratic penalty.}
+
+\item{julia_bridge}{If \code{TRUE}, \code{engine = "julia"} also accepts NB1 and
+per-trait ordinal models with fixed-effect covariates. These are
+experimental point fits without confidence intervals. The default \code{FALSE}
+refuses them. Ignored when \code{engine = "tmb"}.}
+
+\item{gaussian_hessian}{If \code{TRUE} (default), simple Gaussian fits, by
+maximum likelihood or \code{REML = TRUE}, are optimised with exact second
+derivatives, which takes far fewer steps. When that search is used, the
+standard errors use the same exact derivatives instead of finite
+differences. The model and its likelihood do not change. It applies to a complete, unweighted Gaussian response with one
+row per trait and unit, whose only covariance term is an ordinary
+\code{latent()} or \code{dep()}, fitted with the \code{"nlminb"} optimiser and no prior,
+penalty, fixed loading, bound or scaling. Every other fit, and a very large
+one, ignores it. When a model
+has several local optima, the two searches can stop at different ones;
+\code{FALSE} gives the search of earlier versions. \code{fit$opt$gaussian_hessian} is
+\code{"used"}, or \code{"fallback"} when the ordinary search had to take over, and
+absent when the exact derivatives do not apply.}
+
+\item{newton_polish}{Logical. If \code{TRUE}, a fit with both a between-unit and a
+within-unit term that stops clearly short of its optimum is polished with
+up to five damped Newton steps. The default \code{FALSE} leaves every fit as the
+optimiser returned it. The polish runs only when both the scaled gradient,
+\verb{max(|g| * max(1, |par|))}, is above 0.05 and the gain predicted by the
+first step is above 0.001 log-likelihood units. Collapsed standard
+deviations are held fixed, and a result is kept only if the objective is
+strictly lower and the largest gradient is no larger. The optimiser's
+convergence code is not changed; an accepted polish is noted in
+\code{fit$opt$message}. It adds run time when it fires. It is ignored for other
+model structures, for VA, AGHQ, MSPL, ridge-penalised and some internal
+fitting routes, and when \code{optArgs} supplies \code{lower} or \code{upper} bounds.}
+
+\item{...}{Reserved for future use. Currently ignored with a warning,
+except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}
+
+\item{opt}{Not a setting. Supplying it is an error that points to \code{optArgs}.}
 }
 \value{
 A \code{gllvmTMBcontrol} list.
@@ -468,6 +605,11 @@ with the lowest \code{-logLik}.
 \item If that fails to converge cleanly, switch the optimiser to
 \code{optim} with \code{BFGS}:
 \code{gllvmTMBcontrol(optimizer = "optim", optArgs = list(method = "BFGS"))}.
+This fallback does not help zero-inflated families. Judge such a fit by
+\code{fit$fit_health$convergence_status}, \code{max_gradient} and
+\code{min_random_curvature} (a large gradient or a curvature near zero means
+the fit is not a maximum), not by \code{converged} alone, which is also
+\code{FALSE} for a sound fit with a parameter at its boundary.
 \item \code{start_method = list(method = "res", jitter.sd = 0.2)} is
 \strong{soft-deprecated as of 0.6.0} and warns once per session. It still
 fits: it decomposes the fixed-effect residual matrix into starting
@@ -560,6 +702,17 @@ lapply(va_fits, function(fit) {
 gllvmTMBcontrol(aghq_ridge = "auto")
 # The same fixed loading MAP penalty, named independently of integration.
 gllvmTMBcontrol(loading_ridge = 2)
+
+\donttest{
+# Nested AGHQ: binomial, rank one, free unique variances (a node count is needed).
+set.seed(1); z <- rnorm(60)
+d <- data.frame(site = factor(rep(1:60, 5)), trait = factor(rep(1:5, each = 60)))
+d$y <- rbinom(300, 8, plogis(c(1, -1, 0.8, 0.5, -0.6)[d$trait] * z[d$site]))
+fit <- gllvmTMB(cbind(y, 8 - y) ~ 0 + trait + latent(0 + trait | site, d = 1),
+  data = d, family = binomial(), unit = "site",
+  control = gllvmTMBcontrol(aghq = 9, se = FALSE))
+fit$aghq$route
+}
 
 # A half-normal prior on selected named-kernel Psi SDs. The scale is in
 # response units; each row selects one kernel and trait.

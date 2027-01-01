@@ -46,7 +46,8 @@ convention -- \verb{\\boldsymbol\\Psi_B = diag(psi_B)}; see \code{decisions.md}
 within-unit (observation-level) variances --
 \verb{\\boldsymbol\\Psi_W = diag(psi_W)}.}
 
-\item{sigma2_eps}{Row-level residual variance. Default 0.5.}
+\item{sigma2_eps}{Row-level residual variance: one value for all traits, or
+one value per trait (length \code{n_traits}). Default 0.5.}
 
 \item{seed}{Optional RNG seed. The caller's random-number state is restored on exit.}
 

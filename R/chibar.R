@@ -115,7 +115,14 @@ chibar2_pvalue <- function(LRT, q) {
   }
   q <- as.integer(q)
   j <- seq_len(q)
-  sum(choose(q, j) * 2^(-q) * stats::pchisq(LRT, df = j, lower.tail = FALSE))
+  ## Normalised Binomial(q, 1/2) mixing weights. choose(q, j) * 2^(-q)
+  ## overflows (choose(1030, 515) > .Machine$double.xmax) or underflows
+  ## (2^(-q) -> 0) for large q and silently returned Inf or NaN; dbinom()
+  ## computes the same weights stably. The final cap only guards against
+  ## rounding of the summed weights pushing the result just above 1.
+  p <- sum(stats::dbinom(j, size = q, prob = 0.5) *
+    stats::pchisq(LRT, df = j, lower.tail = FALSE))
+  min(p, 1)
 }
 
 #' Boundary likelihood-ratio test for one or more variance components
@@ -142,6 +149,15 @@ chibar2_pvalue <- function(LRT, q) {
 #'
 #' @export
 variance_lrt <- function(ll_full, ll_reduced, n_boundary = 1L) {
+  if (any(vapply(list(ll_full, ll_reduced), function(x) {
+    inherits(x, "logLik") && isTRUE(attr(x, "penalised"))
+  }, logical(1)))) {
+    cli::cli_abort(c(
+      "{.fn variance_lrt} is not defined for prior-penalised fits.",
+      "i" = "The stored log-likelihood is evaluated at a MAP point, not at its own maximum.",
+      ">" = "Refit both models without priors or penalties before a likelihood-ratio comparison."
+    ), class = "gllvmTMB_variance_lrt_penalised_unsupported")
+  }
   if (!is.numeric(ll_full) || length(ll_full) != 1L || is.na(ll_full) ||
       !is.numeric(ll_reduced) || length(ll_reduced) != 1L || is.na(ll_reduced)) {
     cli::cli_abort(

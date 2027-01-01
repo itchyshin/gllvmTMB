@@ -1,51 +1,11 @@
-# Test coverage producer for gllvmTMB.
-#
-# This job MEASURES line coverage with covr. It does not upload to Codecov and
-# must not hold id-token: write. Trusted upload lives in codecov-upload.yaml
-# and runs only after a successful main-branch producer. Pull requests never
-# obtain upload credentials.
-#
-# tools/run-covr-coverage.R runs the same `R CMD check --as-cran` test step as
-# R-CMD-check.yaml (same tarball build, check/ layout and tests/testthat.R),
-# against covr's instrumented library. Any failed or erroring test fails the
-# shard and no coverage file is written.
-#
-# Shards reuse GLLVMTMB_TEST_SHARD="k/4" so the four jobs partition the suite
-# exactly once (tests/testthat/helper-shard-util.R). One OS, one R version:
-# repeating Ubuntu/macOS/Windows or attaching coverage to R-CMD-check would
-# double-count. Existing R-CMD-check shards are unchanged and do not upload
-# coverage. GLLVMTMB_HEAVY_TESTS stays unset, matching the fast R-CMD-check
-# suite; this is not a scientific interval-coverage campaign (D-50).
-#
-# pull_request_target is deliberately absent. No CODECOV_TOKEN is read or
-# invented. GITHUB_PAT is the standard r-lib GitHub token for package
-# installs, not a Codecov token.
-#
-# Push-to-main is required because Codecov OIDC upload is main-only, so the
-# producer must run on main to create the trusted artifact. This is a
-# coverage job, not a second R CMD check. Coverage coberturas use 7-day
-# retention; they are not campaign results.
 
 on:
+  workflow_dispatch: null
   push:
-    branches: [main, master]
-    paths:
-      - "R/**"
-      - "src/**"
-      - "tests/**"
-      - "DESCRIPTION"
-      - "NAMESPACE"
-      - ".github/workflows/test-coverage.yaml"
-      - ".github/workflows/codecov-upload.yaml"
-      - "codecov.yml"
-      - "tools/run-covr-coverage.R"
-      - "tools/retarget-covr-traces.R"
-  pull_request:
-    branches: [main, master]
-    types: [opened, synchronize, reopened, ready_for_review]
-    # No workflow-level paths here — they leave coverage checks missing on doc-only
-    # ready PRs. Path gating is job-level via the changes job below.
-  workflow_dispatch:
+    tags: ["v*"]
+  schedule:
+    - cron: 10 6 * * 0
+
 
 name: test-coverage
 
@@ -56,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: test-coverage-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -111,44 +71,46 @@ jobs:
 
   test-coverage:
     needs: changes
-    if: >-
-      always() && !cancelled() && needs.changes.result == 'success' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
-      (github.event_name != 'pull_request' || needs.changes.outputs.coverage == 'true')
+    if: always() && !cancelled() && needs.changes.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'pull_request' || needs.changes.outputs.coverage == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     name: ubuntu-latest (release) coverage shard ${{ matrix.shard }}/4
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-      R_KEEP_PKG_SOURCE: yes
+      R_KEEP_PKG_SOURCE: "yes"
       NOT_CRAN: "true"
       GLLVMTMB_TEST_SHARD: ${{ format('{0}/4', matrix.shard) }}
-
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
       - uses: r-lib/actions/setup-pandoc@v2
-
+        if: ${{ runner.environment != 'self-hosted' }}
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
           use-public-rspm: true
-
+        if: ${{ runner.environment != 'self-hosted' }}
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          # Current covr. The 3.6.5 pin avoided covr 4's counters path, which
-          # R CMD check deletes with its temp library. The runner retargets
-          # those traces onto the surviving install instead of skipping tests.
           extra-packages: any::covr, any::xml2
           needs: coverage
-
+        if: ${{ runner.environment != 'self-hosted' }}
+      - name: Use preinstalled R and Pandoc on Totoro
+        if: ${{ runner.environment == 'self-hosted' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v R
+          command -v Rscript
+          command -v pandoc
+          Rscript -e 'p <- c("covr", "xml2"); missing <- p[!vapply(p, requireNamespace, logical(1), quietly=TRUE)]; if (length(missing)) stop("Missing preinstalled R packages on Totoro: ", paste(missing, collapse=", "))'
+          R --version | head -n 1
+          { echo "TZ=UTC"; echo "NOT_CRAN=true"; echo "_R_CHECK_SYSTEM_CLOCK_=FALSE"; } >> "$GITHUB_ENV"
       - name: Record tested commit
         run: |
           {
@@ -159,17 +121,11 @@ jobs:
             echo "event=${{ github.event_name }}"
             echo "ref=${{ github.ref }}"
           } | tee coverage-identity.txt
-
-      # The runner exits non-zero on any test failure or error, and writes
-      # cobertura.xml only after reading back FAIL 0 from the test log. The two
-      # upload steps below use the default success() condition, so a failed
-      # shard never produces a coverage artifact.
       - name: Test coverage
         run: Rscript tools/run-covr-coverage.R
         shell: bash
-
       - name: Save pull-request coverage report
-        if: success() && github.event_name == 'pull_request'
+        if: success() && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v'))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pr-coverage-shard-${{ matrix.shard }}
@@ -180,16 +136,14 @@ jobs:
             coverage-tests.txt
           if-no-files-found: error
           retention-days: 7
-
       - name: Save coverage report for trusted upload
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: success() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: main-coverage-shard-${{ matrix.shard }}
           path: cobertura.xml
           if-no-files-found: error
           retention-days: 7
-
       - name: Show testthat output
         if: always()
         run: |

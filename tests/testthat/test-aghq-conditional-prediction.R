@@ -39,7 +39,14 @@ test_that("AGHQ conditional predictions use the final integration modes", {
   reference <- fit
   reference$aghq$used <- FALSE
   reference$report$eta <- expected
-  expect_equal(residuals(fit, seed = 2002), residuals(reference, seed = 2002))
+  ## The attached check table now reads the AGHQ record for a fit that used it,
+  ## so it differs from the Laplace reading of `reference`; compare the residuals.
+  drop_check <- function(x) {
+    attr(x, "gllvmTMB_diagnostic") <- NULL
+    x
+  }
+  expect_equal(drop_check(residuals(fit, seed = 2002)),
+               drop_check(residuals(reference, seed = 2002)))
   path <- tempfile(fileext = ".rds"); saveRDS(fit, path)
   expect_equal(predict(readRDS(path), type = "link")$est, expected, tolerance = 1e-7)
   fit$tmb_obj$env$data$aghq_mode <- NULL

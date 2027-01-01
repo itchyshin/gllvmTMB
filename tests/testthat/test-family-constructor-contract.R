@@ -68,9 +68,23 @@ test_that("links accept standard quoted, unquoted, and variable forms", {
   expect_identical(Beta(link = "cloglog")$link, "cloglog")
 
   expect_error(nbinom2(link = "not-a-link"), "does not recognise")
-  expect_error(betabinomial(link = "probit"), "supports only")
+  expect_error(betabinomial(link = "probit"), "supports only the logit link")
   expect_error(ordinal_probit(link = "logit"), "supports only")
   expect_error(multinomial(link = "probit"), "supports only")
+})
+
+test_that("betabinomial refuses cloglog and does not recommend it", {
+  expect_identical(betabinomial()$link, "logit")
+  expect_identical(betabinomial(link = "logit")$link, "logit")
+  expect_identical(betabinomial(link = logit)$link, "logit")
+  selected <- "logit"
+  expect_identical(betabinomial(link = selected)$link, "logit")
+
+  quoted <- expect_error(betabinomial(link = "cloglog"), "only the logit link")
+  bare <- expect_error(betabinomial(link = cloglog), "only the logit link")
+  expect_false(grepl("link = \"cloglog\"", conditionMessage(quoted), fixed = TRUE))
+  expect_false(grepl("link = \"cloglog\"", conditionMessage(bare), fixed = TRUE))
+  expect_match(conditionMessage(quoted), "link = \"logit\"", fixed = TRUE)
 })
 
 test_that("constructor-specific controls validate and remain in the object", {

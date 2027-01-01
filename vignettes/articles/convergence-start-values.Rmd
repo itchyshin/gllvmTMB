@@ -205,8 +205,9 @@ often the full selection workflow recovers each generating rank.
 
 ## Choose a start strategy
 
-Start values are opt-in tools. The actual default is one `nlminb` fit using
-historical starts with `se = TRUE`. The strategies below are experimental:
+Start values are opt-in tools. By default `nlminb` runs from three starts (ten
+for small, simple Gaussian fits), plus one computed from the data when that
+applies, with `se = TRUE`. The strategies below are experimental:
 their recovery benefit across
 families and ranks is not yet established by simulation, so treat the
 table as a menu of things to try on a hard fit, not a proven policy.
@@ -214,7 +215,7 @@ table as a menu of things to try on a hard fit, not a proven policy.
 | What you observe | Strategy | Control |
 |---|---|---|
 | No warning or competing objective yet | Use the default first | `gllvmTMBcontrol()` |
-| Starts reach different objective values | Add restarts and modest jitter | `gllvmTMBcontrol(n_init = 5, init_jitter = 0.1)` |
+| Starts reach different objective values | Add restarts and modest jitter | `gllvmTMBcontrol(n_init = 20, init_jitter = 0.1)` |
 | A non-Gaussian reduced-rank fit repeatedly stops poorly | *(soft-deprecated — see below; use the default starts)* | `gllvmTMBcontrol(start_method = list(method = "res", jitter.sd = 0.2))` |
 | A Gaussian two-level latent fit is sensitive to its initial covariance | Warm-start from the matching independent model | `gllvmTMBcontrol(start_method = list(method = "indep"))` |
 | A scientifically sensible simpler fit is already available | Copy compatible starting parameters | `gllvmTMBcontrol(start_from = simpler_fit)` |
@@ -359,7 +360,8 @@ The output method column should be read literally: if it says
 was `"profile"`.
 
 The generic `confint(method = "profile")` and
-`confint(method = "bootstrap")` routes are available, but route
+`confint(method = "bootstrap")` routes are available (the bootstrap for
+covariance matrices and derived summaries, not fixed effects), but route
 availability is not the same as empirical interval calibration.
 Target-specific profile helpers are narrower: check
 `profile_targets(fit)` before treating a derived quantity as

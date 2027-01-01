@@ -1,0 +1,7 @@
+"check","R","corr","corr_exact","se_T_300","se_T_300_exact","se_ld_300","se_ld_300_exact","cond"
+"MC_vs_exact_gamma",1,0.9379,0.9388,0.1088,0.1106,0.456,0.467,35.06
+"MC_vs_exact_nb2",1,0.9721,0.9722,0.244,0.2437,1.238,1.24,82.2
+"positive_gamma_replicates",1,0.9392,NA,0.1108,NA,0.4659,NA,35.84
+"positive_gamma_replicates",3,0.1541,NA,0.02608,NA,0.05529,NA,1.392
+"positive_gamma_replicates",10,0.02351,NA,0.02239,NA,0.02616,NA,1.053
+"negative_gaussian_T_vs_tau",1,-1,NA,826100,NA,1652000,NA,1.606e+15

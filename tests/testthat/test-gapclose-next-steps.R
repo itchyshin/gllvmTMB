@@ -185,7 +185,7 @@ test_that("weights = shape and value aborts name a next step (#1247)", {
   mask <- matrix(c(TRUE, FALSE, FALSE, FALSE), 2, 2)
   expect_match(wm(matrix(c(1, NA, 1, 1), 2, 2), na_mask = mask),
                "set the matching cells of", fixed = TRUE)
-  expect_match(wm(matrix(1, 2, 2), na_mask = mask),
+  expect_match(wm(matrix(c(1, 2, 3, 4), 2, 2), na_mask = mask),
                "weights[is.na(Y)] <- NA", fixed = TRUE)
   wd <- function(w) {
     nw(w, "wide_df", n_obs = 4, n_units = 2, n_traits = 2)
@@ -235,5 +235,15 @@ test_that("the package-wide bare-abort count has not gone up", {
   ## R/weights-shape.R (the shared `weights =` checks behind gllvmTMB(),
   ## gllvmTMB_wide() and traits()) gain a ">" bullet -> 770. The six
   ## "Internal error" aborts there are left as they are.
-  expect_lte(length(hits), 770L)
+  ##
+  ## #1247 follow-up 4: pedigree shape / duplicate-ID guards in
+  ## R/animal-keyword.R (two call sites) and the n_sim >= 2 guard in
+  ## R/check-consistency.R gain a ">" bullet -> 766.
+  ##
+  ## #1247 follow-up 5 (2026-11-20): 12 argument and stored-K checks in
+  ## R/extract-sigma.R (the `level`, `row_traits`/`col_traits`,
+  ## `n_modules`, `tol` and kernel-K validation behind extract_Gamma(),
+  ## predict_cross_covariance() and extract_coevolution_modules()) gain a
+  ## ">" bullet -> 754.
+  expect_lte(length(hits), 754L)
 })

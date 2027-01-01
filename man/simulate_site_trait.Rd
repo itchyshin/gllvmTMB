@@ -63,7 +63,11 @@ phylogenetic and non-phylogenetic species variance. \code{Cphy} is required
 if \code{sigma2_phy} is supplied.}
 
 \item{Cphy}{Optional \code{n_species} x \code{n_species} phylogenetic correlation
-matrix. If supplied, used to draw \code{p_it}.}
+matrix. If supplied, used to draw \code{p_it}. Species \code{i} in the returned
+data is row \code{i} of \code{Cphy}, and its label is the integer \code{i}, not
+\code{rownames(Cphy)}. Before fitting with \code{Cphy}, set its row and column names
+to \code{as.character(seq_len(n_species))}; before fitting with the tree behind
+\code{Cphy = ape::vcv(tree)}, set \code{tree$tip.label} to the same labels.}
 
 \item{spatial_range, sigma2_spa}{Optional spatial range and per-trait
 variance for an exponential spatial residual \code{r_st}. If both supplied

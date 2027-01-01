@@ -28,6 +28,16 @@
 #' Also known as the intraclass correlation coefficient (ICC) at the unit
 #' level.
 #'
+#' @section Latent versus liability scale:
+#' The denominator \eqn{v_{W,t}} includes \eqn{\sigma^2_{d,t}} from the
+#' family/link. For binomial, ordinal and multinomial traits the repeatability is
+#' therefore on the **liability scale** of de Villemereuil, Schielzeth, Nakagawa
+#' and Morrissey (2016, Eq. 24). For Poisson, negative binomial, Gamma, Tweedie
+#' and Beta traits \eqn{\sigma^2_{d,t}} is a distribution-specific variance
+#' approximation, not a liability-scale variance. The
+#' **latent scale** (their Eq. 4) excludes that link-implicit variance; for trait covariances on that scale use
+#' [extract_Sigma()] with `link_residual = "none"`.
+#'
 #' @section Interval calibration:
 #' The point estimates are the supported claim. The Wald and bootstrap interval
 #' methods here are provided for exploration: their empirical coverage is not

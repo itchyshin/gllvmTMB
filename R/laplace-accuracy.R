@@ -49,7 +49,7 @@
   ## copy and is not a valid MakeADFun input).
   data <- object$tmb_data %||% obj$env$data
   fid <- as.integer(data$family_id_vec %||% integer(0L))
-  if (!length(fid) || any(fid %in% c(16L, 17L, 18L, 19L, 21L))) {
+  if (!length(fid) || any(fid %in% c(16L, 17L, 18L, 19L, 21L, 22L, 23L))) {
     return(skip("family not supported by the quadrature engine"))
   }
   if (all(fid == 0L)) {

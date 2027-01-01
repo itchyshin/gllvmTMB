@@ -28,7 +28,8 @@ with a deprecation warning.}
 \item{link_residual}{For non-Gaussian fits: \code{"auto"} (default) adds each
 trait's family/link implicit residual to the denominator; \code{"none"}
 returns communalities on the fitted model covariance scale without
-link-residual additions.}
+link-residual additions. With \code{"auto"}, a trait with no single link
+residual, as in \code{\link[=isdm_sources]{isdm_sources()}} fits, gets \code{NA}.}
 
 \item{ci}{Logical. When \code{TRUE}, returns a tidy data frame with
 confidence-interval columns; when \code{FALSE} (the default), returns a
@@ -66,12 +67,16 @@ by default.
 \subsection{Caveat: communality with no-Psi fits}{
 
 If the fit uses \code{latent(..., unique = FALSE)} at the requested
-level, then \eqn{\boldsymbol\Psi = \mathbf 0} and \code{c_t^2 = 1} for
-every trait. This is mathematically correct for the no-residual
-subset but tells you nothing about trait integration. The
-\code{\link[=extract_Sigma]{extract_Sigma()}} advisory message will fire to flag this. To get
-meaningful communalities, use ordinary \code{latent()} with the default
-\code{unique = TRUE}.
+level, then \eqn{\boldsymbol\Psi = \mathbf 0}. For Gaussian and
+lognormal traits (when no lower within-unit tier sits below \code{"unit"}
+and \code{sigma_eps} is not mapped off), \code{extract_communality()} adds the
+shared observation residual \code{sigma_eps^2} to the denominator so
+\code{c_t^2 = lambda_t^2 / (lambda_t^2 + sigma_eps^2)} remains meaningful
+rather than collapsing to \code{1}. For other families without a link
+residual (or when \code{sigma_eps} is mapped off), \code{c_t^2 = 1} for every
+trait and the \code{\link[=extract_Sigma]{extract_Sigma()}} advisory message flags that the tier
+is latent-only. Use ordinary \code{latent()} with the default
+\code{unique = TRUE} for per-trait uniqueness.
 
 For non-Gaussian fits the per-trait link-implicit residual (e.g.
 \eqn{\pi^2/3} for binomial logit, \eqn{\log(1 + 1/\hat\mu)} for Poisson

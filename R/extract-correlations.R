@@ -288,6 +288,17 @@
 #'     bootstrap support.
 #' }
 #'
+#' How well do these intervals work? We checked them in one simulation study:
+#' balanced Gaussian data, 6 traits, 100 or 300 units with 2 observations each,
+#' residual standard deviation 0.5, and unit-level correlations for three trait
+#' pairs. Nominal 95% Fisher-z intervals contained the true correlation in
+#' 93-94% of data sets when it was 0.50 to 0.66, but in only 79-89% when it was
+#' 0.72 to 0.82. Having more units did not help, because the formula ignores
+#' measurement noise; expect lower coverage with noisier data. Bootstrap
+#' intervals (200 refits) did better, at 91-96%, so prefer them where they are
+#' available. They are not guaranteed to reach 95% either. Other noise levels,
+#' families, designs and covariance levels were not simulated.
+#'
 #' For T traits at one tier, there are T(T-1)/2 unique correlations.
 #' A fit with T = 6 and four covariance levels present has up to 60
 #' cross-trait correlations to report.
@@ -341,10 +352,10 @@
 #'       non-Gaussian fits, add the link-specific implicit residual
 #'       (e.g. \eqn{\pi^2/3} for binomial-logit; \eqn{1} for probit;
 #'       \code{trigamma()} terms for Gamma / NB2 / Beta / etc.) to the
-#'       diagonal before computing correlations. Returned correlations
-#'       are on the latent-liability scale; this is the convention most
-#'       readers expect. Gaussian fits are unaffected (link residual is
-#'       \eqn{0}).}
+#'       diagonal before computing correlations. For binomial and
+#'       ordinal traits the returned correlations are on the liability
+#'       scale; this is the convention most readers expect. Gaussian fits
+#'       are unaffected (link residual is \eqn{0}).}
 #'     \item{\code{"none"}}{Use the fitted model-implied \eqn{\Sigma}
 #'       directly with no link-residual addition. For ordinary `latent()`
 #'       fits this includes the default diagonal Psi companion; correlations
@@ -969,6 +980,27 @@ extract_correlations <- function(
 #' @param nsim number of parametric-bootstrap replicates when
 #'   `method = "bootstrap"`. Default 500.
 #' @param seed optional RNG seed for the bootstrap.
+#' @section How the intervals performed in one simulation:
+#' We simulated a three-category trait with one other trait, 5 observations per
+#' unit, 50 to 500 units and 500 data sets per setting, and built nominal 95%
+#' intervals. Bootstrap intervals used 200 refits and were run at 50 and 150
+#' units only.
+#'
+#' With a Gaussian partner, coverage for `multiple_r` was 92 to 100% for
+#' `"wald"` and 92 to 95% for `"bootstrap"`.
+#'
+#' With a binomial (logit) partner and a true `multiple_r` of 0.8, coverage was
+#' 72 to 93% for `"wald"` and 72 to 89% for `"bootstrap"`, and it fell as units
+#' were added. The estimates were about 0.02 to 0.03 too low and more units did
+#' not remove this bias. Its cause is not known. At 0.2 and 0.5 with a binomial
+#' partner, `"bootstrap"` coverage was 87 to 95%.
+#'
+#' For weak correlations `"wald"` intervals were wider than needed. For
+#' `contrast_r` in the settings with `multiple_r` of 0.8, `"wald"` coverage was
+#' 80 to 94%.
+#'
+#' In the binomial settings the underlying latent multiple correlation was 1
+#' throughout, so other designs may behave differently.
 #' @return a data.frame, one row per (nominal, partner) pair. With
 #'   `method = "point"` the columns are `nominal`, `partner`, `multiple_r`
 #'   (and `contrast_r` when `contrasts = TRUE`). With `method = "wald"`,
@@ -1052,7 +1084,7 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
     ), class = "gllvmTMB_nonlinear_profile_withdrawn")
   }
   link_residual <- match.arg(link_residual)
-  if (!is.numeric(conf) || length(conf) != 1L || conf <= 0 || conf >= 1) {
+  if (!is.numeric(conf) || length(conf) != 1L || !is.finite(conf) || conf <= 0 || conf >= 1) {
     cli::cli_abort("{.arg conf} must be a single number in (0, 1); got {conf}.")
   }
   lvl_internal <- .normalise_level(level, arg_name = "level", .skip_warn = TRUE)
@@ -1088,8 +1120,7 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
     cli::cli_abort("No {.fn multinomial} trait in this fit; use {.fn extract_correlations}.")
   }
   is_mn <- mnK > 0L
-  base  <- sub(":[^:]*$", "", tn)
-  mn_bases <- unique(base[is_mn])
+  mn <- .multinomial_blocks(tn, fit$tmb_data, fit$multinomial_meta$categories)
   partners <- which(!is_mn)
   if (length(partners) == 0L) {
     cli::cli_abort("No non-nominal partner trait to correlate the {.fn multinomial} trait with.")
@@ -1125,8 +1156,9 @@ extract_cross_correlations <- function(fit, level = "unit", contrasts = FALSE,
   } else NA_integer_
 
   out <- list()
-  for (b in mn_bases) {
-    blk <- which(is_mn & base == b)
+  for (id in unique(mn$block[is_mn])) {
+    blk <- which(is_mn & mn$block == id)
+    b <- mn$base[blk[1L]]
     Scc <- Sigma[blk, blk, drop = FALSE]
     Scc_inv <- tryCatch(solve(Scc), error = function(e) MASS::ginv(Scc))
     for (p in partners) {

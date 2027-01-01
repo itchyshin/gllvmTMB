@@ -19,8 +19,8 @@
 #' Scope: fitted-model predictive plots and residual Q-Q/rootogram helpers
 #' for `gllvmTMB_multi` fits, with exact randomized-quantile residuals for
 #' Gaussian, binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial,
-#' Student-t, zero-truncated Poisson, zero-truncated NB2, NB1, and
-#' ordinal-probit rows, plus a simulation-rank fallback. These are
+#' Student-t, zero-truncated Poisson, zero-truncated NB2, NB1,
+#' ordinal-probit, TAB, and ZITAB rows, plus a simulation-rank fallback. These are
 #' diagnostic displays, not formal uniformity, dispersion,
 #' interval-calibration, or Bayesian posterior-predictive tests. Exact
 #' residual support for tweedie, the delta/hurdle families, and multinomial
@@ -38,7 +38,8 @@
 #' @param nsim,ndraws Number of fitted-model draws. `ndraws` is accepted as
 #'   a bayesplot/brms-style alias; supply only one.
 #' @param seed Optional RNG seed.
-#' @param trait Optional character vector of trait names to keep.
+#' @param trait Optional vector of trait names to keep. Factors and numbers are
+#'   matched by their printed value. Every entry must name a trait of the fit.
 #' @param group Row-metadata column used by `"stat_grouped"`. Default is
 #'   `"trait"`.
 #' @param stat Grouped statistic for `"stat_grouped"`.
@@ -47,8 +48,10 @@
 #'   a simulation-based fallback.
 #' @param condition_on_RE Logical. Passed to [simulate.gllvmTMB_multi()] for
 #'   simulation-based checks. The default `TRUE` checks the fitted response
-#'   distribution conditional on fitted random-effect modes.
-#' @param max_count Optional upper count shown separately in `"rootogram"`.
+#'   distribution conditional on fitted random-effect modes. `NULL` and `NA`
+#'   act as `FALSE`. Not read by exact randomized-quantile residuals.
+#' @param max_count Optional upper count shown separately in `"rootogram"`;
+#'   the other plot types do not read it.
 #'   Counts larger than this value are pooled into a final `">max_count"`
 #'   bin. Default `NULL` chooses a bounded automatic display range and pools
 #'   larger counts so that a single extreme simulated draw cannot create a
@@ -95,9 +98,20 @@ predictive_check <- function(
     ))
   }
   .gllvmTMB_validate_diagnostic_fit(object)
-  type <- match.arg(type)
-  stat <- match.arg(stat)
-  residual_type <- match.arg(residual_type)
+  type <- .gllvmTMB_diagnostic_choice(type, "type", c(
+    "rq_qq", "rootogram", "stat_grouped", "dens_overlay"
+  ))
+  stat <- .gllvmTMB_diagnostic_choice(stat, "stat", c("mean", "median", "zero_fraction"))
+  residual_type <- .gllvmTMB_diagnostic_choice(
+    residual_type, "residual_type", c("randomized_quantile", "simulation_rank")
+  )
+  ## Only the rootogram reads `max_count`.
+  if (type == "rootogram") {
+    .gllvmTMB_validate_max_count(max_count)
+  }
+  if (type == "stat_grouped" && !is.null(group)) {
+    .gllvmTMB_diagnostic_group(group, .gllvmTMB_diagnostic_row_metadata(object))
+  }
   nsim <- .gllvmTMB_resolve_nsim(nsim, ndraws)
 
   if (identical(type, "rq_qq")) {
@@ -134,6 +148,10 @@ predictive_check <- function(
     trait = trait,
     condition_on_RE = condition_on_RE
   )
+  ## A masked response holds a sentinel 0, not data, and simulate() gives NA
+  ## there: leave the row out of the observed side as well (#1941).
+  masked <- .gllvmTMB_is_y_observed(object)[draws$row_data$.row] == 0L
+  draws$observed[masked] <- NA_real_
 
   plot <- switch(
     type,
@@ -163,7 +181,7 @@ predictive_check <- function(
 #' model. `type = "randomized_quantile"` uses exact family CDFs for
 #' Gaussian, binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial,
 #' Student-t, zero-truncated Poisson, zero-truncated NB2, NB1, and
-#' ordinal-probit rows. `type = "simulation_rank"` uses fitted-model
+#' ordinal-probit, TAB, and ZITAB rows. `type = "simulation_rank"` uses fitted-model
 #' simulations and is available as a fallback for checking the same row
 #' contract when exact family-CDF plumbing is not implemented for a family;
 #' its own family coverage (what [simulate.gllvmTMB_multi()] can draw from)
@@ -174,7 +192,7 @@ predictive_check <- function(
 #'
 #' Scope: exact family-CDF randomized-quantile residuals for Gaussian,
 #' binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial, Student-t,
-#' zero-truncated Poisson, zero-truncated NB2, NB1, and ordinal-probit rows,
+#' zero-truncated Poisson, zero-truncated NB2, NB1, ordinal-probit, TAB, and ZITAB rows,
 #' plus simulation-rank residuals from fitted-model draws. Tweedie, the
 #' delta/hurdle families (`delta_lognormal`, `delta_gamma`), and
 #' multinomial are deliberately not implemented: tweedie has no closed-form
@@ -200,9 +218,11 @@ predictive_check <- function(
 #'   `type = "simulation_rank"`. Ignored by exact randomized-quantile
 #'   residuals.
 #' @param seed Optional RNG seed.
-#' @param trait Optional character vector of trait names to keep.
+#' @param trait Optional vector of trait names to keep. Factors and numbers are
+#'   matched by their printed value. Every entry must name a trait of the fit.
 #' @param condition_on_RE Logical. Passed to [simulate.gllvmTMB_multi()] for
-#'   simulation-rank residuals.
+#'   simulation-rank residuals, where `NULL` and `NA` act as `FALSE`. Ignored by
+#'   exact randomized-quantile residuals.
 #' @param ... Currently unused.
 #' @return A data frame with row metadata (`.row`, `trait`, `family_id`,
 #'   `family`, `link_id`), `observed`, randomized PIT value `u`,
@@ -240,8 +260,18 @@ residuals.gllvmTMB_multi <- function(
   ...
 ) {
   .gllvmTMB_validate_diagnostic_fit(object)
-  type <- match.arg(type)
-  scale <- match.arg(scale)
+  allowed_types <- c("randomized_quantile", "simulation_rank")
+  if (length(type) == 1L && is.character(type) && !is.na(type) && nzchar(type)) {
+    if (is.na(pmatch(type, allowed_types, duplicates.ok = FALSE))) {
+      cli::cli_abort(c(
+        "{.arg type} = {.val {type}} is not supported by {.fn residuals} for a {.cls gllvmTMB_multi} fit.",
+        "i" = "This method does not provide ordinary GLM-style residual types ({.val response}, {.val pearson}, {.val deviance}, and similar).",
+        ">" = "Use {.val randomized_quantile} for exact family-CDF randomized-quantile residuals or {.val simulation_rank} for simulation-rank residuals; see {.fn residuals.gllvmTMB_multi}."
+      ))
+    }
+  }
+  type <- .gllvmTMB_diagnostic_choice(type, "type", allowed_types)
+  scale <- .gllvmTMB_diagnostic_choice(scale, "scale", c("normal", "uniform"))
   if (identical(type, "randomized_quantile")) {
     out <- .gllvmTMB_exact_rq_residuals(
       object,
@@ -293,6 +323,10 @@ residuals.gllvmTMB_multi <- function(
   .gllvmTMB_validate_diagnostic_fit(object)
   nsim <- .gllvmTMB_resolve_nsim(nsim, ndraws)
 
+  .gllvmTMB_validate_diagnostic_seed(seed, "draws")
+  .gllvmTMB_validate_condition_on_RE(condition_on_RE)
+  row_meta <- .gllvmTMB_diagnostic_row_metadata(object)
+  keep <- .gllvmTMB_trait_keep(row_meta, trait)
   observed <- as.numeric(object$tmb_data$y)
   simulations <- stats::simulate(
     object,
@@ -314,14 +348,14 @@ residuals.gllvmTMB_multi <- function(
     ))
   }
 
-  row_meta <- .gllvmTMB_diagnostic_row_metadata(object)
-  keep <- .gllvmTMB_trait_keep(row_meta, trait)
-
   out <- list(
     observed = observed[keep],
     simulations = simulations[keep, , drop = FALSE],
     yrep = t(simulations[keep, , drop = FALSE]),
     row_data = row_meta[keep, , drop = FALSE],
+    ## 1 = observed response, 0 = masked (`missing = miss_control(response =
+    ## "include")`); masked cells carry the sentinel y = 0 in `observed`.
+    observed_mask = .gllvmTMB_is_y_observed(object)[keep],
     nsim = nsim,
     seed = seed,
     condition_on_RE = isTRUE(condition_on_RE),
@@ -337,7 +371,10 @@ residuals.gllvmTMB_multi <- function(
   trait = NULL,
   scale = c("normal", "uniform")
 ) {
-  scale <- match.arg(scale)
+  scale <- .gllvmTMB_diagnostic_choice(scale, "scale", c("normal", "uniform"))
+  .gllvmTMB_validate_diagnostic_seed(seed, "exact")
+  row_meta <- .gllvmTMB_diagnostic_row_metadata(object)
+  keep <- .gllvmTMB_trait_keep(row_meta, trait)
   if (!is.null(seed)) {
     if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
       .old_seed <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
@@ -350,8 +387,6 @@ residuals.gllvmTMB_multi <- function(
 
   observed <- as.numeric(object$tmb_data$y)
   eta <- .aghq_conditional_training_eta(object)
-  row_meta <- .gllvmTMB_diagnostic_row_metadata(object)
-  keep <- .gllvmTMB_trait_keep(row_meta, trait)
 
   ## Phase 1 response mask (design 59 sec.4b): a masked row carries the
   ## sentinel y = 0, which is finite and would otherwise yield a meaningless
@@ -579,6 +614,26 @@ residuals.gllvmTMB_multi <- function(
         upper[i] <- stats::pnbinom(y_i, size = size, mu = mu)
       }
       u[i] <- stats::runif(1L, min = lower[i], max = upper[i])
+    } else if (fid %in% c(22L, 23L)) {
+      phi <- phi_beta[tid]
+      delta <- object$tmb_data$tab_delta[tid]
+      if (!is.finite(phi) || phi <= 0) {
+        status[i] <- "missing_phi"
+        next
+      }
+      a <- stats::plogis(eta[i]) * phi
+      b <- stats::plogis(-eta[i]) * phi
+      pi <- if (fid == 23L) object$report$zi[tid] else 0
+      if (y_i == 0) {
+        lower[i] <- 0
+        upper[i] <- pi + (1 - pi) * stats::pbeta(delta, a, b)
+      } else if (y_i == 1) {
+        lower[i] <- pi + (1 - pi) * stats::pbeta(1 - delta, a, b)
+        upper[i] <- 1
+      } else {
+        lower[i] <- upper[i] <- pi + (1 - pi) * stats::pbeta(y_i, a, b)
+      }
+      u[i] <- stats::runif(1L, lower[i], upper[i])
     } else if (fid == 7L) {
       ## Beta, mean-precision parametrisation (src/gllvmTMB.cpp fid == 7):
       ## mu = invlogit(eta), shape1 = mu*phi, shape2 = (1 - mu)*phi. The
@@ -911,7 +966,8 @@ residuals.gllvmTMB_multi <- function(
   condition_on_RE = TRUE,
   scale = c("normal", "uniform")
 ) {
-  scale <- match.arg(scale)
+  scale <- .gllvmTMB_diagnostic_choice(scale, "scale", c("normal", "uniform"))
+  .gllvmTMB_validate_diagnostic_seed(seed, "rank")
   draws <- .gllvmTMB_predictive_draws(
     object,
     nsim = nsim,
@@ -927,7 +983,9 @@ residuals.gllvmTMB_multi <- function(
     } else {
       on.exit(suppressWarnings(rm(".Random.seed", envir = globalenv())), add = TRUE)
     }
-    set.seed(seed + 1L)
+    # Keep the tie-breaking stream distinct without overflowing R integers.
+    tie_seed <- seed[[1L]] + 1
+    set.seed(if (tie_seed > .Machine$integer.max) 0L else tie_seed)
   }
 
   observed <- draws$observed
@@ -1116,15 +1174,24 @@ residuals.gllvmTMB_multi <- function(
   group = NULL,
   stat = c("mean", "median", "zero_fraction")
 ) {
-  stat <- match.arg(stat)
-  group <- if (is.null(group)) "trait" else group
-  if (!group %in% names(draws$row_data)) {
-    cli::cli_abort(c(
-      "{.arg group} must name a column in the diagnostic row metadata.",
-      ">" = "Pass {.arg group} as one of {.val {names(draws$row_data)}}, or leave it NULL to group by trait."
-    ))
-  }
+  stat <- .gllvmTMB_diagnostic_choice(stat, "stat", c("mean", "median", "zero_fraction"))
+  group <- .gllvmTMB_diagnostic_group(group, draws$row_data)
   group_value <- draws$row_data[[group]]
+  ## Masked responses carry the sentinel y = 0 (and an unrelated simulated
+  ## value); they are not data, so leave them out of every grouped statistic.
+  observed_rows <- if (is.null(draws$observed_mask)) {
+    rep(TRUE, length(group_value))
+  } else {
+    draws$observed_mask != 0L
+  }
+  if (!all(observed_rows)) {
+    draws$observed <- draws$observed[observed_rows]
+    draws$simulations <- draws$simulations[observed_rows, , drop = FALSE]
+    group_value <- group_value[observed_rows]
+    if (is.factor(group_value)) {
+      group_value <- droplevels(group_value)
+    }
+  }
   stat_fun <- switch(
     stat,
     mean = function(x) mean(x, na.rm = TRUE),
@@ -1143,7 +1210,10 @@ residuals.gllvmTMB_multi <- function(
     )
   }
   sim_df <- do.call(rbind, sim_rows)
-  split_sim <- split(sim_df$value, sim_df$group)
+  ## split() orders groups as text ("1", "10", "2", ...) while tapply() above
+  ## orders them by the grouping variable; re-index by name so each band stays
+  ## on its own group.
+  split_sim <- split(sim_df$value, sim_df$group)[names(observed)]
   summary_df <- data.frame(
     group = names(observed),
     observed = as.numeric(observed),
@@ -1204,7 +1274,7 @@ residuals.gllvmTMB_multi <- function(
   if (nrow(dat) == 0L) {
     cli::cli_abort(c(
       "{.arg type = \"rootogram\"} requires Poisson, NB1, NB2, zi_poisson, or zi_nbinom2 rows.",
-      "i" = "Use {.arg type = \"rq_qq\"} for exact residual Q-Q checks on other families."
+      ">" = "Use {.arg type = \"rq_qq\"} for exact residual Q-Q checks on other families."
     ))
   }
   caption <- .gllvmTMB_rootogram_caption(dat)
@@ -1226,6 +1296,7 @@ residuals.gllvmTMB_multi <- function(
 }
 
 .gllvmTMB_rootogram_data <- function(draws, max_count = NULL) {
+  .gllvmTMB_validate_max_count(max_count)
   ## fid 17/18 (zi_poisson/zi_nbinom2) added (2026-09-02 review R1): the
   ## rootogram is entirely draws-based (compares OBSERVED vs SIMULATED
   ## counts, both already family-aware -- simulate() draws the mixture
@@ -1246,12 +1317,6 @@ residuals.gllvmTMB_multi <- function(
 
   if (is.null(max_count)) {
     max_count <- .gllvmTMB_auto_rootogram_max_count(observed, simulations)
-  }
-  if (!is.finite(max_count) || max_count < 0 || max_count != floor(max_count)) {
-    cli::cli_abort(c(
-      "{.arg max_count} must be a non-negative integer or NULL.",
-      ">" = "Pass a whole number such as {.code max_count = 10}, or leave it NULL to pick the largest observed count."
-    ))
   }
   max_count <- as.integer(max_count)
   count_levels <- c(
@@ -1487,15 +1552,94 @@ residuals.gllvmTMB_multi <- function(
   )
 }
 
+.gllvmTMB_diagnostic_choice <- function(value, arg, choices) {
+  # match.arg() semantics: NULL or the full default vector give the first choice.
+  tryCatch(
+    match.arg(value, choices),
+    error = function(e) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must be a single supported string.",
+        ">" = "Choose one of {.val {choices}}."
+      ))
+    }
+  )
+}
+
+## `path` says how the seed is used: "exact" calls set.seed(); "draws" goes
+## through simulate(), which leaves an empty seed unused; "rank" also needs
+## seed + 1 for the tie-breaking stream.
+.gllvmTMB_validate_diagnostic_seed <- function(seed, path) {
+  if (is.null(seed) || (path == "draws" && !length(seed))) {
+    return(invisible(TRUE))
+  }
+  first <- tryCatch(
+    suppressWarnings(as.integer(seed))[1L],
+    error = function(e) NA_integer_
+  )
+  if (is.na(first) || (path == "rank" && !is.numeric(seed) && !is.logical(seed))) {
+    cli::cli_abort(c(
+      "{.arg seed} must be NULL or a value that {.fn set.seed} accepts (a number for simulation-rank residuals).",
+      ">" = "Use {.code seed = 1} for reproducible results or leave it NULL."
+    ))
+  }
+  invisible(TRUE)
+}
+
+## simulate() reads `condition_on_RE` with isTRUE(), so refuse only values that
+## ask for TRUE (1, "TRUE", ...) or cannot be read, and would be run as FALSE.
+.gllvmTMB_validate_condition_on_RE <- function(condition_on_RE) {
+  ok <- isTRUE(condition_on_RE) ||
+    all(is.na(condition_on_RE) | as.logical(condition_on_RE) %in% FALSE)
+  if (!ok) {
+    cli::cli_abort(c(
+      "{.arg condition_on_RE} must be TRUE or FALSE.",
+      ">" = "Use TRUE to condition on fitted random effects or FALSE to simulate new ones."
+    ))
+  }
+  invisible(TRUE)
+}
+
+.gllvmTMB_validate_max_count <- function(max_count) {
+  ok <- is.null(max_count) ||
+    ((is.numeric(max_count) || is.logical(max_count)) &&
+      length(max_count) == 1L && is.finite(max_count) && max_count >= 0 &&
+      max_count <= .Machine$integer.max && max_count == floor(max_count))
+  if (!ok) {
+    cli::cli_abort(c(
+      "{.arg max_count} must be a non-negative integer or NULL.",
+      ">" = "Pass a whole number such as {.code max_count = 10}, or leave it NULL to choose the range automatically."
+    ))
+  }
+  invisible(TRUE)
+}
+
+.gllvmTMB_diagnostic_group <- function(group, row_data) {
+  group <- if (is.null(group)) "trait" else group
+  # A factor would index the metadata by its integer code, and a matrix fails
+  # to index it at all, so ask for a plain string.
+  if (!is.character(group) || length(group) != 1L || !is.null(dim(group)) || !group %in% names(row_data)) {
+    cli::cli_abort(c(
+      "{.arg group} must name a column in the diagnostic row metadata.",
+      ">" = "Pass {.arg group} as one of {.val {names(row_data)}}, or leave it NULL to group by trait."
+    ))
+  }
+  group
+}
+
 .gllvmTMB_validate_diagnostic_fit <- function(object) {
-  if (!inherits(object, "gllvmTMB_multi")) {
+  if (missing(object) || !inherits(object, "gllvmTMB_multi") || !is.list(object)) {
     cli::cli_abort(c(
       "{.arg object} must be a {.cls gllvmTMB_multi} fit.",
       ">" = "Fit the model with {.fn gllvmTMB} first and pass the object it returns."
     ))
   }
   required <- c("y", "family_id_vec", "link_id_vec", "trait_id")
-  missing <- setdiff(required, names(object$tmb_data))
+  data <- object[["tmb_data"]]
+  missing <- if (is.list(data)) {
+    required[vapply(required, function(field) is.null(data[[field]]), logical(1))]
+  } else {
+    required
+  }
   if (length(missing) > 0L) {
     cli::cli_abort(c(
       "{.arg object$tmb_data} is missing required field(s): {.val {missing}}.",
@@ -1508,42 +1652,41 @@ residuals.gllvmTMB_multi <- function(
 .gllvmTMB_trait_keep <- function(row_meta, trait = NULL) {
   keep <- rep(TRUE, nrow(row_meta))
   if (!is.null(trait)) {
-    keep <- row_meta$trait %in% as.character(trait)
-    if (!any(keep)) {
+    # Factors and numbers match trait names by their printed value.
+    trait <- as.character(trait)
+    unknown <- setdiff(trait, row_meta$trait)
+    if (!length(trait) || length(unknown)) {
       cli::cli_abort(c(
         "No rows matched the requested {.arg trait} filter.",
+        if (length(unknown)) c("x" = "Unknown trait name(s): {.val {unknown}}."),
         ">" = "Pass trait names from {.val {unique(as.character(row_meta$trait))}}."
       ))
     }
+    keep <- row_meta$trait %in% trait
   }
   keep
 }
 
 .gllvmTMB_resolve_nsim <- function(nsim = NULL, ndraws = NULL) {
-  if (
-    !is.null(nsim) &&
-      !is.null(ndraws) &&
-      !identical(as.integer(nsim), as.integer(ndraws))
-  ) {
-    cli::cli_abort(c(
-      "Specify only one of {.arg nsim} or {.arg ndraws}, or give them the same value.",
-      ">" = "Drop one of them; {.arg ndraws} is an alias for {.arg nsim}."
-    ))
-  }
-  out <- if (!is.null(nsim)) {
-    nsim
-  } else if (!is.null(ndraws)) {
-    ndraws
-  } else {
-    50L
-  }
-  if (length(out) != 1L || is.na(out) || out < 2L || out != as.integer(out)) {
+  out <- nsim %||% ndraws %||% 50L
+  # Coercible counts such as "3" or a 1 x 1 matrix are accepted.
+  if (length(out) != 1L ||
+      !isTRUE(suppressWarnings(!is.na(out) && out >= 2L && out == as.integer(out)))) {
     cli::cli_abort(c(
       "{.arg nsim} / {.arg ndraws} must be a single integer >= 2.",
       ">" = "Pass a whole number of at least 2, for example {.code nsim = 50}."
     ))
   }
-  as.integer(out)
+  out <- as.integer(out)
+  # Compare without truncating `ndraws`, so 2 and 2.5 do not count as equal.
+  if (!is.null(nsim) && !is.null(ndraws) &&
+      !(length(ndraws) == 1L && isTRUE(ndraws == out))) {
+    cli::cli_abort(c(
+      "Specify only one of {.arg nsim} or {.arg ndraws}, or give them the same value.",
+      ">" = "Drop one of them; {.arg ndraws} is an alias for {.arg nsim}."
+    ))
+  }
+  out
 }
 
 .gllvmTMB_sigma_eps_vector <- function(object) {
@@ -1647,7 +1790,9 @@ residuals.gllvmTMB_multi <- function(
     "18" = "zi_nbinom2",
     "19" = "zi_binomial",
     "20" = "ordinal_logit",
-    "21" = "censored_poisson"
+    "21" = "censored_poisson",
+    "22" = "tab",
+    "23" = "zitab"
   )
   out <- unname(labels[as.character(family_id)])
   out[is.na(out)] <- paste0("family_id_", family_id[is.na(out)])

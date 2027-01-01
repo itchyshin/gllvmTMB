@@ -18,7 +18,8 @@ deviation.}
 }
 \value{
 \code{newdata}, in its input row order, with \code{est} on the Gaussian
-identity-link scale and, when requested, \code{se.fit}.
+identity-link scale and, when requested, \code{se.fit}. An \code{est} column
+already in \code{newdata} is replaced, with a message.
 }
 \description{
 Computes a Gaussian response forecast at future occasions of already

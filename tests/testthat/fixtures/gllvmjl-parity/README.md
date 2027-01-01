@@ -68,3 +68,91 @@ covariates act on the zero part too).
 
 To regenerate: `Rscript gen-data-extra.R`, then `julia --project=<env>
 gen-reference-extra.jl <GLLVModels.jl checkout>`. Generated 2026-11-01.
+
+## Third set: extractor twins on a two-level Gaussian fit
+
+Reference values for `tests/testthat/test-gllvmjl-parity-extractors.R`. Same
+approach (the test refits the stored table with gllvmTMB; Julia is not needed to
+run it), but a newer pin: GLLVModels.jl `dc132ec95c90a1172dda90e2f7ba25c885698898`
+(Julia 1.12.6), because `extract_ICC_site`, `extract_residual_split`,
+`extract_residual_cor` and `getResidualCor` were not exported at `aed938e`.
+
+- `data-twolevel-gaussian.csv`: 50 units x 4 replicate observations, 4 traits
+  (`unit`, `obs`, `trait`, `y`), written by `gen-data-extractors.R` (rank 1 plus a
+  trait-specific diagonal at both tiers).
+- `reference-extractors.csv` / `reference-extractors-meta.csv`: written by
+  `gen-reference-extractors.jl` from `fit_twolevel_gaussian(Y, unit; K_B = 1,
+  K_W = 1)`: `extract_ICC_site`, `extract_repeatability`, `extract_residual_split`
+  (`sigma2_d`, `sigma2_e`, `sigma2_total`), and `extract_residual_cor` /
+  `getResidualCor` at `level = :unit` and `:unit_obs`; `communality_B` /
+  `communality_W`; `correlation_B` / `correlation_W`; and `repeatability_wald_ci`
+  (95 percent logit-Wald; estimate, lower, upper, SE on the logit scale), which the
+  R side reads from `extract_repeatability(method = "wald")` (R does not report the
+  logit SE, so that column is only checked to be finite and positive in the
+  fixture test); and `extract_Sigma(part = :total / :shared / :unique)` at both
+  levels (R: `extract_Sigma(fit, level, part)`).
+
+gllvmTMB side: `latent(0 + trait | unit, d = 1, unique = TRUE) + latent(0 + trait |
+obs, d = 1, unique = TRUE)` with `unit = "unit"`, `unit_obs = "obs"`. Bands: 1e-4 on
+logLik and on every extractor value (observed R-Julia differences are a few 1e-6).
+A single-level `fit_gllvm(K = 1)` fit has a rank-1 residual correlation of +-1
+everywhere, which pins nothing, so the extractors are checked on the two-level
+fit. Not covered: non-Gaussian `sigma2_d` (the Julia two-level fit is Gaussian
+only) and `extract_ICC_site` for a single-level `GllvmFit` with `K_W > 0` (the
+tier split is not identified there, see the Julia docstring).
+
+To regenerate: `Rscript gen-data-extractors.R`, then `julia --project=<env>
+gen-reference-extractors.jl <GLLVModels.jl checkout>`. Generated 2026-12-06.
+
+## Communality with the link-implicit residual (non-Gaussian)
+
+Reference values for `tests/testthat/test-gllvmjl-parity-communality-link.R`.
+The test refits the existing `data-poisson.csv` (K = 1, 2) and
+`data-binomial.csv` (K = 1) tables with `latent(0 + trait | site, d = K,
+unique = FALSE)` and compares `extract_communality(fit, level = "unit")`
+(default `link_residual = "auto"`) with GLLVModels.jl `communality(fit, Y)`
+after `fit_gllvm(Y; family = Poisson() / Binomial(), K = K)`. Both define
+c2_t = (Lambda Lambda^T)_tt / ((Lambda Lambda^T)_tt + v_t), with v_t = pi^2/3
+for the logit binomial and log(1 + 1/mu_t) for the Poisson.
+
+- `reference-communality-link.csv`: `case`, `quantity`, `i`, `j`, `value`.
+  Quantities: `loglik`; per trait (`j` = 0) `communality` and `link_residual`
+  (Julia `link_residual(fit, Y)`); and 5 x 5 `Sigma_total` (Julia
+  `sigma_y_site(fit, Y)` = Lambda Lambda^T + diag(link residual), R
+  `extract_Sigma(part = "total")$Sigma`) and `correlation` (Julia
+  `correlation(fit, Y)`, R `extract_Sigma()$R` and `extract_correlations()`).
+- `reference-communality-link-meta.csv`: per case, the GLLVModels.jl fit type,
+  its `converged` flag and log-likelihood.
+- `gen-reference-communality-link.jl`: writes both files; refuses to run unless
+  the GLLVModels.jl checkout is clean and at the pinned commit.
+
+Pinned GLLVModels.jl commit: `dc132ec95c90a1172dda90e2f7ba25c885698898`
+(Julia 1.12.6). Generated 2026-12-07 on Totoro. Binomial K = 2 and nbinom2 are
+left out (see the test file header).
+
+The test also refits `gamma_K1` (Gamma with a log link) and `beta_K1` (Beta
+with a logit link) from `data-cl-gamma.csv` and `data-cl-beta.csv`. Both tables
+are written in long format (`site`, `trait`, `y`) by
+`gen-data-communality-link.R` and fitted with `K = 1` and `unique = FALSE`.
+The pinned Julia commit has no fit-level `communality(fit, Y)` or
+`link_residual(fit, Y)` methods for `GammaGroupedFit` or `BetaGroupedFit`, so
+`gen-reference-communality-link.jl` assembles the references from the public
+scalar `link_residual(family, link, mu_t, dispersion_t)` and the fitted `Lambda`.
+Only these two cases have `dispersion` rows in `reference-communality-link.csv`:
+one per trait (`j = 0`), storing Gamma shape or Beta precision for comparison
+with R's `fit$report$phi_gamma` or `fit$report$phi_beta`, respectively.
+`gen-data-communality-link.R` uses the GLLVModels.jl scorecard recipe and seeds
+(`gamma` seed 142, `beta` seed 141; GLLVModels.jl #1649).
+
+The test also refits `ordinal_probit_K1`, `ordinal_logit_K1` and `student_K1`
+from `data-cl-ordinal_probit.csv`, `data-cl-ordinal_logit.csv` and
+`data-cl-student.csv` (same generator; scorecard seeds 151, 152 and 144,
+n = 200). Julia fits are `fit_ordinal_gllvm_pertrait(Y; K = 1, link)` (native
+`communality`, `link_residual`, `sigma_y_site`, `correlation`) and
+`fit_gllvm(Y; family = StudentTFamily(4.0), K = 1, disp_group = :species)`,
+matching R `ordinal_probit()`, `ordinal_logit()` (with the scorecard's
+tightened `nlminb` setting) and `student(df = 4)`. `StudentTFit` has
+`link_residual(fit, Y)` but no `communality` / `sigma_y_site` / `correlation`
+method at the pinned commit, so its rows are assembled from
+`link_residual(fit, Y)` and the fitted `Lambda`. The Student-t `dispersion`
+rows hold the per-trait scale, compared with R's `fit$report$sigma_student`.

@@ -169,6 +169,12 @@ ridge_path <- function(
   ## of one clear, immediate abort.
   unit <- .gllvmTMB_resolve_unit_staged(unit, data)
 
+  ## Resolve `weights = column` from `data` before nested gllvmTMB/screen paths.
+  mc <- match.call(expand.dots = FALSE)
+  if (!is.null(mc$weights)) {
+    weights <- .gllvmTMB_eval_weights_call_arg(mc, data, parent.frame())
+  }
+
   prep <- .screen_prepare_formula_data(
     formula = formula,
     data = data,
@@ -195,18 +201,21 @@ ridge_path <- function(
     control_i$loading_ridge_explicit <- TRUE
 
     fit <- tryCatch(
-      suppressWarnings(gllvmTMB(
+      ## Inject the evaluated weights: gllvmTMB() looks the expression up in
+      ## `data` first, so the bare symbol could pick up a column named
+      ## "weights" instead.
+      suppressWarnings(rlang::inject(gllvmTMB(
         formula,
         data = data,
         family = family,
         unit = unit,
         trait = trait,
-        weights = weights,
+        weights = !!weights,
         missing = missing,
         control = control_i,
         estimator = "ml",
         ...
-      )),
+      ))),
       error = function(e) e
     )
 

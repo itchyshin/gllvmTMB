@@ -117,11 +117,11 @@
       i = "Build a constraint with {.fn confirmatory_lambda} or {.fn suggest_lambda_constraint} and refit."
     ))
 
-  if (!is.numeric(conf_level) || length(conf_level) != 1L ||
+  if (!is.numeric(conf_level) || length(conf_level) != 1L || !is.finite(conf_level) ||
       conf_level <= 0 || conf_level >= 1)
     cli::cli_abort("{.code conf_level} must be a single number in (0, 1).")
 
-  if (!is.numeric(nsim) || length(nsim) != 1L || nsim < 1)
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1)
     cli::cli_abort("{.code nsim} must be a single positive integer.")
   nsim <- as.integer(nsim)
 
@@ -144,14 +144,6 @@
   est    <- as.numeric(Lambda)
   pinned <- as.logical(!is.na(M_user))
 
-  ## ---- Simulate response vectors (reuse the parametric simulator) ----
-  .gllvmTMB_local_seed(seed)
-  Y_sim <- simulate(fit, nsim = nsim)
-  if (!is.matrix(Y_sim) || ncol(Y_sim) != nsim)
-    cli::cli_abort(
-      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix."
-    )
-
   ## ---- Refit machinery: same approach as bootstrap_Sigma() ----
   response <- .bootstrap_response_setup(fit)
   formula <- response$formula
@@ -173,6 +165,14 @@
     lambda_constraint = fit$lambda_constraint
   )
   aux <- aux[!vapply(aux, is.null, logical(1))]
+
+  ## ---- Simulate response vectors (reuse the parametric simulator) ----
+  .gllvmTMB_local_seed(seed)
+  Y_sim <- simulate(fit, nsim = nsim)
+  if (!is.matrix(Y_sim) || ncol(Y_sim) != nsim)
+    cli::cli_abort(
+      "Internal: {.fn simulate.gllvmTMB_multi} did not return an n x nsim matrix."
+    )
 
   ## Allocate a (T * d) x nsim matrix of aligned bootstrap entries.
   boot_entries <- matrix(NA_real_, nrow = n_traits * d, ncol = nsim)

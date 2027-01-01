@@ -63,12 +63,15 @@ fit_lv_factor_runtime <- function(data = make_lv_factor_runtime_data()) {
     unit = "unit",
     trait = "trait",
     # The runtime recovery gate checks the gradient as well as the objective.
-    # Use explicit BFGS with tighter objective stopping for this recovery test.
+    # On Fedora R-devel, BFGS can stop at reltol = 1e-12 before
+    # the balanced fixture meets the gradient bound. Ubuntu CI also stopped
+    # above that bound at reltol = 1e-13. Use tighter objective convergence
+    # and restart BFGS once to polish the fit.
     # Tighter nlminb stopping reported false convergence on the rare-level fit.
     # The 3e-3 gradient bound and all recovery thresholds remain unchanged.
     control = gllvmTMBcontrol(
-      se = FALSE, optimizer = "optim",
-      optArgs = list(method = "BFGS", control = list(reltol = 1e-12, maxit = 2000L))
+      se = FALSE, optimizer = "optim", optimizer_passes = 2L,
+      optArgs = list(method = "BFGS", control = list(reltol = 1e-15, maxit = 2000L))
     )
   ))
 }
@@ -140,6 +143,21 @@ test_that("latent lv factor predictors fit and recover B_lv", {
   expect_lt(max(abs(fit$tmb_obj$gr(fit$opt$par))), 3e-3)
   expect_lv_factor_runtime_reports(fit, truth)
   expect_lv_factor_runtime_recovery(fit, truth, b_tol = 0.18)
+
+  sm <- summary(fit)
+  effects <- sm$lv_effects$trait_effect
+  B <- matrix(effects$estimate, nrow = fit$n_traits)
+  baseline <- unname(sm$lv_effects$trait_intercept)
+  fixed_mean <- as.numeric(fit$X_fix %*% sm$fixef$Estimate)
+  lv_mean <- fit$tmb_data$X_lv_B %*% t(B)
+  trait_idx <- as.integer(fit$data[[fit$trait_col]])
+  unit_idx <- match(fit$data[[fit$unit_col]], fit$lv$unit_names)
+  expect_false(anyNA(unit_idx))
+  expect_equal(baseline[trait_idx] + lv_mean[cbind(unit_idx, trait_idx)],
+               fixed_mean + rowSums(
+                 fit$report$U_lv_mean_B[unit_idx, , drop = FALSE] *
+                   fit$report$Lambda_B[trait_idx, , drop = FALSE]
+               ))
 
   total <- extract_ordination(fit, level = "unit", component = "total")
   innovation <- extract_ordination(

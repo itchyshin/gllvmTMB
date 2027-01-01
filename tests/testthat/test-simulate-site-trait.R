@@ -335,3 +335,35 @@ test_that("simulate_site_trait(): 1.5k rows build quickly (#1581)", {
   expect_gt(nrow(s$data), 1000)
   expect_lt(el, 0.15)
 })
+
+test_that("simulate_site_trait(): zero spatial variance adds no noise (#2129)", {
+  s <- simulate_site_trait(
+    n_sites = 2, n_species = 1, n_traits = 1, n_predictors = 0,
+    alpha = 0, sigma2_eps = 0, spatial_range = 1, sigma2_spa = 0, seed = 1
+  )
+  expect_identical(s$data$value, c(0, 0))
+})
+
+test_that("simulate_site_trait(): a zero spatial variance leaves other draws alone (#2129)", {
+  sim <- function(sigma2_spa) {
+    simulate_site_trait(
+      n_sites = 6, n_species = 3, n_traits = 2, spatial_range = 0.5,
+      sigma2_spa = sigma2_spa, seed = 4
+    )$data
+  }
+  zero_first <- sim(c(0, 1))
+  both <- sim(c(1, 1))
+  keep <- both$trait == "trait_2"
+  expect_identical(zero_first$value[keep], both$value[keep])
+  ## Only the spatial effect, one value per site, differs for trait_1.
+  shift <- (both$value - zero_first$value)[!keep]
+  site <- both$site[!keep]
+  expect_equal(shift, unname(tapply(shift, site, mean)[site]), ignore_attr = TRUE)
+  expect_true(any(abs(shift) > 0.01))
+})
+
+test_that("simulate_site_trait(): a design with no rows names the argument (#2131)", {
+  expect_error(simulate_site_trait(n_sites = 0), "n_sites.*at least 1")
+  expect_error(simulate_site_trait(n_species = 0), "n_species.*at least 1")
+  expect_error(simulate_site_trait(n_traits = 0), "n_traits.*at least 1")
+})

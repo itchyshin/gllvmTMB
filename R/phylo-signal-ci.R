@@ -5,7 +5,8 @@
 ## provides the profile path. The three CI methods together (profile +
 ## wald + bootstrap) complete Lane 1 / A3 of Phase B-INF (Design 58).
 ##
-## Policy (mirrors `profile_ci_phylo_signal`):
+## Policy. (`profile_ci_phylo_signal()` has its own rule: an exact profile for
+## a lone phylo_indep() + indep(), this Wald interval otherwise.)
 ##
 ## * 2-component case -- `use$phylo_diag && use$diag_species &&
 ##   !use$rr_B && !use$diag_B`: H^2 is a closed-form ratio of two
@@ -16,10 +17,9 @@
 ##
 ## * Richer cases (3+ components, or `unique` at unit-tier instead of
 ##   species cluster): H^2 = sigma2_phy / V_eta is a nonlinear function
-##   of multiple fixed parameters. Wald path builds a numerical Jacobian
-##   d H^2 / d theta_fixed at the MLE (perturbing each fixed-parameter
-##   index by `eps` and recomputing the per-trait variance components
-##   from `obj$report(par_plus)`), then SE^2 = J * cov.fixed * J'.
+##   of multiple fixed parameters. Wald path builds the Jacobian
+##   d H^2 / d theta_fixed at the MLE by the chain rule through the
+##   reported loadings and SDs, then SE^2 = J * cov.fixed * J'.
 ##   Symmetric Wald on the H^2 scale, clipped to [0, 1] for sanity.
 ##
 ## Bootstrap: parametric simulate-refit (re-using the same machinery
@@ -58,14 +58,15 @@
       "i" = "Refit with {.code phylo_latent()}."
     ))
   }
+  .phylo_signal_warn_omitted_terms(fit)
   invisible(TRUE)
 }
 
-## ---- Numerical Jacobian of per-trait H^2 -----------------------------------
+## ---- Jacobian of per-trait H^2 ---------------------------------------------
 ## Used by the richer-cases Wald path. We compute H^2_t from a parameter
 ## vector `par` by calling `obj$report(par)` and reading off the variance
-## components, then perturb each fixed parameter index by `eps` and form
-## the finite-difference column.
+## components. Its derivative is the exact chain rule through those
+## components; only their own derivatives come from perturbed reports.
 ##
 ## H^2_t = Sigma_phy_diag[t] / V_eta_t
 ## V_eta_t = Sigma_phy_diag[t] + Sigma_non_shared_diag[t] +
@@ -160,6 +161,36 @@
   H2
 }
 
+## Exact chain rule for H^2 = P / (P + N): with dP and dN the derivatives of the
+## phylogenetic and non-phylogenetic variances along one parameter,
+##   dH^2 = (N dP - P dN) / (P + N)^2.
+## P and N are sums of squares of the reported loadings and SDs (the same
+## components as `.phylo_signal_H2_from_report()`), so each reported entry x
+## with derivative dx adds x^2 to the variance and 2 x dx to its derivative.
+## A loading of zero therefore contributes exactly zero (#2137).
+#' @keywords internal
+#' @noRd
+.phylo_signal_dH2 <- function(rep_list, drep_list, T, unit_is_cluster) {
+  sum_products <- function(keys, other) {
+    total <- rep(0, T)
+    for (key in keys) {
+      if (!is.null(rep_list[[key]])) {
+        total <- total +
+          rowSums(as.matrix(rep_list[[key]]) * as.matrix(other[[key]]))
+      }
+    }
+    total
+  }
+  phy <- c("Lambda_phy", "sd_phy_diag")
+  non <- c(if (unit_is_cluster) c("Lambda_B", "sd_B"), "sd_q")
+  P <- sum_products(phy, rep_list)
+  N <- sum_products(non, rep_list)
+  dP <- 2 * sum_products(phy, drep_list)
+  dN <- 2 * sum_products(non, drep_list)
+  V <- P + N
+  ifelse(V > 0, (N / V) * (dP / V) - (P / V) * (dN / V), NA_real_)
+}
+
 #' @keywords internal
 #' @noRd
 .phylo_signal_jacobian <- function(fit, T, eps = 1e-6) {
@@ -173,15 +204,37 @@
   H2_base <- .phylo_signal_H2_from_report(rep_base, T = T, unit_is_cluster = uic)
   n_par <- length(fixed_idx)
   J <- matrix(0, T, n_par)
+  ## The reported loadings are linear in the parameters and the SDs are
+  ## exp(parameter), so a central difference of these entries is accurate at
+  ## any scale. H^2 itself is never differenced.
+  keys <- intersect(
+    c("Lambda_phy", "sd_phy_diag", "Lambda_B", "sd_B", "sd_q"),
+    names(rep_base)
+  )
+  report_at <- function(p, step) {
+    par_step <- par_best
+    par_step[fixed_idx[p]] <- par_step[fixed_idx[p]] + step
+    tryCatch(obj$report(par_step), error = function(e) NULL)
+  }
   for (p in seq_len(n_par)) {
-    par_plus <- par_best
-    par_plus[fixed_idx[p]] <- par_plus[fixed_idx[p]] + eps
-    rep_plus <- tryCatch(obj$report(par_plus), error = function(e) NULL)
-    if (is.null(rep_plus)) {
+    rep_plus <- report_at(p, eps)
+    rep_minus <- report_at(p, -eps)
+    ## Neither step could be evaluated: the derivative is unknown, so mark the
+    ## column NA (the Wald variance becomes NA and the interval is withheld)
+    ## instead of treating it as zero.
+    if (is.null(rep_plus) && is.null(rep_minus)) {
+      J[, p] <- NA_real_
       next
     }
-    H2_plus <- .phylo_signal_H2_from_report(rep_plus, T = T, unit_is_cluster = uic)
-    J[, p] <- (H2_plus - H2_base) / eps
+    ## One report unavailable: use the one-sided difference.
+    width <- if (is.null(rep_plus) || is.null(rep_minus)) eps else 2 * eps
+    rep_high <- rep_plus %||% rep_base
+    rep_low <- rep_minus %||% rep_base
+    drep <- lapply(
+      stats::setNames(keys, keys),
+      function(key) (rep_high[[key]] - rep_low[[key]]) / width
+    )
+    J[, p] <- .phylo_signal_dH2(rep_base, drep, T = T, unit_is_cluster = uic)
   }
   list(H2 = H2_base, J = J)
 }
@@ -190,8 +243,8 @@
 
 #' Wald (delta-method) CI for per-trait phylogenetic signal H^2
 #'
-#' Companion to [profile_ci_phylo_signal()]. Mirrors the same
-#' 2-component-vs-richer-case policy:
+#' Companion to [profile_ci_phylo_signal()], which returns this interval
+#' for every model it cannot profile. Two cases:
 #'
 #' * 2-component (`phylo_diag` + `diag_species`, no species-level
 #'   latent or additional diagonal-Psi term at the unit tier): closed-form delta-method on
@@ -201,7 +254,7 @@
 #'
 #' * Richer cases (3+ components, a compatibility-routed diagonal
 #'   phylogenetic component, or species-level diagonal Psi at the unit tier with
-#'   `unit == species`): numerical Jacobian of H^2 on the
+#'   `unit == species`): chain-rule Jacobian of H^2 on the
 #'   fixed-parameter scale, then symmetric Wald on the logit-H^2 scale
 #'   (with delta-method SE on logit) and back-transform via [plogis()].
 #'   At H^2 near 0 or 1 the logit blows up; the path falls back to
@@ -221,6 +274,9 @@
 #' @noRd
 .phylo_signal_wald_ci <- function(fit, trait_idx = NULL, level = 0.95) {
   .phylo_signal_check_has_phy(fit)
+  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
+  .confint_require_sdreport(fit, "wald", caller = "extract_phylo_signal",
+                            route = "bootstrap")
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport")) {
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
@@ -233,9 +289,6 @@
       "Fit's {.code sd_report$cov.fixed} is missing; cannot compute Wald CI."
     )
   }
-  ## #1379: all-non-finite covariance is an error; pdHess = FALSE a warning.
-  .confint_require_sdreport(fit, "wald", caller = "extract_phylo_signal",
-                            route = "bootstrap")
   .wald_warn_nonpd_hessian(fit, "phylogenetic-signal")
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)
@@ -246,8 +299,15 @@
   zcrit <- stats::qnorm(1 - alpha / 2)
 
   ## Decide branch: simple 2-component (mirror profile_ci_phylo_signal).
+  ## phylo_diag is only populated when phylo_unique is paired with
+  ## phylo_latent (fit-multi.R reroutes a lone phylo_unique to phylo_rr),
+  ## so Sigma_phy also carries Lambda_phy Lambda_phy^T. The 2-component
+  ## lincomb log_sd_phy_diag - theta_diag_species ignores that shared
+  ## block, so it is valid only without phylo_rr; otherwise use the
+  ## numeric-Jacobian path, which uses the full H^2 from the report.
   has_simple_2comp <-
     isTRUE(fit$use$phylo_diag) &&
+    !isTRUE(fit$use$phylo_rr) &&
     isTRUE(fit$use$diag_species) &&
     !isTRUE(fit$use$rr_B) &&
     !isTRUE(fit$use$diag_B)
@@ -418,10 +478,10 @@
 ) {
   .temporal_assert_no_iid_inference(fit, ".phylo_signal_bootstrap_ci")
   .phylo_signal_check_has_phy(fit)
-  if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) {
     cli::cli_abort("{.arg level} must be a scalar in (0, 1); got {level}.")
   }
-  if (!is.numeric(nsim) || nsim < 1L) {
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1L) {
     cli::cli_abort("{.arg nsim} must be a positive integer; got {nsim}.")
   }
   nsim <- as.integer(nsim)

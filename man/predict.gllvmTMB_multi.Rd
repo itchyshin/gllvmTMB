@@ -41,6 +41,20 @@ a map or any effort-free comparison, set the offset variable to zero in
 offset is re-evaluated against \code{newdata}, so this is exact rather than
 an approximation.
 
+For \code{\link[=ordinal_probit]{ordinal_probit()}} / \code{\link[=ordinal_logit]{ordinal_logit()}} traits \code{"response"} is the
+\strong{expected category} \eqn{E[k] = \sum_k k \cdot P(\mathrm{category}\ k
+\mid \eta, \tau)} on the 1 to K scale, computed from the fitted
+cutpoints (see \code{\link[=extract_cutpoints]{extract_cutpoints()}}), not a probability. This holds
+with and without \code{newdata}, and \code{se.fit} is the delta-method standard
+error of that expected category.
+
+For a \code{\link[=multinomial]{multinomial()}} trait the output has a \code{category} column.
+\code{"response"} gives one row per category of each observation, with the
+category probability; \code{"link"} gives one row per non-baseline category,
+with its logit against the baseline. In a family list, each row of the
+other traits is returned once, on the scale of its own family, with
+\code{category = NA}; for \code{"response"} these rows come first.
+
 On a mixed-family fit the returned \code{est} column mixes scales by design
 (expected counts beside probabilities). The fit's family/source column
 is returned alongside it so each row's scale is identifiable.}
@@ -61,7 +75,9 @@ random effects are being re-added, \code{predict()} stops and asks for
 that column or for \code{re_form = ~0}. A missing species column is not
 an unseen level: if \code{newdata} omits the fitted species column while
 phylogenetic random effects are being re-added, \code{predict()} stops and
-asks for that column or for \code{re_form = ~0}.
+asks for that column or for \code{re_form = ~0}. The same rule applies to
+the fitted \code{cluster2} column when \code{diag_cluster2} would be re-added
+(#1788).
 
 For AGHQ fits, conditional predictions use the latent modes at the
 fitted parameters. They are not averages over latent-score uncertainty.
@@ -96,14 +112,16 @@ fits, fits without an active \code{mi()} missing-covariate model, and fits with
 unit likelihood weights. A non-unit weighted objective has no certified
 prediction-standard-error route.}
 
-\item{...}{Unused. An argument passed here is ignored with a warning; in
-particular \code{re.form} (use \code{re_form}) and \code{se_fit} (use \code{se.fit}).}
+\item{...}{Additional arguments are ignored with a warning, except
+\code{re.form} which is accepted as an alias of \code{re_form} (lme4 / glmmTMB
+spelling); supplying both is an error. Near-miss \code{se_fit} (use \code{se.fit}) is warned and ignored.}
 }
 \value{
 A data frame with the original row identifiers plus an \code{est}
 column on the requested link or response scale, and (if
 \code{se.fit = TRUE}) an \code{se.fit} column carrying the conditional
-delta-method standard error described above.
+delta-method standard error described above. An \code{est} column already in
+\code{newdata} is replaced, with a message.
 }
 \description{
 Returns the linear predictor or inverse-link response at each observation

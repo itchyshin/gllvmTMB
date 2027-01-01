@@ -33,7 +33,8 @@ a bayesplot/brms-style alias; supply only one.}
 
 \item{seed}{Optional RNG seed.}
 
-\item{trait}{Optional character vector of trait names to keep.}
+\item{trait}{Optional vector of trait names to keep. Factors and numbers are
+matched by their printed value. Every entry must name a trait of the fit.}
 
 \item{group}{Row-metadata column used by \code{"stat_grouped"}. Default is
 \code{"trait"}.}
@@ -46,9 +47,11 @@ a simulation-based fallback.}
 
 \item{condition_on_RE}{Logical. Passed to \code{\link[=simulate.gllvmTMB_multi]{simulate.gllvmTMB_multi()}} for
 simulation-based checks. The default \code{TRUE} checks the fitted response
-distribution conditional on fitted random-effect modes.}
+distribution conditional on fitted random-effect modes. \code{NULL} and \code{NA}
+act as \code{FALSE}. Not read by exact randomized-quantile residuals.}
 
-\item{max_count}{Optional upper count shown separately in \code{"rootogram"}.
+\item{max_count}{Optional upper count shown separately in \code{"rootogram"};
+the other plot types do not read it.
 Counts larger than this value are pooled into a final \code{">max_count"}
 bin. Default \code{NULL} chooses a bounded automatic display range and pools
 larger counts so that a single extreme simulated draw cannot create a
@@ -73,8 +76,8 @@ without reverse-engineering ggplot layers.
 Scope: fitted-model predictive plots and residual Q-Q/rootogram helpers
 for \code{gllvmTMB_multi} fits, with exact randomized-quantile residuals for
 Gaussian, binomial, Poisson, lognormal, Gamma, NB2, Beta, betabinomial,
-Student-t, zero-truncated Poisson, zero-truncated NB2, NB1, and
-ordinal-probit rows, plus a simulation-rank fallback. These are
+Student-t, zero-truncated Poisson, zero-truncated NB2, NB1,
+ordinal-probit, TAB, and ZITAB rows, plus a simulation-rank fallback. These are
 diagnostic displays, not formal uniformity, dispersion,
 interval-calibration, or Bayesian posterior-predictive tests. Exact
 residual support for tweedie, the delta/hurdle families, and multinomial

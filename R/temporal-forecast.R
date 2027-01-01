@@ -19,7 +19,8 @@
 #' @param se.fit Return the fitted-parameter conditional predictive standard
 #'   deviation.
 #' @return `newdata`, in its input row order, with `est` on the Gaussian
-#'   identity-link scale and, when requested, `se.fit`.
+#'   identity-link scale and, when requested, `se.fit`. An `est` column
+#'   already in `newdata` is replaced, with a message.
 #' @examples
 #' d <- expand.grid(series = c("a", "b"), occasion = 1:3,
 #'   trait = c("t1", "t2", "t3"), KEEP.OUT.ATTRS = FALSE)
@@ -119,23 +120,28 @@ forecast_temporal <- function(object, newdata, se.fit = FALSE) {
   }
   residual <- object$data[[response_col]] - eta_fixed_observed
 
-  observed_covariance <- .temporal_forecast_covariance(object, object$data)
-  future_covariance <- .temporal_forecast_covariance(object, nd)
-  cross_covariance <- .temporal_forecast_covariance(object, object$data, nd)
+  observed_covariance <- .temporal_forecast_covariance(object, object$data, add_obs_noise = TRUE)
+  future_covariance <- .temporal_forecast_covariance(object, nd, add_obs_noise = TRUE)
+  cross_covariance <- .temporal_forecast_covariance(object, object$data, nd, add_obs_noise = FALSE)
   chol_observed <- tryCatch(chol(observed_covariance), error = function(e) NULL)
   if (is.null(chol_observed)) .temporal_abort("The fitted temporal response covariance was not positive definite for forecasting.")
   solved <- backsolve(chol_observed, forwardsolve(t(chol_observed), cbind(residual, cross_covariance)))
-  estimate <- as.numeric(eta_fixed_new + crossprod(cross_covariance, solved[, 1L]))
-  out <- data.frame(nd, est = estimate, check.names = FALSE)
+  estimate <- as.numeric(eta_fixed_new + crossprod(cross_covariance, solved[, 1L, drop = FALSE]))
+  out <- data.frame(
+    .gllvmTMB_drop_newdata_est(nd), est = estimate, check.names = FALSE
+  )
   if (isTRUE(se.fit)) {
-    variance <- diag(future_covariance - crossprod(cross_covariance, solved[, -1L, drop = FALSE]))
+    conditional_covariance <- future_covariance -
+      crossprod(cross_covariance, solved[, -1L, drop = FALSE])
+    variance <- diag(conditional_covariance)
     if (any(variance < -1e-8)) .temporal_abort("The temporal forecast produced a negative conditional variance.")
     out$se.fit <- sqrt(pmax(variance, 0))
   }
   out
 }
 
-.temporal_forecast_covariance <- function(object, left, right = left) {
+.temporal_forecast_covariance <- function(object, left, right = left,
+                                          add_obs_noise = identical(left, right)) {
   par <- object$tmb_obj$env$parList(object$opt$par)
   trait_levels <- levels(object$data[[object$trait_col]])
   left_trait <- match(as.character(left[[object$trait_col]]), trait_levels)
@@ -158,7 +164,15 @@ forecast_temporal <- function(object, newdata, se.fit = FALSE) {
     if (isTRUE(object$temporal$unique)) diag(covariance) <- diag(covariance) + exp(2 * par$theta_temporal_diag)
     covariance
   }
-  out <- correlation * trait_covariance[left_trait, right_trait]
-  if (identical(left, right)) diag(out) <- diag(out) + as.numeric(object$report$sigma_eps)^2
+  out <- correlation * trait_covariance[left_trait, right_trait, drop = FALSE]
+  if (add_obs_noise) {
+    sigma_eps <- as.numeric(object$report$sigma_eps)
+    noise <- if (length(sigma_eps) == 1L) {
+      rep(sigma_eps^2, length(left_trait))
+    } else {
+      sigma_eps[left_trait]^2
+    }
+    diag(out) <- diag(out) + noise
+  }
   out
 }

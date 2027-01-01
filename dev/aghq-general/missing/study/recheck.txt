@@ -1,0 +1,8 @@
+100 r10 M1 -0.0028 [-0.0057, 0.0000] M2 -0.0004 [-0.0031, 0.0023] M3 1.053 M4 0 MET | AGHQ closer than Laplace 59/100; bias against the truth: b -0.009, b_lap -0.018, v -0.009, v_lap +0.012
+100 r30 M1 -0.0123 [-0.0186, -0.0061] M2 -0.0051 [-0.0106, 0.0004] M3 1.301 M4 0 MET | AGHQ closer than Laplace 59/100; bias against the truth: b -0.019, b_lap -0.028, v +0.001, v_lap +0.020
+100 dep M1 -0.0114 [-0.0205, -0.0023] M2 -0.0091 [-0.0172, -0.0011] M3 1.405 M4 0 MET | AGHQ closer than Laplace 58/100; bias against the truth: b -0.018, b_lap -0.029, v -0.009, v_lap +0.010
+300 r10 M1 0.0013 [-0.0003, 0.0029] M2 0.0003 [-0.0011, 0.0018] M3 1.058 M4 0 MET | AGHQ closer than Laplace 65/100; bias against the truth: b -0.002, b_lap -0.012, v -0.006, v_lap +0.014
+300 r30 M1 -0.0007 [-0.0044, 0.0030] M2 0.0004 [-0.0028, 0.0036] M3 1.251 M4 0 MET | AGHQ closer than Laplace 64/100; bias against the truth: b -0.004, b_lap -0.014, v -0.002, v_lap +0.017
+300 dep M1 -0.0035 [-0.0085, 0.0015] M2 0.0002 [-0.0045, 0.0049] M3 1.375 M4 0 MET | AGHQ closer than Laplace 56/100; bias against the truth: b -0.007, b_lap -0.020, v +0.003, v_lap +0.023
+M5 searched 400 largest nll minus best 7.200924301287159e-10 misses 0 failed starts 0
+ALL MET

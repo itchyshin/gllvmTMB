@@ -33,8 +33,9 @@ covariance-structure grouping column is used when available.}
 \item{trait}{Trait column for long data. Wide \code{\link[=traits]{traits()}} calls create
 this column internally.}
 
-\item{weights}{Optional weights vector, with the same binomial trial-count
-semantics as \code{\link[=gllvmTMB]{gllvmTMB()}} for long-format binomial fits.}
+\item{weights}{Optional weights vector, or an expression evaluated in
+\code{data}, with the same binomial trial-count semantics as \code{\link[=gllvmTMB]{gllvmTMB()}} for
+long-format binomial fits.}
 
 \item{missing}{Missing-data control; defaults to \code{\link[=miss_control]{miss_control()}}.}
 

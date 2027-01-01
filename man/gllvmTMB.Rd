@@ -34,7 +34,16 @@ gllvmTMB(
   species = NULL,
   estimator = c("ml", "mspl"),
   column_data = NULL,
-  known_sigma_eps = NULL
+  known_sigma_eps = NULL,
+  rank_candidates = NULL,
+  rank_criterion = NULL,
+  rank_folds = NULL,
+  max_candidates = NULL,
+  nb1_restarts = FALSE,
+  count_restarts = FALSE,
+  gaussian_restarts = FALSE,
+  site_groups = NULL,
+  delta_restarts = FALSE
 )
 }
 \arguments{
@@ -125,7 +134,8 @@ column does \strong{not} match a phylogenetic
 correlation, the slot still functions as a regular crossed/nested
 third grouping (e.g. \code{cluster = "population"} for 3-level
 personality data, \code{cluster = "study"} for multi-study
-meta-analysis). Default \code{NULL}, which resolves to \code{"species"}. For
+meta-analysis). An ordinary term on this grouping can only be
+\code{indep()}; \code{\link[=latent]{latent()}} and \code{\link[=dep]{dep()}} there stop with an error. Default \code{NULL}, which resolves to \code{"species"}. For
 datasets with no third grouping the column may be absent from \code{data}
 entirely (with or without passing \code{cluster}); the engine will
 synthesise a placeholder. When \code{cluster} is omitted and one
@@ -135,6 +145,13 @@ used so \code{K} is checked against it. A named \code{unit} argument is used eve
 when it is not written first, as in \code{kernel_indep(K = K, unit = g)}.
 An explicit \code{cluster} is unchanged,
 including the replicated kernel example that passes \code{cluster = "site"}.
+For \code{phylo_latent()}, \code{phylo_unique()}, \code{phylo_scalar()}, \code{phylo_indep()},
+and \code{phylo_dep()} with \code{cluster} omitted, the column on the right of a
+bar is used when it is in \code{data}, as in
+\code{phylo_latent(0 + trait | taxon, tree = tree)} or
+\code{phylo_unique(1 + x | taxon, vcv = V)}. That matches an explicit
+\code{cluster = "taxon"}. \verb{kernel_*()} and \verb{animal_*()} bar forms are slopes
+and do not adopt \code{cluster}.
 If supplied but no covariance keyword uses
 that column, \code{\link[=gllvmTMB]{gllvmTMB()}} warns; omit the argument or use the column in
 the intended covariance keyword.
@@ -173,7 +190,7 @@ column matches).}
 \code{\link[=ordinal_probit]{ordinal_probit()}} and \code{\link[=ordinal_logit]{ordinal_logit()}} (the gllvmTMB-native ordinal
 threshold families with sigma_d fixed exactly -- 1 for probit,
 pi^2/3 for logit; no delta-method approximation),
-\code{lognormal()} (log link), \code{Gamma(link = "log")},
+\code{lognormal()} (log link), \code{Gamma(link = "log")}, \code{exponential()} (log link),
 \code{nbinom2()} (NB2 negative binomial; log link),
 \code{nbinom1()} (NB1 negative binomial; log link),
 \code{tweedie()} (compound Poisson-Gamma; log link),
@@ -207,16 +224,27 @@ positive integer responses (y >= 1). The delta families fit one
 log-dispersion of the \emph{positive} component per trait
 (sigma_lognormal or phi_gamma).}
 
-\item{weights}{Optional numeric vector of length \code{nrow(data)}. Family-
-conditional semantics (lme4 / glmmTMB convention):
+\item{weights}{Optional numeric vector of length \code{nrow(data)}, or an
+expression evaluated in \code{data} (for example \code{weights = wt} when \code{wt} is a
+column). A column of \code{data} takes precedence over a variable of the same
+name in the calling environment. Family-conditional semantics
+(glmmTMB convention):
 \itemize{
 \item For \strong{non-binomial} families, \code{weights} is interpreted as per-
 observation likelihood multipliers — each row's log-likelihood
 contribution is multiplied by \code{weights[i]}. This matches the
-\code{weights} argument of \code{lme4::lmer()}, \code{glmmTMB::glmmTMB()} and
-\code{stats::glm()}. Use this for relative-abundance weighting
-(\code{sqrt(p_si)}), inverse-variance weighting (\code{1 / var_i} for
-heteroscedastic Gaussian fits), or to down-weight outliers.
+\code{weights} argument of \code{glmmTMB::glmmTMB()}. Use this for
+relative-abundance weighting (\code{sqrt(p_si)}) or to down-weight
+outliers.
+These are not precision weights: do not pass \code{1 / var_i} to handle
+unequal Gaussian residual variances. For Gaussian rows without
+latent or random terms, \code{sigma_eps^2} is the weighted mean of the
+squared residuals, \code{sum(w * r^2) / sum(w)}, not the residual
+variance of an observation with weight 1.
+With any latent or random term, the overall scale of the weights
+changes the estimated loadings and variances, because the weights
+multiply the data term but not the random-effect term. Scale the
+weights to mean 1.
 Must be non-negative and finite; \code{weights[i] = 0} zeroes that
 row's contribution to the joint NLL.
 Non-unit likelihood weights define a weighted estimating objective,
@@ -313,7 +341,8 @@ map to \code{unit} and \code{unit_obs} respectively. Not supported by
 
 \item{Xcoef_fixed}{Optional named numeric vector of fixed-effect
 coefficient constraints. Names must match the expanded fixed-effect
-design columns (\code{fit$X_fix_names}); values must currently be \code{0},
+design columns (\code{fit$X_fix_names}), and each must match only one column;
+values must currently be \code{0},
 pinning those coefficients exactly at structural zero. Use this when a
 predictor is meaningful for some responses but should be fixed at zero
 for others. Native TMB fits use a parameter map; admitted
@@ -396,7 +425,9 @@ changes the default ML fit.}
 must have the same name as \code{trait} and exactly match the response columns.
 Joined fields are available to fixed effects but cannot be coefficient
 bases, grouping columns, or covariance sources. In wide input, key this
-table by the synthetic column name \code{trait} and omit the \code{trait} argument.}
+table by the synthetic column name \code{trait} and omit the \code{trait} argument.
+A main effect of such a field needs \verb{0 +}, as in
+\code{traits(...) ~ 0 + pathway}, because trait intercepts already contain it.}
 
 \item{known_sigma_eps}{Optional known observation-error standard deviation.
 Supply one finite nonnegative number when the same error standard deviation
@@ -421,12 +452,59 @@ components can be estimated precisely; initial known-truth fits show
 substantial component error. Recovery remains incomplete and intervals
 have not been calibrated. Mixed-family models are not supported with this
 argument.}
+
+\item{rank_candidates}{Optional named list of candidate rank vectors for a
+wide \code{traits()} formula. Use the source names documented in \code{\link[=select_lv]{select_lv()}}.
+The full grid is compared and omitted sources keep their formula ranks.}
+
+\item{rank_criterion}{Required with \code{rank_candidates}. Choose \code{"aic"},
+\code{"bic"}, \code{"bic_sites"}, or \code{"blocked_cv"}. The returned fit stores the comparison in
+\code{fit$select_lv}. An unsuccessful grid raises an error with its comparison
+in the \code{rank_selection} field.}
+
+\item{rank_folds}{Required with \code{rank_criterion = "blocked_cv"}. Supply one
+fold label per input row, with all measurements of a group in one fold.
+See \code{\link[=select_lv]{select_lv()}} for supported models and the held-block score.}
+
+\item{max_candidates}{Maximum candidate grid size. Automatic structured and
+positional searches default to 100 candidates.}
+
+\item{nb1_restarts}{For supported NB1 blocked CV rank selection, use the
+training-only optimizer restart policy described in \code{\link[=select_lv]{select_lv()}}.
+If \code{d = "auto"} generates a wider grid, use \code{rank_candidates} to
+supply ranks zero or one for both kernel terms.}
+
+\item{count_restarts}{Enable bounded training-only restarts for supported
+masked, repeated NB1 and zero-inflated NB2 blocked-CV rank comparisons.
+For NB1, the restart applies to the joint rank-one candidate on two
+named kernels. For zero-inflated NB2, use a rank-one relationship
+kernel and a rank-zero ordinary group effect on the same grouping.
+Inspect the restart attempts alongside the fold scores. An ineligible
+required fold withholds the selected fit.}
+
+\item{gaussian_restarts}{Enable bounded training-only restarts for
+supported two-kernel Gaussian blocked-CV rank comparisons. See \code{\link[=select_lv]{select_lv()}}.}
+
+\item{site_groups}{Site labels for crossed-kernel rank selection with
+\code{rank_criterion = "bic_sites"}. Supply one label per input row.}
+
+\item{delta_restarts}{Enable one bounded training-only restart for the
+rank-one phylogenetic, rank-zero ordinary candidate of a masked delta
+Gamma blocked-CV comparison. Off by default. Each training fold keeps the
+native fit and adds two fits started from the lower-rank training fits. The
+attempt with the highest eligible training likelihood is used. The result
+records every attempt in \code{restart_attempts}. It cannot be combined with
+\code{count_restarts}, \code{nb1_restarts} or \code{gaussian_restarts}. See \code{\link[=select_lv]{select_lv()}}.}
 }
 \value{
 A \code{gllvmTMB} object. Every native fit, with or without
 covariance-structure terms in the formula, has class
 \code{c("gllvmTMB_multi", "gllvmTMB")}. \code{integration = "va"} returns class
 \code{c("gllvmTMB_va", "gllvmTMB")} instead.
+Rank selection with \code{\link[=hurdle_poisson]{hurdle_poisson()}}, \code{\link[=hurdle_nbinom2]{hurdle_nbinom2()}} or \code{\link[=delta_beta]{delta_beta()}} returns a
+dedicated hurdle fit with the occurrence estimates and native
+fit for the positive responses. The \code{\link[=delta_beta]{delta_beta()}} result exposes
+the native Beta model in \code{positive_fit}.
 S3 methods are registered on the \strong{subclasses}, not on bare
 \code{gllvmTMB}: for a multi-trait fit (\code{gllvmTMB_multi}), \code{tidy()},
 \code{predict()}, \code{summary()}, \code{confint()} and \code{logLik()} are available, and
@@ -496,13 +574,10 @@ variance, no cross-trait covariance.
 is free with \eqn{T(T+1)/2} parameters via a Cholesky factor.
 }
 
-The five Gaussian long-format response-column slope helpers are \code{\link[=slope]{slope()}},
-\code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}}.
-Their RHS is the resolved response-column factor, so they are not extra
-grid modes. Plus \code{\link[=meta_V]{meta_V()}} (known-V meta-analytic; \code{\link[=meta_known_V]{meta_known_V()}} is a
-deprecated alias), and the engine-internal \code{propto()} /
-\code{equalto()} covstructs (used by the canonical keywords above; not
-typically called directly). See the
+\code{\link[=meta_V]{meta_V()}} (known-V meta-analytic; \code{\link[=meta_known_V]{meta_known_V()}} is a deprecated alias)
+and the engine-internal \code{propto()} / \code{equalto()} covstructs (used by the
+canonical keywords above; not typically called directly) are not grid modes.
+See the
 \href{https://itchyshin.github.io/gllvmTMB/articles/api-keyword-grid.html}{formula keyword grid article}
 for a one-paragraph tour of each cell.
 
@@ -516,6 +591,31 @@ estimated strength; and \code{\link[=spatial_coef]{spatial_coef()}} uses one lab
 mesh with \code{rho = 1}. All five support Gaussian point models in long and
 \code{traits(...)} wide form. Non-Gaussian coefficient models, spatial IID
 mixtures, and interval inference remain unavailable.
+
+The older helpers \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}},
+\code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}} still work. With the response-column
+factor on the right side, as in \code{slope(x | trait)}, they fit slopes only, to
+Gaussian long-format data; there, new code uses the coefficient helpers.
+With another grouping column on the right side, \code{\link[=phylo_slope]{phylo_slope()}} and
+\code{\link[=animal_slope]{animal_slope()}} also take non-Gaussian and \code{traits(...)} wide data.
+
+With a single ordinary \code{\link[=latent]{latent()}} term, \code{d = "auto"} calls \code{\link[=select_lv]{select_lv()}}
+to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses
+BIC with the number of observed units and returns the selected fit.
+It stops with an error when the ranks were fitted by different methods,
+or, with the default \code{bic_sites} criterion, with a ridge. Both are common
+with binary responses under the default settings. \code{\link[=select_lv]{select_lv()}} explains
+what you can do.
+Inspect its comparison in \code{fit$select_lv}. Intervals are conditional
+on the selected rank. This workflow is exploratory.
+\code{rank_criterion} can also override BIC for ordinary or structured automatic fits.
+With \code{rank_candidates}, a wide \code{traits()} formula can compare several
+covariance ranks with an explicit criterion. Give each
+\code{d = "auto"} term a candidate vector and set fixed ranks in the formula.
+For AIC and BIC, a warning names the candidates that could not be
+compared and why; see \code{\link[=select_lv]{select_lv()}}.
+For blocked cross-validation, pass \code{rank_criterion = "blocked_cv"} and
+\code{rank_folds}. The comparison in \code{fit$select_lv} includes the fold scores.
 
 \code{gllvmTMB()} parses the glmmTMB-style formula, converts wide
 \code{\link[=traits]{traits()}} input to the same internal stacked-trait representation as
@@ -787,8 +887,8 @@ if (requireNamespace("tidyr", quietly = TRUE)) {
 # Exact zero observation error with two named dense kernels.
 # Here the simulated covariance is entirely represented by the two kernel
 # tiers, each with a shared loading and trait-specific Psi variances.
-set.seed(19)
-n_kernel <- 12L
+set.seed(7)
+n_kernel <- 30L
 unit_id <- paste0("u", seq_len(n_kernel))
 K_phy <- 0.65 ^ abs(outer(seq_len(n_kernel), seq_len(n_kernel), "-"))
 K_tip <- diag(n_kernel)

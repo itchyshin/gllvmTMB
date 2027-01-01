@@ -85,38 +85,35 @@ test_that(".aghq_engine_label() says Laplace for absent, NULL or unused aghq", {
   expect_equal(.aghq_engine_label(list(aghq = list(used = NA))), "Laplace")
 })
 
-test_that(".aghq_engine_label() builds the AGHQ label from k and the parsed node count", {
-  expect_equal(.aghq_engine_label(list(aghq = list(used = TRUE))), "AGHQ")
+test_that(".aghq_engine_label() builds the AGHQ label from k, the route and the ridge", {
+  expect_equal(.aghq_engine_label(list(aghq = list(used = TRUE))), "AGHQ (loadings only)")
   expect_equal(
     .aghq_engine_label(list(aghq = list(used = TRUE, k = 5L))),
-    "AGHQ (k = 5)"
+    "AGHQ (k = 5, loadings only)"
   )
   expect_equal(
     .aghq_engine_label(list(aghq = .ahp_aghq(5L, 5L))),
-    "AGHQ (k = 5, 5 nodes)"
+    "AGHQ (k = 5, loadings only)"
+  )
+  ## The node count no longer enters the label; the route and ridge do.
+  expect_equal(
+    .aghq_engine_label(list(aghq = list(used = TRUE, k = 9L, route = "nested"))),
+    "AGHQ (k = 9, free unique variances)"
   )
   expect_equal(
-    .aghq_engine_label(list(aghq = .ahp_aghq(3L, 9L))),
-    "AGHQ (k = 3, 9 nodes)"
+    .aghq_engine_label(list(aghq = list(used = TRUE, k = 9L, route = "poisson_rank1",
+                                        ridge_tau = 2))),
+    "AGHQ (k = 9, free unique variances, ridge tau = 2)"
   )
-  ## A missing k drops the whole detail even when a node count is parseable.
+  ## A fit stored before `route` existed is read from its nested flags.
+  expect_equal(
+    .aghq_engine_label(list(aghq = list(used = TRUE, k = 9L, nested_poisson = TRUE))),
+    "AGHQ (k = 9, free unique variances)"
+  )
+  ## A missing k drops the k part.
   expect_equal(
     .aghq_engine_label(list(aghq = list(used = TRUE, k = NA_integer_, reason = "9 nodes"))),
-    "AGHQ"
-  )
-  ## A reason with no node clause falls back to the k-only label.
-  expect_equal(
-    .aghq_engine_label(list(aghq = list(used = TRUE, k = 7L, reason = "no clause here"))),
-    "AGHQ (k = 7)"
-  )
-})
-
-test_that(".aghq_engine_label() always writes 'nodes', even for one node", {
-  ## Cosmetic, suspected wart: the sprintf has no singular form, so a
-  ## one-node fit reads "1 nodes". Pinned as the code produces it.
-  expect_equal(
-    .aghq_engine_label(list(aghq = list(used = TRUE, k = 3L, reason = "d = 2, k = 3, 1 node"))),
-    "AGHQ (k = 3, 1 nodes)"
+    "AGHQ (loadings only)"
   )
 })
 
@@ -147,7 +144,7 @@ test_that(".aghq_check_engine_consistency() warns on a Laplace/AGHQ mix, then on
   objs <- list(.ahp_mock(), .ahp_mock(aghq = .ahp_aghq(5L, 5L)))
   expect_warning(
     res <- .aghq_check_engine_consistency(objs),
-    "different integration engines: Laplace, AGHQ \\(k = 5, 5 nodes\\)"
+    "different integration engines: Laplace, AGHQ \\(k = 5, loadings only\\)"
   )
   expect_null(res)
   ## .frequency = "once": the second identical clash is silent.

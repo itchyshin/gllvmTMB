@@ -103,7 +103,10 @@ Upper triangle = between-unit correlations (\code{level = "unit"}),
 lower triangle = within-unit correlations (\code{level = "unit_obs"}),
 diagonal = 1. Falls back to whichever level is present if the
 other tier is absent. Optional \code{boot} intervals are carried in the
-plot data when supplied.}
+plot data when supplied.
+If the link residual is not defined for any
+trait, as in most \code{isdm_sources()} fits, the plot shows
+latent-scale correlations and says so.}
 \item{\code{"correlation_ellipse"}}{Ellipse matrix of trait correlations.
 Ellipse direction and eccentricity encode the sign and strength of
 the correlation. This is the Figure-3-style alternative to the tile
@@ -111,7 +114,8 @@ heatmap. Optional \code{boot} intervals mark correlations whose interval
 does not cross zero with black borders and stars. These bootstrap
 intervals are recovery-grade, and their coverage properties are not
 yet established: read a marked cell as "the interval excludes zero
-at the fitted point", not as a calibrated significance test.}
+at the fitted point", not as a calibrated significance test.
+Falls back to the latent scale as \code{"correlation"} does.}
 \item{\code{"loadings"}}{Tile heatmap of \code{Lambda_B} (and \code{Lambda_W} if
 present), faceted by level. Rows = traits, columns = factors.
 Pinned cells (from \code{lambda_constraint}) are drawn with a heavy

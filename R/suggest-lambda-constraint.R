@@ -76,11 +76,12 @@
 #'       entry to 0, i.e. `M[i, j] = 0` for `j > i`. Removes the
 #'       rotational ambiguity completely. Pins `K(K-1)/2` entries.}
 #'     \item{`"pin_top_one"`}{Single-anchor convention: `M[1, 1] = 1`,
-#'       rest `NA`. Opt-in only, and not a scale choice: the latent axes
-#'       already have unit variance, so the `+1` is an extra restriction
-#'       that removes a free parameter and can bias the other loadings and
-#'       unique variances (a worse log-likelihood that no check flags,
-#'       #1585). It also does NOT remove rotational ambiguity.}
+#'       rest `NA`. Opt-in only; emits a warning when chosen. A `+1` anchor
+#'       is an extra restriction, not a scale choice: the latent axes already
+#'       have unit variance, so pinning a loading at 1 removes a free
+#'       parameter and can bias the other loadings and unique variances (a
+#'       worse log-likelihood that no check flags). It also does NOT remove
+#'       rotational ambiguity.}
 #'     \item{`"none"`}{All-`NA` matrix -- no pins. Useful if you plan to
 #'       rotate the fitted loadings after fitting instead.}
 #'   }
@@ -119,7 +120,11 @@
 #'   \describe{
 #'     \item{`constraint`}{A `T x K` matrix with `NA` in free entries and
 #'       0 (or 1, for `"pin_top_one"`) in pinned entries. Has trait names
-#'       as rownames and `"f1", ..., "fK"` as colnames.}
+#'       as rownames and `"f1", ..., "fK"` as colnames. For
+#'       `"varimax_threshold"` and `"wald_retention"` the columns keep the
+#'       varimax axis order. [gllvmTMB()] holds entries above the diagonal at
+#'       0, so a warning names any trait left with no estimable loading and,
+#'       when one exists, a column order that keeps every loading estimable.}
 #'     \item{`convention`}{The chosen convention.}
 #'     \item{`d`}{The number of factors `K`.}
 #'     \item{`n_pins`}{Number of pinned entries.}
@@ -354,6 +359,11 @@ suggest_lambda_constraint <- function(
       )
     }
   } else if (convention == "pin_top_one") {
+    cli::cli_warn(c(
+      "{.code convention = \"pin_top_one\"} pins {.code M[1, 1] = 1}, which adds an extra restriction rather than setting a scale.",
+      "i" = "Latent axes in {.fn gllvmTMB} already have unit variance, so a {.code +1} anchor removes a free parameter and can bias the other loadings and unique variances.",
+      ">" = "Use {.code convention = \"lower_triangular\"} (the default) or {.code \"none\"} unless you intentionally want that restriction."
+    ))
     M[1L, 1L] <- 1
     n_pins <- 1L
     note <- paste0(
@@ -517,8 +527,9 @@ suggest_lambda_constraint <- function(
         M_test <- matrix(NA_real_, n_traits, K)
         M_test[i, j] <- 0
         lc_test <- stats::setNames(list(M_test), arg_canon)
+        ## The baseline fit has already warned about exact copies of rows.
         fit_test <- try(
-          gllvmTMB(
+          .gllvmTMB_no_copy_warning(gllvmTMB(
             formula = full_formula,
             data = fit$data,
             family = fit$family_input,
@@ -537,8 +548,9 @@ suggest_lambda_constraint <- function(
               fit$cluster_col
             },
             lambda_constraint = lc_test,
+            control = .gllvmTMB_match_starts(gllvmTMBcontrol(), fit),
             silent = TRUE
-          ),
+          )),
           silent = TRUE
         )
         if (
@@ -576,6 +588,30 @@ suggest_lambda_constraint <- function(
       "No pins. Returned matrix is all NA. Use this if you intend to ",
       "rotate the fitted Lambda after fitting (e.g. varimax)."
     )
+  }
+
+  ## The varimax conventions pin in the rotated frame, but gllvmTMB() applies
+  ## the matrix to its lower-triangular loadings, where a free entry above the
+  ## diagonal is held at 0. A trait whose only free entries sit there gets no
+  ## shared loading at all (#1585).
+  if (convention %in% c("varimax_threshold", "wald_retention") && K > 1L) {
+    lost <- .lambda_unestimable_rows(M)
+    if (length(lost) > 0L) {
+      lost_lab <- .lambda_row_labels(M, lost)
+      ord <- .lambda_engine_frame_order(M)
+      fixed <- !identical(ord, seq_len(K)) &&
+        length(.lambda_unestimable_rows(M[, ord, drop = FALSE])) == 0L
+      fix_cmd <- paste0("constraint[, c(", paste(ord, collapse = ", "), ")]")
+      cli::cli_warn(c(
+        "The suggested constraint leaves {.val {lost_lab}} with no estimated loading in {.fn gllvmTMB}.",
+        "x" = "{cli::qty(length(lost))}Every entry on or below the diagonal of {?this row/these rows} is pinned at 0, and the free entries sit above the diagonal, where the lower-triangular loadings are fixed at 0.",
+        if (fixed) {
+          c(">" = "Pass {.code {fix_cmd}} instead: the order of rotated axes carries no meaning, and this order keeps every loading estimable.")
+        } else {
+          c(">" = "{cli::qty(length(lost))}Reorder the traits so {?this trait/these traits} {?is/are} not among the first rows, or use {.code convention = \"lower_triangular\"}.")
+        }
+      ))
+    }
   }
 
   ## `level` has been normalised to the internal slot name (`B`/`W`).

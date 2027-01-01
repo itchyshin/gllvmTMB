@@ -47,13 +47,28 @@ test_that("a runaway fit warns by default, and the warning is actionable", {
   skip_on_cran()
   d <- .rw_cell()
   .rw_reset()
+  ## Record the warnings and check the runaway text on the fit that is certain
+  ## to raise it. With the default control this cell is refitted with AGHQ
+  ## (#1389) and can converge with no warning at all, so checks made only on
+  ## that fit can be skipped.
+  caught <- character()
   expect_warning(
-    fit <- gllvmTMB::gllvmTMB(
-      d$fml, data = d$df, family = stats::binomial(),
-      ## this cell is also Laplace-optimistic (#1389); keep that warning out
-      control = gllvmTMB::gllvmTMBcontrol(laplace_warn_thresh = FALSE)),
+    fit <- withCallingHandlers(
+      gllvmTMB::gllvmTMB(
+        d$fml, data = d$df, family = stats::binomial(),
+        ## this cell is also Laplace-optimistic (#1389); keep that warning out
+        control = gllvmTMB::gllvmTMBcontrol(laplace_warn_thresh = FALSE)),
+      warning = function(w) {
+        caught <<- c(caught, conditionMessage(w))
+      }
+    ),
     "runaway trait loading"
   )
+  runaway <- caught[grepl("runaway trait loading", caught, fixed = TRUE)]
+  expect_length(runaway, 1L)
+  expect_match(runaway, "loading_ridge")  # 2026-09-02: message now names loading_ridge, not aghq_ridge, by design
+  expect_match(runaway, "MAP|penalised")  # says the remedy changes the estimand
+  expect_match(runaway, "warn_runaway")   # says how to silence it
   ## the warning must carry the remedy AND its cost, not just an alarm
   .rw_reset()
   w <- tryCatch({

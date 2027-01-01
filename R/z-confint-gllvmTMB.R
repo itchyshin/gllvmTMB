@@ -9,11 +9,16 @@
 ##                                          (R/profile-ci.R)
 ##   method = "wald"                    -- Wald CI from sd_report
 ##   method = "bootstrap"               -- parametric bootstrap via
-##                                          bootstrap_Sigma()
+##                                          bootstrap_Sigma() for Sigma
+##                                          matrices and the derived targets
+##                                          that implement it. Fixed effects
+##                                          and direct variance/dispersion
+##                                          parameters refuse (#2073).
 ##
 ## Main parameter-class dispatch paths:
 ##   parm = "Sigma_unit" | "Sigma_unit_obs" |
-##          "Sigma_cluster" | "Sigma_cluster2" | "sigma_phy"
+##          "Sigma_cluster" | "Sigma_cluster2" | "sigma_phy" |
+##          "Sigma_kernel"
 ##        (legacy aliases: "Sigma_B", "Sigma_W")
 ##                                                      -> bootstrap or profile
 ##   parm = "Lambda" | "Lambda:i,j"              -> loading_ci/loading_profile
@@ -22,7 +27,92 @@
 ##          "proportion:*"                       -> derived-summary helpers
 ##   parm = character/integer/missing            -> Wald / profile on
 ##                                                   fixed effects + var
-##                                                   components
+##                                                   components.
+##                                                   method = "bootstrap"
+##                                                   aborts (#2073).
+
+## Why a profile limit is `NA`, one bullet per reason. `status` has one row per
+## interval and columns `lower` and `upper` holding the `.profile_bounds()`
+## status of each side; `missing_low` / `missing_high` mark the `NA` limits.
+.confint_profile_na_reasons <- function(terms, status, missing_low, missing_high) {
+  reason_of <- function(x) {
+    x[is.na(x) | !x %in% c("asymptotic", "below_fit", "truncated")] <- "failed"
+    x
+  }
+  reason <- c(reason_of(status$lower)[missing_low], reason_of(status$upper)[missing_high])
+  term <- c(terms[missing_low], terms[missing_high])
+  text <- c(
+    asymptotic = "the profile likelihood is flat on that side. The data do not bound the parameter in that direction, so there is no limit to report.",
+    below_fit = "the profile reached a lower objective than the fitted model, so the cutoff measured from the fit has no meaning. Usually the parameter is not identified separately from another one (the likelihood is flat along a ridge), or the fit stopped at a local optimum.",
+    truncated = "the search stopped while the profile was still below the cutoff.",
+    failed = "the profile could not be computed."
+  )
+  out <- character(0)
+  for (r in intersect(names(text), reason)) {
+    who <- unique(term[reason == r])
+    ## Braces in a term name must not be read as cli markup later on.
+    who <- gsub("}", "}}", gsub("{", "{{", who, fixed = TRUE), fixed = TRUE)
+    out <- c(out, paste0(paste0("\"", who, "\"", collapse = ", "), ": ", text[[r]]))
+  }
+  stats::setNames(out, rep("i", length(out)))
+}
+
+.confint_warn_unbounded <- function(out, profile_status = NULL) {
+  if (is.null(out) || (!is.matrix(out) && !is.data.frame(out))) {
+    return(out)
+  }
+  mat <- as.matrix(out)
+  if (ncol(mat) < 2L || nrow(mat) < 1L) {
+    return(mat)
+  }
+  low <- mat[, 1L, drop = TRUE]
+  high <- mat[, 2L, drop = TRUE]
+  low[is.infinite(low) & low < 0] <- NA_real_
+  high[is.infinite(high) & high > 0] <- NA_real_
+  mat[, 1L] <- low
+  mat[, 2L] <- high
+  unbounded <- is.na(low) | is.na(high)
+  if (any(unbounded, na.rm = TRUE)) {
+    terms <- rownames(mat)
+    bad <- if (length(terms) == nrow(mat)) {
+      terms[unbounded]
+    } else {
+      seq_along(low)[unbounded]
+    }
+    ## A profile interval knows why each limit is missing: say it, and say
+    ## what a Wald interval does and does not show (refs #1924).
+    if (is.data.frame(profile_status) && nrow(profile_status) == nrow(mat)) {
+      n_missing <- sum(is.na(low)) + sum(is.na(high))
+      reasons <- .confint_profile_na_reasons(
+        if (length(terms) == nrow(mat)) terms else as.character(seq_along(low)),
+        profile_status, is.na(low), is.na(high)
+      )
+      cli::cli_warn(c(
+        "{.fn confint} could not find {n_missing} profile limit{?s} for {cli::qty(length(bad))}term{?s} {.val {bad}}; {cli::qty(n_missing)}{?it is/they are} {.code NA}.",
+        reasons,
+        "!" = "{.code confint(fit, method = \"wald\")} gives limits from the curvature at the estimate only. They stay finite on a flat or irregular likelihood, so they do not show that the parameter is well determined.",
+        ">" = "Inspect {.fn check_gllvmTMB}. If the model can be simplified, refit and profile again."
+      ), class = "gllvmTMB_confint_unbounded")
+      return(mat)
+    }
+    cli::cli_warn(c(
+      "{.fn confint} returned unbounded or missing interval limits for {?term/ terms} {.val {bad}}.",
+      "i" = "This often reflects an unidentified or boundary parameter, or a profile likelihood that did not bracket the cutoff within the search range.",
+      ">" = "Do not treat these as calibrated Wald limits; inspect {.fn check_gllvmTMB} and {.fn tidy} before reporting inference."
+    ), class = "gllvmTMB_confint_unbounded")
+  }
+  mat
+}
+
+.confint_finalize_matrix <- function(out, level, profile_status = NULL) {
+  mat <- as.matrix(out)
+  rownames(mat) <- rownames(out)
+  colnames(mat) <- c(
+    sprintf("%.1f %%", 100 * (1 - level) / 2),
+    sprintf("%.1f %%", 100 * (1 + level) / 2)
+  )
+  .confint_warn_unbounded(mat, profile_status)
+}
 
 ## Internal helper: accepted sigma-type parm tokens.
 .sigma_parm_tokens <- function() {
@@ -33,7 +123,8 @@
     "Sigma_cluster2",
     "Sigma_B",
     "Sigma_W",
-    "sigma_phy"
+    "sigma_phy",
+    "Sigma_kernel"
   )
 }
 
@@ -132,6 +223,13 @@
   isTRUE(object$use[[flag]])
 }
 
+## User-facing label for the reduced-rank term on one Sigma tier. The engine
+## fits dep() as a full-rank latent(), flagged per tier (`dep_B`, `dep_W`).
+.sigma_rr_tier_label <- function(object, info) {
+  dep_flag <- sub("^rr_", "dep_", info$rr_flag)
+  if (isTRUE(object$use[[dep_flag]])) "dep" else "latent"
+}
+
 ## Internal helper: log-SD parameter block for a diagonal sigma tier.
 .sigma_info_diag_param <- function(info) {
   if (!is.null(info$diag_param)) {
@@ -159,6 +257,16 @@
     is.character(parm) &&
     length(parm) == 1L &&
     parm %in% .sigma_parm_tokens()
+}
+
+.is_kernel_derived_parm <- function(parm) {
+  !missing(parm) &&
+    is.character(parm) &&
+    length(parm) == 1L &&
+    parm %in% c(
+      "Sigma_shared_kernel", "Psi_kernel", "Psi_sd_kernel",
+      "Gamma_kernel", "C_HP"
+    )
 }
 
 ## Internal helper (Stage 2 of profile-CI unified framework, 2026-05-27):
@@ -203,8 +311,8 @@
         i = "Expected {.code \"Lambda:i,j\"} or {.code \"Lambda:i,j;k,l\"}; each pair must have two integers separated by a comma."
       ))
     }
-    i <- suppressWarnings(as.integer(trimws(parts[1L])))
-    k <- suppressWarnings(as.integer(trimws(parts[2L])))
+    i <- .confint_whole_index(parts[1L])
+    k <- .confint_whole_index(parts[2L])
     if (anyNA(c(i, k))) {
       cli::cli_abort(c(
         "Could not parse {.val {parm}} as a {.code Lambda} parm token.",
@@ -542,7 +650,7 @@
         i = "Bracketed index list is empty."
       ))
     }
-    ix <- suppressWarnings(as.integer(parts))
+    ix <- .confint_whole_index(parts)
     if (anyNA(ix)) {
       cli::cli_abort(c(
         "Could not parse {.val {parm}} as a {.code {prefix}} parm token.",
@@ -717,8 +825,8 @@
         i = "Each pair must have two integers separated by a comma; got {.val {p}}."
       ))
     }
-    i <- suppressWarnings(as.integer(bits[1L]))
-    j <- suppressWarnings(as.integer(bits[2L]))
+    i <- .confint_whole_index(bits[1L])
+    j <- .confint_whole_index(bits[2L])
     if (anyNA(c(i, j))) {
       cli::cli_abort(c(
         "Could not parse {.val {parm}} as a {.code rho} parm token.",
@@ -766,7 +874,10 @@
 ## -definite Hessian), which still surfaces as bare `NaN`. That is a separate
 ## defect, recorded rather than silently folded in.
 .confint_require_sdreport <- function(object, method, caller = "confint",
-                                      route = "profile") {
+                                      route = "profile",
+                                      call = rlang::call2(caller)) {
+  ## `call` heads the error: name the function the user knows, not this
+  ## internal helper (#1580).
   if (identical(method, "profile")) {
     return(invisible(NULL))
   }
@@ -804,7 +915,7 @@
         "i" = "This is a property of the fit -- {.fn standard_errors} will not
                help, because the numbers were already computed.",
         ">" = next_step
-      ), class = "gllvmTMB_confint_nonfinite_se")
+      ), class = "gllvmTMB_confint_nonfinite_se", call = call)
     }
     return(invisible(NULL))
   }
@@ -816,7 +927,12 @@
   no_se_msg <- c(
     "{.fn {caller}} needs standard errors, and this fit has none.",
     "x" = "This fit has no {.field sd_report}: {reason}",
-    ">" = "Compute them without refitting: {.code fit <- standard_errors(fit)}"
+    ">" = if (.gllvmTMB_standard_errors_refused(object)) {
+      paste0("Standard errors cannot be computed for this fit.",
+             .gllvmTMB_no_standard_errors_advice(object))
+    } else {
+      "Compute them without refitting: {.code fit <- standard_errors(fit)}"
+    }
   )
   if (offer_route) {
     no_se_msg <- c(
@@ -824,7 +940,8 @@
       "i" = paste0("Or use ", route_md, ", which does not need them.")
     )
   }
-  cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport")
+  cli::cli_abort(no_se_msg, class = "gllvmTMB_confint_no_sdreport",
+                 call = call)
 }
 
 ## #1379: a finite covariance from a Hessian that is not positive-definite is
@@ -840,6 +957,35 @@
         "i" = "Diagnose with {.run gllvmTMB_diagnose(fit)}, or use a bootstrap interval ({.code method = \"bootstrap\"})."
       ),
       class = "gllvmTMB_wald_nonpd_hessian"
+    )
+  }
+  invisible(NULL)
+}
+
+## #2013: the fixed-effect Wald readers (summary(), vcov(), confint()) withhold
+## the numbers, as tidy() does, instead of returning them with a warning.
+## Wald intervals for other direct parameters do the same (#1944).
+.fixef_warn_nonpd_hessian <- function(what = "fixed-effect") {
+  cli::cli_warn(
+    c(
+      "The Hessian is not positive-definite ({.code pdHess = FALSE}); {what} Wald standard errors, covariances and intervals are returned as {.code NA}.",
+      "i" = "Diagnose with {.run gllvmTMB_diagnose(fit)}, or use {.code confint(fit, method = \"profile\")}, which does not use the Hessian."
+    ),
+    class = "gllvmTMB_wald_nonpd_hessian"
+  )
+  invisible(NULL)
+}
+
+## #1944: profile limits do not use the Hessian, so they are kept, but a fit
+## without a positive-definite Hessian should be checked first.
+.profile_warn_nonpd_hessian <- function(object) {
+  if (isFALSE(object$sd_report$pdHess)) {
+    cli::cli_warn(
+      c(
+        "The Hessian is not positive-definite ({.code pdHess = FALSE}). Profile limits do not use the Hessian and are returned, but the fit itself may be unreliable.",
+        "i" = "Check the fit with {.run gllvmTMB_diagnose(fit)}."
+      ),
+      class = "gllvmTMB_profile_nonpd_hessian"
     )
   }
   invisible(NULL)
@@ -1339,8 +1485,14 @@
       ">" = "If the fit object has been serialised, refit before calling {.fn confint}."
     ))
   }
+  .profile_warn_nonpd_hessian(object)
   lower <- numeric(nrow(chosen))
   upper <- numeric(nrow(chosen))
+  status <- data.frame(
+    lower = rep(NA_character_, nrow(chosen)),
+    upper = rep(NA_character_, nrow(chosen)),
+    stringsAsFactors = FALSE
+  )
   for (i in seq_len(nrow(chosen))) {
     row <- chosen[i, ]
     tf <- row$transformation
@@ -1364,17 +1516,15 @@
     )
     extra <- list(...)
     args <- utils::modifyList(args, extra[!names(extra) %in% names(args)])
-    res <- do.call(tmbprofile_wrapper, args)
+    prof <- .profile_with_bound_status(do.call(tmbprofile_wrapper, args))
+    res <- prof$value
     lower[i] <- unname(res["lower"])
     upper[i] <- unname(res["upper"])
+    status[i, ] <- prof$status
   }
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
-  colnames(out) <- c(
-    sprintf("%.1f %%", 100 * (1 - level) / 2),
-    sprintf("%.1f %%", 100 * (1 + level) / 2)
-  )
-  out
+  .confint_finalize_matrix(out, level, profile_status = status)
 }
 
 ## Internal helper (P1a 2026-05-15 follow-up; for coverage_study()
@@ -1393,6 +1543,14 @@
       "Wald CIs for {length(derived_pointers)} derived target{?s} ({.val {derived_pointers}}) are not produced by {.fn confint}.",
       "i" = "Use the matching {.fn extract_*} extractor with {.code method = \"wald\"} instead."
     ))
+  }
+  ## Withhold every direct target, as vcov() does for the fixed effects
+  ## (#2013, #1944): they all read the same covariance matrix.
+  withheld <- !is.null(.gllvmTMB_wald_unusable_reason(object))
+  if (withheld) {
+    .fixef_warn_nonpd_hessian(
+      if (all(chosen$tmb_parameter %in% "b_fix")) "fixed-effect" else "direct-parameter"
+    )
   }
   z <- stats::qnorm(1 - (1 - level) / 2)
   lower <- numeric(nrow(chosen))
@@ -1415,10 +1573,10 @@
       which = if (is.na(row$index)) 1L else row$index
     )
     se <- tryCatch(
-      sqrt(diag(object$sd_report$cov.fixed))[idx],
+      .gllvmTMB_sdreport_se_index(object, idx),
       error = function(e) NA_real_
     )
-    if (is.na(se) || !is.finite(se)) {
+    if (withheld || is.na(se) || !is.finite(se)) {
       lower[i] <- NA_real_
       upper[i] <- NA_real_
     } else {
@@ -1429,11 +1587,21 @@
   }
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
-  colnames(out) <- c(
-    sprintf("%.1f %%", 100 * (1 - level) / 2),
-    sprintf("%.1f %%", 100 * (1 + level) / 2)
+  .confint_finalize_matrix(out, level)
+}
+
+#' @keywords internal
+#' @noRd
+.confint_abort_fixef_bootstrap <- function() {
+  cli::cli_abort(
+    c(
+      "A parametric bootstrap is not implemented for fixed effects or for direct variance and dispersion parameters.",
+      "i" = "{.arg nsim} and {.arg seed} are not used on this path.",
+      ">" = "Use {.code method = \"wald\"} or {.code method = \"profile\"}.",
+      ">" = "A parametric bootstrap is available for covariance matrices, for example {.code confint(fit, parm = \"Sigma_unit\", method = \"bootstrap\")}."
+    ),
+    class = "gllvmTMB_fixef_bootstrap_not_implemented"
   )
-  out
 }
 
 #' Confidence intervals for a fitted gllvmTMB model
@@ -1446,16 +1614,24 @@
 #'   \item \code{method = "profile"} (default): profile-likelihood bounds via
 #'     \code{TMB::tmbprofile()} + \code{stats::uniroot()}. A successful
 #'     numerical route can represent asymmetric likelihood shape, but its
-#'     reference distribution and coverage remain target-specific.
+#'     reference distribution and coverage remain target-specific. The limits
+#'     do not use the Hessian; for fixed effects and direct parameters a
+#'     warning says so when it is not positive-definite.
 #'   \item \code{method = "wald"}: Gaussian-approximation CIs from
-#'     \code{sd_report}. Fastest; poor near boundaries.
+#'     \code{sd_report}. Fastest; poor near boundaries. Fixed-effect and
+#'     direct-parameter bounds are \code{NA}, with a warning, when the Hessian is not
+#'     positive-definite (\code{pdHess = FALSE}).
 #'   \item \code{method = "bootstrap"}: fitted-model parametric bootstrap via
 #'     \code{bootstrap_Sigma()}. Slowest; inspect failed refits, Monte Carlo
 #'     resolution, and whether simulation covers every active model component.
 #' }
 #'
 #' Fixed-effect and direct-parameter intervals use the requested \code{method}
-#' where supported, and Sigma-matrix
+#' where supported. \code{method = "bootstrap"} on fixed effects, or on a
+#' direct variance or dispersion parameter, stops (class
+#' \code{gllvmTMB_fixef_bootstrap_not_implemented}) and does not return the
+#' Wald interval. Use \code{method = "wald"} or \code{method = "profile"}.
+#' Sigma-matrix
 #' intervals accept canonical \code{parm = "Sigma_unit"} /
 #' \code{"Sigma_unit_obs"} names, diagonal extra-grouping
 #' \code{"Sigma_cluster"} / \code{"Sigma_cluster2"} names, plus legacy
@@ -1465,6 +1641,36 @@
 #' loadings and diagonal \eqn{\Psi}. Non-Gaussian bootstrap and broader
 #' derived-target coverage are not universally calibrated; inspect the returned
 #' method and the target-specific article before reporting bounds.
+#' For the exact two-named-kernel Gaussian route, `parm = "Sigma_kernel"`
+#' requests pointwise delta-method Wald intervals for total covariance
+#' entries, including Psi on the diagonal. `parm = "Sigma_shared_kernel"`
+#' targets only the shared loading covariance \eqn{\Lambda\Lambda^T}. Each
+#' returns one row for every upper-triangle entry, including the diagonal, in
+#' each named kernel tier; columns identify the kernel and trait pair and
+#' report the estimate, standard error, bounds, method, and boundary flag. A
+#' fit with a non-positive-definite Hessian raises an error.
+#' For a tier with any fitted direct `Psi` variance at or below `1e-8`, the
+#' returned rows retain the point estimates and local standard errors, but the
+#' interval bounds are `NA` and the boundary flag is `TRUE`. This route is not
+#' coverage-calibrated. Bootstrap support is limited to direct Psi variances.
+#' A direct Psi variance can also be profiled by name. The profile result has
+#' one row with variance-scale bounds and a status for each side. The search
+#' uses a chi-square likelihood-ratio reference with one degree of freedom.
+#' An evaluated zero inside the likelihood-ratio set is a zero lower bound.
+#' Unresolved crossings and optimizer failures return missing bounds.
+#' The reference cutoff has not been calibrated for boundary fits.
+#' For complete data on the exact-zero route, \code{parm = "Psi_kernel"}
+#' with \code{method = "bootstrap"} refits \code{nsim} parametric draws.
+#' The result preserves zero estimates and reports requested, admissible
+#' and failed counts. If any refit fails, both percentile limits are missing.
+#' Statistical interval coverage remains unverified.
+#' On this route, `parm = "Psi_kernel"` returns intervals for direct
+#' trait-specific Psi variances, and `parm = "Psi_sd_kernel"` returns
+#' intervals for their square roots using the delta method. At or below the
+#' `1e-8` boundary, estimates are retained while standard errors and bounds
+#' are withheld. Interior lower bounds are truncated at zero to respect the
+#' nonnegative parameter space. These local Wald intervals are not
+#' coverage-calibrated.
 #' Fits using non-unit likelihood weights target a weighted estimating
 #' objective, not the ordinary likelihood used by these interval routes.
 #' `confint()` therefore refuses them; no sandwich interval is currently
@@ -1489,7 +1695,9 @@
 #'     is missing, an integer index, or a character vector of fixed-effect
 #'     term names, returns a numeric matrix with rows = parameters and
 #'     columns = lower / upper bounds (same shape as
-#'     [stats::confint()]). Method choice applies.
+#'     [stats::confint()]). \code{method = "profile"} and
+#'     \code{method = "wald"} apply. \code{method = "bootstrap"} stops
+#'     rather than returning a Wald interval.
 #'   \item \strong{Lambda and derived summaries} -- \code{"Lambda..."},
 #'     \code{"icc..."}, \code{"phylo_signal..."}, \code{"communality..."},
 #'     \code{"rho..."}, and \code{"proportion..."} tokens dispatch to their
@@ -1500,6 +1708,41 @@
 #' @param object A fit returned by [gllvmTMB()].
 #' @param parm One of:
 #'   \itemize{
+#'     \item \code{"Sigma_kernel"} -- the upper-triangle total covariance
+#'       entries for each of the two named kernel tiers, including direct Psi
+#'       on the diagonal. This token supports only
+#'       \code{method = "wald"} on the exact paired-kernel Gaussian route.
+#'       A non-positive-definite fitted Hessian raises an error. Bounds are
+#'       withheld for a tier when any direct \code{Psi} variance in that tier
+#'       is at or below \code{1e-8}. The intervals are not coverage-calibrated;
+#'       bootstrap support is limited to direct Psi variances.
+#'     \item \code{"Sigma_shared_kernel"} -- the upper-triangle entries of
+#'       each named tier's shared loading covariance \eqn{\Lambda\Lambda^T},
+#'       excluding direct Psi. It supports only \code{method = "wald"} on the
+#'       exact paired-kernel Gaussian route. Bounds are withheld for a tier
+#'       with any direct Psi at or below \code{1e-8}; diagonal lower bounds are
+#'       truncated at zero. These intervals are not coverage-calibrated.
+#'     \item \code{"Psi_kernel"} -- direct trait-specific Psi variance
+#'       parameters for both named kernels. \code{"Psi_sd_kernel"} -- their
+#'       standard deviations, obtained with the delta method. Both require
+#'       \code{method = "wald"}; rows at or below the \code{1e-8} boundary
+#'       retain their estimates and are flagged, with standard errors and
+#'       bounds set to \code{NA}. Interior lower bounds are truncated at zero.
+#'       These intervals are not coverage-calibrated.
+#'     \item \code{"Gamma_kernel"} -- selected cross-trait covariance entries
+#'       for each named kernel tier. Supply \code{row_traits} and
+#'       \code{col_traits} through \code{...}; the result keeps the supplied
+#'       trait order. Bounds are withheld for a tier with a direct Psi variance
+#'       at or below \code{1e-8}.
+#'     \item \code{"C_HP"} -- selected host-partner covariance entries
+#'       reconstructed from the named raw kernels. Supply \code{targets} as
+#'       described above and \code{c_hp_component} to select shared
+#'       \eqn{\Lambda\Lambda^T} covariance (default) or total covariance
+#'       including \code{Psi}. The joint delta method retains covariance
+#'       between kernel tiers. Bounds are withheld when a boundary Psi occurs
+#'       in any tier contributing to that target.
+#'       These Wald intervals are not coverage-calibrated; profile and
+#'       parametric-bootstrap intervals are unavailable.
 #'     \item \code{"Sigma_unit"} -- between-unit trait covariance matrix.
 #'     \item \code{"Sigma_unit_obs"} -- within-unit trait covariance matrix.
 #'     \item \code{"Sigma_cluster"} and \code{"Sigma_cluster2"} --
@@ -1530,9 +1773,13 @@
 #'       -- same grammar as \code{"icc"}. Routes to
 #'       [profile_ci_phylo_signal()] for \code{"profile"} and the companion
 #'       Wald/bootstrap helpers for \code{"wald"} / \code{"bootstrap"}.
-#'       For multi-component fits, \code{"profile"} falls back to numerical
-#'       Wald bounds with an explicit method label until the full
-#'       fix-and-refit profile is implemented.
+#'       The interval is always for the phylogenetic signal that
+#'       [extract_phylo_signal()] reports. \code{"profile"} computes a
+#'       profile-likelihood interval when
+#'       \code{phylo_indep(0 + trait | species)} and
+#'       \code{indep(0 + trait | species)} are the only species-level terms.
+#'       For any other model it says so and returns the delta-method Wald
+#'       interval.
 #'     \item \code{"communality:<tier>"} (one tier, all traits) or
 #'       \code{"communality:<tier>:<trait>"} (one tier, one trait).
 #'       Tier is one of \code{"unit"} / \code{"unit_obs"} / \code{"phy"}
@@ -1573,7 +1820,13 @@
 #'   }
 #' @param level Confidence level in \code{(0, 1)}. Default \code{0.95}.
 #' @param method One of \code{"profile"} (default), \code{"wald"},
-#'   \code{"bootstrap"}. For \code{parm = "Lambda..."} the accepted
+#'   \code{"bootstrap"}. For \code{parm = "Sigma_kernel"},
+#'   \code{"Sigma_shared_kernel"}, \code{"Gamma_kernel"},
+#'   \code{"C_HP"}, \code{"Psi_kernel"}, and \code{"Psi_sd_kernel"},
+#'   omitting \code{method} selects Wald. Explicit \code{method = "profile"}
+#'   also supports one \code{"Psi_kernel"} variance. The bootstrap method supports
+#'   all direct \code{"Psi_kernel"} variances on complete-data exact-zero fits.
+#'   For \code{parm = "Lambda..."} the accepted
 #'   methods are \code{c("wald", "wald_asym", "profile")} with default
 #'   \code{"wald"} (matching the base R \code{confint()} convention).
 #'   \code{"wald_asym"} returns Fisher-z intervals for standardised
@@ -1583,11 +1836,22 @@
 #'   value (e.g. \code{50}) during development or testing.
 #' @param seed Optional integer RNG seed forwarded to [bootstrap_Sigma()]
 #'   (only meaningful when \code{method = "bootstrap"}).
-#' @param ... For \code{"rho..."} tokens, \code{link_residual}
+#' @param ... For a \code{"Psi_kernel"} profile, supply one \code{kernel} and one
+#'   \code{trait} name. For \code{"Gamma_kernel"}, supply character vectors
+#'   \code{row_traits} and \code{col_traits}. For \code{"C_HP"}, supply
+#'   a \code{targets} data frame with the columns described above. For
+#'   \code{C_HP}, also choose \code{c_hp_component = "shared"} (default;
+#'   \eqn{\Lambda\Lambda^T}) or \code{"total"} (shared plus Psi multiplied
+#'   by the raw kernel entry).
+#'   \code{"Sigma_kernel"}, \code{"Sigma_shared_kernel"},
+#'   \code{"Psi_kernel"}, and \code{"Psi_sd_kernel"} need no additional
+#'   arguments. For
+#'   \code{"rho..."} tokens, \code{link_residual}
 #'   (\code{"auto"}, the default, or \code{"none"}) is passed to
 #'   [extract_correlations()]: \code{"auto"} adds the per-family
 #'   link-residual variance to the diagonal before the correlation is
-#'   computed on non-Gaussian fits. Otherwise currently unused.
+#'   computed on non-Gaussian fits. Other tokens currently do not use
+#'   additional arguments.
 #'
 #' @return
 #' \itemize{
@@ -1604,7 +1868,11 @@
 #'     only available standard error covers the unique-variance part, not the
 #'     total. Use \code{method = "bootstrap"}, or
 #'     [profile_ci_total_variance()] for the diagonal. Asking for a Sigma tier
-#'     the fit does not have is an error that names the public tier.
+#'     the fit does not have is an error that names the public tier. For
+#'     \code{parm = "Sigma_kernel"}, rows identify the named kernel and
+#'     upper-triangle trait pair; additional columns are \code{kernel},
+#'     \code{std.error}, and \code{boundary}. Bounds are \code{NA} for a
+#'     boundary tier.
 #'   \item \strong{Lambda path} -- a \code{data.frame} with columns
 #'     \code{parameter} (e.g. \code{"Lambda[trait_1,LV1]"} for raw rows or
 #'     \code{"rho[trait_1,LV1]"} for standardised rows),
@@ -1622,6 +1890,18 @@
 #'     rownames identifying the entry, e.g. \code{"icc:trait_1"},
 #'     \code{"communality:unit:trait_1"}, \code{"rho:unit:1,2"}, or
 #'     \code{"proportion:shared_unit:trait_1"}.
+#'   \item \strong{Named-kernel derived covariance path}
+#'     (\code{"Sigma_kernel"} / \code{"Sigma_shared_kernel"} /
+#'     \code{"Gamma_kernel"} / \code{"C_HP"} / \code{"Psi_kernel"} /
+#'     \code{"Psi_sd_kernel"}) -- a data frame with the
+#'     requested kernel or species-trait target, \code{estimate},
+#'     \code{std.error}, \code{lower}, \code{upper}, \code{method}, and
+#'     \code{boundary} columns. Boundary rows retain their estimate and
+#'     standard error, with \code{NA} bounds. Direct Psi variance and SD
+#'     boundary rows also have \code{NA} standard errors; SD intervals use
+#'     the delta method. Interior lower bounds for Psi variance and SD are
+#'     truncated at zero. \code{"Sigma_shared_kernel"} excludes Psi;
+#'     \code{"Sigma_kernel"} includes Psi on its diagonal.
 #'   \item \strong{Fixed-effects / variance-component path} -- a numeric
 #'     matrix with rownames = parameter names and two columns named
 #'     \code{"2.5 \%"} / \code{"97.5 \%"} (or the analogous quantiles for
@@ -1681,6 +1961,68 @@
 #'                  data = sim2$data, trait = "trait", unit = "unit")
 #' confint(fit2, parm = "Sigma_unit")
 #'
+#' # A paired exact-zero Gaussian fit can report selected host-partner
+#' # covariance intervals. This compact fit runs only when examples are
+#' # explicitly evaluated.
+#' \donttest{
+#' set.seed(2)
+#' n <- 80L
+#' unit_levels <- paste0("u", seq_len(n))
+#' trait_levels <- c("host_A", "host_B", "partner_A", "partner_B")
+#' K_phy <- 0.8^abs(outer(seq_len(n), seq_len(n), "-"))
+#' K_tip <- diag(n)
+#' dimnames(K_phy) <- dimnames(K_tip) <- list(unit_levels, unit_levels)
+#' Sigma_phy <- diag(0.4, 4) + tcrossprod(c(0.8, 0.5, 0.6, -0.4))
+#' Sigma_tip <- diag(0.4, 4) + tcrossprod(c(0.4, -0.7, 0.5, 0.8))
+#' Y <- t(chol(K_phy)) %*% matrix(rnorm(4 * n), n) %*% chol(Sigma_phy) +
+#'   matrix(rnorm(4 * n), n) %*% chol(Sigma_tip)
+#' dat_pair <- expand.grid(unit = unit_levels, trait = trait_levels)
+#' dat_pair$value <- as.vector(Y)
+#' fit_pair <- gllvmTMB(
+#'   value ~ 0 + trait +
+#'     kernel_latent(unit, K = K_phy, d = 1, name = "phy", unique = TRUE) +
+#'     kernel_latent(unit, K = K_tip, d = 1, name = "tip", unique = TRUE),
+#'   data = dat_pair, trait = "trait", unit = "unit", cluster = "unit",
+#'   family = gaussian(), known_sigma_eps = 0,
+#'   control = gllvmTMBcontrol(se = TRUE)
+#' )
+#' # The same model can be fitted from wide data through traits(...).
+#' wide_pair <- data.frame(
+#'   unit = unit_levels,
+#'   host_A = vapply(unit_levels, function(u) dat_pair$value[
+#'     dat_pair$unit == u & dat_pair$trait == "host_A"], numeric(1)),
+#'   host_B = vapply(unit_levels, function(u) dat_pair$value[
+#'     dat_pair$unit == u & dat_pair$trait == "host_B"], numeric(1)),
+#'   partner_A = vapply(unit_levels, function(u) dat_pair$value[
+#'     dat_pair$unit == u & dat_pair$trait == "partner_A"], numeric(1)),
+#'   partner_B = vapply(unit_levels, function(u) dat_pair$value[
+#'     dat_pair$unit == u & dat_pair$trait == "partner_B"], numeric(1))
+#' )
+#' fit_pair_wide <- gllvmTMB(
+#'   traits(host_A, host_B, partner_A, partner_B) ~ 1 +
+#'     kernel_latent(unit, K = K_phy, d = 1, name = "phy", unique = TRUE) +
+#'     kernel_latent(unit, K = K_tip, d = 1, name = "tip", unique = TRUE),
+#'   data = wide_pair, unit = "unit", cluster = "unit",
+#'   family = gaussian(), known_sigma_eps = 0,
+#'   control = gllvmTMBcontrol(se = TRUE)
+#' )
+#' confint(fit_pair, parm = "Gamma_kernel",
+#'         row_traits = c("host_A", "host_B"),
+#'         col_traits = c("partner_A", "partner_B"))
+#' confint(fit_pair, parm = "Sigma_shared_kernel")
+#' confint(fit_pair, parm = "Sigma_kernel")
+#' confint(fit_pair, parm = "Psi_kernel")
+#' confint(fit_pair, parm = "Psi_kernel", method = "profile",
+#'         kernel = "phy", trait = "host_A")
+#' # Use a small draw count here to demonstrate the bootstrap output.
+#' confint(fit_pair, parm = "Psi_kernel", method = "bootstrap", nsim = 2, seed = 8)
+#' confint(fit_pair, parm = "Psi_sd_kernel")
+#' confint(fit_pair, parm = "C_HP", targets = data.frame(
+#'   row_level = "u1", col_level = "u2",
+#'   row_trait = "host_A", col_trait = "partner_A"
+#' ))
+#' }
+#'
 #' # With latent(), each Sigma_unit entry combines several parameters, so
 #' # confint(fit, parm = "Sigma_unit") switches to a parametric bootstrap
 #' # that refits the model `nsim` times. Use nsim = 999 or more. The default
@@ -1704,7 +2046,7 @@ confint.gllvmTMB_multi <- function(
   .gllvmTMB_require_unweighted_inference(object, "confint")
   ## `link_residual` is honoured only by the rho route (#1588). Every other
   ## route drops it, so say so instead of ignoring it silently.
-  if ("link_residual" %in% names(list(...)) && !.is_rho_parm(parm)) {
+  if ("link_residual" %in% ...names() && !.is_rho_parm(parm)) {
     cli::cli_warn(c(
       "{.arg link_residual} is ignored by {.fn confint} for this {.arg parm}.",
       "i" = "Only {.code parm = \"rho:...\"} uses {.arg link_residual}; call the extractor (for example {.fn extract_communality} or {.fn extract_repeatability}) directly to set it."
@@ -1807,7 +2149,32 @@ confint.gllvmTMB_multi <- function(
     ))
   }
 
-  method <- match.arg(method)
+  if (.is_kernel_derived_parm(parm)) {
+    method_kernel <- if ("method" %in% names(match.call())) {
+      match.arg(method)
+    } else {
+      "wald"
+    }
+    if (identical(parm, "Psi_kernel") && identical(method_kernel, "profile")) {
+      return(.confint_named_kernel_psi_profile(object, level, ...))
+    }
+    if (identical(parm, "Psi_kernel") && identical(method_kernel, "bootstrap")) {
+      return(.confint_named_kernel_psi_bootstrap(object, level, nsim, seed, ...))
+    }
+    return(.confint_kernel_derived_wald(
+      object,
+      parm = parm,
+      level = level,
+      method = method_kernel,
+      ...
+    ))
+  }
+
+  method <- if (missing(method) && !missing(parm) && identical(parm, "Sigma_kernel")) {
+    "wald"
+  } else {
+    match.arg(method)
+  }
 
   ## ---- Sigma matrix path ---------------------------------------------------
   if (.is_sigma_parm(parm)) {
@@ -1871,17 +2238,32 @@ confint.gllvmTMB_multi <- function(
         return(.confint_wald_targets(object, parm = parm, level = level, ...))
       }
       ## bootstrap on direct variance/dispersion components is not
-      ## (yet) wired through here; fall through to the existing
-      ## fixed-effects path's bootstrap-fallback handler which will
-      ## issue a "not implemented; falling back to Wald" note.
+      ## implemented. Fall through; the fixed-effects path refuses
+      ## method = "bootstrap" instead of returning a Wald interval (#2073).
     }
   }
 
   ## ---- Fixed-effects / variance-component path -----------------------------
+  ## The Sigma and derived-target branches above own the real bootstrap.
+  ## This path used to print one note and return the Wald interval, with
+  ## nsim and seed ignored and no method tag on the result (#2073).
+  if (identical(method, "bootstrap")) {
+    .confint_abort_fixef_bootstrap()
+  }
+
   .confint_require_sdreport(object, method)
 
   if (method == "wald") {
-    td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
+    td <- tidy(object, "fixed", conf.int = FALSE)
+    crit <- stats::qnorm((1 + level) / 2)
+    V <- stats::vcov(object)
+    se_vcov <- sqrt(diag(V))
+    if (length(se_vcov) == nrow(td)) {
+      td$conf.low <- td$estimate - crit * se_vcov
+      td$conf.high <- td$estimate + crit * se_vcov
+    } else {
+      td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
+    }
   } else if (method == "profile") {
     ## Resolve `parm` first so only the requested rows are profiled.
     rows <- if (!missing(parm)) {
@@ -1892,12 +2274,9 @@ confint.gllvmTMB_multi <- function(
     }
     td <- .confint_fixef_profile(object, level = level, rows = rows)
   } else {
-    ## bootstrap on fixed effects: not currently supported (existing bootstrap
-    ## machinery only covers Sigma matrices). Fall back to Wald with a note.
-    cli::cli_inform(
-      "Bootstrap on fixed effects is not implemented; falling back to {.code method = \"wald\"}."
-    )
-    td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
+    ## match.arg() admits only profile, wald, and bootstrap. Bootstrap
+    ## already aborted above; this guards a future fourth token.
+    .confint_abort_fixef_bootstrap()
   }
 
   if (!missing(parm)) {
@@ -1905,11 +2284,14 @@ confint.gllvmTMB_multi <- function(
   }
   out <- as.matrix(td[, c("conf.low", "conf.high")])
   rownames(out) <- td$term
-  colnames(out) <- c(
-    sprintf("%.1f %%", 100 * (1 - level) / 2),
-    sprintf("%.1f %%", 100 * (1 + level) / 2)
-  )
-  out
+  profile_status <- if (!is.null(td$profile_lower_status)) {
+    data.frame(
+      lower = td$profile_lower_status,
+      upper = td$profile_upper_status,
+      stringsAsFactors = FALSE
+    )
+  }
+  .confint_finalize_matrix(out, level, profile_status = profile_status)
 }
 
 ## ---- Sigma path: dispatch on method ---------------------------------------
@@ -1945,6 +2327,16 @@ confint.gllvmTMB_multi <- function(
 #' @keywords internal
 #' @noRd
 .confint_sigma <- function(object, parm, level, method, nsim, seed) {
+  if (identical(parm, "Sigma_kernel")) {
+    if (method != "wald") {
+      cli::cli_abort(c(
+        "{.code Sigma_kernel} currently supports Wald intervals only.",
+        "i" = "Profile and parametric-bootstrap intervals for named kernel tiers remain unavailable.",
+        ">" = "Use {.code method = \"wald\"} for interior fits, and treat the intervals as pointwise first-order approximations."
+      ), class = "gllvmTMB_kernel_sigma_interval_unsupported")
+    }
+    return(.confint_sigma_kernel_wald(object, level))
+  }
   .confint_assert_sigma_tier(object, parm)
   if (method == "bootstrap") {
     return(.confint_sigma_bootstrap(object, parm, level, nsim, seed))
@@ -1956,6 +2348,833 @@ confint.gllvmTMB_multi <- function(
   .confint_sigma_profile(object, parm, level, nsim = nsim, seed = seed)
 }
 
+## Wald intervals for the reported covariance blocks of named kernel tiers.
+## Sigma_kernel is REPORTed by the template, so a finite-difference Jacobian
+## propagates the fixed-parameter covariance from sdreport(). At a direct Psi
+## boundary we retain the local SE as a diagnostic but withhold the interval:
+## the ordinary interior Wald approximation is not justified there.
+.gllvmTMB_delta_report_covariance <- function(report_fun, par, cov_fixed) {
+  if (
+    !is.function(report_fun) ||
+      !is.numeric(par) ||
+      is.null(names(par)) ||
+      !is.matrix(cov_fixed) ||
+      nrow(cov_fixed) != length(par) ||
+      ncol(cov_fixed) != length(par) ||
+      any(!is.finite(cov_fixed))
+  ) {
+    cli::cli_abort(
+      c("A finite report function, parameter vector, and matching covariance matrix are required.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals.")
+    )
+  }
+  estimate <- as.numeric(report_fun(par))
+  if (length(estimate) == 0L || any(!is.finite(estimate))) {
+    cli::cli_abort(c("The reported target must contain finite values.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."))
+  }
+  jacobian <- matrix(NA_real_, nrow = length(estimate), ncol = length(par))
+  for (j in seq_along(par)) {
+    step <- 1e-5 * max(1, abs(par[j]))
+    plus <- par
+    plus[j] <- plus[j] + step
+    if (grepl("^psi_kernel_variance", names(par)[j])) {
+      jacobian[, j] <- (as.numeric(report_fun(plus)) - estimate) / step
+    } else {
+      minus <- par
+      minus[j] <- minus[j] - step
+      jacobian[, j] <- (as.numeric(report_fun(plus)) -
+        as.numeric(report_fun(minus))) /
+        (2 * step)
+    }
+  }
+  target_cov <- jacobian %*% ((cov_fixed + t(cov_fixed)) / 2) %*% t(jacobian)
+  target_var <- diag(target_cov)
+  if (any(!is.finite(target_var)) || any(target_var < -1e-8)) {
+    cli::cli_abort(c("Delta-method variance for the reported target is invalid.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."))
+  }
+  list(
+    estimate = estimate,
+    jacobian = jacobian,
+    covariance = target_cov,
+    std.error = sqrt(pmax(target_var, 0))
+  )
+}
+
+# Repeated TMB block labels need positional alignment on the exact-pair route.
+.confint_align_kernel_wald_covariance <- function(object, par_names, covariance, error_class) {
+  row_labels <- rownames(covariance)
+  col_labels <- colnames(covariance)
+  if (anyDuplicated(par_names)) {
+    if (identical(as.integer(object$tmb_data$use_exact_pair_marginal), 1L) &&
+        identical(names(object$tmb_obj$par), par_names) &&
+        identical(row_labels, par_names) && identical(col_labels, par_names)) {
+      return(covariance)
+    }
+  } else if (!anyDuplicated(row_labels) && !anyDuplicated(col_labels) &&
+             setequal(row_labels, par_names) && setequal(col_labels, par_names)) {
+    return(covariance[par_names, par_names, drop = FALSE])
+  }
+  cli::cli_abort(
+    c("The fixed-parameter covariance labels do not match the fitted parameter vector.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+    class = error_class
+  )
+}
+
+.confint_sigma_kernel_wald <- function(object, level) {
+  if (!identical(as.integer(object$tmb_data$use_exact_pair_marginal), 1L)) {
+    cli::cli_abort(
+      c(
+        "{.code Sigma_kernel} intervals require the exact paired-kernel Gaussian route.",
+        ">" = "Fit exactly two named {.fn kernel_latent} tiers with {.code unique = TRUE}, Gaussian responses, and known observation SD zero."
+      ),
+      class = "gllvmTMB_kernel_sigma_interval_route"
+    )
+  }
+  if (
+    is.null(object$sd_report) ||
+      is.null(object$opt$par) ||
+      is.null(object$tmb_obj$report)
+  ) {
+    cli::cli_abort(
+      c(
+        "Wald intervals for {.code Sigma_kernel} need the fit's parameter covariance and TMB report function.",
+        ">" = "Refit with {.code control = gllvmTMBcontrol(se = TRUE)}."
+      ),
+      class = "gllvmTMB_kernel_sigma_interval_no_covariance"
+    )
+  }
+  par <- object$opt$par
+  if (!isTRUE(object$sd_report$pdHess)) {
+    cli::cli_abort(
+      c(
+        "Wald intervals for {.code Sigma_kernel} are withheld because the fitted Hessian is not positive definite.",
+        ">" = "Inspect the fitted Hessian and convergence diagnostics before requesting Wald intervals.",
+        ">" = "Inspect {.fn check_gllvmTMB} and refit with better-supported kernels or more observations."
+      ),
+      class = "gllvmTMB_kernel_sigma_interval_nonpd_hessian"
+    )
+  }
+  par_names <- names(par)
+  if (
+    is.null(par_names) ||
+      anyNA(par_names) ||
+      any(!nzchar(par_names))
+  ) {
+    cli::cli_abort(
+      c("The fitted parameter vector must have nonempty names for named-kernel Wald intervals.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly.")
+    )
+  }
+  cov_fixed <- object$sd_report$cov.fixed
+  if (
+    !is.matrix(cov_fixed) ||
+      nrow(cov_fixed) != length(par) ||
+      ncol(cov_fixed) != length(par) ||
+      any(!is.finite(cov_fixed))
+  ) {
+    cli::cli_abort(
+      c("The fixed-parameter covariance is unavailable or non-finite for {.code Sigma_kernel} Wald intervals.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+      class = "gllvmTMB_kernel_sigma_interval_bad_covariance"
+    )
+  }
+  cov_fixed <- .confint_align_kernel_wald_covariance(
+    object, par_names, cov_fixed,
+    "gllvmTMB_kernel_sigma_interval_unmatched_covariance"
+  )
+  kernel_names <- as.character(object$kernel_levels$name)
+  report_targets <- function(p) {
+    report <- object$tmb_obj$report(p)
+    sigma <- report$Sigma_kernel
+    if (length(dim(sigma)) != 3L) {
+      cli::cli_abort(c("TMB did not report the named kernel covariance array.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."))
+    }
+    n_traits <- dim(sigma)[1L]
+    n_tiers <- dim(sigma)[3L]
+    if (
+      dim(sigma)[2L] != n_traits ||
+        n_tiers != length(kernel_names)
+    ) {
+      cli::cli_abort(
+        c("Reported kernel covariance dimensions do not match the fit.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals.")
+      )
+    }
+    reported_kernel_names <- dimnames(sigma)[[3L]]
+    if (
+      !is.null(reported_kernel_names) &&
+        !identical(reported_kernel_names, kernel_names)
+    ) {
+      cli::cli_abort(
+        c("The reported kernel order does not match the fitted kernel names.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+        class = "gllvmTMB_kernel_sigma_interval_bad_kernels"
+      )
+    }
+    ij <- which(
+      upper.tri(matrix(FALSE, n_traits, n_traits), diag = TRUE),
+      arr.ind = TRUE
+    )
+    values <- unlist(
+      lapply(seq_len(n_tiers), function(k) {
+        as.numeric(sigma[,, k][ij])
+      }),
+      use.names = FALSE
+    )
+    list(values = values, ij = ij, n_traits = n_traits, n_tiers = n_tiers)
+  }
+  point <- report_targets(par)
+  if (length(point$values) == 0L || any(!is.finite(point$values))) {
+    cli::cli_abort(
+      c("The reported named kernel covariance contains non-finite values.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals.")
+    )
+  }
+  delta <- .gllvmTMB_delta_report_covariance(
+    function(p) report_targets(p)$values,
+    par,
+    cov_fixed
+  )
+  std_error <- delta$std.error
+  n_traits <- point$n_traits
+  n_tiers <- point$n_tiers
+  psi_indices <- grep("^psi_kernel_variance", par_names)
+  if (length(psi_indices) != n_tiers * n_traits) {
+    cli::cli_abort(
+      c("Kernel Psi parameter labels do not match the reported tiers.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+      class = "gllvmTMB_kernel_sigma_interval_bad_parameters"
+    )
+  }
+  expected_psi_names <- paste0("psi_kernel_variance", seq_len(n_tiers * n_traits))
+  if (!identical(par_names[psi_indices], expected_psi_names) &&
+      !(identical(as.integer(object$tmb_data$use_exact_pair_marginal), 1L) &&
+        identical(par_names[psi_indices], rep("psi_kernel_variance", length(psi_indices))))) {
+    cli::cli_abort(
+      c("Kernel Psi parameter labels do not follow the TMB tier-major trait order.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+      class = "gllvmTMB_kernel_sigma_interval_bad_parameters"
+    )
+  }
+  psi <- unname(par[psi_indices])
+  if (any(!is.finite(psi))) {
+    cli::cli_abort(
+      c("Kernel Psi variance estimates must be finite for Wald intervals.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+      class = "gllvmTMB_kernel_sigma_interval_bad_parameters"
+    )
+  }
+  if (any(psi < 0)) {
+    cli::cli_abort(
+      c("The fitted kernel Psi variance vector contains a negative estimate.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+      class = "gllvmTMB_kernel_derived_interval_negative_psi"
+    )
+  }
+  boundary_by_tier <- vapply(
+    seq_len(n_tiers),
+    function(k) {
+      any(psi[((k - 1L) * n_traits + 1L):(k * n_traits)] <= 1e-8)
+    },
+    logical(1L)
+  )
+  trait_names <- rownames(object$report$Sigma_kernel[,, 1L])
+  if (is.null(trait_names) || length(trait_names) != n_traits) {
+    trait_names <- paste0("trait_", seq_len(n_traits))
+  }
+  z <- stats::qnorm(1 - (1 - level) / 2)
+  rows <- vector("list", n_tiers)
+  n_entries <- nrow(point$ij)
+  for (k in seq_len(n_tiers)) {
+    ii <- ((k - 1L) * n_entries + 1L):(k * n_entries)
+    ij <- point$ij
+    estimate <- point$values[ii]
+    se <- std_error[ii]
+    lower <- estimate - z * se
+    upper <- estimate + z * se
+    diagonal <- ij[, 1L] == ij[, 2L]
+    lower[diagonal] <- pmax(0, lower[diagonal])
+    if (boundary_by_tier[k]) {
+      lower[] <- upper[] <- NA_real_
+    }
+    rows[[k]] <- data.frame(
+      kernel = kernel_names[k],
+      parameter = paste0(
+        "Sigma_kernel[",
+        kernel_names[k],
+        "][",
+        trait_names[ij[, 1L]],
+        ",",
+        trait_names[ij[, 2L]],
+        "]"
+      ),
+      estimate = estimate,
+      std.error = se,
+      lower = lower,
+      upper = upper,
+      method = "wald",
+      boundary = boundary_by_tier[k],
+      stringsAsFactors = FALSE
+    )
+  }
+  do.call(rbind, rows)
+}
+
+.confint_kernel_derived_wald <- function(
+  object,
+  parm,
+  level,
+  method,
+  row_traits = NULL,
+  col_traits = NULL,
+  targets = NULL,
+  c_hp_component = c("shared", "total")
+) {
+  component_supplied <- !missing(c_hp_component)
+  c_hp_component <- match.arg(c_hp_component)
+  if (component_supplied && !identical(parm, "C_HP")) {
+    cli::cli_abort(c("\\code{c_hp_component} applies only to \\code{C_HP}.", ">" = "Omit this argument or request {.code parm = \"C_HP\"}."))
+  }
+  if (!identical(method, "wald")) {
+    cli::cli_abort(
+      c(
+        "{.code {parm}} currently supports Wald intervals only.",
+        "i" = "Profile support is limited to direct Psi variances. Bootstrap support is limited to direct Psi variances on complete data.",
+        ">" = "Use the default Wald method for an interior fit and report that it is not coverage-calibrated."
+      ),
+      class = "gllvmTMB_kernel_derived_interval_unsupported"
+    )
+  }
+  if (!identical(as.integer(object$tmb_data$use_exact_pair_marginal), 1L)) {
+    cli::cli_abort(
+      c(
+        "{.code {parm}} intervals require the exact paired-kernel Gaussian route.",
+        ">" = "Fit exactly two named {.fn kernel_latent} tiers with {.code unique = TRUE}, Gaussian responses, and known observation SD zero."
+      ),
+      class = "gllvmTMB_kernel_derived_interval_route"
+    )
+  }
+  if (
+    is.null(object$sd_report) ||
+      is.null(object$opt$par) ||
+      is.null(object$tmb_obj$report)
+  ) {
+    cli::cli_abort(
+      c(
+        "Wald intervals for {.code {parm}} need the fit's parameter covariance and TMB report function.",
+        ">" = "Refit with {.code control = gllvmTMBcontrol(se = TRUE)}."
+      ),
+      class = "gllvmTMB_kernel_derived_interval_no_covariance"
+    )
+  }
+
+  par <- object$opt$par
+  par_names <- names(par)
+  if (
+    !is.numeric(par) ||
+      is.null(par_names) ||
+      anyNA(par_names) ||
+      any(!nzchar(par_names))
+  ) {
+    cli::cli_abort(
+      c("The fitted parameter vector must have nonempty names for kernel-derived Wald intervals.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+      class = "gllvmTMB_kernel_derived_interval_bad_parameters"
+    )
+  }
+  cov_fixed <- object$sd_report$cov.fixed
+  if (!isTRUE(object$sd_report$pdHess)) {
+    cli::cli_abort(
+      c(
+        "Wald intervals for {.code {parm}} are withheld because the fitted Hessian is not positive definite.",
+        ">" = "Inspect the fitted Hessian and convergence diagnostics before requesting Wald intervals.",
+        ">" = "Inspect {.fn check_gllvmTMB} and refit with better-supported kernels or more observations."
+      ),
+      class = "gllvmTMB_kernel_derived_interval_nonpd_hessian"
+    )
+  }
+  if (
+    !is.matrix(cov_fixed) ||
+      nrow(cov_fixed) != length(par) ||
+      ncol(cov_fixed) != length(par) ||
+      any(!is.finite(cov_fixed))
+  ) {
+    cli::cli_abort(
+      c("The fixed-parameter covariance is unavailable or non-finite for {.code {parm}} Wald intervals.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+      class = "gllvmTMB_kernel_derived_interval_bad_covariance"
+    )
+  }
+  cov_fixed <- .confint_align_kernel_wald_covariance(
+    object, par_names, cov_fixed,
+    "gllvmTMB_kernel_derived_interval_unmatched_covariance"
+  )
+
+  kernel_names <- as.character(object$kernel_levels$name)
+  kernel_matrices <- object$kernel_matrices
+  if (
+    length(kernel_names) != 2L ||
+      anyNA(kernel_names) ||
+      any(!nzchar(kernel_names)) ||
+      anyDuplicated(kernel_names) ||
+      !is.list(kernel_matrices) ||
+      is.null(names(kernel_matrices)) ||
+      anyDuplicated(names(kernel_matrices)) ||
+      !setequal(names(kernel_matrices), kernel_names)
+  ) {
+    cli::cli_abort(
+      c("The fit must retain two uniquely named raw kernels for kernel-derived intervals.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+      class = "gllvmTMB_kernel_derived_interval_bad_kernels"
+    )
+  }
+  kernel_matrices <- kernel_matrices[kernel_names]
+  if (
+    !all(vapply(
+      kernel_matrices,
+      function(K) {
+        is.matrix(K) &&
+          nrow(K) == ncol(K) &&
+          !is.null(rownames(K)) &&
+          !is.null(colnames(K)) &&
+          !anyDuplicated(rownames(K)) &&
+          !anyDuplicated(colnames(K)) &&
+          identical(rownames(K), colnames(K)) &&
+          all(is.finite(K))
+      },
+      logical(1)
+    ))
+  ) {
+    cli::cli_abort(
+      c("The fitted raw kernel matrices must be finite, square, and identically named by row and column.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+      class = "gllvmTMB_kernel_derived_interval_bad_kernels"
+    )
+  }
+
+  report_fun <- function(p) {
+    report <- object$tmb_obj$report(p)
+    sigma <- report$Sigma_kernel
+    if (
+      length(dim(sigma)) != 3L ||
+        dim(sigma)[1L] != dim(sigma)[2L] ||
+        dim(sigma)[3L] != length(kernel_names)
+    ) {
+      cli::cli_abort(c("TMB did not report the named kernel covariance array.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."))
+    }
+    trait_names <- as.character(object$tmb_data$trait_names)
+    fitted_traits <- levels(object$data[[object$trait_col]])
+    if (!length(trait_names)) trait_names <- fitted_traits
+    if (length(fitted_traits) && !identical(trait_names, fitted_traits)) {
+      cli::cli_abort(
+        c("The TMB trait labels differ from the fitted trait factor levels.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+        class = "gllvmTMB_kernel_derived_interval_bad_traits"
+      )
+    }
+    reported_traits <- dimnames(sigma)[[1L]]
+    reported_traits_col <- dimnames(sigma)[[2L]]
+    if (
+      length(trait_names) != dim(sigma)[1L] ||
+        anyNA(trait_names) ||
+        any(!nzchar(trait_names)) ||
+        anyDuplicated(trait_names) ||
+        (!is.null(reported_traits) &&
+          !identical(reported_traits, trait_names)) ||
+        (!is.null(reported_traits_col) &&
+          !identical(reported_traits_col, trait_names))
+    ) {
+      cli::cli_abort(
+        c("The reported named-kernel covariance axes do not match the fit's trait order.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+        class = "gllvmTMB_kernel_derived_interval_bad_traits"
+      )
+    }
+    array_names <- dimnames(sigma)[[3L]]
+    if (!is.null(array_names) && !identical(array_names, kernel_names)) {
+      cli::cli_abort(
+        c("The reported kernel order does not match the fitted kernel names.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+        class = "gllvmTMB_kernel_derived_interval_bad_kernels"
+      )
+    }
+    dimnames(sigma) <- list(trait_names, trait_names, kernel_names)
+    list(sigma = sigma, trait_names = trait_names)
+  }
+  point_report <- report_fun(par)
+  sigma_point <- point_report$sigma
+  trait_names <- point_report$trait_names
+
+  psi_indices <- grep("^psi_kernel_variance", par_names)
+  n_traits <- length(trait_names)
+  if (length(psi_indices) != length(kernel_names) * n_traits) {
+    cli::cli_abort(
+      c("Kernel Psi parameter labels do not match the reported tiers.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+      class = "gllvmTMB_kernel_derived_interval_bad_parameters"
+    )
+  }
+  expected_psi_names <- paste0(
+    "psi_kernel_variance",
+    seq_len(length(kernel_names) * n_traits)
+  )
+  if (!identical(par_names[psi_indices], expected_psi_names) &&
+      !(identical(as.integer(object$tmb_data$use_exact_pair_marginal), 1L) &&
+        identical(par_names[psi_indices], rep("psi_kernel_variance", length(psi_indices))))) {
+    cli::cli_abort(
+      c("Kernel Psi parameter labels do not follow the TMB tier-major trait order.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+      class = "gllvmTMB_kernel_derived_interval_bad_parameters"
+    )
+  }
+  psi <- unname(par[psi_indices])
+  if (any(!is.finite(psi))) {
+    cli::cli_abort(
+      c("Kernel Psi variance estimates must be finite for Wald intervals.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+      class = "gllvmTMB_kernel_derived_interval_bad_parameters"
+    )
+  }
+  if (any(psi < 0)) {
+    cli::cli_abort(
+      c("The fitted kernel Psi variance vector contains a negative estimate.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+      class = "gllvmTMB_kernel_derived_interval_negative_psi"
+    )
+  }
+  boundary_by_kernel <- vapply(
+    seq_along(kernel_names),
+    function(k) {
+      idx <- psi_indices[((k - 1L) * n_traits + 1L):(k * n_traits)]
+      any(par[idx] <= 1e-8)
+    },
+    logical(1)
+  )
+
+  if (parm %in% c("Psi_kernel", "Psi_sd_kernel")) {
+    psi_var <- diag(cov_fixed)[psi_indices]
+    if (any(!is.finite(psi_var)) || any(psi_var < -1e-8)) {
+      cli::cli_abort(
+        c("The fixed-parameter covariance has an invalid variance for a kernel Psi estimate.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+        class = "gllvmTMB_kernel_derived_interval_bad_covariance"
+      )
+    }
+    boundary <- psi <= 1e-8
+    is_sd <- identical(parm, "Psi_sd_kernel")
+    estimate <- if (is_sd) sqrt(psi) else psi
+    std_error <- rep(NA_real_, length(psi))
+    regular <- which(!boundary)
+    std_error[regular] <- sqrt(pmax(psi_var[regular], 0))
+    if (is_sd) {
+      std_error[regular] <- std_error[regular] / (2 * sqrt(psi[regular]))
+    }
+    z <- stats::qnorm(1 - (1 - level) / 2)
+    lower <- pmax(estimate - z * std_error, 0)
+    upper <- estimate + z * std_error
+    lower[boundary] <- upper[boundary] <- NA_real_
+    tier <- rep(kernel_names, each = n_traits)
+    trait <- rep(trait_names, times = length(kernel_names))
+    return(data.frame(
+      kernel = tier,
+      trait = trait,
+      parameter = paste0(parm, "[", tier, ",", trait, "]"),
+      estimate = estimate,
+      std.error = std_error,
+      lower = lower,
+      upper = upper,
+      method = "wald",
+      boundary = boundary,
+      stringsAsFactors = FALSE
+    ))
+  }
+
+  if (identical(parm, "Sigma_shared_kernel")) {
+    if (!is.null(row_traits) || !is.null(col_traits) || !is.null(targets)) {
+      cli::cli_abort(
+        c("{.code Sigma_shared_kernel} does not take trait or species-pair selectors.", ">" = "Check the requested pairs against the fitted kernel rows and trait levels."),
+        class = "gllvmTMB_kernel_derived_interval_bad_target"
+      )
+    }
+    lambda_targets <- function(p) {
+      report <- object$tmb_obj$report(p)
+      lambda <- report$Lambda_kernel
+      ranks <- as.integer(object$tmb_data$kernel_rank)
+      if (
+        length(dim(lambda)) != 3L ||
+          dim(lambda)[1L] != n_traits ||
+          dim(lambda)[2L] < 1L ||
+          dim(lambda)[3L] != length(kernel_names) ||
+          length(ranks) != length(kernel_names) ||
+          anyNA(ranks) ||
+          any(ranks < 1L) ||
+          any(ranks > dim(lambda)[2L])
+      ) {
+        cli::cli_abort(
+          c("The reported named-kernel loading array does not match the fitted traits, ranks, and tiers.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+          class = "gllvmTMB_kernel_derived_interval_bad_loadings"
+        )
+      }
+      lambda_traits <- dimnames(lambda)[[1L]]
+      lambda_kernels <- dimnames(lambda)[[3L]]
+      if (
+        (!is.null(lambda_traits) && !identical(lambda_traits, trait_names)) ||
+          (!is.null(lambda_kernels) && !identical(lambda_kernels, kernel_names))
+      ) {
+        cli::cli_abort(
+          c("The reported named-kernel loading axes do not match the fitted trait and kernel order.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+          class = "gllvmTMB_kernel_derived_interval_bad_loadings"
+        )
+      }
+      ij <- which(
+        upper.tri(matrix(FALSE, n_traits, n_traits), diag = TRUE),
+        arr.ind = TRUE
+      )
+      shared <- lapply(seq_along(kernel_names), function(k) {
+        tcrossprod(lambda[, seq_len(ranks[k]), k, drop = FALSE][,, 1L])
+      })
+      values <- unlist(lapply(shared, function(s) {
+        as.numeric(s[ij])
+      }), use.names = FALSE)
+      list(values = values, ij = ij)
+    }
+    point <- lambda_targets(par)
+    if (!length(point$values) || any(!is.finite(point$values))) {
+      cli::cli_abort(
+        c("The reported shared named-kernel covariance contains non-finite values.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+        class = "gllvmTMB_kernel_derived_interval_bad_loadings"
+      )
+    }
+    delta <- .gllvmTMB_delta_report_covariance(
+      function(p) lambda_targets(p)$values,
+      par,
+      cov_fixed
+    )
+    z <- stats::qnorm(1 - (1 - level) / 2)
+    n_entries <- nrow(point$ij)
+    rows <- lapply(seq_along(kernel_names), function(k) {
+      idx <- ((k - 1L) * n_entries + 1L):(k * n_entries)
+      ij <- point$ij
+      estimate <- point$values[idx]
+      se <- delta$std.error[idx]
+      lower <- estimate - z * se
+      upper <- estimate + z * se
+      diagonal <- ij[, 1L] == ij[, 2L]
+      lower[diagonal] <- pmax(lower[diagonal], 0)
+      boundary <- boundary_by_kernel[k]
+      if (boundary) lower[] <- upper[] <- NA_real_
+      data.frame(
+        kernel = kernel_names[k],
+        parameter = paste0(
+          "Sigma_shared_kernel[", kernel_names[k], "][",
+          trait_names[ij[, 1L]], ",", trait_names[ij[, 2L]], "]"
+        ),
+        estimate = estimate,
+        std.error = se,
+        lower = lower,
+        upper = upper,
+        method = "wald",
+        boundary = boundary,
+        stringsAsFactors = FALSE
+      )
+    })
+    return(do.call(rbind, rows))
+  }
+
+  if (identical(parm, "Gamma_kernel")) {
+    if (
+      !is.null(targets) ||
+        is.null(row_traits) ||
+        is.null(col_traits) ||
+        !is.character(row_traits) ||
+        !length(row_traits) ||
+        !is.character(col_traits) ||
+        !length(col_traits) ||
+        anyNA(row_traits) ||
+        anyNA(col_traits) ||
+        any(!nzchar(row_traits)) ||
+        any(!nzchar(col_traits)) ||
+        anyDuplicated(row_traits) ||
+        anyDuplicated(col_traits) ||
+        any(!row_traits %in% trait_names) ||
+        any(!col_traits %in% trait_names)
+    ) {
+      cli::cli_abort(
+        c("{.code Gamma_kernel} requires valid, uniquely named {.arg row_traits} and {.arg col_traits}.", ">" = "Supply distinct names from the fitted trait levels."),
+        class = "gllvmTMB_kernel_derived_interval_bad_traits"
+      )
+    }
+    pairs <- expand.grid(
+      row_trait = row_traits,
+      col_trait = col_traits,
+      KEEP.OUT.ATTRS = FALSE,
+      stringsAsFactors = FALSE
+    )
+    meta <- do.call(
+      rbind,
+      lapply(kernel_names, function(kernel) {
+        data.frame(kernel = kernel, pairs, stringsAsFactors = FALSE)
+      })
+    )
+    target_fun <- function(p) {
+      sigma <- report_fun(p)$sigma
+      unlist(
+        lapply(seq_along(kernel_names), function(k) {
+          as.vector(sigma[
+            match(row_traits, trait_names),
+            match(col_traits, trait_names),
+            k,
+            drop = FALSE
+          ])
+        }),
+        use.names = FALSE
+      )
+    }
+    boundary <- rep(boundary_by_kernel, each = nrow(pairs))
+    meta$parameter <- paste0(
+      "Gamma_kernel[",
+      meta$kernel,
+      "][",
+      meta$row_trait,
+      ",",
+      meta$col_trait,
+      "]"
+    )
+  } else {
+    required <- c("row_level", "col_level", "row_trait", "col_trait")
+    valid_targets <- is.data.frame(targets) &&
+      nrow(targets) > 0L &&
+      all(required %in% names(targets)) &&
+      is.null(row_traits) &&
+      is.null(col_traits)
+    if (!valid_targets) {
+      cli::cli_abort(
+        c("{.code C_HP} requires a non-empty {.arg targets} data frame with row_level, col_level, row_trait, and col_trait.", ">" = "Check the requested pairs against the fitted kernel rows and trait levels."),
+        class = "gllvmTMB_kernel_derived_interval_bad_targets"
+      )
+    }
+    meta <- targets[, required, drop = FALSE]
+    for (nm in required) {
+      meta[[nm]] <- as.character(meta[[nm]])
+    }
+    target_key <- do.call(paste, c(unname(meta), sep = "\r"))
+    if (
+      anyNA(meta) ||
+        any(vapply(meta, function(x) any(!nzchar(x)), logical(1))) ||
+        anyDuplicated(target_key)
+    ) {
+      cli::cli_abort(
+        c("{.arg targets} must contain unique, non-missing species-trait pairs.", ">" = "Check the requested pairs against the fitted kernel rows and trait levels."),
+        class = "gllvmTMB_kernel_derived_interval_bad_targets"
+      )
+    }
+    if (any(meta$row_level == meta$col_level &
+            meta$row_trait == meta$col_trait)) {
+      cli::cli_abort(
+        paste0("Same-unit, same-trait C_HP targets are within-record marginal ",
+          "variances, formed by the kernel-diagonal-weighted sum ",
+          "of tier-specific Sigma variances."),
+        class = "gllvmTMB_kernel_derived_interval_bad_targets"
+      )
+    }
+    for (kernel in kernel_names) {
+      K <- kernel_matrices[[kernel]]
+      if (
+        any(!meta$row_level %in% rownames(K)) ||
+          any(!meta$col_level %in% colnames(K))
+      ) {
+        cli::cli_abort(
+          c("A selected C_HP species is absent from a named raw kernel.", ">" = "Check the requested pairs against the fitted kernel rows and trait levels."),
+          class = "gllvmTMB_kernel_derived_interval_bad_targets"
+        )
+      }
+    }
+    if (
+      any(!meta$row_trait %in% trait_names) ||
+        any(!meta$col_trait %in% trait_names)
+    ) {
+      cli::cli_abort(
+        c("A selected C_HP trait is absent from the fitted kernel covariance.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+        class = "gllvmTMB_kernel_derived_interval_bad_targets"
+      )
+    }
+    target_fun <- function(p) {
+      if (c_hp_component == "shared") {
+        report <- object$tmb_obj$report(p)
+        lambda <- report$Lambda_kernel
+        ranks <- as.integer(object$tmb_data$kernel_rank)
+        if (length(dim(lambda)) != 3L || dim(lambda)[1L] != n_traits ||
+            dim(lambda)[2L] < 1L || dim(lambda)[3L] != length(kernel_names) ||
+            length(ranks) != length(kernel_names) || anyNA(ranks) ||
+            any(ranks < 1L) || any(ranks > dim(lambda)[2L]) ||
+            any(!is.finite(lambda))) {
+          cli::cli_abort(
+            c("Reported Lambda array is invalid for shared C_HP covariance.", ">" = "Inspect the fitted covariance and convergence diagnostics before requesting intervals."),
+            class = "gllvmTMB_kernel_derived_interval_bad_loadings"
+          )
+        }
+        lambda_traits <- dimnames(lambda)[[1L]]
+        lambda_kernels <- dimnames(lambda)[[3L]]
+        if ((!is.null(lambda_traits) && !identical(lambda_traits, trait_names)) ||
+            (!is.null(lambda_kernels) && !identical(lambda_kernels, kernel_names))) {
+          cli::cli_abort(
+            c("Reported Lambda axes do not match the fitted trait and kernel order.", ">" = "Refit the exact paired Gaussian model with standard errors enabled and use the returned fit directly."),
+            class = "gllvmTMB_kernel_derived_interval_bad_loadings"
+          )
+        }
+        sigma <- array(0, c(n_traits, n_traits, length(kernel_names)),
+                       dimnames = list(trait_names, trait_names, kernel_names))
+        for (k in seq_along(kernel_names)) {
+          loading <- lambda[, seq_len(ranks[k]), k, drop = FALSE][, , 1L]
+          sigma[, , k] <- tcrossprod(loading)
+        }
+      } else {
+        sigma <- report_fun(p)$sigma
+      }
+      vapply(
+        seq_len(nrow(meta)),
+        function(i) {
+          sum(vapply(
+            seq_along(kernel_names),
+            function(k) {
+              kernel <- kernel_names[k]
+              K <- kernel_matrices[[kernel]]
+              K[meta$row_level[i], meta$col_level[i]] *
+                sigma[meta$row_trait[i], meta$col_trait[i], k]
+            },
+            numeric(1)
+          ))
+        },
+        numeric(1)
+      )
+    }
+    boundary <- vapply(
+      seq_len(nrow(meta)),
+      function(i) {
+        contributes <- vapply(
+          seq_along(kernel_names),
+          function(k) {
+            kernel <- kernel_names[k]
+            K <- kernel_matrices[[kernel]]
+            K[meta$row_level[i], meta$col_level[i]] != 0
+          },
+          logical(1)
+        )
+        any(boundary_by_kernel & contributes)
+      },
+      logical(1)
+    )
+    meta$c_hp_component <- c_hp_component
+    meta$parameter <- paste0(
+      "C_HP[",
+      meta$row_level,
+      ",",
+      meta$row_trait,
+      ";",
+      meta$col_level,
+      ",",
+      meta$col_trait,
+      "]"
+    )
+  }
+
+  delta <- .gllvmTMB_delta_report_covariance(target_fun, par, cov_fixed)
+  z <- stats::qnorm(1 - (1 - level) / 2)
+  lower <- delta$estimate - z * delta$std.error
+  upper <- delta$estimate + z * delta$std.error
+  lower[boundary] <- upper[boundary] <- NA_real_
+  out <- cbind(
+    meta,
+    data.frame(
+      estimate = delta$estimate,
+      std.error = delta$std.error,
+      lower = lower,
+      upper = upper,
+      method = "wald",
+      boundary = boundary,
+      stringsAsFactors = FALSE
+    )
+  )
+  out
+}
 #' @keywords internal
 #' @noRd
 .confint_sigma_bootstrap <- function(object, parm, level, nsim, seed) {
@@ -2104,10 +3323,20 @@ confint.gllvmTMB_multi <- function(
   diag_used <- .sigma_info_diag_used(object, info)
   if (rr_used || !diag_used) {
     if (rr_used) {
+      tier <- .sigma_rr_tier_label(object, info)
+      ## profile_ci_total_variance() needs a unique-variance part on the tier,
+      ## which dep() and latent(unique = FALSE) do not have.
+      advice <- if (diag_used) {
+        c(
+          "i" = "The only standard error available covers the unique-variance part, not the total.",
+          ">" = "Use {.code method = \"bootstrap\"}, or for the diagonal {.code profile_ci_total_variance(fit, tier = {.val {info$level}})}."
+        )
+      } else {
+        c(">" = "Use {.code method = \"bootstrap\"}.")
+      }
       cli::cli_inform(c(
-        "Wald intervals are not available for {.val {info$display}} on a {.fn latent} tier; {.field lower} and {.field upper} are {.code NA}.",
-        "i" = "The only standard error available covers the unique-variance part, not the total.",
-        ">" = "Use {.code method = \"bootstrap\"}, or for the diagonal {.code profile_ci_total_variance(fit, tier = {.val {info$level}})}."
+        "Wald intervals are not available for {.val {info$display}} on a {.fn {tier}} tier; {.field lower} and {.field upper} are {.code NA}.",
+        advice
       ))
     }
     return(out)
@@ -2265,39 +3494,68 @@ confint.gllvmTMB_multi <- function(
   ## table) limits profiling to the requested terms; other rows get NA.
   ix <- which(names(object$opt$par) == "b_fix")
   bfix <- .gllvmTMB_b_fix_table(object)
-  free <- if ("status" %in% names(bfix)) {
-    bfix$status != "fixed"
-  } else {
-    rep(TRUE, nrow(bfix))
-  }
-  td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
+  td <- tidy(object, "fixed", conf.int = FALSE)
   if (length(ix) == 0L) {
     ## No fixed effects -- return empty
     td$conf.low <- NA_real_
     td$conf.high <- NA_real_
     return(td)
   }
-  ## k_of_row: which b_fix entry each tidy row corresponds to (NA = none)
-  if (nrow(td) == length(free) && sum(free) == length(ix)) {
-    k_of_row <- ifelse(free, cumsum(free), NA_integer_)
-  } else if (nrow(td) == length(ix)) {
-    k_of_row <- seq_len(nrow(td))
-  } else {
+  k_of_row <- .gllvmTMB_b_fix_profile_which(object)
+  if (length(k_of_row) != nrow(td)) {
+    td$conf.low <- NA_real_
+    td$conf.high <- NA_real_
     return(td)
+  }
+  n_free <- sum(.gllvmTMB_xcoef_status(object) != "fixed")
+  if (n_free > 0L && length(ix) != n_free) {
+    cli::cli_warn(c(
+      "Profile fixed-effect intervals skipped: could not align {.field b_fix} entries in {.code opt$par} with free fixed-effect columns.",
+      "i" = "Expected {n_free} free coefficient{?s}; found {length(ix)} in {.code opt$par}.",
+      ">" = "Use {.code confint(fit, method = \"wald\")} for Wald limits that follow {.fn vcov}."
+    ), class = "gllvmTMB_confint_b_fix_alignment")
+    td$conf.low <- NA_real_
+    td$conf.high <- NA_real_
+    return(td)
+  }
+  if (anyNA(k_of_row) && any(!is.na(k_of_row))) {
+    cli::cli_warn(c(
+      "Profile intervals for mapped-out fixed-effect columns are omitted ({.field conf.low}/{.field conf.high} = {.code NA}).",
+      "i" = "Wald intervals from {.fn vcov} remain available via {.code method = \"wald\"}."
+    ), class = "gllvmTMB_confint_b_fix_alignment")
   }
   want <- if (is.null(rows)) seq_len(nrow(td)) else unique(rows)
   want <- want[!is.na(k_of_row[want])]
+  .profile_warn_nonpd_hessian(object)
   td$conf.low <- NA_real_
   td$conf.high <- NA_real_
+  ## How each bound ended, for the warning `confint()` gives on `NA` limits.
+  td$profile_lower_status <- NA_character_
+  td$profile_upper_status <- NA_character_
   for (r in want) {
-    res <- tmbprofile_wrapper(
+    prof <- .profile_with_bound_status(tmbprofile_wrapper(
       object,
       name = "b_fix",
       which = k_of_row[[r]],
       level = level
-    )
+    ))
+    res <- prof$value
     td$conf.low[r] <- unname(res["lower"])
     td$conf.high[r] <- unname(res["upper"])
+    td$profile_lower_status[r] <- prof$status[["lower"]]
+    td$profile_upper_status[r] <- prof$status[["upper"]]
   }
   td
+}
+
+## Internal helper: coerce selector-token components to integers, returning
+## NA (not a truncated value) for anything that is not a whole number. A bare
+## as.integer("1.9") silently truncates to 1, which would make a typo such as
+## "Lambda:1.9,1" select Lambda[1, 1].
+.confint_whole_index <- function(x) {
+  v <- suppressWarnings(as.numeric(trimws(x)))
+  ok <- is.finite(v) & v == trunc(v) & abs(v) <= .Machine$integer.max
+  out <- rep(NA_integer_, length(v))
+  out[ok] <- as.integer(v[ok])
+  out
 }

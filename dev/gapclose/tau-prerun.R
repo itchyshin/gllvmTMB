@@ -96,10 +96,10 @@ fit_one <- function(nm) {
     abs(suppressWarnings(cor(est_z, true_z))) else NA_real_
 
   ## Fitted-probability RMSE vs true probabilities (in-sample, response scale).
-  ## fitted() returns a long data.frame (site, species, trait, est); match on
+  ## predict() returns a long data.frame (site, species, trait, est); match on
   ## (site, trait) rather than assume row order.
   prob_rmse <- tryCatch({
-    fdf       <- fitted(fit)
+    fdf       <- predict(fit, type = "response")
     true_vec  <- as.vector(true_prob)                 # same row order as `dat`
     key_est   <- paste(as.character(fdf$site), as.character(fdf$trait))
     key_true  <- paste(as.character(dat$site), as.character(dat$trait))

@@ -76,6 +76,56 @@ test_that("replicated AR1 temporal_indep plus fixed spatial_indep is admitted", 
   expect_true(isTRUE(fit$use$spde)); expect_true(all(c("q_temporal", "omega_spde") %in% fit$random))
 })
 
+test_that("extract_Sigma(level = spatial) refuses spatial_indep and names the report route (#1934)", {
+  skip_if_not_installed("TMB"); skip_if_not_installed("fmesher")
+  fx <- .temporal_spatial_rep_fixture()
+  fit <- .temporal_spatial_rep_fit(fx)
+  expect_true(isTRUE(fit$use$spatial_indep))
+  expect_false(isTRUE(fit$use$spatial_latent))
+  err <- expect_error(
+    extract_Sigma(fit, level = "spatial", part = "total", link_residual = "none"),
+    "spatial_indep"
+  )
+  msg <- cli::ansi_strip(conditionMessage(err))
+  expect_match(msg, "spatial_latent")
+  ## log_tau_spde is a log precision-type parameter: the scale is exp(-log_tau).
+  expect_match(gsub("\\s+", " ", msg), "exp(-fit$report$log_tau_spde)", fixed = TRUE)
+  expect_match(msg, fixed = TRUE, "fit$report$kappa")
+  ## The slope route is level = "spatial"; "spde_indep_slope" is only the
+  ## returned label and is not an accepted `level`.
+  expect_match(gsub("\\s+", " ", msg), fixed = TRUE, "extract_Sigma(fit, level = \"spatial\")")
+  expect_no_match(msg, "spde_indep_slope", fixed = TRUE)
+})
+
+test_that("extract_Sigma(level = spatial) names the other per-trait spatial terms (#1934)", {
+  skip_if_not_installed("TMB"); skip_if_not_installed("fmesher")
+  fx <- .temporal_spatial_rep_fixture()
+  refusal <- function(form) {
+    fit <- suppressMessages(suppressWarnings(gllvmTMB(
+      form, data = fx$data, unit = "series", family = gaussian(), silent = TRUE,
+      control = gllvmTMBcontrol(se = FALSE)
+    )))
+    err <- expect_error(extract_Sigma(fit, level = "spatial"))
+    msg <- gsub("\\s+", " ", cli::ansi_strip(conditionMessage(err)))
+    expect_match(msg, "exp(-fit$report$log_tau_spde)", fixed = TRUE)
+    expect_match(msg, "fit$report$kappa", fixed = TRUE)
+    expect_no_match(msg, "Fit has no", fixed = TRUE)
+    list(msg = msg, log_tau = fit$report$log_tau_spde)
+  }
+  common <- refusal(value ~ 0 + trait +
+    spatial_indep(0 + trait | coords, common = TRUE, mesh = fx$mesh))
+  expect_match(common$msg, "spatial_indep(common = TRUE)", fixed = TRUE)
+  expect_match(common$msg, "repeats one value", fixed = TRUE)
+  expect_length(unique(common$log_tau), 1L)
+  scalar <- refusal(value ~ 0 + trait +
+    spatial_scalar(0 + trait | coords, mesh = fx$mesh))
+  expect_match(scalar$msg, "spatial_scalar()", fixed = TRUE)
+  unique_term <- refusal(value ~ 0 + trait +
+    spatial_unique(0 + trait | coords, mesh = fx$mesh))
+  expect_match(unique_term$msg, "spatial_unique()", fixed = TRUE)
+  expect_no_match(unique_term$msg, "repeats one value", fixed = TRUE)
+})
+
 test_that("replicated temporal-spatial likelihood and gradient equal a dense additive oracle", {
   skip_if_not_installed("TMB"); skip_if_not_installed("fmesher")
   fx <- .temporal_spatial_rep_fixture(); fit <- .temporal_spatial_rep_fit(fx); fixed <- fit$opt$par

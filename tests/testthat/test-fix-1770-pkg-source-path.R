@@ -184,3 +184,24 @@ test_that("source scans no longer skip when the package file is missing (#1770)"
     expect_false(grepl(banned[[file]], txt, fixed = TRUE), info = file)
   }
 })
+
+test_that("checks of unpacked sources resolve the sibling package tree", {
+  root <- tempfile("gllvmTMB-rcheck-sibling-")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  tests <- file.path(root, "gllvmTMB.Rcheck", "tests", "testthat")
+  dir.create(tests, recursive = TRUE)
+  source <- file.path(root, "gllvmTMB")
+
+  for (rel in c("src/gllvmTMB.cpp", "R/fit-multi.R", "man/latent.Rd")) {
+    expected <- .fix1770_touch(source, rel)
+    expect_identical(
+      normalizePath(gllvmTMB_pkg_file_from(tests, rel)),
+      normalizePath(expected)
+    )
+  }
+  vignette <- .fix1770_touch(source, "vignettes/gllvmTMB.Rmd")
+  expect_identical(
+    normalizePath(gllvmTMB_vignette_source_path_from(tests, "gllvmTMB.Rmd")),
+    normalizePath(vignette)
+  )
+})

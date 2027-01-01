@@ -163,12 +163,11 @@
 ##     soft-deprecated standalone `unique()` alias is the SAME engine path
 ##     as `indep()` at this tier too (only the printed label differs, exactly
 ##     as at the unit tier) and is admitted alongside it.
-##     `common = TRUE` (the `scalar()` modifier) STAYS BLOCKED at this tier:
-##     the generic engine has no `common`-pooling map for `use_diag_species`/
-##     `use_diag_cluster2` (unlike the unit/unit_obs `diag_B_common`/
-##     `diag_W_common` map tricks), so a `common = TRUE` request would
-##     otherwise be silently admitted and silently ignored rather than
-##     actually pooling to one shared level -- refused explicitly instead.
+##     `common = TRUE` (the `scalar()` modifier) STAYS BLOCKED at this tier.
+##     Non-multinomial families pool that request (`diag_species_common` /
+##     `diag_cluster2_common` in fit-multi.R, the same TMB map as
+##     `diag_B_common` / `diag_W_common`). Multinomial keeps the Design 123
+##     refusal: one shared level across contrasts is not admitted.
 ##   * `unit_obs` (`site_species`) grouping stays BLOCKED (no change this
 ##     slice); augmented slopes and `latent()`/`dep()` at the cluster/
 ##     cluster2 tiers stay BLOCKED (no engine slot); the spatial mode axis
@@ -286,8 +285,8 @@
     "ADMITTED -- Design 123 Slice 4 (2026-08-16): standalone unique(0 + trait | <cluster_col>) is the SAME use_diag_species engine path as indep() at this tier (the .indep marker only changes the printed label, as at the unit tier) -- admitted alongside it.",
     "ADMITTED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster2_col>) via the cluster2 = argument routes through use_diag_cluster2 -- verified LITERALLY IDENTICAL engine math to use_diag_species (same per-trait independent-normal density, different DATA/PARAMETER slot; src/gllvmTMB.cpp), so admitted together with cluster.",
     "ADMITTED -- Design 123 Slice 4 (2026-08-16): standalone unique(0 + trait | <cluster2_col>) is the SAME use_diag_cluster2 engine path as indep() at this tier -- admitted alongside it.",
-    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster_col>, common = TRUE) (the scalar() modifier). The generic engine has no common-pooling map for use_diag_species (unlike the unit/unit_obs diag_B_common/diag_W_common map tricks); admitting it would silently ADMIT the term while silently IGNORING the common = TRUE request rather than actually pooling to one shared level, so it is refused explicitly instead, matching phylo_scalar()/animal_scalar()/kernel_scalar().",
-    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster2_col>, common = TRUE), same reasoning as the cluster-tier scalar refusal above (no common-pooling map for use_diag_cluster2 either).",
+    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster_col>, common = TRUE) (the scalar() modifier). Non-multinomial families pool this request (diag_species_common). Multinomial keeps the refusal: one shared level across contrasts is not admitted, matching phylo_scalar()/animal_scalar()/kernel_scalar().",
+    "BLOCKED -- Design 123 Slice 4 (2026-08-16): indep(0 + trait | <cluster2_col>, common = TRUE). Non-multinomial families pool this request (diag_cluster2_common). Multinomial keeps the same refusal as the cluster-tier scalar row above.",
     "ADMITTED -- Design 123 Slice 3 (2026-08-16): intercept-only spatial_latent(0 + trait | coords, d = k) (loadings-only, default unique = FALSE) -- the shared-field cross-contrast SPDE ordination; A_proj row alignment verified (dev/multinomial-structured/gate-check-a-proj.R): the SPDE eta contribution is applied per EXPANDED row, and a mesh built on the post-expansion coordinate frame carries each site's projector row correctly repeated across its K-1 contrast rows.",
     "ADMITTED -- Design 123 Slice 3 (2026-08-16): spatial_indep(0 + trait | coords) (`.spatial_indep = TRUE`) -- per-contrast independent SPDE fields, no cross-contrast field correlation.",
     "ADMITTED -- Design 123 Slice 3 (2026-08-16): spatial_dep(0 + trait | coords) -- VERIFIED (R/brms-sugar.R desugar) to literally set `.spatial_latent = TRUE, d = n_traits, .dep = TRUE`, i.e. it IS spatial_latent(d = n_traits) under a documentary keyword (the package's own roxygen already states this identity); same `use_spde` engine slot, not a separate one.",
@@ -407,10 +406,10 @@
     ## standalone unique(0 + trait | g) alias via `cluster =`/`cluster2 =`,
     ## the SAME use_diag_species/use_diag_cluster2 engine route for both
     ## aliases (only the printed label differs, exactly as at the unit
-    ## tier). `common = TRUE` (the scalar() modifier) stays BLOCKED at this
-    ## tier: the generic engine has no common-pooling map for
-    ## use_diag_species/use_diag_cluster2, so admitting it would silently
-    ## ignore the request instead of actually pooling -- refused explicitly.
+    ## tier). `common = TRUE` (the scalar() modifier) stays BLOCKED here.
+    ## Non-multinomial families pool it (diag_species_common /
+    ## diag_cluster2_common). Multinomial still refuses one shared level
+    ## across contrasts.
     if (tier %in% c("cluster", "cluster2")) {
       if (isTRUE(extra$common)) {
         return(list(
@@ -785,6 +784,73 @@
         ">" = "Use a coarser grouping factor with multiple categorical observations per level, or drop the term."
       ), class = "gllvmTMB_multinomial_olre_not_admitted")
     }
+  }
+  invisible(NULL)
+}
+
+## Refuse contrast rows that the template would misread. It evaluates the
+## softmax of one observation at the first row of its `.multinom_group_` and
+## reads the next K-1 rows, without checking what they are: other rows there
+## give a wrong likelihood, or a read past the end of the data (a crash). It
+## also uses the weight of the first row only. `weights` are the likelihood
+## weights, not the trial counts of a binomial trait in the same model. Rows
+## that gllvmTMB() expanded itself always pass; the check is for data that were
+## expanded by hand. The contrasts may come in any order within an observation.
+.multinomial_check_contrast_rows <- function(data, y, is_observed, trait_id,
+                                             family_id_vec, unit_id, weights) {
+  mn <- which(family_id_vec == 16L)
+  if (length(mn) == 0L) {
+    return(invisible(NULL))
+  }
+  stop_rows <- function(problem) {
+    cli::cli_abort(c(
+      "The contrast rows of the {.fn multinomial} trait cannot be used.",
+      "x" = problem,
+      "i" = "Each observation needs its K - 1 contrast rows directly after each other, one per contrast, with one {.field .multinom_group_} number that no other observation has, {.field .multinom_L_} equal to K - 1, and the same unit and weight.",
+      ">" = "Supply the original categorical response and let {.fn gllvmTMB} make these rows, or sort the data by {.field .multinom_group_} and complete each observation."
+    ), class = "gllvmTMB_multinomial_contrast_rows", call = NULL)
+  }
+  if (!all(c(".multinom_group_", ".multinom_L_") %in% names(data))) {
+    stop_rows("The data need both columns {.field .multinom_group_} and {.field .multinom_L_}.")
+  }
+  gid <- as.integer(data[[".multinom_group_"]])[mn]
+  n_contrast <- as.integer(data[[".multinom_L_"]])[mn]
+  if (anyNA(gid) || any(gid < 0L) || anyNA(n_contrast)) {
+    stop_rows("{.field .multinom_group_} or {.field .multinom_L_} is missing or negative on a multinomial row.")
+  }
+  new_run <- c(TRUE, diff(mn) != 1L | diff(gid) != 0L)
+  run <- cumsum(new_run)
+  if (anyDuplicated(gid[new_run])) {
+    stop_rows("The rows of at least one observation are not next to each other.")
+  }
+  if (any(tabulate(run)[run] != n_contrast)) {
+    stop_rows("At least one observation does not have {.field .multinom_L_} rows; a contrast row is missing or repeated, or two observations share a number.")
+  }
+  ## Contrasts are one trait's when they always occur together.
+  tid <- trait_id[mn]
+  first_trait <- stats::ave(tid, run, FUN = min)
+  sets <- unique(data.frame(first_trait, tid))
+  if (anyDuplicated(data.frame(run, tid)) || anyDuplicated(sets$tid) ||
+      any(tabulate(match(sets$first_trait, first_trait), length(mn))[
+        match(first_trait, first_trait)] != n_contrast)) {
+    stop_rows("The observations do not all have the same contrasts, or one has a contrast twice.")
+  }
+  observed <- is_observed[mn] == 1L
+  if (!all(stats::ave(as.numeric(observed), run) %in% c(0, 1))) {
+    stop_rows("The response is missing in some but not all contrast rows of an observation.")
+  }
+  first <- which(new_run)[run]
+  if (any(unit_id[mn] != unit_id[mn][first])) {
+    stop_rows("The contrast rows of at least one observation belong to different units.")
+  }
+  w <- weights[mn]
+  if (any(abs(w - w[first]) > sqrt(.Machine$double.eps) * pmax(w, w[first]))) {
+    stop_rows("The {.arg weights} differ between the contrast rows of an observation; an observation has one weight, repeated on each of its rows.")
+  }
+  y <- y[mn]
+  if (any(!y[observed] %in% c(0, 1)) ||
+      any(rowsum(ifelse(observed, y, 0), run) > 1)) {
+    stop_rows("The response must be 0 or 1, with at most one 1 in each observation.")
   }
   invisible(NULL)
 }

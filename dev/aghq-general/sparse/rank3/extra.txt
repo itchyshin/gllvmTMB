@@ -1,0 +1,5 @@
+largest gap from the stored rows 4.88e-15 
+ cell pairs lap_cov aghq_cov      diff       se lap_shared aghq_shared lap_unique aghq_unique lap_zero aghq_zero max_node aghq_minutes lap_seconds
+    1    30   0.704    0.736  3.16e-02 0.031432   -0.29601     0.19638    -0.3874      0.0891    1.000     0.967 0.012184         34.0        5.96
+    2    29   0.547    0.505 -4.20e-02 0.012389   -0.04707     0.08872    -0.0188     -0.0664    0.897     0.966 0.011835         64.7        9.15
+    3    30   0.103    0.103  9.26e-05 0.000252    0.00348     0.00669    -0.0277     -0.0190    0.667     0.633 0.000017         30.5       13.89

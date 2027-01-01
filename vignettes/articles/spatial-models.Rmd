@@ -407,8 +407,8 @@ compatible with their sdmTMB source lineage.
 The repository records the detailed code-provenance boundary in
 [`inst/COPYRIGHTS`](https://github.com/itchyshin/gllvmTMB/blob/main/inst/COPYRIGHTS).
 
-Users should cite gllvmTMB and TMB through `citation("gllvmTMB")`. The sdmTMB
-acknowledgement does not create a separate required citation for using these
+Use `citation("gllvmTMB")` for the package and `citation("TMB")` for its
+engine. The sdmTMB acknowledgement does not create a separate required citation for using these
 substantially rewritten helpers.
 
 ## What to do next

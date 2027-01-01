@@ -38,8 +38,11 @@ Both taught shapes reach the same stacked-trait model after internal
 stacking; the user picks whichever shape matches their data on disk.
 
 Because the LHS already names the response traits, the RHS can use a
-compact wide shorthand. \code{1} expands to the trait-specific intercepts
-\code{0 + trait}; ordinary predictors such as \code{env_temp} expand to
+compact wide shorthand, which follows the usual R formula intercept rule:
+predictors alone (\code{traits(...) ~ env}) imply per-trait intercepts
+(expanded to \code{0 + trait} on the long side); write \code{0}, \code{-1}, or \code{+0}
+on the RHS to remove them. An explicit \code{1} is the same as that
+default. Ordinary predictors such as \code{env_temp} expand to
 \code{(0 + trait):env_temp}; and \code{latent(1 | individual)} expands to
 the long covariance syntax \code{latent(0 + trait | individual)}.
 Ordinary \code{latent()} includes its \eqn{\boldsymbol\Psi} companion by
@@ -73,6 +76,20 @@ arguments to \code{tidyr::pivot_longer(cols = ...)}:
 \code{traits(all_of(cols))}, \code{traits(starts_with("sp"))},
 \code{traits(matches("^y[0-9]+$"))}, \code{traits(any_of(c("a", "b")))}, and
 bare names all work.
+
+With \code{\link[=ordinal_probit]{ordinal_probit()}} or \code{\link[=ordinal_logit]{ordinal_logit()}}, a factor column is coded by its
+own \code{levels()}, in their own order, so the columns may have different
+levels. When the levels differ, the stacked response in \code{fit$data} holds the
+integer codes instead of the labels.
+
+All columns of one \code{\link[=multinomial]{multinomial()}} fit get the same contrasts, so factor
+columns with different levels, or text columns, stop with an error when their
+observed categories differ. If the columns share one set of categories and
+one was only not observed, give every column the same \code{levels()} in the same
+order. The contrast for the unobserved category is then not estimable in that
+column, so choose a \code{baseline} that every column has observed. If the sets of
+categories truly differ, fit the columns in separate models, which then share
+no latent term.
 
 Cells with \code{NA} responses are, by default, dropped via
 \code{pivot_longer(values_drop_na = TRUE)} -- the canonical complete-case

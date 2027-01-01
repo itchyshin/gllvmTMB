@@ -4,7 +4,9 @@
 ## sources sit in <pkg>.Rcheck/00_pkg_src/<pkg>/, two levels up from
 ## testthat. A second, one-level-deeper layout (installed package under
 ## .Rcheck, or some covr trees) needs three levels. A source checkout
-## is tests/testthat -> ../.. . The first existing candidate wins.
+## is tests/testthat -> ../.. . Checks run on an unpacked package
+## directory can instead leave the source alongside the .Rcheck tree.
+## The first existing candidate wins.
 ## A missing file is an error. Do not skip: a skip under R CMD check
 ## hides the scan from CI.
 
@@ -32,7 +34,8 @@ gllvmTMB_pkg_rel_roots <- function() {
   list(
     c("..", ".."),
     c("..", "..", "00_pkg_src", "gllvmTMB"),
-    c("..", "..", "..", "00_pkg_src", "gllvmTMB")
+    c("..", "..", "..", "00_pkg_src", "gllvmTMB"),
+    c("..", "..", "..", "gllvmTMB")
   )
 }
 

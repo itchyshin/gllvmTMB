@@ -133,9 +133,13 @@ sets `log_sigma_eps` to the logarithm of that positive scalar SD and maps it
 out of optimization. Its squared value enters the observation variance once;
 it is separate from the ridge used to prepare each kernel. The two-named-kernel
 Gaussian route permits a kernel-specific diagonal on both tiers only after its
-observed same-trait kernel-pattern rank screen. That screen is not a proof of
-identifiability or recovery. See KER-03A in the validation register for the
-bounded evidence and remaining gaps.
+observed same-trait kernel-pattern rank screen. With a fixed positive observation
+SD, a standalone named `kernel_indep()` specifies a diagonal-only tier and keeps
+that source's trait variances in the model. One or both named tiers can use this
+form. A diagonal-only tier contributes no loadings or latent scores. The rank
+screen checks whether the two observed kernel patterns are linearly independent
+for each trait. See KER-03A in the validation register for the bounded evidence
+and remaining gaps.
 
 ### Exact paired-kernel marginal Gaussian route at zero observation error
 
@@ -750,6 +754,33 @@ verification runs):
 - Numerical: clamp $\mu$ at $[10^{-6}, 1 - 10^{-6}]$ before
   forming trigamma arguments (the Gauss correctness flag).
 - Comparator: `stats::dbeta` with $\phi = 1/\sigma^2$.
+
+### Tail-adjusted beta and zero-inflated tail-adjusted beta
+
+The cover families use a fixed threshold $0<\delta<1/2$ for each trait.
+Let $X$ be beta with shapes $a=\mu\phi$ and $b=(1-\mu)\phi$, where
+$\mu=\operatorname{logit}^{-1}(\eta)$. The recording rule maps
+$X<\delta$ to 0 and $X>1-\delta$ to 1. The remaining values retain
+their beta density. The recorded cover law has masses $F(\delta)$
+and $1-F(1-\delta)$, where $F$ is the beta CDF. The ZITAB law
+adds an extra-zero probability $\pi$ and multiplies the base law
+by $1-\pi$. Fit one logit-scale $\pi$ per trait.
+
+The compiled objective evaluates the tail probabilities on the log
+scale. The upper tail uses beta symmetry. The
+[incomplete beta continued fraction](https://dlmf.nist.gov/8.17.v)
+uses a fixed iteration count in each precision range. This prevents
+integer shapes from terminating derivative calculations early.
+The cover precision map caps $\phi$ at 10,000, the upper edge of
+the near-mean numerical grid.
+
+Conditional simulation applies the recording rule after drawing $X$.
+Response predictions return
+$P(Y=1)+(1-\pi)\mu\,P(\delta\le X^*\le 1-\delta)$,
+where $X^*$ has shapes $a+1,b$. Analytic residuals use the CDF of
+recorded cover and randomize between its left and right values at an
+endpoint. The scope is native TMB maximum likelihood with the Laplace
+approximation. See FAM-COVER-TAB and FAM-COVER-ZITAB.
 
 ### Student-t
 

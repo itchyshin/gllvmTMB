@@ -214,7 +214,6 @@
       ">" = "Pass the response values for one trait."
     ))
   }
-  if (length(y) < 2L || any(!is.finite(y))) return(NULL)
   ## Family names are compared case-insensitively: constructors use
   ## mixed case (e.g. Beta() sets family = "Beta") while the seeds
   ## below key on lowercase names.
@@ -662,10 +661,15 @@
   n_traits <- .gllvmTMB_start_count(n_traits, "n_traits")
   n_groups <- .gllvmTMB_start_count(n_groups, "n_groups")
   if (rank < 1L || n_groups < 2L || n_traits < 1L) return(NULL)
-  mat <- .gllvmTMB_group_trait_residual_matrix(
-    resid = resid, trait_id = trait_id, group_id = group_id,
-    n_traits = n_traits, n_groups = n_groups
+  ## Any failure here falls back to the default start, never stops the fit.
+  mat <- tryCatch(
+    .gllvmTMB_group_trait_residual_matrix(
+      resid = resid, trait_id = trait_id, group_id = group_id,
+      n_traits = n_traits, n_groups = n_groups
+    ),
+    error = function(e) NULL
   )
+  if (is.null(mat)) return(NULL)
   R <- mat$resid
   R[!is.finite(R)] <- 0
   if (stats::var(as.numeric(R)) <= 1e-12) return(NULL)
@@ -713,10 +717,15 @@
   n_traits <- .gllvmTMB_start_count(n_traits, "n_traits")
   n_groups <- .gllvmTMB_start_count(n_groups, "n_groups")
   if (rank < 1L || n_groups < 2L || n_traits < rank || rank > n_groups) return(NULL)
-  mat <- .gllvmTMB_group_trait_residual_matrix(
-    resid = resid, trait_id = trait_id, group_id = group_id,
-    n_traits = n_traits, n_groups = n_groups
+  ## Any failure here falls back to the default start, never stops the fit.
+  mat <- tryCatch(
+    .gllvmTMB_group_trait_residual_matrix(
+      resid = resid, trait_id = trait_id, group_id = group_id,
+      n_traits = n_traits, n_groups = n_groups
+    ),
+    error = function(e) NULL
   )
+  if (is.null(mat)) return(NULL)
   R <- mat$resid
   R[!is.finite(R)] <- 0
   if (stats::var(as.numeric(R)) <= 1e-12) return(NULL)

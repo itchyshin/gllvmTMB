@@ -154,17 +154,11 @@ ridge_path <- function(
   control = gllvmTMBcontrol(),
   ...
 ) {
-  if (!is.numeric(tau) || !is.null(dim(tau)) || length(tau) < 1L ||
+  if (!is.numeric(tau) || length(tau) < 1L ||
       anyNA(tau) || any(tau <= 0)) {
     rlang::abort(c(
       "tau must be one or more positive numbers (Inf is allowed).",
       ">" = "Pass a numeric vector such as tau = c(0.5, 2, 8, Inf)."
-    ))
-  }
-  if (anyDuplicated(tau)) {
-    rlang::abort(c(
-      "The ridge grid contains duplicate tau values.",
-      ">" = "Supply distinct positive scales and at most one Inf boundary point."
     ))
   }
   if (!is.list(control) || is.data.frame(control) || !is.null(dim(control)) ||
@@ -335,10 +329,9 @@ ridge_path <- function(
     ))
   }
   if (!numeric_or_na(max_loading) || length(max_loading) != length(tau) ||
-      any(is.nan(max_loading)) || any(is.infinite(max_loading)) ||
       any(max_loading < 0, na.rm = TRUE)) {
     rlang::abort(c(
-      "max_loading must have one finite non-negative value or NA per tau.",
+      "max_loading must have one non-negative value or NA per tau.",
       ">" = "Align the absolute loading maxima with tau and use NA for failed refits."
     ))
   }
@@ -439,9 +432,7 @@ ridge_path <- function(
     v1 <- max_loading[i1]
     v2 <- max_loading[i2]
     rel <- (v2 - v1) / max(abs(v1), .Machine$double.eps)
-    ## Finite loadings can still overflow their relative change. Positive
-    ## overflow is evidence of growth, not evidence of an interior fit.
-    verdict <- if (rel > boundary_rel_thresh) {
+    verdict <- if (is.finite(rel) && rel > boundary_rel_thresh) {
       "penalty-determined"
     } else {
       "interior"

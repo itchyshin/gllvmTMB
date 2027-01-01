@@ -90,7 +90,7 @@
       cli::cli_warn(c(
         "{.fn confint} could not find {n_missing} profile limit{?s} for {cli::qty(length(bad))}term{?s} {.val {bad}}; {cli::qty(n_missing)}{?it is/they are} {.code NA}.",
         reasons,
-        "!" = "{.code confint(fit, method = \"wald\")} gives limits from the curvature at the estimate only. They stay finite on a flat or irregular likelihood, so they do not show that the parameter is well determined.",
+        "!" = "{.code confint(fit, method = \"wald\")} gives limits from the curvature at the estimate only. They can stay finite on a flat or irregular likelihood, so a finite one does not show that the parameter is well determined. For ordinal fixed effects they are {.code NA} where the profile reached a lower objective than the fitted model.",
         ">" = "Inspect {.fn check_gllvmTMB}. If the model can be simplified, refit and profile again."
       ), class = "gllvmTMB_confint_unbounded")
       return(mat)
@@ -1589,6 +1589,23 @@
       upper[i] <- transform_fun(link_est + z * se)
     }
   }
+  ## Same withhold as the fixed-effect Wald path, for fixed effects named
+  ## as `b_fix[k]` (#1924). `k` counts free coefficients only, so map it to
+  ## the fixed-effect row the helper reports.
+  is_bfix <- chosen$tmb_parameter %in% "b_fix"
+  if (any(is_bfix)) {
+    below <- .gllvmTMB_fixef_profile_below_fit(object, level = level)
+    ## A lone coefficient is labelled `b_fix` and has no index.
+    k <- ifelse(is.na(chosen$index), 1L, chosen$index)
+    row_of_k <- match(k, .gllvmTMB_b_fix_profile_which(object))
+    hit <- is_bfix & below[row_of_k] %in% TRUE &
+      is.finite(lower) & is.finite(upper)
+    if (any(hit)) {
+      lower[hit] <- NA_real_
+      upper[hit] <- NA_real_
+      .gllvmTMB_warn_wald_below_fit(chosen$parm[hit])
+    }
+  }
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
   .confint_finalize_matrix(out, level)
@@ -2293,6 +2310,15 @@ confint.gllvmTMB_multi <- function(
       td$conf.high <- td$estimate + crit * se_vcov
     } else {
       td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
+    }
+    ## Same withhold as tidy(conf.int = TRUE): a finite Wald interval is
+    ## not reported when the profile fell below the fitted objective (#1924).
+    below <- .gllvmTMB_fixef_profile_below_fit(object, level = level)
+    if (length(below) == nrow(td) && any(below & is.finite(td$conf.low) & is.finite(td$conf.high))) {
+      hit <- below & is.finite(td$conf.low) & is.finite(td$conf.high)
+      td$conf.low[below] <- NA_real_
+      td$conf.high[below] <- NA_real_
+      .gllvmTMB_warn_wald_below_fit(td$term[hit])
     }
   } else if (method == "profile") {
     ## Resolve `parm` first so only the requested rows are profiled.

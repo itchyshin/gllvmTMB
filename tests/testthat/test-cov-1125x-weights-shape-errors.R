@@ -101,6 +101,103 @@ test_that("normalise_weights(wide_matrix) enforces NA alignment with Y", {
   )
 })
 
+test_that("normalise_weights(wide_matrix) treats uniform non-NA matrices like scalars (Refs #2133)", {
+  mask_2x1 <- matrix(c(FALSE, TRUE), 2L, 1L)
+  expect_identical(
+    gllvmTMB:::normalise_weights(
+      matrix(1, 2L, 1L), "wide_matrix",
+      n_obs = 1L, n_units = 2L, n_traits = 1L, na_mask = mask_2x1
+    ),
+    gllvmTMB:::normalise_weights(
+      1, "wide_matrix",
+      n_obs = 1L, n_units = 2L, n_traits = 1L, na_mask = mask_2x1
+    )
+  )
+  expect_identical(
+    gllvmTMB:::normalise_weights(
+      matrix(1L, 2L, 1L), "wide_matrix",
+      n_obs = 1L, n_units = 2L, n_traits = 1L, na_mask = mask_2x1
+    ),
+    1
+  )
+
+  mask_2x2 <- matrix(c(FALSE, TRUE, FALSE, FALSE), 2L, 2L)
+  expect_identical(
+    gllvmTMB:::normalise_weights(
+      matrix(0.5, 2L, 2L), "wide_matrix",
+      n_obs = 3L, n_units = 2L, n_traits = 2L, na_mask = mask_2x2
+    ),
+    c(0.5, 0.5, 0.5)
+  )
+  expect_identical(
+    gllvmTMB:::normalise_weights(
+      matrix(0, 2L, 2L), "wide_matrix",
+      n_obs = 3L, n_units = 2L, n_traits = 2L, na_mask = mask_2x2
+    ),
+    c(0, 0, 0)
+  )
+  ## Include mode (drop_masked = FALSE): masked cell gets 0 sentinel, matching scalar.
+  expect_identical(
+    gllvmTMB:::normalise_weights(
+      matrix(1, 2L, 2L), "wide_matrix",
+      n_obs = 4L, n_units = 2L, n_traits = 2L,
+      na_mask = mask_2x2, drop_masked = FALSE
+    ),
+    gllvmTMB:::normalise_weights(
+      1, "wide_matrix",
+      n_obs = 4L, n_units = 2L, n_traits = 2L,
+      na_mask = mask_2x2, drop_masked = FALSE
+    )
+  )
+
+  ## Invalid uniform matrices still abort just like their scalar counterparts.
+  expect_match(
+    nw(
+      matrix(-1, 2L, 1L), "wide_matrix",
+      n_obs = 1L, n_units = 2L, n_traits = 1L, na_mask = mask_2x1
+    ),
+    "non-negative"
+  )
+  expect_match(
+    nw(
+      matrix(Inf, 2L, 1L), "wide_matrix",
+      n_obs = 1L, n_units = 2L, n_traits = 1L, na_mask = mask_2x1
+    ),
+    "finite at observed cells"
+  )
+  expect_match(
+    nw(
+      matrix(NA_real_, 2L, 1L), "wide_matrix",
+      n_obs = 1L, n_units = 2L, n_traits = 1L, na_mask = mask_2x1
+    ),
+    "NA where"
+  )
+  expect_match(
+    nw(
+      matrix(NaN, 2L, 1L), "wide_matrix",
+      n_obs = 1L, n_units = 2L, n_traits = 1L, na_mask = mask_2x1
+    ),
+    "NA where"
+  )
+
+  ## Non-uniform or partially NA-aligned matrices with values on NA cells still error.
+  expect_match(
+    nw(
+      matrix(c(1, 2, 1, 1), 2L, 2L), "wide_matrix",
+      n_obs = 3L, n_units = 2L, n_traits = 2L, na_mask = mask_2x2
+    ),
+    "value where"
+  )
+  mask_3x1 <- matrix(c(FALSE, TRUE, TRUE), 3L, 1L)
+  expect_match(
+    nw(
+      matrix(c(1, 1, NA), 3L, 1L), "wide_matrix",
+      n_obs = 1L, n_units = 3L, n_traits = 1L, na_mask = mask_3x1
+    ),
+    "value where"
+  )
+})
+
 test_that("normalise_weights(wide_df) refuses matrices and wrong row counts", {
   expect_match(
     nw(

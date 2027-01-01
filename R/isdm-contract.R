@@ -10,7 +10,9 @@
 }
 
 .isdm_numeric_vector <- function(x, n) {
-  is.numeric(x) && is.atomic(x) && is.null(dim(x)) &&
+  ## A one-column matrix, such as `X %*% beta`, is a vector here.
+  is.numeric(x) && is.atomic(x) &&
+    (length(dim(x)) < 2L || (length(dim(x)) == 2L && dim(x)[2L] == 1L)) &&
     length(x) == n && all(is.finite(x))
 }
 
@@ -43,7 +45,6 @@
       !is.numeric(x) ||
       nrow(x) != n_rows ||
       ncol(x) < 1L ||
-      any(is.nan(x)) ||
       any(!is.finite(x) & !(allow_na & is.na(x)))
   ) {
     .isdm_abort(sprintf(
@@ -65,7 +66,7 @@
 .isdm_require_id <- function(x, name, allow_missing = FALSE) {
   if (!.isdm_flag(allow_missing) || !is.atomic(x) || !is.null(dim(x)) ||
       !length(x) || !(is.character(x) || is.factor(x) || is.numeric(x) || is.logical(x)) ||
-      (is.numeric(x) && any(is.nan(x) | is.infinite(x)))) {
+      (is.numeric(x) && !allow_missing && any(is.nan(x) | is.infinite(x)))) {
     .isdm_abort(sprintf("%s must be a one-dimensional identifier vector.", name),
                 "Use finite identifiers and reserve NA for explicitly optional identifiers.")
   }
@@ -270,7 +271,7 @@
   gbif <- source == "gbif"
   survey_visit <- visit[!gbif]
   if (any(!is.finite(survey_visit)) || any(survey_visit < 1) ||
-      any(survey_visit != floor(survey_visit)) || any(is.nan(visit) | is.infinite(visit))) {
+      any(survey_visit != floor(survey_visit))) {
     .isdm_abort("survey visit indices must be finite positive integers.",
                 "Number survey visits from one; use NA only for rows without a survey visit.")
   }

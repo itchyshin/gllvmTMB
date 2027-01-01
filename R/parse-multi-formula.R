@@ -135,6 +135,14 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
   ## must never reach model.matrix().
   offset_expr <- NULL
 
+  abort_subtracted_covstruct <- function(e) {
+    cli::cli_abort(c(
+      "A subtracted random-effect or covariance-structure term is not supported.",
+      "x" = "Found {.code {deparse(e)}}.",
+      ">" = "Use {.code +} to include the term, or omit it entirely."
+    ), class = "gllvmTMB_subtracted_covstruct")
+  }
+
   walk <- function(e, sign = 1L) {
     if (is.call(e)) {
       .gllvmTMB_abort_namespaced_covstruct_call(e)
@@ -156,6 +164,7 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       }
       if (fn %in% c("rr", "diag", "propto", "equalto", "spde", "phylo_rr",
                     "phylo_slope")) {
+        if (sign < 0) abort_subtracted_covstruct(e)
         cs <- parse_covstruct_call(e, fn, eval_env = formula_env,
           trait_col = trait_col)
         covstructs[[length(covstructs) + 1L]] <<- cs
@@ -168,6 +177,7 @@ parse_multi_formula <- function(formula, trait_col = "trait") {
       ## are not yet supported — see ?re_int.
       if (fn == "(" && length(e) == 2L && is.call(e[[2L]])
           && identical(e[[2L]][[1L]], as.name("|"))) {
+        if (sign < 0) abort_subtracted_covstruct(e)
         cs <- parse_re_int_call(e[[2L]], trait_col = trait_col)
         covstructs[[length(covstructs) + 1L]] <<- cs
         return(invisible())
@@ -415,14 +425,14 @@ parse_re_int_call <- function(bar, trait_col = "trait") {
     ## Point at a route that actually fits, mirroring the #1196 branching
     ## used for the sibling *_indep/*_latent/*_dep slope-LHS guard
     ## (R/brms-sugar.R): grouping by the trait column itself is the
-    ## response-column slope grammar; grouping by an ordinary column with
+    ## response-column coefficient helpers; grouping by an ordinary column with
     ## a single intercept+slope LHS is the augmented latent()/unique()
     ## random-regression grammar; anything else has no supported route.
     rhs_is_trait <- is.name(cov_group) && as.character(cov_group) %in% c(trait_col, "trait")
     is_single_slope <- .gllvmTMB_lhs_form(cov_lhs, trait_col = trait_col)$lhs_form %in%
       c("wide_intercept_slope", "long_intercept_slope")
     next_step <- if (rhs_is_trait) {
-      "Use the response-column slope grammar instead: {.fn slope}, {.fn phylo_slope}, or {.fn animal_slope}, e.g. {.code phylo_slope(x | trait, tree = tree)}."
+      "Use a response-column coefficient helper instead: {.fn column_coef}, {.fn phylo_coef}, or {.fn animal_coef}, e.g. {.code phylo_coef(0 + x | trait, tree = tree, rho = 1)}."
     } else if (is_single_slope) {
       "Use {.code latent(1 + x | {deparse(cov_group)}, d = K)} instead."
     } else if (!is.null(slope_only_cov <- .slope_only_covariate(cov_lhs, trait_col))) {

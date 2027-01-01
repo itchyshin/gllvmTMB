@@ -211,14 +211,13 @@ isdm_sources <- function(...) {
 }
 
 .isdm_check_design_inputs <- function(X_fix, data, source, observations, source_names) {
-  if (!is.data.frame(data) || anyDuplicated(names(data)) ||
+  if (!is.data.frame(data) ||
       !(is.matrix(X_fix) || inherits(X_fix, "Matrix")) ||
       nrow(X_fix) != nrow(data) ||
-      !(is.numeric(X_fix) || inherits(X_fix, "dMatrix")) ||
-      anyNA(X_fix) || any(is.infinite(X_fix))) {
+      !(is.numeric(X_fix) || inherits(X_fix, "dMatrix"))) {
     cli::cli_abort(c(
-      "The iSDM fixed-effect design must be finite, numeric and aligned with data.",
-      ">" = "Supply a numeric design matrix with one row per data row and unique data column names."
+      "The iSDM fixed-effect design must be numeric and aligned with data.",
+      ">" = "Supply a numeric design matrix with one row per data row."
     ))
   }
   if (!.isdm_labels(source, nrow(data))) {
@@ -389,7 +388,7 @@ isdm_sources <- function(...) {
     return(X_fix)
   }
   .isdm_check_design_inputs(X_fix, data, source, observations, names(family_input))
-  if (!is.data.frame(training_data) || anyDuplicated(names(training_data)) ||
+  if (!is.data.frame(training_data) ||
       !.isdm_labels(training_data[["isdm_source"]], nrow(training_data)) ||
       (!is.null(basis) && (!is.list(basis) || anyDuplicated(names(basis))))) {
     cli::cli_abort(c(
@@ -481,7 +480,7 @@ isdm_sources <- function(...) {
       error = function(e) {
         cli::cli_abort(c(
           "Cannot evaluate the fitted source-observation basis for source {.val {src}}.",
-          "x" = conditionMessage(e),
+          "x" = .gllvmTMB_cli_escape(conditionMessage(e)),
           ">" = "Use observation-covariate values and factor levels admitted by the fitted source."
         ), class = "gllvmTMB_predict_isdm_observation_level", parent = e)
       }
@@ -490,10 +489,10 @@ isdm_sources <- function(...) {
       source_terms, prediction_frame,
       contrasts.arg = source_contrasts
     )
-    if (nrow(mm) != length(rows) || !ncol(mm) || any(!is.finite(mm))) {
+    if (nrow(mm) != length(rows) || !ncol(mm) || anyNA(mm)) {
       cli::cli_abort(c(
         "Observation formula for source {.val {src}} has missing values in {.arg newdata}.",
-        "i" = "The prediction design must be finite and aligned with the selected source rows.",
+        "i" = "The prediction design must be complete and aligned with the selected source rows.",
         ">" = "Remove or impute missing observation covariates before predicting."
       ), class = "gllvmTMB_predict_isdm_observation_missing")
     }

@@ -1,5 +1,6 @@
 # gllvmTMB (development version)
 
+* Loading intervals (`loading_ci()`, `loading_profile()` and the bootstrap helper) now stop early, with a next step, on a malformed fit, constraint, `conf_level`, `grid_extent` or `entries`. `entries` outside the loading dimensions or not whole numbers are refused. A profile entry whose Wald standard error is missing or zero now gets the same fallback grid as a non-positive-definite fit.
 * COM-Poisson blocked rank selection now checks its internal inputs and fit objects, and its errors say what to do next. A unit column holding `NaN` now stops with an error; it used to become a group called "NaN".
 
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).

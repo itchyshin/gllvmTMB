@@ -151,6 +151,49 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
   .variance_share_residual_per_trait(fit, sigma_eps = sigma_eps)
 }
 
+## Observation residual sigma_eps^2 for Gaussian / lognormal traits when a
+## latent() tier has no per-trait diagonal Psi (unique = FALSE). Refs #2289.
+.communality_observation_residual <- function(fit, level) {
+  trait_names <- levels(fit$data[[fit$trait_col]])
+  zero <- stats::setNames(numeric(length(trait_names)), trait_names)
+  if (!level %in% c("B", "W")) {
+    return(zero)
+  }
+  diag_used <- if (identical(level, "B")) {
+    isTRUE(fit$use$diag_B)
+  } else {
+    isTRUE(fit$use$diag_W)
+  }
+  dep_used <- if (identical(level, "B")) {
+    isTRUE(fit$use$dep_B)
+  } else {
+    isTRUE(fit$use$dep_W)
+  }
+  if (diag_used || dep_used) {
+    return(zero)
+  }
+  ## When a within-unit W tier is present, sigma_eps sits below W rather than
+  ## acting as the between-unit B residual.
+  if (identical(level, "B") &&
+      (isTRUE(fit$use$rr_W) || isTRUE(fit$use$diag_W))) {
+    return(zero)
+  }
+  known_eps <- fit$known_sigma_eps
+  has_known_eps <- is.numeric(known_eps) &&
+    length(known_eps) == 1L &&
+    is.finite(known_eps) &&
+    known_eps > 0
+  if (.gllvmTMB_sigma_eps_mapped_off(fit) && !has_known_eps) {
+    return(zero)
+  }
+  sigma_override <- if (has_known_eps && is.null(fit$report$sigma_eps)) {
+    known_eps
+  } else {
+    NULL
+  }
+  .variance_share_residual_per_trait(fit, sigma_eps = sigma_override)
+}
+
 .safe_icc_ratio <- function(vB, vW) {
   denom <- vB + vW
   out <- rep(NA_real_, length(denom))
@@ -219,25 +262,17 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
 #'
 #' ## Fits without Psi: `latent(..., unique = FALSE)`
 #'
-#' With `unique = FALSE` there is no \eqn{\boldsymbol\Psi} at the requested
-#' level. What happens next depends on the data.
-#'
-#' * **One observation per trait in each unit** (or in each `unit_obs` group for
-#'   `level = "unit_obs"`). The residual variance \eqn{\sigma_\epsilon^2} of a
-#'   Gaussian or lognormal trait is then its unique variance, with one value
-#'   shared by all such traits, so it is added to the denominator:
-#'   \eqn{c_t^2 = (\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt} /
-#'   [(\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt} + \sigma_\epsilon^2]}.
-#'   A trait measured on a much larger scale than the others can still come out
-#'   very close to 1; [check_gllvmTMB()] flags that case.
-#' * **Repeated observations.** \eqn{\sigma_\epsilon^2} is then variance within
-#'   the unit, not between units, and `c_t^2 = 1` for every Gaussian trait. This
-#'   says nothing about trait integration. To get meaningful communalities, use
-#'   ordinary `latent()` with the default `unique = TRUE`.
-#'
-#' The matrix from [extract_Sigma()] is unchanged: without Psi it is
-#' \eqn{\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top}}, and its advisory
-#' message still appears.
+#' If the fit uses `latent(..., unique = FALSE)` at the requested
+#' level, then \eqn{\boldsymbol\Psi = \mathbf 0}. For Gaussian and
+#' lognormal traits (when no lower within-unit tier sits below `"unit"`
+#' and `sigma_eps` is not mapped off), `extract_communality()` adds the
+#' shared observation residual `sigma_eps^2` to the denominator so
+#' `c_t^2 = lambda_t^2 / (lambda_t^2 + sigma_eps^2)` remains meaningful
+#' rather than collapsing to `1`. For other families without a link
+#' residual (or when `sigma_eps` is mapped off), `c_t^2 = 1` for every
+#' trait and the [extract_Sigma()] advisory message flags that the tier
+#' is latent-only. Use ordinary `latent()` with the default
+#' `unique = TRUE` for per-trait uniqueness.
 #'
 #' For non-Gaussian fits the per-trait link-implicit residual (e.g.
 #' \eqn{\pi^2/3} for binomial logit, \eqn{\log(1 + 1/\hat\mu)} for Poisson
@@ -383,9 +418,10 @@ extract_communality <- function(
   if (is.null(shared) || is.null(total)) {
     return(NULL)
   }
-  out_pe <- diag(shared$Sigma) /
-    (diag(total$Sigma) + .shared_residual_per_trait(fit, level))
   trait_names <- levels(fit$data[[fit$trait_col]])
+  obs_resid <- .communality_observation_residual(fit, level = level)
+  denom <- diag(total$Sigma) + unname(obs_resid[trait_names])
+  out_pe <- diag(shared$Sigma) / denom
   names(out_pe) <- trait_names
 
   if (!isTRUE(ci)) {

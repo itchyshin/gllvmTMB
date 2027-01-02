@@ -66,26 +66,17 @@ decomposition. Ordinary \code{latent()} includes \eqn{\boldsymbol\Psi}
 by default.
 \subsection{Fits without Psi: \code{latent(..., unique = FALSE)}}{
 
-With \code{unique = FALSE} there is no \eqn{\boldsymbol\Psi} at the requested
-level. What happens next depends on the data.
-\itemize{
-\item \strong{One observation per trait in each unit} (or in each \code{unit_obs} group for
-\code{level = "unit_obs"}). The residual variance \eqn{\sigma_\epsilon^2} of a
-Gaussian or lognormal trait is then its unique variance, with one value
-shared by all such traits, so it is added to the denominator:
-\eqn{c_t^2 = (\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt} /
-[(\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt} + \sigma_\epsilon^2]}.
-A trait measured on a much larger scale than the others can still come out
-very close to 1; \code{\link[=check_gllvmTMB]{check_gllvmTMB()}} flags that case.
-\item \strong{Repeated observations.} \eqn{\sigma_\epsilon^2} is then variance within
-the unit, not between units, and \code{c_t^2 = 1} for every Gaussian trait. This
-says nothing about trait integration. To get meaningful communalities, use
-ordinary \code{latent()} with the default \code{unique = TRUE}.
-}
-
-The matrix from \code{\link[=extract_Sigma]{extract_Sigma()}} is unchanged: without Psi it is
-\eqn{\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top}}, and its advisory
-message still appears.
+If the fit uses \code{latent(..., unique = FALSE)} at the requested
+level, then \eqn{\boldsymbol\Psi = \mathbf 0}. For Gaussian and
+lognormal traits (when no lower within-unit tier sits below \code{"unit"}
+and \code{sigma_eps} is not mapped off), \code{extract_communality()} adds the
+shared observation residual \code{sigma_eps^2} to the denominator so
+\code{c_t^2 = lambda_t^2 / (lambda_t^2 + sigma_eps^2)} remains meaningful
+rather than collapsing to \code{1}. For other families without a link
+residual (or when \code{sigma_eps} is mapped off), \code{c_t^2 = 1} for every
+trait and the \code{\link[=extract_Sigma]{extract_Sigma()}} advisory message flags that the tier
+is latent-only. Use ordinary \code{latent()} with the default
+\code{unique = TRUE} for per-trait uniqueness.
 
 For non-Gaussian fits the per-trait link-implicit residual (e.g.
 \eqn{\pi^2/3} for binomial logit, \eqn{\log(1 + 1/\hat\mu)} for Poisson

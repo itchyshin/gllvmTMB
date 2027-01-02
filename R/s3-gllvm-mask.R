@@ -1,9 +1,6 @@
-## #1759 / #1768. gllvm exports S3 generics named getLoadings, getLV,
-## getResidualCov, getResidualCor, VP, and simulate. After library(gllvm) those generics
-## mask gllvmTMB's plain functions, and UseMethod finds no method for a
-## gllvmTMB fit. The exported functions stay plain functions with their
-## current formals. These wrappers exist only so a call that arrives
-## through gllvm's generic (first formal `object`) is forwarded to them.
+## #1759 / #1768. Attaching gllvm can mask the five plain accessors below,
+## stats::simulate and gllvmTMB::ordiplot. Forward calls from gllvm's S3
+## generics (first formal `object`) without changing the native signatures.
 ##
 ## Registration is delayed, in the style of vctrs::s3_register: .onLoad
 ## registers immediately when gllvm is already loaded, and a package-load
@@ -20,27 +17,37 @@
 )
 
 .gllvm_mask_call <- function(fn, object, ...) {
+  ## UseMethod can dispatch on a named fit in ... while object is missing.
+  ## Leave that argument in place so the target matches it exactly once.
+  if (missing(object) && "fit" %in% ...names()) {
+    return(fn(...))
+  }
   fn(fit = object, ...)
 }
 
+## Name both helper arguments so arguments in ... cannot rebind the target.
 .gllvm_mask_getLoadings <- function(object, ...) {
-  .gllvm_mask_call(getLoadings, object, ...)
+  .gllvm_mask_call(fn = getLoadings, object = object, ...)
 }
 
 .gllvm_mask_getLV <- function(object, ...) {
-  .gllvm_mask_call(getLV, object, ...)
+  .gllvm_mask_call(fn = getLV, object = object, ...)
 }
 
 .gllvm_mask_getResidualCov <- function(object, ...) {
-  .gllvm_mask_call(getResidualCov, object, ...)
+  .gllvm_mask_call(fn = getResidualCov, object = object, ...)
 }
 
 .gllvm_mask_getResidualCor <- function(object, ...) {
-  .gllvm_mask_call(getResidualCor, object, ...)
+  .gllvm_mask_call(fn = getResidualCor, object = object, ...)
 }
 
 .gllvm_mask_VP <- function(object, ...) {
-  .gllvm_mask_call(VP, object, ...)
+  .gllvm_mask_call(fn = VP, object = object, ...)
+}
+
+.gllvm_mask_ordiplot <- function(object, ...) {
+  .gllvm_mask_call(fn = ordiplot.gllvmTMB_multi, object = object, ...)
 }
 
 .gllvm_mask_simulate <- function(object, ...) {
@@ -56,44 +63,46 @@
   simulate = .gllvm_mask_simulate
 )
 
-.gllvm_mask_body_calls_usemethod <- function(fn) {
-  b <- body(fn)
-  if (!is.language(b)) {
-    return(FALSE)
-  }
-  found <- FALSE
+.gllvm_mask_body_calls_usemethod <- function(fn, generic = NULL) {
   walk <- function(e) {
-    if (found) {
-      return(invisible(NULL))
+    if (!is.call(e)) {
+      return(FALSE)
     }
-    if (is.call(e) && identical(e[[1L]], quote(UseMethod))) {
-      found <<- TRUE
-      return(invisible(NULL))
+    head <- e[[1L]]
+    if (is.call(head) && length(head) == 3L &&
+        identical(head[[2L]], quote(base)) &&
+        (identical(head[[1L]], quote(`::`)) || identical(head[[1L]], quote(`:::`)))) {
+      head <- head[[3L]]
     }
-    if (is.pairlist(e) || is.call(e) || is.expression(e)) {
-      ## Index, and skip empty arguments (`x[, 1]`): binding one to a loop
-      ## variable and then using it is an error.
-      el <- as.list(e)
-      for (i in seq_along(el)) {
-        if (!identical(el[[i]], quote(expr = ))) {
-          walk(el[[i]])
-        }
+    if (identical(head, quote(UseMethod))) {
+      ## Inspect the literal name without evaluating code from the generic.
+      matched <- tryCatch(
+        match.call(function(generic, object) NULL, e),
+        error = function(err) NULL
+      )
+      name <- matched[["generic"]]
+      return(is.character(name) && length(name) == 1L && !is.na(name) &&
+        nzchar(name) && (is.null(generic) || identical(name, generic)))
+    }
+    ## Quoted calls and bodies of inner functions do not dispatch here.
+    if (is.symbol(head) && as.character(head) %in%
+        c("function", "quote", "substitute", "expression", "alist", "bquote", "~")) {
+      return(FALSE)
+    }
+    ## Index directly to tolerate empty arguments such as x[, 1].
+    for (i in seq_along(e)[-1L]) {
+      if (!identical(e[[i]], quote(expr = )) && walk(e[[i]])) {
+        return(TRUE)
       }
     }
-    invisible(NULL)
+    FALSE
   }
-  walk(b)
-  found
+  walk(body(fn))
 }
 
-.gllvm_mask_is_generic <- function(fn) {
-  if (!is.function(fn)) {
-    return(FALSE)
-  }
-  if (isTRUE(utils::isS3stdGeneric(fn))) {
-    return(TRUE)
-  }
-  .gllvm_mask_body_calls_usemethod(fn)
+.gllvm_mask_is_generic <- function(fn, generic = NULL) {
+  is.function(fn) && !is.primitive(fn) &&
+    .gllvm_mask_body_calls_usemethod(fn, generic)
 }
 
 .register_gllvm_masking_methods <- function() {
@@ -101,30 +110,34 @@
     return(invisible(FALSE))
   }
   ns <- asNamespace("gllvm")
+  register <- function(genname, method, classes) {
+    gen <- get0(genname, envir = ns, mode = "function", inherits = FALSE)
+    ## registerS3method writes to the generic's defining environment. A
+    ## re-export of stats::simulate would overwrite our native methods there.
+    if (is.null(gen) || !identical(environment(gen), ns) ||
+        !.gllvm_mask_is_generic(gen, genname)) {
+      return(invisible(NULL))
+    }
+    for (cls in classes) {
+      key <- paste(genname, cls, sep = ".")
+      if (!identical(ns$.__S3MethodsTable__.[[key]], method)) {
+        registerS3method(genname, cls, method, envir = ns)
+      }
+    }
+  }
   for (genname in names(.gllvm_mask_methods)) {
-    if (!exists(genname, envir = ns, mode = "function", inherits = FALSE)) {
-      next
-    }
-    gen <- get(genname, envir = ns, mode = "function", inherits = FALSE)
-    if (!.gllvm_mask_is_generic(gen)) {
-      next
-    }
-    method <- .gllvm_mask_methods[[genname]]
-    for (cls in .gllvm_mask_classes) {
-      registerS3method(genname, cls, method, envir = ns)
-    }
+    register(genname, .gllvm_mask_methods[[genname]], .gllvm_mask_classes)
   }
-  ## NAMESPACE also registers ordiplot, but only if gllvm was visible when
-  ## gllvmTMB was installed. R CMD check --as-cran hides suggested packages.
-  if (exists("ordiplot", envir = ns, mode = "function", inherits = FALSE) &&
-      .gllvm_mask_is_generic(get("ordiplot", envir = ns, mode = "function"))) {
-    registerS3method(
-      "ordiplot", "gllvmTMB_multi", ordiplot.gllvmTMB_multi, envir = ns
-    )
-  }
+  ## Upgrade the optional NAMESPACE registration to accept gllvm's object =
+  ## as well as the native fit = argument. Only multi fits have this method.
+  register("ordiplot", .gllvm_mask_ordiplot, "gllvmTMB_multi")
   invisible(TRUE)
 }
 
 .gllvm_mask_on_gllvm_load <- function(...) {
+  ## The session can retain this callback after .onUnload clears the flag.
+  if (!isTRUE(.gllvm_mask_hook_installed)) {
+    return(invisible(FALSE))
+  }
   .register_gllvm_masking_methods()
 }

@@ -202,53 +202,6 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
   out
 }
 
-## Residual variance that plays the role of Psi at one tier, per trait (#2289).
-##
-## With `latent(..., unique = FALSE)` and one row per trait x group cell, the
-## Gaussian / lognormal `sigma_eps^2` IS the trait's unique variance at that
-## tier. The default `unique = TRUE` fit of the same data puts it in Psi and
-## fixes `sigma_eps` near zero (R/fit-multi.R, "Q7: auto-suppress sigma_eps"),
-## so leaving it out made the two forms disagree. Zero whenever it is not that
-## tier's unique variance: Psi is fitted there, cells are replicated (it is then
-## within-group variance), another tier's per-row Psi already holds the
-## residual, or the loadings are full rank (`dep()`).
-.shared_residual_per_trait <- function(fit, level) {
-  trait_names <- levels(fit$data[[fit$trait_col]])
-  n_traits <- length(trait_names)
-  out <- stats::setNames(numeric(n_traits), trait_names)
-  if (!level %in% c("B", "W")) {
-    return(out)
-  }
-  used <- function(what, tier) isTRUE(fit$use[[paste0(what, "_", tier)]])
-  tmb <- fit$tmb_data
-  one_row_per_cell <- function(tier) {
-    group <- if (tier == "B") tmb$site_id else tmb$site_species_id
-    length(group) == length(tmb$trait_id) &&
-      !anyDuplicated(data.frame(tmb$trait_id, group))
-  }
-  Lambda <- fit$report[[paste0("Lambda_", level)]]
-  sigma_eps <- as.numeric(fit$report$sigma_eps)
-  if (!used("rr", level) || used("diag", level) || is.null(Lambda) ||
-      ncol(as.matrix(Lambda)) >= n_traits || length(sigma_eps) == 0L ||
-      !one_row_per_cell(level)) {
-    return(out)
-  }
-  other <- setdiff(c("B", "W"), level)
-  if (used("diag", other) && one_row_per_cell(other)) {
-    return(out)
-  }
-  ## `sigma_eps` is one shared value, or c(gaussian, lognormal).
-  by_family <- c("0" = sigma_eps[1L], "3" = sigma_eps[length(sigma_eps)])
-  for (t in seq_len(n_traits)) {
-    fid <- as.character(unique(tmb$family_id_vec[tmb$trait_id == t - 1L]))
-    if (!any(fid %in% names(by_family))) next
-    ## No single residual for a trait that mixes families, as in
-    ## link_residual_per_trait().
-    out[t] <- if (length(fid) == 1L) by_family[[fid]]^2 else NA_real_
-  }
-  out
-}
-
 #' Communality of each trait
 #'
 #' \deqn{c_t^2 \;=\; \frac{(\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt}}{(\boldsymbol\Lambda \boldsymbol\Lambda^{\!\top})_{tt} + \psi_{tt}}.}
@@ -260,7 +213,7 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
 #' decomposition. Ordinary `latent()` includes \eqn{\boldsymbol\Psi}
 #' by default.
 #'
-#' ## Fits without Psi: `latent(..., unique = FALSE)`
+#' ## Caveat: communality with no-Psi fits
 #'
 #' If the fit uses `latent(..., unique = FALSE)` at the requested
 #' level, then \eqn{\boldsymbol\Psi = \mathbf 0}. For Gaussian and
@@ -328,8 +281,7 @@ extract_ICC_site <- function(fit, link_residual = c("auto", "none")) {
 #'   sigma2_eps = 0.3
 #' )
 #' ## One latent axis between sites. unique = TRUE also estimates each
-#' ## trait's unique variance; without it every communality would be 1,
-#' ## because each species is a repeated measurement of the site.
+#' ## trait's unique variance; without it every communality would be 1.
 #' fit <- gllvmTMB(
 #'   value ~ 0 + trait +
 #'     latent(0 + trait | site, d = 1, unique = TRUE),

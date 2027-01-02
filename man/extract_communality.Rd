@@ -64,7 +64,7 @@ other traits via the latent factors. Bounded between 0 and 1. Calls
 uses the full \eqn{\boldsymbol\Sigma = \boldsymbol\Lambda \boldsymbol\Lambda^{\!\top} + \boldsymbol\Psi}
 decomposition. Ordinary \code{latent()} includes \eqn{\boldsymbol\Psi}
 by default.
-\subsection{Fits without Psi: \code{latent(..., unique = FALSE)}}{
+\subsection{Caveat: communality with no-Psi fits}{
 
 If the fit uses \code{latent(..., unique = FALSE)} at the requested
 level, then \eqn{\boldsymbol\Psi = \mathbf 0}. For Gaussian and
@@ -102,8 +102,7 @@ sim <- simulate_site_trait(
   sigma2_eps = 0.3
 )
 ## One latent axis between sites. unique = TRUE also estimates each
-## trait's unique variance; without it every communality would be 1,
-## because each species is a repeated measurement of the site.
+## trait's unique variance; without it every communality would be 1.
 fit <- gllvmTMB(
   value ~ 0 + trait +
     latent(0 + trait | site, d = 1, unique = TRUE),

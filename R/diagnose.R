@@ -102,7 +102,7 @@
 }
 
 ## One row per boundary parameter: `name` (the component) and `kind`
-## (sd, loading, runaway_loading, heywood, dispersion, single_level or other). The existing
+## (sd, loading, runaway_loading, dispersion, single_level or other). The existing
 ## `boundary_flags` strings are folded in, so a Heywood case (a unique SD
 ## collapsed to zero, a Gamma shape at its ceiling, a loading run away) is a kind
 ## of boundary and not a separate status. A flag from another source (for
@@ -674,39 +674,6 @@
     flags <- c(flags, "boundary_ordinal_cutpoint")
   }
   unique(flags)
-}
-
-## Heywood case without a Psi (#2289). With `latent(..., unique = FALSE)` there
-## is no `sd_B` / `sd_W` for the near-zero screens to read: every trait shares
-## `sigma_eps`. On mixed-scale data one large-scale trait can then be absorbed
-## by a latent axis, leaving a uniqueness (1 - communality) near zero while the
-## optimiser converges and the Hessian is positive definite. The cut-off is a
-## uniqueness below 0.001 (communality above 0.999), the same as GLLVModels.jl.
-.gllvmTMB_heywood_uniqueness <- 1e-3
-
-## Uniqueness of each trait whose unique variance is the shared `sigma_eps^2`,
-## as a list with one named vector per tier; empty when that never applies.
-.gllvmTMB_shared_residual_uniqueness <- function(object) {
-  out <- list()
-  for (level in c("B", "W")) {
-    residual <- .shared_residual_per_trait(object, level)
-    keep <- is.finite(residual) & residual > 0
-    if (!any(keep)) next
-    Lambda <- as.matrix(object$report[[paste0("Lambda_", level)]])
-    out[[.canonical_level_name(level)]] <-
-      (residual / (rowSums(Lambda^2) + residual))[keep]
-  }
-  out
-}
-
-.gllvmTMB_heywood_params <- function(object) {
-  traits <- unlist(lapply(
-    unname(.gllvmTMB_shared_residual_uniqueness(object)),
-    function(u) names(u)[which(u < .gllvmTMB_heywood_uniqueness)]
-  ))
-  if (!length(traits)) return(NULL)
-  data.frame(name = paste0("uniqueness_", unique(traits)), kind = "heywood",
-             stringsAsFactors = FALSE)
 }
 
 ## Per-trait Gamma shape (fid 4: shape = phi_gamma; fid 13 positive part:
@@ -3590,11 +3557,6 @@ gllvmTMB_diagnose <- function(
                            binomial_screen$action[[1L]]))
   }
   aghq_rec <- san$aghq_record
-  ## A Heywood case fails the convergence rule although the optimiser finished,
-  ## so advice to try more starts would mislead; its own hint follows below.
-  health <- .gllvmTMB_build_fit_health(object)
-  heywood_only <- identical(health$convergence_status, "boundary") &&
-    all(health$boundary_params$kind == "heywood")
   if (!is.null(aghq_rec) && !isTRUE(san$converged)) {
     hints <- c(
       hints,
@@ -3604,7 +3566,7 @@ gllvmTMB_diagnose <- function(
         "the rank, or refit with `gllvmTMBcontrol(aghq = FALSE)`."
       )
     )
-  } else if (is.null(aghq_rec) && !isTRUE(san$converged) && !heywood_only) {
+  } else if (is.null(aghq_rec) && !isTRUE(san$converged)) {
     hints <- c(
       hints,
       paste(

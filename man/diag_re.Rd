@@ -184,11 +184,10 @@ Sigma.
 
 \subsection{Note on the function name}{
 
-R's base \code{\link[base:diag]{base::diag()}} returns the diagonal of a matrix. The
-formula keyword \code{unique(0 + trait | group)} inside a \code{gllvmTMB()}
-formula is recognised by the formula parser at fit time; it is
-\strong{not} a call to \code{\link[base:diag]{base::diag()}}. This help page documents the
-formula keyword.
+R's \code{\link[base:unique]{base::unique()}} removes duplicate elements or rows. The formula
+keyword \code{unique(0 + trait | group)} inside a \code{gllvmTMB()} formula is
+recognised by the formula parser at fit time; it is \strong{not} a call to
+\code{\link[base:unique]{base::unique()}}. This help page documents the formula keyword.
 }
 }
 \examples{

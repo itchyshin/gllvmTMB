@@ -20,36 +20,108 @@
 ## Scope mirrors the AGHQ Stage-1a fence: z_B must be the only random block
 ## (ordinary `latent(..., unique = FALSE)`, or a `latent()` whose Psi was
 ## mapped off by the identifiability gate), no multinomial / zero-inflated /
-## censored rows, and d_B <= 3. Anything else returns `NULL` (not evaluated).
+## censored rows, and d_B <= 3. Unsupported or incomplete fit state returns
+## the usual unevaluated result; invalid explicit audit controls are errors.
 
 .gllvmTMB_laplace_accuracy_k <- function(d) {
-  c(15L, 9L, 5L)[[d]]
+  if (!.gllvmTMB_guard_count(d) || d > 3L) {
+    cli::cli_abort(c(
+      "Invalid Laplace audit rank {.arg d}: expected a single integer from 1 to 3.",
+      ">" = "Supply a supported latent rank of 1, 2 or 3."
+    ), call = NULL)
+  }
+  c(15L, 9L, 5L)[[as.integer(d)]]
 }
 
 .gllvmTMB_laplace_accuracy <- function(object, k = NULL, max_work = 2e7) {
   skip <- function(reason, too_large = FALSE) {
     list(evaluated = FALSE, reason = reason, too_large = too_large)
   }
-  obj <- object$tmb_obj
-  if (is.null(obj) || is.null(obj$env)) return(skip("no TMB object on the fit"))
-  if (isTRUE(object$aghq$used)) {
+  ## Check caller controls independently of fit eligibility, before any
+  ## coercion, indexing, exponentiation or modification of the TMB state.
+  if (!is.null(k) && !.gllvmTMB_guard_count(k)) {
+    cli::cli_abort(c(
+      "Invalid Laplace audit {.arg k}: expected a single finite positive integer.",
+      ">" = "Supply a whole number of nodes within the integer range, or NULL for the rank-specific default."
+    ), call = NULL)
+  }
+  if (!.gllvmTMB_guard_number(max_work) || max_work < 0) {
+    cli::cli_abort(c(
+      "Invalid Laplace audit {.arg max_work}: expected a single finite non-negative number.",
+      ">" = "Supply a finite row-node evaluation budget, for example {.code max_work = 2e7}."
+    ), call = NULL)
+  }
+  ## A zero budget is a valid way to disable all otherwise eligible work.
+  is_record <- function(x) {
+    is.list(x) && !is.data.frame(x) && is.null(dim(x))
+  }
+  is_numeric_vector <- function(x) {
+    typeof(x) %in% c("integer", "double") && !is.object(x) &&
+      is.null(dim(x)) && length(x) > 0L && all(is.finite(x))
+  }
+  valid_switch <- function(x) {
+    is.null(x) || .gllvmTMB_provenance_flag(x) ||
+      (.gllvmTMB_guard_count(x, minimum = 0L) && x <= 1L)
+  }
+  if (!is_record(object)) return(skip("invalid fitted object"))
+  obj <- object[["tmb_obj"]]
+  if (!is_record(obj)) return(skip("no TMB object on the fit"))
+  env <- obj[["env"]]
+  if (!is.environment(env) && !is_record(env)) {
+    return(skip("no TMB object on the fit"))
+  }
+  aghq <- object[["aghq"]]
+  if (!is.null(aghq) && !is_record(aghq)) {
+    return(skip("invalid AGHQ metadata on the fit"))
+  }
+  used <- aghq[["used"]]
+  if (!is.null(used) && !.gllvmTMB_provenance_flag(used)) {
+    return(skip("invalid AGHQ usage flag on the fit"))
+  }
+  if (isTRUE(used)) {
     return(skip("fit already integrated by AGHQ"))
   }
-  if (.gllvmTMB_is_mspl(object)) return(skip("MSPL estimator"))
-  d_B <- as.integer(object$d_B %||% 0L)
-  if (!isTRUE(object$use$rr_B) || d_B < 1L || d_B > 3L) {
+  route <- object[["integration"]]
+  if (!is.null(route) &&
+      (!.gllvmTMB_provenance_string(route) ||
+       !route %in% c("laplace", "va", "aghq"))) {
+    return(skip("invalid integration on the fit"))
+  }
+  if (inherits(object, "gllvmTMB_va") || identical(unname(route), "va")) {
+    return(skip("fit integrated by VA, not Laplace"))
+  }
+  if (is.null(used) && identical(unname(route), "aghq")) {
+    return(skip("fit already integrated by AGHQ"))
+  }
+  mspl <- tryCatch(.gllvmTMB_is_mspl(object), error = function(e) NA)
+  if (!.gllvmTMB_provenance_flag(mspl)) {
+    return(skip("invalid estimator metadata on the fit"))
+  }
+  if (isTRUE(mspl)) return(skip("MSPL estimator"))
+  use <- object[["use"]]
+  d_B <- object[["d_B"]]
+  if (!is_record(use) || !isTRUE(use[["rr_B"]]) ||
+      !.gllvmTMB_guard_count(d_B) || d_B > 3L) {
     return(skip("no B-tier latent block with d <= 3"))
   }
-  ridx <- obj$env$random
-  full_names <- names(obj$env$last.par)
-  if (!length(ridx) || !all(full_names[ridx] == "z_B")) {
+  d_B <- as.integer(d_B)
+  ridx <- env[["random"]]
+  full_names <- names(env[["last.par"]])
+  ## Missing names and out-of-range indices must not make all(logical(0))
+  ## pass, nor propagate NA into an if condition. Never index with negatives.
+  if (!is_numeric_vector(ridx) || any(ridx < 1) ||
+      any(ridx != floor(ridx)) || any(ridx > length(full_names)) ||
+      anyDuplicated(ridx) || !all(full_names[ridx] %in% "z_B")) {
     return(skip("random effects other than the latent scores"))
   }
   ## Rebuild from the inputs the fit stored (obj$env$data is TMB's processed
   ## copy and is not a valid MakeADFun input).
-  data <- object$tmb_data %||% obj$env$data
-  fid <- as.integer(data$family_id_vec %||% integer(0L))
-  if (!length(fid) || any(fid %in% c(16L, 17L, 18L, 19L, 21L, 22L, 23L))) {
+  data <- object[["tmb_data"]] %||% env[["data"]]
+  if (!is_record(data)) return(skip("missing or invalid TMB data"))
+  fid <- data[["family_id_vec"]]
+  if (!is_numeric_vector(fid) || any(fid < 0) ||
+      any(fid > .Machine$integer.max) || any(fid != floor(fid)) ||
+      any(fid %in% c(16L, 17L, 18L, 19L, 21L, 22L, 23L))) {
     return(skip("family not supported by the quadrature engine"))
   }
   if (all(fid == 0L)) {
@@ -58,45 +130,87 @@
   ## Fixed-effect priors wrap obj$fn, but the quadrature tape rebuilt below
   ## contains the likelihood only. Compare like with like: the prior changes
   ## the fitted point, not the likelihood approximation being audited.
-  laplace_likelihood_fn <- obj$fn
-  if (!is.null(obj$fixed_effect_priors) || !is.null(object$fixed_effect_priors)) {
-    laplace_likelihood_fn <- obj$fixed_effect_priors$likelihood_fn
+  laplace_likelihood_fn <- obj[["fn"]]
+  priors <- obj[["fixed_effect_priors"]]
+  if (!is.null(priors) || !is.null(object[["fixed_effect_priors"]])) {
+    laplace_likelihood_fn <- if (is_record(priors)) priors[["likelihood_fn"]] else NULL
     if (!is.function(laplace_likelihood_fn)) {
       return(skip("unpenalised likelihood unavailable for fixed-effect-prior fit"))
     }
   }
-  if (isTRUE(as.integer(data$use_lv_B %||% 0L) == 1L) ||
-      isTRUE(as.integer(data$has_mi %||% 0L) == 1L) ||
-      is.null(data$use_aghq)) {
+  lv <- data[["use_lv_B"]]
+  mi <- data[["has_mi"]]
+  use_aghq <- data[["use_aghq"]]
+  if (!valid_switch(lv) || !valid_switch(mi) ||
+      !valid_switch(use_aghq) || is.null(use_aghq) ||
+      isTRUE(lv == 1L) || isTRUE(mi == 1L)) {
     return(skip("model class not supported by the quadrature engine"))
   }
-  n_sites <- as.integer(data$n_sites)
-  par <- object$opt$par
-  if (is.null(par) || !all(is.finite(par))) return(skip("non-finite parameters"))
+  n_sites <- data[["n_sites"]]
+  if (!.gllvmTMB_guard_count(n_sites)) {
+    return(skip("invalid number of sites on the fit"))
+  }
+  n_sites <- as.integer(n_sites)
+  opt <- object[["opt"]]
+  par <- if (is_record(opt)) opt[["par"]] else NULL
+  if (!is_numeric_vector(par)) return(skip("non-finite parameters"))
   k <- as.integer(k %||% .gllvmTMB_laplace_accuracy_k(d_B))
   ## Cost is one likelihood evaluation per (row, node): cap it so the audit
   ## stays a few seconds (about 2 s at 1.9e6 on a 23k-row d = 2 fit).
-  work <- as.numeric(length(fid)) * as.numeric(k)^d_B
+  ## Use double arithmetic throughout. Even with a very large caller budget,
+  ## the tensor grid must fit the integer dimensions used by the TMB bridge.
+  nodes <- as.double(k)^d_B
+  work <- as.double(length(fid)) * nodes
   if (!is.finite(work) || work > max_work) {
     return(skip(sprintf(
       "problem too large for the audit (%.3g row-node evaluations > %.3g)",
       work, max_work), too_large = TRUE))
   }
+  if (!is.finite(nodes) || nodes > .Machine$integer.max ||
+      nodes * as.double(d_B) > .Machine$integer.max ||
+      as.double(n_sites) * d_B > .Machine$integer.max) {
+    return(skip("problem too large for the audit (quadrature dimension overflow)",
+                too_large = TRUE))
+  }
+  if (!is.function(laplace_likelihood_fn)) {
+    return(skip("Laplace likelihood function unavailable on the fit"))
+  }
+  if (!is.environment(env)) return(skip("invalid TMB environment on the fit"))
+  if (environmentIsLocked(env) &&
+      (!exists("last.par", envir = env, inherits = FALSE) ||
+       !exists("last.par.best", envir = env, inherits = FALSE))) {
+    return(skip("TMB inner state cannot be restored"))
+  }
+  state_names <- c("last.par", "last.par.best")
+  present <- vapply(state_names, exists, logical(1), envir = env, inherits = FALSE)
+  if (any(vapply(state_names[present], function(nm) {
+    bindingIsLocked(nm, env) || bindingIsActive(nm, env)
+  }, logical(1)))) {
+    return(skip("TMB inner state cannot be restored"))
+  }
 
   ## The adaptation and the Laplace evaluation below move the fitted object's
   ## inner state (last.par / last.par.best, which seed the next inner
-  ## optimisation). Put it back however this function exits.
-  env <- obj$env
-  last_par <- env$last.par
-  last_par_best <- env$last.par.best
+  ## optimisation). Put it back however this function exits, preserving the
+  ## distinction between an absent binding and one explicitly set to NULL.
+  last_par <- env[["last.par"]]
+  last_par_best <- env[["last.par.best"]]
   on.exit({
     env$last.par <- last_par
-    env$last.par.best <- last_par_best
+    if (present[["last.par.best"]]) {
+      env$last.par.best <- last_par_best
+    } else if (exists("last.par.best", envir = env, inherits = FALSE)) {
+      rm(list = "last.par.best", envir = env)
+    }
   }, add = TRUE)
 
   res <- tryCatch({
     ad <- .gllvmTMB_aghq_adapt(obj, par, d_B, n_sites)
-    nll_laplace <- as.numeric(laplace_likelihood_fn(par))
+    nll_laplace <- laplace_likelihood_fn(par)
+    if (!.gllvmTMB_guard_number(nll_laplace)) {
+      return(skip("non-finite objective"))
+    }
+    nll_laplace <- as.numeric(nll_laplace)
     grid <- .gllvmTMB_aghq_grid(d_B, k)
     data_q <- data
     data_q$use_aghq    <- 1L
@@ -106,8 +220,12 @@
     data_q$aghq_mode   <- ad$mode
     data_q$aghq_Lt     <- ad$Lt
     data_q$aghq_logdet <- as.numeric(ad$logdet)
-    map_q <- object$tmb_map %||% list()
-    pars_q <- object$tmb_params %||% obj$env$parameters
+    map_q <- object[["tmb_map"]] %||% list()
+    pars_q <- object[["tmb_params"]] %||% env[["parameters"]]
+    if (!is_record(map_q) || !is_record(pars_q) ||
+        is.null(pars_q[["z_B"]])) {
+      return(skip("invalid quadrature parameter or map state"))
+    }
     map_q$z_B <- factor(rep(NA_integer_, length(pars_q$z_B)))
     ## type = "Fun": a plain double evaluation. Taping the quadrature for
     ## derivatives would cost ~100x more and nothing here differentiates.
@@ -124,15 +242,15 @@
     if (!identical(expected, names(par))) {
       stop("quadrature parameter vector does not align with the fit")
     }
-    nll_q <- as.numeric(obj_q$env$f(par, order = 0, type = "double"))
-    list(nll_laplace = nll_laplace, nll_quadrature = nll_q)
+    nll_q <- obj_q$env$f(par, order = 0, type = "double")
+    if (!.gllvmTMB_guard_number(nll_q)) return(skip("non-finite objective"))
+    list(nll_laplace = nll_laplace, nll_quadrature = as.numeric(nll_q))
   }, error = function(e) e)
   if (inherits(res, "error")) {
     return(skip(paste0("quadrature failed: ", conditionMessage(res))))
   }
-  if (!is.finite(res$nll_laplace) || !is.finite(res$nll_quadrature)) {
-    return(skip("non-finite objective"))
-  }
+  optimism <- res$nll_quadrature - res$nll_laplace
+  if (!is.finite(optimism)) return(skip("non-finite objective"))
   list(
     evaluated = TRUE, k = k, d = d_B,
     loglik_laplace = -res$nll_laplace,
@@ -140,6 +258,6 @@
     ## Positive = Laplace reports a HIGHER logLik than the integral it
     ## approximates (optimistic). That direction is what makes logLik / AIC /
     ## LRT comparisons favour the wrong model.
-    optimism = res$nll_quadrature - res$nll_laplace
+    optimism = optimism
   )
 }

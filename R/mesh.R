@@ -93,7 +93,7 @@ make_mesh <- function(
   }
   if (is.null(mesh) && !identical(type, "cutoff") && missing(n_knots)) {
     cli::cli_abort(c(
-      "{.arg n_knots} is required for {.code type = '{type}'}.",
+      "{.arg n_knots} is required for {.code type = '{type}' }.",
       ">" = "Pass {.arg n_knots}, or use {.code type = \"cutoff\"} with {.arg cutoff} instead."
     ))
   }
@@ -104,10 +104,18 @@ make_mesh <- function(
     ))
   }
   if (is.null(mesh) && identical(type, "cutoff")) {
-    .gllvm_validate_scalar(cutoff, "cutoff", lower = 0, strict = FALSE)
+    cutoff <- .gllvm_validate_scalar(cutoff, "cutoff", lower = 0, strict = FALSE)
   }
   if (is.null(mesh) && !identical(type, "cutoff")) {
     n_knots <- .gllvm_validate_count(n_knots, "n_knots")
+  }
+  if (is.null(mesh)) {
+    if (!is.null(convex)) {
+      convex <- .gllvm_validate_scalar(convex, "convex")
+    }
+    if (!is.null(concave)) {
+      concave <- .gllvm_validate_scalar(concave, "concave")
+    }
   }
   if (any(abs(loc_xy) > 1e4)) {
     cli::cli_warn(c(
@@ -119,16 +127,6 @@ make_mesh <- function(
   centres <- NULL
   if (is.null(mesh)) {
     mesh_args <- list(...)
-    if (!is.null(convex) || !is.null(concave)) {
-      mesh_args$boundary <- fmesher::fm_nonconvex_hull(
-        loc_xy,
-        convex = convex,
-        concave = concave
-      )
-    }
-    mesh_args$extend <- list()
-    mesh_args$refine <- list()
-
     if (identical(type, "kmeans")) {
       n_unique <- nrow(unique(loc_xy))
       n_centres <- min(n_knots, n_unique - 1L)
@@ -143,6 +141,18 @@ make_mesh <- function(
           "Reducing {.arg n_knots} to one fewer than the number of coordinate rows."
         )
       }
+    }
+    if (!is.null(convex) || !is.null(concave)) {
+      mesh_args$boundary <- fmesher::fm_nonconvex_hull(
+        loc_xy,
+        convex = convex,
+        concave = concave
+      )
+    }
+    mesh_args$extend <- list()
+    mesh_args$refine <- list()
+
+    if (identical(type, "kmeans")) {
       centres <- .gllvm_kmeans_centres(loc_xy, n_centres, seed)
       if (is.null(mesh_args$boundary)) {
         mesh_args$boundary <- .gllvm_bounding_boundary(loc_xy)
@@ -176,8 +186,13 @@ make_mesh <- function(
   }
   if (!valid) {
     relation <- if (strict) "greater than" else "at least"
+    message <- if (identical(lower, -Inf)) {
+      "{.arg {argument}} must be one finite number."
+    } else {
+      "{.arg {argument}} must be one finite number {relation} {lower}."
+    }
     cli::cli_abort(c(
-      "{.arg {argument}} must be one finite number {relation} {lower}.",
+      message,
       ">" = "Pass a single finite numeric value for {.arg {argument}}."
     ))
   }
@@ -192,6 +207,13 @@ make_mesh <- function(
       ">" = "Pass an integer value, e.g. {.code {argument} = 50L}."
     ))
   }
+  max_int <- .Machine$integer.max
+  if (value > max_int) {
+    cli::cli_abort(c(
+      "{.arg {argument}} exceeds the maximum R integer value.",
+      ">" = "Pass a positive whole number no larger than {max_int}."
+    ))
+  }
   as.integer(value)
 }
 
@@ -202,27 +224,33 @@ make_mesh <- function(
       ">" = "Pass the data frame that holds your coordinate columns, with at least one row."
     ))
   }
-  if (
-    !is.character(xy_cols) || length(xy_cols) != 2L || anyDuplicated(xy_cols)
-  ) {
+  if (!.gllvm_valid_coordinate_names(xy_cols)) {
     cli::cli_abort(c(
       "{.arg xy_cols} must name exactly two distinct coordinate columns.",
-      ">" = "Pass e.g. {.code xy_cols = c(\"X\", \"Y\")}."
+      ">" = "Pass two non-missing, non-empty names, e.g. {.code xy_cols = c(\"X\", \"Y\")} ."
     ))
   }
-  if (!all(xy_cols %in% names(data))) {
+  if (!.gllvm_unambiguous_columns(data, xy_cols)) {
     cli::cli_abort(c(
       "Every {.arg xy_cols} entry must name a column in {.arg data}.",
-      ">" = "Check the spelling of {.arg xy_cols} against {.code names(data)}."
+      ">" = "Check that each name occurs exactly once in {.code names(data)}."
     ))
   }
-  loc_xy <- as.matrix(data[, xy_cols, drop = FALSE])
-  if (!is.numeric(loc_xy) || any(!is.finite(loc_xy))) {
+  if (!.gllvm_finite_coordinate_columns(data, xy_cols)) {
     cli::cli_abort(c(
       "Coordinate columns must be numeric and contain no missing or infinite values.",
       ">" = "Check {.arg xy_cols} points at the right columns, and drop or impute rows with NA/Inf coordinates first."
     ))
   }
+  # A units column (e.g. from units::set_units()) is used as its plain numbers.
+  loc_xy <- do.call(cbind, lapply(xy_cols, function(column) {
+    x <- .gllvm_coordinate_vector(data, column)
+    if (inherits(x, "units")) x <- as.vector(unclass(x))
+    x
+  }))
+  # Match as.matrix.data.frame(): retain explicit, but not automatic, row names.
+  rows <- if (.row_names_info(data, type = 1L) > 0L) row.names(data) else NULL
+  dimnames(loc_xy) <- list(rows, as.vector(xy_cols))
   storage.mode(loc_xy) <- "double"
   loc_xy
 }
@@ -236,14 +264,28 @@ make_mesh <- function(
       ">" = "Omit {.arg id_col}, or pass a single existing column name as a string."
     ))
   }
-  if (!id_col %in% names(data)) {
+  if (!.gllvm_unambiguous_columns(data, id_col)) {
     cli::cli_abort(c(
       "{.arg id_col} must name a column in {.arg data}.",
-      ">" = "Check the spelling of {.arg id_col} against {.code names(data)}."
+      ">" = "Check that {.arg id_col} occurs exactly once in {.code names(data)}."
     ))
   }
-  labels <- as.character(data[[id_col]])
-  if (anyNA(labels) || any(!nzchar(labels))) {
+  # A one-column matrix, 1-d array, or list of single values is one label per row.
+  values <- data[[id_col]]
+  if (is.list(values) && !is.data.frame(values) &&
+      all(lengths(values) == 1L) && all(vapply(values, is.atomic, logical(1)))) {
+    values <- as.character(values)
+  }
+  if (!is.atomic(values) || NCOL(values) != 1L ||
+      length(values) != nrow(data)) {
+    cli::cli_abort(c(
+      "{.arg id_col} must contain one label per projection row.",
+      ">" = "Pass a column of scalar labels, not a list or matrix column."
+    ))
+  }
+  labels <- as.character(values)
+  if (length(labels) != nrow(data) || anyNA(values) ||
+      anyNA(labels) || any(!nzchar(labels))) {
     cli::cli_abort(c(
       "{.arg id_col} values must be non-missing and non-empty.",
       ">" = "Fill or drop rows with NA or empty-string labels in {.arg data}'s {.arg id_col} column first."
@@ -258,6 +300,25 @@ make_mesh <- function(
     ))
   }
   labels
+}
+
+# NULL (unseeded centres) and single values that set.seed() can read as an
+# integer are returned unchanged.
+.gllvm_kmeans_seed <- function(seed) {
+  if (is.null(seed) ||
+      ((is.character(seed) || is.logical(seed)) && length(seed) == 1L &&
+         !is.na(suppressWarnings(as.integer(seed))))) {
+    return(seed)
+  }
+  seed <- .gllvm_validate_scalar(seed, "seed")
+  max_int <- .Machine$integer.max
+  if (abs(trunc(seed)) > max_int) {
+    cli::cli_abort(c(
+      "{.arg seed} must be representable as an R integer.",
+      ">" = "Pass a finite seed between {-max_int} and {max_int}."
+    ))
+  }
+  seed
 }
 
 .gllvm_kmeans_centres <- function(loc_xy, n_centres, seed) {
@@ -275,7 +336,9 @@ make_mesh <- function(
     },
     add = TRUE
   )
-  set.seed(seed)
+  # `seed` is first read here, after the caller's stream is saved, so one such as
+  # `sample(9, 1)` leaves that stream as it was.
+  set.seed(.gllvm_kmeans_seed(seed))
   stats::kmeans(loc_xy, centers = n_centres)$centers
 }
 
@@ -293,13 +356,6 @@ make_mesh <- function(
 }
 
 .gllvm_mesh_for_knots <- function(loc_xy, n_knots, fmesher_func, mesh_args) {
-  centred <- sweep(loc_xy, 2L, colMeans(loc_xy), FUN = "-")
-  if (qr(centred)$rank < 2L) {
-    cli::cli_abort(c(
-      "{.code type = 'cutoff_search'} needs coordinates spanning two dimensions.",
-      ">" = "Check {.arg xy_cols} covers both a horizontal and a vertical spread of points, or use {.code type = \"cutoff\"} instead."
-    ))
-  }
   coordinate_span <- max(
     diff(range(loc_xy[, 1L])),
     diff(range(loc_xy[, 2L]))
@@ -310,8 +366,21 @@ make_mesh <- function(
       ">" = "Check {.arg xy_cols} covers both a horizontal and a vertical spread of points, or use {.code type = \"cutoff\"} instead."
     ))
   }
+  centred <- sweep(loc_xy, 2L, colMeans(loc_xy), FUN = "-")
+  if (any(!is.finite(centred)) || qr(centred)$rank < 2L) {
+    cli::cli_abort(c(
+      "{.code type = 'cutoff_search'} needs coordinates spanning two dimensions.",
+      ">" = "Check {.arg xy_cols} covers both a horizontal and a vertical spread of points, or use {.code type = \"cutoff\"} instead."
+    ))
+  }
   lower <- coordinate_span * 1e-8
   upper <- coordinate_span * 2
+  if (lower <= 0 || !is.finite(upper)) {
+    cli::cli_abort(c(
+      "Coordinate magnitudes are outside the usable range for {.code type = 'cutoff_search'}.",
+      ">" = "Rescale the coordinate columns before constructing the mesh."
+    ))
+  }
   best <- NULL
   best_distance <- Inf
   for (iteration in seq_len(32L)) {
@@ -346,14 +415,27 @@ make_mesh <- function(
   best
 }
 
+.gllvm_valid_mesh_size <- function(mesh, allow_legacy = FALSE) {
+  if (!is.list(mesh) ||
+      !(inherits(mesh, "fm_mesh_2d") ||
+        (allow_legacy && inherits(mesh, "inla.mesh")))) {
+    return(FALSE)
+  }
+  n <- mesh[["n"]]
+  loc <- mesh[["loc"]]
+  is.numeric(n) && is.null(dim(n)) && length(n) == 1L &&
+    is.finite(n) && n >= 1 && n <= .Machine$integer.max && n == floor(n) &&
+    is.matrix(loc) && is.numeric(loc) && nrow(loc) == n &&
+    ncol(loc) >= 2L && all(is.finite(loc[, 1:2, drop = FALSE]))
+}
+
+.gllvm_finite_sparse_matrix <- function(x) {
+  inherits(x, "sparseMatrix") &&
+    (inherits(x, "nSparseMatrix") || all(is.finite(x@x)))
+}
+
 .gllvm_mesh_candidate_is_valid <- function(mesh, loc_xy) {
-  if (
-    is.null(mesh) ||
-      !inherits(mesh, "fm_mesh_2d") ||
-      is.null(mesh$n) ||
-      length(mesh$n) != 1L ||
-      mesh$n < 1L
-  ) {
+  if (!.gllvm_valid_mesh_size(mesh)) {
     return(FALSE)
   }
   fem <- tryCatch(fmesher::fm_fem(mesh, order = 2), error = function(e) NULL)
@@ -361,36 +443,29 @@ make_mesh <- function(
     fmesher::fm_basis(mesh, loc = loc_xy),
     error = function(e) NULL
   )
-  if (is.null(fem) || is.null(projection)) {
+  if (!is.list(fem) || !all(c("c0", "g1", "g2") %in% names(fem)) ||
+      is.null(projection)) {
     return(FALSE)
   }
   matrices <- fem[c("c0", "g1", "g2")]
-  if (
-    length(matrices) != 3L ||
-      any(vapply(
-        matrices,
-        function(x) !inherits(x, "sparseMatrix"),
-        logical(1)
-      ))
-  ) {
-    return(FALSE)
-  }
   finite_matrices <- all(vapply(
     matrices,
-    function(x) all(is.finite(x@x)),
+    function(x) {
+      .gllvm_finite_sparse_matrix(x) &&
+        nrow(x) == mesh$n && ncol(x) == mesh$n
+    },
     logical(1)
   ))
-  projection_ok <- inherits(projection, "sparseMatrix") &&
+  projection_ok <- .gllvm_finite_sparse_matrix(projection) &&
     nrow(projection) == nrow(loc_xy) &&
     ncol(projection) == mesh$n &&
-    all(is.finite(projection@x)) &&
-    all(abs(Matrix::rowSums(projection) - 1) < 1e-8)
+    isTRUE(all(abs(Matrix::rowSums(projection) - 1) < 1e-8))
   finite_matrices && projection_ok
 }
 
 .gllvm_new_mesh <- function(loc_xy, xy_cols, mesh, centres = NULL,
                             id_col = NULL, row_labels = NULL) {
-  if (is.null(mesh$n) || !is.numeric(mesh$n) || mesh$n < 1L) {
+  if (!.gllvm_valid_mesh_size(mesh)) {
     cli::cli_abort(c(
       "{.arg mesh} must be an `fmesher` mesh with a positive {.field n}.",
       ">" = "Build it with {.fn fmesher::fm_rcdt_2d_inla} or a related {.pkg fmesher} constructor, or omit {.arg mesh} and let {.fn make_mesh} build it."
@@ -422,6 +497,9 @@ make_mesh <- function(
 }
 
 .gllvm_validate_mesh <- function(mesh) {
+  if (!is.list(mesh)) {
+    cli::cli_abort("Pass {.arg mesh} as a result of {.fn make_mesh}.")
+  }
   required <- c("loc_xy", "xy_cols", "mesh", "spde", "A_st")
   missing <- setdiff(required, names(mesh))
   if (length(missing)) {
@@ -431,20 +509,21 @@ make_mesh <- function(
     ))
   }
   if (
-    !is.matrix(mesh$loc_xy) ||
-      ncol(mesh$loc_xy) != 2L ||
+    !is.matrix(mesh$loc_xy) || !is.numeric(mesh$loc_xy) ||
+      nrow(mesh$loc_xy) == 0L || ncol(mesh$loc_xy) != 2L ||
       any(!is.finite(mesh$loc_xy))
   ) {
     cli::cli_abort(c(
       "Mesh {.field loc_xy} must be a finite two-column numeric matrix.",
-      ">" = "Build the mesh with {.fn make_mesh} instead of assembling a {.cls gllvmTMBmesh} object by hand."
+      ">" = "Build the mesh with {.fn make_mesh} using at least one coordinate row."
     ))
   }
   has_id <- !is.null(mesh$id_col) || !is.null(mesh$row_labels)
   if (has_id) {
-    if (!is.character(mesh$id_col) || length(mesh$id_col) != 1L ||
-        is.na(mesh$id_col) || !nzchar(mesh$id_col) ||
-        !is.character(mesh$row_labels) ||
+    if (!is.character(mesh$id_col) ||
+        length(mesh$id_col) != 1L || is.na(mesh$id_col) ||
+        !nzchar(mesh$id_col) || !is.character(mesh$row_labels) ||
+        !is.null(dim(mesh$row_labels)) ||
         length(mesh$row_labels) != nrow(mesh$loc_xy) ||
         anyNA(mesh$row_labels) || any(!nzchar(mesh$row_labels)) ||
         anyDuplicated(mesh$row_labels)) {
@@ -454,10 +533,10 @@ make_mesh <- function(
       ))
     }
   }
-  if (!is.character(mesh$xy_cols) || length(mesh$xy_cols) != 2L) {
+  if (!.gllvm_valid_coordinate_names(mesh$xy_cols)) {
     cli::cli_abort(c(
       "Mesh {.field xy_cols} must contain two coordinate names.",
-      ">" = "Build the mesh with {.fn make_mesh} instead of assembling a {.cls gllvmTMBmesh} object by hand."
+      ">" = "Use two distinct, non-missing, non-empty coordinate names when calling {.fn make_mesh}."
     ))
   }
   hand_mesh_hint <- c(
@@ -475,7 +554,7 @@ make_mesh <- function(
       hand_mesh_hint
     ), class = "gllvmTMB_mesh_a_st_row_mismatch")
   }
-  if (!all(is.finite(mesh$A_st@x))) {
+  if (!.gllvm_finite_sparse_matrix(mesh$A_st)) {
     cli::cli_abort(c(
       "Mesh {.field A_st} must contain only finite values.",
       hand_mesh_hint
@@ -491,26 +570,29 @@ make_mesh <- function(
       ">" = "Try a smaller {.arg cutoff}, or extend the mesh boundary so it covers all locations."
     ), class = "gllvmTMB_mesh_locations_outside")
   }
-  matrices <- mesh$spde[c("c0", "g1", "g2")]
-  if (
-    length(matrices) != 3L ||
-      any(vapply(matrices, is.null, logical(1))) ||
-      any(vapply(
-        matrices,
-        function(x) !inherits(x, "sparseMatrix"),
-        logical(1)
-      ))
-  ) {
+  if (!is.list(mesh$spde) ||
+      !all(c("c0", "g1", "g2") %in% names(mesh$spde))) {
     cli::cli_abort(c(
       "Mesh {.field spde} must contain sparse c0, g1, and g2 matrices.",
-      ">" = "Build the mesh with {.fn make_mesh} instead of assembling a {.cls gllvmTMBmesh} object by hand."
+      hand_mesh_hint
+    ))
+  }
+  matrices <- mesh$spde[c("c0", "g1", "g2")]
+  if (any(vapply(
+    matrices,
+    function(x) !inherits(x, "sparseMatrix"),
+    logical(1)
+  ))) {
+    cli::cli_abort(c(
+      "Mesh {.field spde} must contain sparse c0, g1, and g2 matrices.",
+      hand_mesh_hint
     ))
   }
   dimensions <- vapply(matrices, nrow, integer(1))
   invalid_matrices <- vapply(
     matrices,
     function(x) {
-      ncol(x) != nrow(x) || !all(is.finite(x@x))
+      ncol(x) != nrow(x) || !.gllvm_finite_sparse_matrix(x)
     },
     logical(1)
   )
@@ -526,10 +608,22 @@ make_mesh <- function(
       )
     )
   }
+  # Normalized legacy objects can retain their original INLA triangulation.
+  if (!.gllvm_valid_mesh_size(mesh$mesh, allow_legacy = TRUE) ||
+      mesh$mesh$n != ncol(mesh$A_st)) {
+    cli::cli_abort(c(
+      "Mesh vertex count {.field n} must be positive and match the number of projection columns.",
+      "i" = "The underlying {.field mesh} must be an {.cls fm_mesh_2d} or legacy {.cls inla.mesh} with one finite coordinate row per vertex.",
+      hand_mesh_hint
+    ))
+  }
   invisible(mesh)
 }
 
 .gllvm_normalize_mesh <- function(mesh, warn = TRUE) {
+  if (!is.list(mesh)) {
+    cli::cli_abort("Pass {.arg mesh} as a result of {.fn make_mesh}.")
+  }
   legacy <- inherits(mesh, "sdmTMBmesh") && !inherits(mesh, "gllvmTMBmesh")
   if (legacy && isTRUE(warn)) {
     lifecycle::deprecate_warn(

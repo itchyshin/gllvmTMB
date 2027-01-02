@@ -14,6 +14,16 @@
   if (!length(seed)) {
     return(invisible(NULL))
   }
+  ## Accept any single value `set.seed()` accepts (`"42"`, `1.5`), which it
+  ## coerces with `as.integer()`; refuse what it cannot coerce, and longer
+  ## vectors, of which it would silently use only the first element.
+  if (!is.atomic(seed) || length(seed) != 1L ||
+      is.na(suppressWarnings(as.integer(seed)))) {
+    cli::cli_abort(c(
+      "{.arg seed} must be a single value that {.fn set.seed} can turn into an integer.",
+      ">" = "Pass an integer seed such as {.code seed = 123L}, or use NULL to leave the RNG unchanged."
+    ))
+  }
   genv <- globalenv()
   if (exists(".Random.seed", envir = genv, inherits = FALSE)) {
     old_seed <- get(".Random.seed", envir = genv, inherits = FALSE)
@@ -35,8 +45,26 @@
 ## `n_init = 3` fit neither consumes nor depends on the user's random stream,
 ## and the same data and model always get the same restart sequence.
 .gllvmTMB_jitter_offsets <- function(n, len, sd, seed = 1331L) {
-  if (n < 1L) {
+  ## No restarts: `sd` is unused, and is NULL for a plain `control = list(...)`.
+  if (isTRUE(n < 1)) {
     return(list())
+  }
+  for (arg in c("n", "len")) {
+    value <- if (arg == "n") n else len
+    if (!is.numeric(value) || length(value) != 1L || !is.null(dim(value)) ||
+        !is.finite(value) || value < 0 || value != trunc(value) ||
+        value > .Machine$integer.max) {
+      cli::cli_abort(c(
+        "{.arg {arg}} must be a single non-negative integer.",
+        ">" = "Supply a finite whole-number count within the R integer range."
+      ))
+    }
+  }
+  if (!is.numeric(sd) || length(sd) != 1L || !is.finite(sd) || sd < 0) {
+    cli::cli_abort(c(
+      "{.arg sd} must be a single finite, non-negative jitter scale.",
+      ">" = "Use a standard deviation such as {.code sd = 0.1}, or zero for no jitter."
+    ))
   }
   .gllvmTMB_local_seed(seed)
   lapply(seq_len(n), function(i) stats::rnorm(len, sd = sd))

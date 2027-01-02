@@ -29,16 +29,16 @@
 #' @param beta Optional `n_traits` x `n_predictors` matrix of trait-specific
 #'   slopes; random if `NULL`.
 #' @param sigma2_eps Residual variance (`psi_W` only term in fixed-effects-only
-#'   simulator). Default 0.5.
+#'   simulator). Default 0.5. Supply one value or one per trait.
 #' @param Lambda_B,Lambda_W Optional `n_traits` x `d_B` / `n_traits` x `d_W`
 #'   loading matrices for between-site / within-site reduced-rank components.
 #'   Set to `NULL` (default) to omit.
-#' @param psi_B,psi_W Optional length-`n_traits` vectors of trait-specific
+#' @param psi_B,psi_W Optional scalars or length-`n_traits` vectors of trait-specific
 #'   variances at the global / local level. (Lowercase psi matches the
 #'   factor-analysis convention -- `\boldsymbol\Psi_B = diag(psi_B)`,
 #'   `\boldsymbol\Psi_W = diag(psi_W)`; see `decisions.md` 2026-05-14
 #'   notation reversal.)
-#' @param sigma2_phy,sigma2_sp Optional length-`n_traits` vectors of
+#' @param sigma2_phy,sigma2_sp Optional scalars or length-`n_traits` vectors of
 #'   phylogenetic and non-phylogenetic species variance. `Cphy` is required
 #'   if `sigma2_phy` is supplied.
 #' @param Cphy Optional `n_species` x `n_species` phylogenetic correlation
@@ -50,7 +50,8 @@
 #' @param spatial_range,sigma2_spa Optional spatial range and per-trait
 #'   variance for an exponential spatial residual `r_st`. If both supplied
 #'   and `coords` is `NULL`, sites are placed uniformly in `[0, 1]^2`.
-#' @param coords Optional `n_sites` x 2 matrix of site coordinates (used when
+#' @param coords Optional `n_sites` x 2 matrix of site coordinates, longitude
+#'   then latitude; further columns are allowed (used when
 #'   `spatial_range` is supplied).
 #' @param seed Optional RNG seed. The caller's random-number state is restored on exit.
 #'
@@ -98,27 +99,47 @@ simulate_site_trait <- function(n_sites = 50,
                                 sigma2_spa = NULL,
                                 coords = NULL,
                                 seed = NULL) {
+  ## Seed before any other argument is read, and read each one only where it is
+  ## first used: an argument such as `alpha = rnorm(3)` is then drawn from the
+  ## seeded stream, in a fixed order. Keep each check at the point of first
+  ## use; moving one earlier changes the simulated data.
+  ## 1 x 1 matrices are read as the single number they hold.
+  seed <- .drop_scalar_dim(seed)
+  .gllvmTMB_sim_check_seed(seed)
   .gllvmTMB_local_seed(seed)
 
+  n_sites <- .drop_scalar_dim(n_sites)
+  n_species <- .drop_scalar_dim(n_species)
+  n_traits <- .drop_scalar_dim(n_traits)
+  n_predictors <- .drop_scalar_dim(n_predictors)
   .check_design_count(n_sites, "n_sites")
   .check_design_count(n_species, "n_species")
   .check_design_count(n_traits, "n_traits")
-  if (!is.numeric(n_predictors) || length(n_predictors) != 1L ||
-      is.na(n_predictors) || n_predictors < 0 ||
-      n_predictors != round(n_predictors)) {
+  if (!.gllvmTMB_sim_real_vector(n_predictors) || length(n_predictors) != 1L ||
+      !is.finite(n_predictors) || n_predictors < 0 ||
+      n_predictors > .Machine$integer.max || n_predictors != trunc(n_predictors)) {
     cli::cli_abort(c(
       "{.arg n_predictors} must be a single non-negative whole number.",
-      "x" = "Got {.val {n_predictors}}.",
       ">" = "Use {.code n_predictors = 0} for a covariate-free dataset."
     ))
   }
+  n_sites <- as.integer(n_sites)
+  n_species <- as.integer(n_species)
+  n_traits <- as.integer(n_traits)
+  n_predictors <- as.integer(n_predictors)
+  .gllvmTMB_sim_check_size(c(n_sites, n_traits), "n_sites and n_traits")
+  .gllvmTMB_sim_check_size(c(n_species, n_traits), "n_species and n_traits")
+  .gllvmTMB_sim_check_size(c(n_sites, n_predictors), "n_sites and n_predictors")
+  .gllvmTMB_sim_check_size(c(n_traits, n_predictors), "n_traits and n_predictors")
 
   ## ---- Truth defaults ------------------------------------------------------
   if (is.null(alpha)) alpha <- stats::rnorm(n_traits, mean = 0, sd = 1)
-  if (is.null(beta))  beta  <- matrix(stats::rnorm(n_traits * n_predictors, sd = 0.5),
-                                      nrow = n_traits, ncol = n_predictors)
-  stopifnot(length(alpha) == n_traits,
-            nrow(beta) == n_traits, ncol(beta) == n_predictors)
+  .gllvmTMB_sim_check_vector(alpha, "alpha", n_traits)
+  if (is.null(beta)) {
+    beta <- matrix(stats::rnorm(n_traits * n_predictors, sd = 0.5),
+                   nrow = n_traits, ncol = n_predictors)
+  }
+  beta_mat <- .gllvmTMB_sim_matrix(beta, "beta", n_traits, n_predictors)
 
   ## ---- Site-level predictors ----------------------------------------------
   X <- matrix(stats::rnorm(n_sites * n_predictors), nrow = n_sites, ncol = n_predictors,
@@ -142,11 +163,45 @@ simulate_site_trait <- function(n_sites = 50,
       ">" = "Pass {.arg spatial_range}, or omit {.arg sigma2_spa}."
     ))
   }
+  if (!is.null(spatial_range)) {
+    .gllvmTMB_sim_check_vector(sigma2_spa, "sigma2_spa", n_traits, variance = TRUE)
+    if (!.gllvmTMB_sim_real_vector(spatial_range) || length(spatial_range) != 1L ||
+        !is.finite(spatial_range) || spatial_range <= 0) {
+      cli::cli_abort(c(
+        "{.arg spatial_range} must be a single finite positive number.",
+        ">" = "Use a strictly positive spatial range in the same units as {.arg coords}."
+      ))
+    }
+    .gllvmTMB_sim_check_size(c(n_sites, n_sites), "n_sites for spatial covariance")
+  }
   r_mat <- matrix(0, nrow = n_sites, ncol = n_traits)
   if (!is.null(spatial_range) && !is.null(sigma2_spa)) {
-    if (is.null(coords)) coords <- cbind(lon = stats::runif(n_sites),
-                                         lat = stats::runif(n_sites))
-    D <- as.matrix(stats::dist(coords))
+    if (is.null(coords)) {
+      coords <- cbind(lon = stats::runif(n_sites), lat = stats::runif(n_sites))
+    }
+    ## Extra columns are allowed. The distances use every column, so they must
+    ## all be finite numbers. Numbers stored as text and logical values are read
+    ## as numbers, as stats::dist() reads them; factors and other types are not.
+    coords_mat <- coords
+    plain <- !is.data.frame(coords) || all(vapply(coords, function(column) {
+      is.numeric(column) || is.character(column) || is.logical(column)
+    }, logical(1L)))
+    if (plain && (is.data.frame(coords) || inherits(coords, "Matrix"))) {
+      coords_mat <- as.matrix(coords)
+    }
+    if (plain && is.matrix(coords_mat) &&
+        (is.character(coords_mat) || is.logical(coords_mat))) {
+      suppressWarnings(storage.mode(coords_mat) <- "double")
+    }
+    coords_mat <- .gllvmTMB_sim_matrix(coords_mat, "coords", n_sites,
+                                       max(2L, NCOL(coords)))
+    D <- as.matrix(stats::dist(coords_mat))
+    if (any(!is.finite(D))) {
+      cli::cli_abort(c(
+        "{.arg coords} produce non-finite spatial distances.",
+        ">" = "Rescale the coordinates and {.arg spatial_range} to compatible finite units."
+      ))
+    }
     K <- exp(-D / spatial_range)
     sigma2_spa <- rep_len(sigma2_spa, n_traits)
     for (t in seq_len(n_traits)) {
@@ -154,7 +209,7 @@ simulate_site_trait <- function(n_sites = 50,
       z <- stats::rnorm(n_sites)
       ## The jitter would add noise with SD 1e-4 to a zero-variance trait (#2129).
       if (sigma2_spa[t] == 0) next
-      L <- chol(sigma2_spa[t] * K + 1e-8 * diag(n_sites))
+      L <- .gllvmTMB_sim_chol(sigma2_spa[t] * K + 1e-8 * diag(n_sites), "sigma2_spa")
       r_mat[, t] <- as.numeric(t(L) %*% z)
     }
   }
@@ -162,15 +217,16 @@ simulate_site_trait <- function(n_sites = 50,
   ## ---- Reduced-rank between-site u_{st} -----------------------------------
   u_mat <- matrix(0, nrow = n_sites, ncol = n_traits)
   Z_B <- NULL
-  if (!is.null(Lambda_B)) {
-    stopifnot(nrow(Lambda_B) == n_traits)
-    Z_B <- matrix(stats::rnorm(n_sites * ncol(Lambda_B)),
-                  nrow = n_sites, ncol = ncol(Lambda_B))
+  B <- .gllvmTMB_sim_loading(Lambda_B, "Lambda_B", n_traits)
+  if (!is.null(B)) {
+    Z_B <- matrix(stats::rnorm(n_sites * ncol(B)),
+                  nrow = n_sites, ncol = ncol(B))
     rownames(Z_B) <- as.character(seq_len(n_sites))
-    colnames(Z_B) <- paste0("LV", seq_len(ncol(Lambda_B)))
-    u_mat <- u_mat + Z_B %*% t(Lambda_B)
+    colnames(Z_B) <- sprintf("LV%d", seq_len(ncol(B)))
+    u_mat <- u_mat + Z_B %*% t(B)
   }
   if (!is.null(psi_B)) {
+    .gllvmTMB_sim_check_vector(psi_B, "psi_B", n_traits, variance = TRUE, recycle = TRUE)
     psi_B <- rep_len(psi_B, n_traits)
     for (t in seq_len(n_traits))
       u_mat[, t] <- u_mat[, t] + stats::rnorm(n_sites, sd = sqrt(psi_B[t]))
@@ -187,23 +243,47 @@ simulate_site_trait <- function(n_sites = 50,
       ">" = "Pass {.arg Cphy}, or omit {.arg sigma2_phy}."
     ))
   }
+  if (!is.null(Cphy)) {
+    if (!is.null(sigma2_phy)) {
+      .gllvmTMB_sim_check_vector(sigma2_phy, "sigma2_phy", n_traits, variance = TRUE)
+    }
+    .gllvmTMB_sim_check_size(c(n_species, n_species), "n_species for Cphy")
+    C <- .gllvmTMB_sim_matrix(Cphy, "Cphy", n_species, n_species)
+    if (max(abs(C - t(C))) > 1e-10 * max(1, max(abs(C))) || any(diag(C) <= 0)) {
+      cli::cli_abort(c(
+        "{.arg Cphy} must be symmetric and positive definite with positive diagonal entries.",
+        ">" = "Supply a symmetric phylogenetic covariance or correlation matrix."
+      ))
+    }
+    # Keep the original diagonal jitter, including for numerically singular
+    # phylogenetic covariances. Never let chol silently ignore a bad triangle.
+    Lphy <- .gllvmTMB_sim_chol(C + 1e-8 * diag(n_species), "Cphy")
+  }
   p_mat <- matrix(0, nrow = n_species, ncol = n_traits)
   q_mat <- matrix(0, nrow = n_species, ncol = n_traits)
   if (!is.null(Cphy)) {
-    stopifnot(nrow(Cphy) == n_species, ncol(Cphy) == n_species)
     sigma2_phy <- if (is.null(sigma2_phy)) rep(1, n_traits) else rep_len(sigma2_phy, n_traits)
-    Lphy <- chol(Cphy + 1e-8 * diag(n_species))
     for (t in seq_len(n_traits)) {
       p_mat[, t] <- sqrt(sigma2_phy[t]) * as.numeric(t(Lphy) %*% stats::rnorm(n_species))
     }
   }
   if (!is.null(sigma2_sp)) {
+    .gllvmTMB_sim_check_vector(sigma2_sp, "sigma2_sp", n_traits, variance = TRUE)
     sigma2_sp <- rep_len(sigma2_sp, n_traits)
     for (t in seq_len(n_traits))
       q_mat[, t] <- stats::rnorm(n_species, sd = sqrt(sigma2_sp[t]))
   }
 
   ## ---- Pick which species occur at which sites ----------------------------
+  mean_species_per_site <- .drop_scalar_dim(mean_species_per_site)
+  if (!.gllvmTMB_sim_real_vector(mean_species_per_site) ||
+      length(mean_species_per_site) != 1L || !is.finite(mean_species_per_site) ||
+      mean_species_per_site < 0) {
+    cli::cli_abort(c(
+      "{.arg mean_species_per_site} must be a single finite non-negative number.",
+      ">" = "Supply a non-negative Poisson mean, for example {.code mean_species_per_site = 5}."
+    ))
+  }
   occur <- vector("list", n_sites)
   for (s in seq_len(n_sites)) {
     n_obs <- max(1L, min(n_species,
@@ -217,32 +297,39 @@ simulate_site_trait <- function(n_sites = 50,
   ## (#1581). Draw order per (site, species) pair is unchanged: z_W, psi_W
   ## noise, then one residual draw per trait.
   n_pairs <- sum(lengths(occur))
+  .gllvmTMB_sim_check_size(c(n_pairs, n_traits), "observed site-species pairs and n_traits")
   n_rows  <- n_pairs * n_traits
   site_v  <- integer(n_rows)
   sp_v    <- integer(n_rows)
   trait_v <- integer(n_rows)
   value_v <- numeric(n_rows)
   z_W_draws <- list()
-  if (!is.null(Lambda_W)) stopifnot(nrow(Lambda_W) == n_traits)
-  if (!is.null(psi_W)) psi_W <- rep_len(psi_W, n_traits)
+  W <- .gllvmTMB_sim_loading(Lambda_W, "Lambda_W", n_traits)
+  if (!is.null(psi_W)) {
+    .gllvmTMB_sim_check_vector(psi_W, "psi_W", n_traits, variance = TRUE, recycle = TRUE)
+    psi_W <- rep_len(psi_W, n_traits)
+  }
   k <- 0L
   for (s in seq_len(n_sites)) {
     for (i in occur[[s]]) {
       ## Within-site reduced-rank e_{sit}
       e_sit <- numeric(n_traits)
-      if (!is.null(Lambda_W)) {
-        z_W <- stats::rnorm(ncol(Lambda_W))
+      if (!is.null(W)) {
+        z_W <- stats::rnorm(ncol(W))
         z_W_draws[[paste(s, i, sep = "_")]] <- z_W
-        e_sit <- as.numeric(Lambda_W %*% z_W)
+        e_sit <- as.numeric(W %*% z_W)
       }
       if (!is.null(psi_W)) {
         e_sit <- e_sit + stats::rnorm(n_traits, sd = sqrt(psi_W))
       }
       ## Gaussian response only at this stage; non-Gaussian comes later
+      if (k == 0L) {
+        .gllvmTMB_sim_check_vector(sigma2_eps, "sigma2_eps", n_traits, variance = TRUE)
+      }
       noise <- stats::rnorm(n_traits, sd = sqrt(sigma2_eps))
 
       for (t in seq_len(n_traits)) {
-        eta_st <- alpha[t] + sum(X[s, ] * beta[t, ])
+        eta_st <- alpha[t] + sum(X[s, ] * beta_mat[t, ])
         eta <- eta_st + r_mat[s, t] + u_mat[s, t] + e_sit[t] +
           p_mat[i, t] + q_mat[i, t]
         k <- k + 1L
@@ -253,6 +340,7 @@ simulate_site_trait <- function(n_sites = 50,
       }
     }
   }
+  .gllvmTMB_sim_check_response(value_v)
   dat <- data.frame(
     site         = site_v,
     species      = sp_v,
@@ -264,6 +352,18 @@ simulate_site_trait <- function(n_sites = 50,
   ## Attach site predictors and (if used) coords
   for (k in seq_len(n_predictors)) dat[[paste0("env_", k)]] <- X[dat$site, k]
   if (!is.null(coords)) {
+    ## Columns 1 and 2 are lon and lat.
+    ## With a spatial range the shape was checked with the distances above.
+    ## Without one the values do not enter the simulation.
+    if (is.null(spatial_range) &&
+        (length(dim(coords)) != 2L || nrow(coords) != n_sites ||
+         ncol(coords) < 2L)) {
+      cli::cli_abort(c(
+        "{.arg coords} must be a matrix with {n_sites} rows and at least 2 columns.",
+        ">" = "Supply one row per site, with longitude and latitude first."
+      ))
+    }
+    ## Copied as given, whatever their type.
     dat$lon <- coords[dat$site, 1]
     dat$lat <- coords[dat$site, 2]
   }
@@ -278,10 +378,10 @@ simulate_site_trait <- function(n_sites = 50,
     Z_W <- matrix(
       NA_real_,
       nrow = length(ss_levels),
-      ncol = ncol(Lambda_W),
+      ncol = ncol(W),
       dimnames = list(
         ss_levels,
-        paste0("LV", seq_len(ncol(Lambda_W)))
+        sprintf("LV%d", seq_len(ncol(W)))
       )
     )
     for (nm in names(z_W_draws)) {
@@ -308,4 +408,15 @@ simulate_site_trait <- function(n_sites = 50,
     list(data = dat, truth = truth, Cphy = Cphy, coords = coords),
     class = c("gllvmTMB_site_trait_sim", "list")
   )
+}
+
+.gllvmTMB_sim_chol <- function(x, arg) {
+  R <- if (all(is.finite(x))) tryCatch(chol(x), error = function(e) NULL)
+  if (is.null(R) || any(!is.finite(R)) || any(diag(R) <= 0)) {
+    cli::cli_abort(c(
+      "The covariance for {.arg {arg}} must be finite and positive definite after diagonal jitter.",
+      ">" = "Check the covariance, variance scales and coordinates before simulating."
+    ), call = rlang::caller_env())
+  }
+  R
 }

@@ -33,12 +33,37 @@
 #' @keywords internal
 #' @exportS3Method print gllvmTMB_reportable_table
 print.gllvmTMB_reportable_table <- function(x, ...) {
+  if (!is.data.frame(x)) {
+    cli::cli_abort(c(
+      "{.arg x} must be a data frame.",
+      ">" = "Print the original reportable table returned by a covariance extractor."
+    ))
+  }
   visible <- x
   class(visible) <- "data.frame"
   hidden <- intersect(.reportable_internal_cols, names(visible))
   if (length(hidden) > 0L) {
     visible <- visible[, setdiff(names(visible), hidden), drop = FALSE]
   }
-  print(visible, ...)
+  print_visible <- function(..., max_rows = NULL, title = NULL) {
+    ## A `max_rows` or `title` that cannot be used is ignored.
+    if (!is.numeric(max_rows) || length(max_rows) != 1L ||
+        !is.null(dim(max_rows)) || !is.finite(max_rows) || max_rows < 0 ||
+        max_rows != trunc(max_rows)) {
+      max_rows <- NULL
+    }
+    if (!is.character(title) || length(title) != 1L || !is.null(dim(title)) ||
+        is.na(title) || !nzchar(trimws(title))) {
+      title <- NULL
+    }
+    if (!is.null(max_rows) && max_rows < nrow(visible)) {
+      visible <- visible[seq_len(max_rows), , drop = FALSE]
+    }
+    if (!is.null(title)) {
+      cat(title, "\n", sep = "")
+    }
+    print(visible, ...)
+  }
+  print_visible(...)
   invisible(x)
 }

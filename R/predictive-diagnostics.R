@@ -328,10 +328,12 @@ residuals.gllvmTMB_multi <- function(
   row_meta <- .gllvmTMB_diagnostic_row_metadata(object)
   keep <- .gllvmTMB_trait_keep(row_meta, trait)
   observed <- as.numeric(object$tmb_data$y)
+  ## set.seed() reads only the first element of a longer seed; these
+  ## diagnostics have always taken one, but simulate() refuses it.
   simulations <- stats::simulate(
     object,
     nsim = nsim,
-    seed = seed,
+    seed = if (length(seed) > 1L) seed[1L] else seed,
     condition_on_RE = condition_on_RE
   )
   simulations <- as.matrix(simulations)

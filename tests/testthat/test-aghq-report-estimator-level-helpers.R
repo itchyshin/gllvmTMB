@@ -491,8 +491,7 @@ test_that(".gllvmTMB_laplace_accuracy_k() gives 15, 9, 5 nodes for d = 1, 2, 3",
 })
 
 test_that(".gllvmTMB_laplace_accuracy_k() errors outside d = 1..3 (callers gate d <= 3)", {
-  ## Plain base-R subscript errors; no package condition class exists here.
-  expect_error(.gllvmTMB_laplace_accuracy_k(4L), "subscript out of bounds")
+  expect_error(.gllvmTMB_laplace_accuracy_k(4L), "Laplace audit rank")
   expect_error(.gllvmTMB_laplace_accuracy_k(0L))
 })
 

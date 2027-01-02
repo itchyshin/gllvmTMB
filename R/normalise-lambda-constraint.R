@@ -40,19 +40,45 @@
 #' @noRd
 .normalise_lambda_constraint_names <- function(x) {
   if (is.null(x)) return(x)
-  if (!is.list(x))
-    cli::cli_abort(
-      "{.code lambda_constraint} must be a list (got {.cls {class(x)}})."
-    )
+  if (!is.list(x) || is.data.frame(x) || !is.null(dim(x)))
+    cli::cli_abort(c(
+      "{.code lambda_constraint} must be a list (got {.cls {class(x)}}).",
+      ">" = "Pass a named list of constraint matrices, or NULL."
+    ))
   nm <- names(x)
-  if (length(x) > 0L && (is.null(nm) || any(nm == "")))
-    cli::cli_abort(
-      "Every element of {.code lambda_constraint} must be named (e.g. {.code list(unit = M)})."
-    )
+  if (length(x) > 0L &&
+      (is.null(nm) || anyNA(nm) || any(!nzchar(trimws(nm)))))
+    cli::cli_abort(c(
+      "Every element of {.code lambda_constraint} must be named (e.g. {.code list(unit = M)}).",
+      ">" = "Give every constraint a non-missing, non-blank level name."
+    ))
 
   canonical_to_internal <- c(unit = "B", unit_obs = "W",
                              phy  = "phy", spde = "spde")
   legacy_to_canonical   <- c(B = "unit", W = "unit_obs")
+
+  ## Validate all names before warnings change once-per-session options.
+  ## Canonical and legacy aliases must never compete for the same `$` slot.
+  known <- c(names(canonical_to_internal), names(legacy_to_canonical))
+  unknown <- nm[!nm %in% known]
+  if (length(unknown) > 0L) {
+    n <- unknown[1L]
+    cli::cli_abort(c(
+      "Unknown element name in {.code lambda_constraint}: {.val {n}}.",
+      i = "Recognised names: {.code {names(canonical_to_internal)}}.",
+      ">" = "Use unit, unit_obs, phy or spde as constraint names."
+    ))
+  }
+  slots <- nm
+  canonical <- nm %in% names(canonical_to_internal)
+  slots[canonical] <- unname(canonical_to_internal[nm[canonical]])
+  if (anyDuplicated(slots)) {
+    duplicate <- slots[duplicated(slots)][1L]
+    cli::cli_abort(c(
+      "Duplicate lambda_constraint names resolve to the same internal slot {.val {duplicate}}.",
+      ">" = "Supply each level only once; do not combine unit with B or unit_obs with W."
+    ))
+  }
 
   for (i in seq_along(nm)) {
     n <- nm[i]
@@ -75,18 +101,8 @@
         )
         options(stats::setNames(list(TRUE), opt_key))
       }
-    } else if (n %in% names(canonical_to_internal)) {
-      ## Canonical user-facing name: translate to internal slot.
-      nm[i] <- canonical_to_internal[[n]]
-    } else {
-      cli::cli_abort(
-        c(
-          "Unknown element name in {.code lambda_constraint}: {.val {n}}.",
-          i = "Recognised names: {.code {names(canonical_to_internal)}}."
-        )
-      )
     }
   }
-  names(x) <- nm
+  names(x) <- slots
   x
 }

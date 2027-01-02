@@ -37,12 +37,12 @@ the reduced-rank observation-level component (matching a default
 \code{latent()} term, or an explicit \code{latent(unique = TRUE)} term, on the
 within-unit grouping). Set to \code{NULL} (default) to omit.}
 
-\item{psi_B}{Optional length-\code{n_traits} vector of trait-specific
+\item{psi_B}{Optional scalar or length-\code{n_traits} vector of trait-specific
 between-unit variances. (Lowercase psi matches the factor-analysis
 convention -- \verb{\\boldsymbol\\Psi_B = diag(psi_B)}; see \code{decisions.md}
 2026-05-14 notation reversal.)}
 
-\item{psi_W}{Optional length-\code{n_traits} vector of trait-specific
+\item{psi_W}{Optional scalar or length-\code{n_traits} vector of trait-specific
 within-unit (observation-level) variances --
 \verb{\\boldsymbol\\Psi_W = diag(psi_W)}.}
 
@@ -51,7 +51,8 @@ one value per trait (length \code{n_traits}). Default 0.5.}
 
 \item{seed}{Optional RNG seed. The caller's random-number state is restored on exit.}
 
-\item{...}{Reserved for future extensions; currently ignored.}
+\item{...}{Reserved for future extensions; currently ignored. Only Gaussian
+responses are supported if \code{family} is explicitly supplied.}
 }
 \value{
 A list with components:

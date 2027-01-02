@@ -2,41 +2,91 @@
 # variances. The source-level IID field is shared by all replicates of a group.
 .structured_rho_spatial_prepare <- function(spec,data,A) {
   group <- data[[spec$grouping]]
-  if (is.null(group) || anyNA(group)) cli::cli_abort(c(
-    "Spatial attenuation requires an observed grouping column with no missing values.",
-    "i"="Use a location identifier after the bar, for example {.code spatial_dep(0 + trait | location, rho = 0.5)}."
-  ),class="gllvmTMB_structured_rho_spatial_group")
+  if (is.null(group) || !is.atomic(group) || !is.null(dim(group)) ||
+      !length(group) || anyNA(group) || (is.numeric(group) && any(!is.finite(group))))
+    cli::cli_abort(c(
+      "Spatial attenuation requires an observed grouping column with no missing values.",
+      ">"="Use a location identifier after the bar, for example {.code spatial_dep(0 + trait | location, rho = 0.5)}."
+    ),class="gllvmTMB_structured_rho_spatial_group")
+  if (!.structured_rho_matrix_ok(A) || nrow(A) != length(group))
+    cli::cli_abort(c(
+      "The spatial mesh projection must be finite and have one row per observation.",
+      ">"="Supply a numeric projection matrix aligned with the grouping column."
+    ),class="gllvmTMB_structured_rho_spatial_group")
   labels <- if(is.factor(group)) levels(group) else unique(as.character(group))
   id <- match(as.character(group),labels)
   first <- match(seq_along(labels),id)
-  if(anyNA(first)) cli::cli_abort("Spatial attenuation requires a mesh projection for every grouping level; remove unused levels explicitly.",
-    class="gllvmTMB_structured_rho_spatial_group")
+  if(anyNA(first) || anyNA(id)) cli::cli_abort(c(
+    "Spatial attenuation requires a mesh projection for every grouping level; remove unused levels explicitly.",
+    ">"="Drop unused grouping-factor levels and check the projection row order."
+  ),class="gllvmTMB_structured_rho_spatial_group")
   levels_A <- A[first,,drop=FALSE]
-  if(max(abs(A-levels_A[id,,drop=FALSE]))>1e-12) cli::cli_abort(
+  comparison_A <- if (is.matrix(A) && is.integer(A)) 1.0 * A else A
+  if(max(abs(comparison_A-levels_A[id,,drop=FALSE]))>1e-12) cli::cli_abort(c(
     "Every spatial source group must use the same coordinates and mesh projection across traits and observation replicates.",
-    class="gllvmTMB_structured_rho_spatial_group")
+    ">"="Use one location per grouping level or assign distinct identifiers to different locations."
+  ),class="gllvmTMB_structured_rho_spatial_group")
   list(id=id-1L,labels=labels,A=levels_A)
 }
 
 .structured_rho_spatial_cov <- function(A,M0,M1,M2,kappa) {
+  if (!is.numeric(kappa) || !is.null(dim(kappa)) || length(kappa) != 1L ||
+      !is.finite(kappa) || kappa <= 0 || !is.finite(kappa^4) || kappa^4 == 0)
+    cli::cli_abort(c(
+      "The SPDE inverse range kappa must be a finite positive scalar with a representable fourth power.",
+      ">"="Pass a positive numerical kappa on the scale of the mesh coordinates."
+    ),class="gllvmTMB_structured_rho_spatial_geometry")
+  compatible <- function(M) .structured_rho_matrix_ok(M, square = TRUE) && nrow(M) == ncol(A)
+  if (!.structured_rho_matrix_ok(A) || !compatible(M0) || !compatible(M1) || !compatible(M2))
+    cli::cli_abort(c(
+      "The SPDE projection and finite-element matrices are invalid or incompatible.",
+      ">"="Supply a finite numeric projection and three finite square matrices with one row per mesh node."
+    ),class="gllvmTMB_structured_rho_spatial_geometry")
   Q <- kappa^4*M0+2*kappa^2*M1+M2
-  as.matrix(A %*% Matrix::solve(Q,Matrix::t(A)))
+  if (!.structured_rho_matrix_ok(Q, square = TRUE)) cli::cli_abort(c(
+    "The assembled SPDE precision contains non-finite entries.",
+    ">"="Rescale the mesh coordinates or choose a numerically representable kappa."
+  ),class="gllvmTMB_structured_rho_spatial_geometry")
+  K <- tryCatch(as.matrix(A %*% Matrix::solve(Q,Matrix::t(A))), error = function(err) {
+    cli::cli_abort(c(
+      "Could not solve the SPDE precision system.",
+      ">"="Check the mesh and supply a nonsingular positive-definite SPDE precision."
+    ),class="gllvmTMB_structured_rho_spatial_geometry",parent=err)
+  })
+  if (any(!is.finite(K)) || any(diag(K) <= 0)) cli::cli_abort(c(
+    "Projected spatial covariance must have finite entries and positive marginal variances.",
+    ">"="Check that every location projects onto the mesh and that the precision is positive definite."
+  ),class="gllvmTMB_structured_rho_spatial_geometry")
+  K
 }
 
 # Scale-free local source-shape diagnostic. This is a numerical convention,
 # not a proof of global identification. Three predeclared reference points
 # avoid rejecting geometry solely because of one isolated rank deficiency.
 .structured_rho_spatial_geometry <- function(A,M0,M1,M2,kappa,rho) {
+  .structured_rho_validate(rho)
+  if (is.null(rho) || !.structured_rho_matrix_ok(A)) cli::cli_abort(c(
+    "Spatial geometry requires a numerical rho and a nonempty finite projection matrix.",
+    ">"="Pass a fixed or fitted rho and a numeric projection with one row per location."
+  ),class="gllvmTMB_structured_rho_spatial_geometry")
   n_locations <- nrow(A)
   selected <- unique(as.integer(round(seq(1,n_locations,length.out=min(n_locations,64L)))))
   A <- A[selected,,drop=FALSE]
   K <- .structured_rho_spatial_cov(A,M0,M1,M2,kappa)
   h <- 1e-5
+  normalize <- function(C) {
+    total <- sum(diag(C))
+    if (is.finite(total)) return(C / total)
+    # A finite positive diagonal can still overflow when summed.
+    C <- C / max(diag(C))
+    C / sum(diag(C))
+  }
   shape <- function(k) {
     C <- .structured_rho_spatial_cov(A,M0,M1,M2,k)
-    .structured_rho_covariance(C,rho)/sum(diag(C))
+    normalize(.structured_rho_covariance(C,rho))
   }
-  dr <- K-diag(diag(K));dr <- dr/sum(diag(K))
+  dr <- normalize(K)
+  diag(dr) <- 0
   dk <- (shape(kappa*exp(h))-shape(kappa*exp(-h)))/(2*h)
   J <- cbind(as.numeric(dr),as.numeric(dk))
   norms <- sqrt(colSums(J^2))
@@ -53,7 +103,7 @@
   if(all(vapply(checks,function(x)x$relative_singular_value<=1e-8,logical(1))))
     cli::cli_abort(c(
       "This spatial geometry does not numerically separate range and rho at the three reference points.",
-      "i"="Fix rho or supply a design with more informative spatial separation. This local numerical check is not a global identification test."
+      ">"="Fix rho or supply a design with more informative spatial separation. This local numerical check is not a global identification test."
     ),class="gllvmTMB_structured_rho_identification")
   invisible(checks)
 }

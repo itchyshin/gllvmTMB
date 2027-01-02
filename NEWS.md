@@ -1,5 +1,6 @@
 # gllvmTMB (development version)
 
+* `standard_errors()`, `getREsd()`, `chibar2_pvalue()` and `variance_lrt()` now stop with a clear message when a saved fit's optimiser result or uncertainty data do not match each other, instead of failing with an obscure error or reshaping the wrong values. `variance_lrt()` no longer overflows on integer log-likelihoods, and `chibar2_pvalue()` no longer allocates memory in proportion to a very large `q`.
 * COM-Poisson blocked rank selection now checks its internal inputs and fit objects, and its errors say what to do next. A unit column holding `NaN` now stops with an error; it used to become a group called "NaN".
 
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).

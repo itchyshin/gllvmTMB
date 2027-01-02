@@ -58,9 +58,10 @@ test_that("#1330 negative controls: healthy zi_poisson fit, non-zi family, mild 
   expect_no_warning(gllvmTMB:::.gllvmTMB_warn_zi_nonconvergence(hp, rep(0L, 10)))
 })
 
-test_that("#1334 engine = 'julia' Gamma with 3 traits warns about one shared shape when opted in", {
-  ## Since the follow-up fix the shared-shape model is refused by default
-  ## (test-julia-engine-1329-1332-1334.R); the warning remains on the opt-in.
+test_that("#1334 engine = 'julia' Gamma with 3 traits no longer warns about shared shape", {
+  ## GLLVModels.jl PR #2004 switched no-X Gamma to per-trait shapes (matching
+  ## engine = "tmb"), so the shared-shape gate and warning are retired even if
+  ## the legacy option is set.
   withr::local_options(gllvmTMB.julia_gamma_shared_shape = TRUE)
   y <- matrix(stats::rgamma(3 * 20, shape = 2, rate = 1), 3, 20)
   caught <- character()
@@ -76,9 +77,7 @@ test_that("#1334 engine = 'julia' Gamma with 3 traits warns about one shared sha
     ),
     error = function(e) NULL   # no Julia in CI: only the pre-Julia gate matters
   )
-  expect_length(caught, 1L)
-  expect_match(caught, "shared Gamma shape")
-  expect_match(caught, "engine = \"tmb\"", fixed = TRUE)
+  expect_length(caught, 0L)
 })
 
 test_that("#1334 negative controls: one Gamma trait, non-Gamma family, engine = 'tmb'", {

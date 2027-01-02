@@ -1,5 +1,6 @@
 # gllvmTMB (development version)
 
+* **`engine = "julia"` now fits several Gamma traits without covariates.** These fits were refused. With GLLVModels.jl PR 2004 or later, each trait gets its own shape, as with `engine = "tmb"`. If you had set `options(gllvmTMB.julia_gamma_shared_shape = TRUE)`, these fits now also estimate one shape per trait, so estimates and log-likelihoods differ from before. Several Gamma traits with latent-score `X_lv` are still refused, because that route fits one shared shape, and so is a fit from an older GLLVModels.jl (refs #1477).
 * COM-Poisson blocked rank selection now checks its internal inputs and fit objects, and its errors say what to do next. A unit column holding `NaN` now stops with an error; it used to become a group called "NaN".
 
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).

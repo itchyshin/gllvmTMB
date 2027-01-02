@@ -251,6 +251,8 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
 )
 
 .column_data_abort <- function(message) {
+  if (!">" %in% names(message))
+    message <- c(message, ">" = "Supply one row per response column, with matching keys and distinct metadata names.")
   cli::cli_abort(message, class = "gllvmTMB_column_data_invalid",
                  .envir = parent.frame())
 }
@@ -336,6 +338,8 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
 }
 
 .column_coef_abort <- function(message, class = "gllvmTMB_column_coef_invalid_syntax") {
+  if (!">" %in% names(message))
+    message <- c(message, ">" = "Use one coefficient term with an explicit intercept and bare row predictors, such as {.code column_coef(1 + x | trait)}.")
   cli::cli_abort(message, class = class, .envir = parent.frame())
 }
 
@@ -419,6 +423,11 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
   ## over-supplied arguments must fail rather than disappear into `extra`.
   if (helper %in% c("column_coef", "phylo_coef", "animal_coef", "kernel_coef",
                     "spatial_coef")) {
+    if (helper == "column_coef" && "rho" %in% names(marker))
+      .column_coef_abort(c(
+        "{.fn column_coef} is IID and has no {.arg rho} argument.",
+        ">" = "Remove {.arg rho} from {.fn column_coef}."
+      ))
     definition <- get(helper, mode = "function", inherits = TRUE)
     marker <- tryCatch(
       match.call(
@@ -429,15 +438,16 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
       ),
       error = function(e) .column_coef_abort(c(
         "Invalid argument list for {.fn {helper}}.",
-        "x" = .gllvmTMB_cli_escape(conditionMessage(e))
+        "x" = "{conditionMessage(e)}",
+        ">" = "Check the argument names against {.code {names(formals(definition))}}."
       ))
     )
   }
-  if (length(marker) < 2L)
+  if (!"formula" %in% names(marker))
     .column_coef_abort("{.fn {helper}} requires a coefficient basis and response-column factor separated by a bar.")
   bar_call <- marker[[2L]]
   if (!is.call(bar_call) || length(bar_call) != 3L ||
-      !as.character(bar_call[[1L]]) %in% c("|", "||"))
+      !is.symbol(bar_call[[1L]]) || !as.character(bar_call[[1L]]) %in% c("|", "||"))
     .column_coef_abort("The first argument to {.fn {helper}} must have form {.code 1 + x | {trait_col}} or {.code 1 + x || {trait_col}}.")
   bar <- as.character(bar_call[[1L]])
   group <- bar_call[[3L]]
@@ -448,131 +458,107 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
     ))
   basis <- .column_coef_parse_basis(bar_call[[2L]], row_vars, column_vars,
                                     response_vars)
-  arg_names <- names(as.list(marker))[-1L]
-  arg_names[is.na(arg_names)] <- ""
-  if (identical(helper, "phylo_coef") &&
-      all(c("tree", "vcv") %in% arg_names)) {
+  ## Keep unresolved symbols and calls for the fit-time source resolver.
+  ## Drop explicit NULL alternatives before rewriting the matched call.
+  sources <- switch(helper, phylo_coef = c("tree", "vcv"),
+                    animal_coef = c("pedigree", "A", "Ainv"),
+                    kernel_coef = "K", spatial_coef = "mesh", character())
+  supplied <- intersect(sources, names(marker))
+  for (src in supplied) {
+    value <- marker[[src]]
+    if (is.symbol(value) && exists(as.character(value), environment(formula),
+                                   inherits = TRUE))
+      value <- get(as.character(value), environment(formula), inherits = TRUE)
+    if (is.null(value)) {
+      marker[[src]] <- NULL
+    } else if (src == "K" && !is.symbol(value) && !is.call(value) &&
+               (!is.matrix(value) || !is.numeric(value) || nrow(value) != ncol(value))) {
+      .column_coef_abort(c(
+        "{.arg K} for {.fn kernel_coef} must be a square numeric matrix.",
+        ">" = "Pass a dense covariance matrix with one row and column per response label."
+      ), class = c("gllvmTMB_column_coef_source_invalid",
+                   "gllvmTMB_column_slope_kernel_invalid"))
+    }
+  }
+  arg_names <- names(marker)[-1L]
+  n_sources <- length(intersect(sources, arg_names))
+  ## A phylo marker without a source (including `tree = NULL`) is left to the
+  ## fit, which can take `phylo_tree` or `phylo_vcv` from gllvmTMB().
+  if (helper == "phylo_coef" && n_sources > 1L)
     .column_coef_abort(c(
       "{.fn phylo_coef} accepts one response-column source, not both {.arg tree} and {.arg vcv}.",
-      "i" = "Supply exactly one tree or labelled covariance/precision source."
+      ">" = "Supply either {.arg tree} or {.arg vcv}."
     ), class = "gllvmTMB_column_coef_source_invalid")
-  }
-  if (identical(helper, "animal_coef")) {
-    source_names <- intersect(arg_names, c("pedigree", "A", "Ainv"))
-    source_pos <- match(source_names, arg_names) + 1L
-    if (length(source_names) != 1L || is.null(marker[[source_pos]])) {
-      .column_coef_abort(c(
-        "{.fn animal_coef} requires exactly one non-NULL animal source.",
-        "i" = "Supply one of {.arg pedigree}, {.arg A}, or {.arg Ainv}."
-      ), class = "gllvmTMB_column_coef_source_invalid")
-    }
-  }
-  if (identical(helper, "kernel_coef")) {
-    k_pos <- which(arg_names == "K") + 1L
-    if (length(k_pos) != 1L || is.null(marker[[k_pos]])) {
+  if (helper == "animal_coef" && n_sources != 1L)
+    .column_coef_abort(c(
+      "{.fn animal_coef} requires exactly one non-NULL animal source.",
+      ">" = "Supply one of {.arg pedigree}, {.arg A}, or {.arg Ainv}."
+    ), class = "gllvmTMB_column_coef_source_invalid")
+  if (helper == "kernel_coef") {
+    if (!n_sources)
       .column_coef_abort(c(
         "{.fn kernel_coef} requires one non-NULL labelled dense {.arg K} covariance.",
-        "i" = "Supply {.code K = K_matrix}; sparse precision inputs are not accepted."
+        ">" = "Supply {.code K = K_matrix} with response labels on both axes."
       ), class = "gllvmTMB_column_coef_source_invalid")
-    }
     name_pos <- which(arg_names == "name") + 1L
     if (length(name_pos)) {
       name_value <- tryCatch(
         eval(marker[[name_pos]], envir = environment(formula)),
         error = function(e) .column_coef_abort(c(
           "{.arg name} could not be evaluated in the formula environment.",
-          "x" = .gllvmTMB_cli_escape(conditionMessage(e))
+          "x" = "{conditionMessage(e)}",
+          ">" = "Supply a quoted kernel name."
         ), class = "gllvmTMB_column_coef_source_invalid")
       )
       if (!is.character(name_value) || length(name_value) != 1L ||
           is.na(name_value) || !nzchar(name_value)) {
         .column_coef_abort(
-          "{.arg name} in {.fn kernel_coef} must be one non-empty string.",
+          c("{.arg name} in {.fn kernel_coef} must be one non-empty string.",
+            ">" = "Supply a non-empty name or omit it to use the default."),
           class = "gllvmTMB_column_coef_source_invalid"
         )
       }
     }
   }
-  if (identical(helper, "spatial_coef")) {
-    mesh_pos <- which(arg_names == "mesh") + 1L
-    if (length(mesh_pos) != 1L || is.null(marker[[mesh_pos]])) {
+  if (helper == "spatial_coef" && !n_sources)
+    .column_coef_abort(c(
+      "{.fn spatial_coef} requires one non-NULL labelled {.arg mesh}.",
+      ">" = "Build it with one row per response column and {.arg id_col} equal to the response-column factor."
+    ), class = "gllvmTMB_column_coef_source_invalid")
+
+  fixed_only <- helper %in% c("animal_coef", "spatial_coef")
+  rho <- if ("rho" %in% arg_names) {
+    tryCatch(
+      eval(marker[["rho"]], envir = environment(formula)),
+      error = function(e) .column_coef_abort(c(
+        "{.arg rho} could not be evaluated in the formula environment.",
+        "x" = "{conditionMessage(e)}",
+        ">" = "Define {.arg rho} in the formula environment or supply a number."
+      ))
+    )
+  } else if (fixed_only) 1 else NULL
+
+  if (is.null(rho)) {
+    if (fixed_only)
       .column_coef_abort(c(
-        "{.fn spatial_coef} requires one non-NULL labelled {.arg mesh}.",
-        "i" = "Build it with one row per response column and {.arg id_col} equal to the response-column factor."
-      ), class = "gllvmTMB_column_coef_source_invalid")
-    }
-  }
-  rho_pos <- which(arg_names == "rho") + 1L
-  if (length(rho_pos) > 1L)
-    .column_coef_abort("{.arg rho} may be supplied only once.")
-  if (identical(helper, "column_coef") && length(rho_pos))
-    .column_coef_abort("{.fn column_coef} is IID and has no {.arg rho} argument.")
-  if (identical(helper, "column_coef")) {
-    rho_mode <- "none"
-    rho <- NULL
-  } else if (length(rho_pos)) {
-    rho_expr <- marker[[rho_pos]]
-    if (is.null(rho_expr)) {
-      if (helper %in% c("animal_coef", "spatial_coef")) {
-        .column_coef_abort(c(
-          "Estimated {.arg rho = NULL} is not yet available for {.fn {helper}}.",
-          "i" = if (identical(helper, "spatial_coef")) {
-            "The first public spatial route accepts only {.code rho = 1}."
-          } else {
-            "Use one fixed numeric value in [0, 1]; the default is {.code rho = 1}."
-          }
-        ), class = "gllvmTMB_column_coef_rho_not_admitted")
-      }
-      rho_mode <- "estimated"
-      rho <- NULL
-    } else {
-      rho_value <- tryCatch(
-        eval(rho_expr, envir = environment(formula)),
-        error = function(e) .column_coef_abort(c(
-          "{.arg rho} could not be evaluated in the formula environment.",
-          "x" = .gllvmTMB_cli_escape(conditionMessage(e))
-        ))
-      )
-      if (is.null(rho_value)) {
-        if (helper %in% c("animal_coef", "spatial_coef")) {
-          .column_coef_abort(c(
-            "Estimated {.arg rho = NULL} is not yet available for {.fn {helper}}.",
-            "i" = if (identical(helper, "spatial_coef")) {
-              "The first public spatial route accepts only {.code rho = 1}."
-            } else {
-              "Use one fixed numeric value in [0, 1]; the default is {.code rho = 1}."
-            }
-          ), class = "gllvmTMB_column_coef_rho_not_admitted")
-        }
-        rho_mode <- "estimated"
-        rho <- NULL
-      } else {
-        if (!is.numeric(rho_value) || length(rho_value) != 1L ||
-            !is.finite(rho_value) || rho_value < 0 || rho_value > 1) {
-          .column_coef_abort(
-            "{.arg rho} must be {.code NULL} or one numeric value in [0, 1]."
-          )
-        }
-        if (identical(helper, "spatial_coef") &&
-            !identical(as.numeric(rho_value), 1)) {
-          .column_coef_abort(c(
-            "{.fn spatial_coef} currently accepts only {.code rho = 1}.",
-            "i" = "IID mixtures and estimated spatial source strength require a separate identifiability and engine slice."
-          ), class = "gllvmTMB_column_coef_rho_not_admitted")
-        }
-        rho_mode <- "fixed"
-        rho <- as.numeric(rho_value)
-      }
-    }
-  } else if (identical(helper, "animal_coef")) {
-    rho_mode <- "fixed"
-    rho <- 1
-  } else if (identical(helper, "spatial_coef")) {
-    rho_mode <- "fixed"
-    rho <- 1
+        "Estimated {.arg rho = NULL} is not yet available for {.fn {helper}}.",
+        ">" = "Omit {.arg rho} to use the default {.code rho = 1}."
+      ), class = "gllvmTMB_column_coef_rho_not_admitted")
+    rho_mode <- if (helper == "column_coef") "none" else "estimated"
   } else {
-    rho_mode <- "estimated"
-    rho <- NULL
+    if (!is.numeric(rho) || length(rho) != 1L ||
+        !is.finite(rho) || rho < 0 || rho > 1)
+      .column_coef_abort(c(
+        "{.arg rho} must be one numeric value in [0, 1] when fixed.",
+        ">" = "Pass a finite scalar such as {.code rho = 1}."
+      ))
+    rho <- as.numeric(rho)
+    if (helper == "spatial_coef" && rho != 1)
+      .column_coef_abort(c(
+        "{.fn spatial_coef} currently accepts only {.code rho = 1}.",
+        ">" = "Omit {.arg rho} to use the default."
+      ), class = "gllvmTMB_column_coef_rho_not_admitted")
+    rho_mode <- "fixed"
   }
   list(helper = helper, source = unname(.column_coef_source[[helper]]),
        call = marker, bar = bar, correlated = identical(bar, "|"),

@@ -1,5 +1,6 @@
 # gllvmTMB (development version)
 
+* The `*_coef()` terms now treat a source given as `NULL` as not supplied, so `phylo_coef(1 | trait, tree = NULL, vcv = V)` uses `V`. Errors about these terms and about `column_data` now give a next step, and a `kernel_coef()` `K` written out in the formula that is not a square numeric matrix is refused when the term is read.
 * COM-Poisson blocked rank selection now checks its internal inputs and fit objects, and its errors say what to do next. A unit column holding `NaN` now stops with an error; it used to become a group called "NaN".
 
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).

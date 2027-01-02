@@ -141,7 +141,7 @@ interface lets you supply the stacked table yourself.
 
 ## Install
 
-Install the released version from CRAN (currently 0.7.1):
+Install the released version from CRAN:
 
 ```r
 install.packages("gllvmTMB")

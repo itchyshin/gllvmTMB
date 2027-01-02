@@ -24,3 +24,22 @@ testthat::test_that("current limits begins with reader decisions", {
   testthat::expect_false(grepl("Experimental/partial", text, fixed = TRUE))
   testthat::expect_false(grepl("Not recommended", text, fixed = TRUE))
 })
+
+testthat::test_that("current limits does not hardcode stale version numbers", {
+  testthat::skip_on_cran()
+
+  root <- testthat::test_path("..", "..")
+  page <- file.path(root, "vignettes", "articles", "current-limits.Rmd")
+  testthat::skip_if_not(file.exists(page), "not a source checkout")
+
+  text <- paste(readLines(page, warn = FALSE), collapse = "\n")
+  testthat::expect_false(grepl(
+    "Development documentation \\([0-9]+\\.[0-9]+", text, perl = TRUE
+  ))
+  testthat::expect_false(grepl("0\\.7\\.1|0\\.8\\.0\\.9000", text, perl = TRUE))
+  testthat::expect_match(
+    text,
+    "**Development documentation.**",
+    fixed = TRUE
+  )
+})

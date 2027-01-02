@@ -204,7 +204,7 @@ round(rot$Lambda, 2)
 # Or obtain an identification scaffold for a constrained refit
 sug <- suggest_lambda_constraint(
   value ~ 0 + trait + latent(0 + trait | site, d = 2),
-  data = sim$data, convention = "lower_triangular"
+  data = sim$data, unit = "site", convention = "lower_triangular"
 )
 sug$constraint
 ```

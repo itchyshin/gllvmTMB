@@ -245,5 +245,59 @@ test_that("the package-wide bare-abort count has not gone up", {
   ## `n_modules`, `tol` and kernel-K validation behind extract_Gamma(),
   ## predict_cross_covariance() and extract_coevolution_modules()) gain a
   ## ">" bullet -> 754.
-  expect_lte(length(hits), 754L)
+  ##
+  ## #1247 follow-up 6 (2026-12-25): 26 bare aborts in R/plot-covariance-tables.R
+  ## (plot_correlations(), compare_Sigma_table plots, plot_Sigma_table(),
+  ## plot_Sigma_heatmap()) and 25 in R/methods-gllvmTMB.R (predict() / simulate()
+  ## / predict_missing() validation paths) gain a ">" bullet -> 703.
+  expect_lte(length(hits), 703L)
+})
+
+## Next-step bullets must be true: each case below is advice that was wrong.
+next_step_message <- function(expr) {
+  cli::ansi_strip(conditionMessage(tryCatch(expr, error = identity)))
+}
+
+test_that("plot_Sigma_comparison() asks for a numeric matrix as truth", {
+  skip_if_not_installed("ggplot2")
+  msg <- next_step_message(plot_Sigma_comparison(list()))
+  expect_match(msg, "numeric\\s+square\\s+trait-by-trait\\s+matrix")
+  expect_no_match(msg, "extract_Sigma")
+})
+
+test_that("include_diagonal aborts do not promise variances on the diagonal", {
+  skip_if_not_installed("ggplot2")
+  msgs <- c(
+    next_step_message(.gtmb_prepare_correlation_matrix_rows(
+      data.frame(), "full", NA, "level", "auto", 2L, "by_level"
+    )),
+    next_step_message(plot_Sigma_heatmap(data.frame(), include_diagonal = NA))
+  )
+  for (msg in msgs) {
+    expect_match(msg, "include_diagonal = TRUE")
+    expect_no_match(msg, "variance")
+  }
+})
+
+test_that("the label_type helper does not suggest a value it rejects", {
+  msg <- next_step_message(.gtmb_format_correlation_matrix_label(
+    data.frame(x = 1), "auto", 2L
+  ))
+  expect_match(msg, "estimate_ci")
+  expect_no_match(msg, "auto")
+})
+
+test_that("the fixed-coordinate abort names the mesh coordinate columns", {
+  object <- list(
+    use = list(spde = TRUE),
+    source_strength = list(source = "spatial", grouping = "site",
+                           labels = c("a", "b")),
+    mesh = list(xy_cols = c("lon", "lat")),
+    data = data.frame(site = c("a", "b"), lon = c(0, 1), lat = c(0, 1))
+  )
+  nd <- data.frame(site = "a", lon = 5, lat = 5)
+  msg <- next_step_message(.gllvmTMB_spde_newdata_contrib(object, nd, 1L))
+  expect_match(msg, "lon")
+  expect_match(msg, "lat")
+  expect_no_match(msg, "mesh coordinate columns")
 })

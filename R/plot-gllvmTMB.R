@@ -1460,6 +1460,10 @@ plot.gllvmTMB_multi <- function(
     unique_unit = "Unique between-unit",
     shared_unit_obs = "Shared within-unit",
     unique_unit_obs = "Unique within-unit",
+    shared_spatial = "Shared spatial",
+    unique_spatial = "Unique spatial",
+    shared_temporal = "Shared temporal",
+    unique_temporal = "Unique temporal",
     residual = "Residual",
     link_residual = "Link residual"
   )
@@ -1487,6 +1491,10 @@ plot.gllvmTMB_multi <- function(
     "Unique between-unit" = .gtmb_plot_palette[["sky"]],
     "Shared within-unit" = .gtmb_plot_palette[["vermillion"]],
     "Unique within-unit" = .gtmb_plot_palette[["orange"]],
+    "Shared spatial" = .gtmb_plot_palette[["green"]],
+    "Unique spatial" = "#8FD3BF",
+    "Shared temporal" = "#F0E442",
+    "Unique temporal" = "#F7F0A8",
     "Residual" = .gtmb_plot_palette[["grey"]],
     "Link residual" = "#BDBDBD"
   )

@@ -194,6 +194,22 @@
       unique_cluster2 = pull_diag_var("sd_c2"),
       shared_phy      = pull_LLt_diag("Lambda_phy"),
       unique_phy      = pull_diag_var("sd_phy_diag"),
+      shared_spatial  = {
+        sp <- .variance_share_spatial_components(fit, report = rep)
+        if (is.null(sp$shared)) rep(0, T) else sp$shared
+      },
+      unique_spatial  = {
+        sp <- .variance_share_spatial_components(fit, report = rep)
+        if (is.null(sp$unique)) rep(0, T) else sp$unique
+      },
+      shared_temporal = {
+        tm <- .variance_share_temporal_components(fit, report = rep)
+        if (is.null(tm$shared)) rep(0, T) else tm$shared
+      },
+      unique_temporal = {
+        tm <- .variance_share_temporal_components(fit, report = rep)
+        if (is.null(tm$unique)) rep(0, T) else tm$unique
+      },
       ## sigma_eps^2 of Gaussian/lognormal traits: a function of
       ## log_sigma_eps, so it enters the Jacobian like any tier (#1399).
       residual        = unname(.variance_share_residual_per_trait(
@@ -546,6 +562,12 @@
       error = function(e) NULL
     )
     if (is.null(pt_b)) {
+      return(NULL)
+    }
+    ## A replicate whose spatial range is not resolved has no spatial share,
+    ## and its other shares are over a smaller total: leave it out.
+    spatial_comps <- grep("_spatial$", comps_present, value = TRUE)
+    if (!all(spatial_comps %in% as.character(pt_b$component))) {
       return(NULL)
     }
     mat <- matrix(

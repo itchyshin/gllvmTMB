@@ -1,5 +1,6 @@
 # gllvmTMB (development version)
 
+* Clearer errors for offsets and for the internal per-trait dispersion maps. A missing or infinite offset in `predict(newdata = )` still gives a missing or infinite prediction, as before. Zero-inflation starting values now ignore missing responses and binomial rows with no trials.
 * COM-Poisson blocked rank selection now checks its internal inputs and fit objects, and its errors say what to do next. A unit column holding `NaN` now stops with an error; it used to become a group called "NaN".
 
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).

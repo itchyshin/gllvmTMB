@@ -28,13 +28,6 @@ skip_if_no_julia <- function() {
       "GLLVModels.jl path not configured (set GLLVMODELS_JL_PATH / options(gllvmTMB.GLLVModels.jl.path=); legacy aliases also work)."
     )
   }
-  ## The live grouped-dispersion / mask / CI cases exercise the bridge's
-  ## shared-shape multi-trait Gamma payload on purpose. Since #1334 that model
-  ## is refused unless the caller opts in, so opt in for the calling test only.
-  withr::local_options(
-    gllvmTMB.julia_gamma_shared_shape = TRUE,
-    .local_envir = parent.frame()
-  )
 }
 
 test_that("Julia bridge path resolution prefers GLLVModels names and retains legacy aliases", {
@@ -741,7 +734,10 @@ test_that("Julia bridge capability ledger marks admitted CI rows explicitly", {
   expect_false(any(caps$ci_no_x_wald[
     caps$family %in% .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES
   ]))
-  expect_true(any(grepl("shared Gamma grouped dispersion", caps$notes)))
+  expect_true(grepl(
+    "per-trait grouped dispersion",
+    caps$notes[caps$family == "gamma"]
+  ))
   expect_true(any(grepl("per-trait ordinal cutpoints", caps$notes)))
   expect_true(all(caps$status == "partial"))
   expect_equal(caps$family[caps$missing_response], .GLLVM_JULIA_MASK_FAMILIES)

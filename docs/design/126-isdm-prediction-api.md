@@ -1,9 +1,10 @@
 # Design 126 — Prediction on integrated (iSDM) fits: the implemented point route and the evidence still owed
 
 Status: ACTIVE / PARTIAL. The point-prediction machinery is implemented; held-out
-spatial accuracy and map uncertainty are not certified. Evidence:
-`tests/testthat/test-isdm-predict.R`, `dev/isdm-predict-probe/`, and
-`dev/isdm-requalification/`.
+spatial accuracy and calibrated map uncertainty are not certified. Evidence:
+`tests/testthat/test-isdm-predict.R`,
+`tests/testthat/test-spatial-prediction-map-1133.R`,
+`dev/isdm-predict-probe/`, and `dev/isdm-requalification/`.
 
 ## 1. Why this document exists
 
@@ -57,18 +58,27 @@ is planned in this programme.
 
 ## 4. Uncertainty boundary
 
-`se.fit` remains refused with `newdata`. The existing training-row standard
-error is fixed-effect-only and cannot be used as a map interval: the retained
-1,600-fit feasibility study covered the true linear predictor only
-0.23--0.82 of the time. A separate fixed `trait:env` Wald campaign passed
-48/48 cells over 22,200 fits (coverage 0.939--0.959; positive-definite-Hessian
-availability 0.858--0.947), but that result concerns one fixed coefficient and
-does not transfer to a spatial surface.
+Training-row `se.fit` remains the historical fixed-effect-only Wald quantity.
+That number cannot be used as a map interval: the retained 1,600-fit
+feasibility study covered the true linear predictor only 0.23--0.82 of the
+time. A separate fixed `trait:env` Wald campaign passed 48/48 cells over
+22,200 fits (coverage 0.939--0.959; positive-definite-Hessian availability
+0.858--0.947), but that result concerns one fixed coefficient and does not
+transfer to a spatial surface.
 
-Map intervals require the separate joint-precision, random-effect-aware
-construction and calibration programme. Until that gate passes, point maps
-may be shown only with an explicit statement that they carry no interval and
-no held-out accuracy certificate.
+On `newdata`, `se.fit = TRUE` is now available for an ordinary intercept-only
+SPDE fit. The route rebuilds `A_proj` at the new coordinates and returns the
+joint-precision delta-method standard error of the linear predictor, with
+`kappa` and `tau` held at their fitted values. The returned object is marked
+`se.fit.re_aware = TRUE` and `se.fit.conditional = FALSE`. Other `newdata`
+fits, including ordinary `latent()` fits and spatial slope engines, still
+refuse `se.fit`.
+
+This Wald standard error is not a calibrated map interval. Coverage of the
+new-location quantity has not been measured, and ISDM-03 stays `partial`.
+Point maps and these standard errors may be shown only with an explicit
+statement that they carry no certified interval and no held-out accuracy
+certificate.
 
 ## 5. Register
 

@@ -1,6 +1,6 @@
 # Design 127 — Implementing the prediction-map API (#1133)
 
-Status: IMPLEMENTED POINT ROUTE / PARTIAL EVIDENCE. Owner: iSDM requalification.
+Status: IMPLEMENTED POINT ROUTE AND UNCERTIFIED SPDE MAP SE / PARTIAL EVIDENCE. Owner: iSDM requalification.
 Foundation: [#1132](https://github.com/itchyshin/gllvmTMB/issues/1132), which
 landed the ordinary SPDE random-effect re-add and off-mesh projection.
 Boundary parent: `docs/design/126-isdm-prediction-api.md`.
@@ -99,27 +99,31 @@ mixed-family fits. This labels each `est` as an expected count or a detection
 probability on the appropriate source/link scale. Single-family output keeps
 its previous shape, and `est` remains the final column.
 
-## 6. Item 4 — uncertainty (the one with a measured obstacle)
+## 6. Item 4 — uncertainty (RE-aware Wald SE implemented; calibration owed)
 
-**Do not offer `se.fit` as a map interval.** The 2026-08-18 feasibility grid
+**Do not offer the historical fixed-effect-only `se.fit` as a map interval.**
+The 2026-08-18 feasibility grid
 (`dev/isdm-intervals/2026-08-18-feasibility-results.md`, 1,600 fits) measured
-the existing conditional fixed-effect-only `se.fit` at **0.23–0.82 coverage**
-of the true linear predictor, and coverage *falls with grid size* — because
-the latent/field reconstruction error it ignores is exactly what dominates on
-a map.
-
-So map-scale uncertainty needs a random-effect-aware construction based on
-joint precision and simulation. That work belongs to the separate gated
-uncertainty slice; it does not follow from the point-map implementation.
+that training-row quantity at **0.23–0.82 coverage** of the true linear
+predictor, and coverage *falls with grid size* — because the latent/field
+reconstruction error it ignores is exactly what dominates on a map.
 
 The completed E1 campaign does not close this gap. Its 22,200 fits passed
 48/48 cells for one fixed `trait:env` coefficient (coverage 0.939--0.959;
 positive-definite-Hessian availability 0.858--0.947). Those fixed-coefficient
 intervals do not include uncertainty in reconstructing the SPDE field.
 
-`.gllvmTMB_predict_se_guard()` currently hard-refuses `se.fit` with `newdata`.
-**That refusal is correct and should stay** until an RE-aware route exists —
-it is the only thing preventing a mis-calibrated interval being drawn on a map.
+For ordinary intercept-only SPDE fits, `predict(fit, newdata = grid, se.fit =
+TRUE)` now returns a joint-precision delta-method standard error. The linear
+predictor at a new in-hull coordinate is a linear functional of `b_fix` and
+the SPDE field (`omega_spde` and/or `omega_spde_lv` plus `theta_rr_spde_lv`),
+so Design 129 regime A applies. `kappa`, `tau`, and dispersion enter as
+plug-ins. Training-row `se.fit` is unchanged and remains fixed-effect-only.
+
+`.gllvmTMB_predict_se_guard()` still refuses `se.fit` with `newdata` for every
+other fit, including `re_form = ~0`, mixed random-effect tiers, and spatial
+slope engines. The new standard error is **not** a calibrated interval:
+coverage has not been measured, and ISDM-03 stays `partial`.
 
 ## 7. Suggested order
 
@@ -128,8 +132,8 @@ it is the only thing preventing a mis-calibrated interval being drawn on a map.
    `newdata` for effort-free relative intensity.
 3. ~~Arm column (§5)~~ — done on mixed-family fits.
 4. Held-out in-hull point recovery (§3.3) — owed before an accuracy claim.
-5. RE-aware uncertainty (§6) — its own gated implementation and calibration
-   slice.
+5. RE-aware Wald `se.fit` on ordinary intercept-only SPDE `newdata` — implemented;
+   calibrated map intervals remain owed.
 
 The map-making article may demonstrate the implemented point route only with
 an explicit statement that the surfaces have neither calibrated intervals nor

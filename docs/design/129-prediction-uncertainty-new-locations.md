@@ -1,7 +1,9 @@
 # Design 129 — Prediction uncertainty at new locations: the estimand, split by regime
 
-Status: **DESIGN. No implementation is implied by this document — no `R/`,
-no `src/`, no export, no register promotion.** Owner: unassigned.
+Status: **DESIGN for calibrated intervals. No coverage claim and no register
+promotion.** A later #1133 slice implemented the Regime A joint-precision
+Wald `se.fit` on ordinary intercept-only SPDE `newdata`; that quantity is
+uncertified. Owner: unassigned.
 
 Builds on (cite, do not re-derive): `docs/design/119-predict-missing-uncertainty.md`
 (the five-route ladder and its closed verdict), `docs/design/126-isdm-prediction-api.md`
@@ -21,17 +23,20 @@ independently, and every cost claim is labelled as measured-once-at-two-sizes.
 
 ## 1. Why this document exists
 
-`predict()` refuses `se.fit` whenever `newdata` is supplied
-(`.gllvmTMB_predict_se_guard()`, `R/methods-gllvmTMB.R:404-412`, class
+At the time of this design, `predict()` refused `se.fit` whenever `newdata`
+was supplied (`.gllvmTMB_predict_se_guard()`, class
 `gllvmTMB_predict_se_newdata_unsupported`). Design 127 §6 judged that refusal
-**correct** and said it should stay until an RE-aware route exists. That
-judgement rested on a measurement: the existing fixed-effect-only `se.fit`
-covers the true linear predictor at **0.23–0.82**, falling as the grid grows
+**correct** until an RE-aware route existed. The later #1133 slice added a
+Regime A Wald route for ordinary intercept-only SPDE fits; every other
+`newdata` fit still refuses. That judgement rested on a measurement: the
+existing fixed-effect-only `se.fit` covers the true linear predictor at
+**0.23–0.82**, falling as the grid grows
 (150 cells 0.48–0.82; 810 cells 0.23–0.55;
 `dev/isdm-intervals/2026-08-18-feasibility-results.md` §E4).
 
-🔴 **That E4 number was measured on TRAINING rows only** — the guard refuses
-`newdata`, so it could not have been measured anywhere else. The new-location
+🔴 **That E4 number was measured on TRAINING rows only** — at the time the
+guard refused `newdata`, so it could not have been measured anywhere else.
+The new-location
 case is an *inference* from it. The inference is that the new-location case is
 strictly harder, because the random-effect term the SE ignores is larger there,
 not smaller. It is an inference, and it is unmeasured.

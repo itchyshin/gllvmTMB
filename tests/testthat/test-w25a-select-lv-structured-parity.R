@@ -19,7 +19,7 @@ test_that("structured controls fail before any candidate is evaluated", {
     expect_error(select(criterion), "criterion")
   }
   expect_error(select("bic_sites", sites = NA_integer_), "positive site count")
-  expect_error(.lv_select_structured(NULL, NULL, list(), "unknown", NULL), "criterion")
+  expect_error(.lv_select_structured(NULL, NULL, list(), "unknown", NULL), "should be one of")
   expect_error(.lv_select_structured(NULL, NULL, list(), "blocked_cv", NULL,
                                      tie_atol = Inf), "absolute tolerance")
   expect_false(called)

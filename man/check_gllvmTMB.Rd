@@ -314,6 +314,18 @@ The row is not computed for other families or links, REML or adaptive
 Gauss-Hermite fits, weighted or penalised fits, or models with more than
 one spatial term or any other random effect.
 
+For a fit with an intercept-only spatial field (for example
+\code{spatial_indep(0 + trait | coords)}), the \code{spatial_range_collapse} row
+is \code{"WARN"} when the practical range (\code{sqrt(8) / kappa}) is below 2\% of
+the coordinate-domain diameter, or below 0.02 in absolute coordinate
+units when the mesh coordinates are missing. That fit then has
+\code{convergence_status = "boundary"}. A collapsed range means the spatial
+field is effectively independent noise at the observed locations; check
+mesh resolution and whether the data support a spatial term. Fields with
+random slopes are not screened (\code{1 + x | coords}): they get no
+\code{spatial_range_collapse} row from this rule, and its absence does not
+show that the range is adequate.
+
 For an \code{ordinal_probit()} or \code{ordinal_logit()} trait whose response is a
 factor with unused top levels, an \verb{ordinal_unused_top_level_<trait>} row is
 \code{"WARN"}. The fit has fewer categories than the factor declares and

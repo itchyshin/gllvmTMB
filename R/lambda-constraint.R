@@ -179,7 +179,7 @@ dep_chol_parity_pins <- function(C) {
 
 ## Column order for a constraint whose axis order carries no meaning (e.g.
 ## varimax-rotated axes) that best fits the packed lower-triangular frame
-## (reported, not applied, by suggest_lambda_constraint()):
+## (applied by suggest_lambda_constraint() when it leaves no such row):
 ## fewest rows left with no estimable loading, then fewest free (NA) entries
 ## in the strict upper triangle, where they cannot be estimated, then fewest
 ## diagonals pinned at 0. Ties keep the given order.

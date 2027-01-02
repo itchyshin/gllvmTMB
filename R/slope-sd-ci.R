@@ -56,8 +56,14 @@
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport"))
     return(list(ok = FALSE, reason = "no_sdreport"))
   tab <- tryCatch(summary(fit$sd_report, "report"), error = function(e) NULL)
-  if (is.null(tab) || !("Std. Error" %in% colnames(tab)))
+  if (!(is.matrix(tab) || is.data.frame(tab)) ||
+      !all(c("Estimate", "Std. Error") %in% colnames(tab)) ||
+      anyDuplicated(colnames(tab)) || !is.numeric(tab[, "Estimate"]) ||
+      !is.numeric(tab[, "Std. Error"]))
     return(list(ok = FALSE, reason = "no_report_summary"))
+  if (!.ci_guard_integer(n_expected) || !is.character(name) ||
+      length(name) != 1L || is.na(name) || !nzchar(name))
+    return(list(ok = FALSE, reason = "length_mismatch"))
   rows <- which(rownames(tab) == name)
   if (length(rows) != n_expected)
     return(list(ok = FALSE, reason = "length_mismatch"))
@@ -70,16 +76,60 @@
 
 #' @noRd
 .slope_ci_natural_to_log <- function(estimate, se) {
-  bad <- !is.finite(estimate) | estimate <= 0
-  theta <- ifelse(bad, NA_real_, log(estimate))
-  se_theta <- ifelse(bad | !is.finite(se), NA_real_, se / estimate)
+  .slope_ci_guard_pair(estimate, se)
+  good <- is.finite(estimate) & estimate > 0
+  theta <- se_theta <- rep(NA_real_, length(estimate))
+  names(theta) <- names(se_theta) <- names(estimate)
+  theta[good] <- log(estimate[good])
+  usable <- good & is.finite(se) & se >= 0
+  se_theta[usable] <- se[usable] / estimate[usable]
+  se_theta[!is.finite(se_theta)] <- NA_real_
   list(theta = theta, se_theta = se_theta)
+}
+
+.slope_ci_guard_pair <- function(x, y) {
+  if (!is.numeric(x) || !is.numeric(y) || !is.null(dim(x)) ||
+      !is.null(dim(y)) || !length(x) || length(x) != length(y))
+    cli::cli_abort(c(
+      "Slope estimates and standard errors must be non-empty numeric vectors of equal length.",
+      ">" = "Supply one standard error for each slope estimate without recycling."
+    ))
+  invisible(NULL)
+}
+
+.slope_ci_guard_scale <- function(scale) {
+  if (!is.character(scale) || !is.null(dim(scale)) || length(scale) != 1L ||
+      is.na(scale) || is.na(pmatch(scale, c("sd", "variance"))))
+    cli::cli_abort(c(
+      "{.arg scale} must be one of sd or variance.",
+      ">" = "Choose sd for standard deviations or variance for squared standard deviations."
+    ))
+  match.arg(scale, c("sd", "variance"))
+}
+
+.slope_ci_guard_traits <- function(fit) {
+  traits <- levels(fit$data[[fit$trait_col]])
+  if (!length(traits) || anyNA(traits) || any(!nzchar(traits)))
+    cli::cli_abort(c(
+      "The fitted trait factor has no usable trait levels.",
+      ">" = "Refit with a non-empty trait factor before requesting slope intervals."
+    ))
+  traits
 }
 
 #' @noRd
 .slope_ci_rows <- function(theta, se_theta, pd_ok, level, scale) {
+  .slope_ci_guard_pair(theta, se_theta)
+  .ci_guard_level(level)
+  scale <- .slope_ci_guard_scale(scale)
+  if (!is.logical(pd_ok) || !is.null(dim(pd_ok)) || length(pd_ok) != 1L || is.na(pd_ok))
+    cli::cli_abort(c(
+      "{.arg pd_ok} must be a single non-missing logical value.",
+      ">" = "Supply TRUE only for a positive-definite Hessian, otherwise FALSE."
+    ))
   n <- length(theta)
-  sd_hat <- exp(theta) # NA propagates
+  sd_hat <- exp(theta)
+  sd_hat[!is.finite(sd_hat) | sd_hat <= 0] <- NA_real_
 
   se_blowup <- is.finite(se_theta) & se_theta > 10
   near_zero_relative <- rep(FALSE, n)
@@ -95,14 +145,18 @@
     status <- rep("no_pd_hessian", n)
   } else {
     status <- ifelse(
-      !is.finite(theta) | !is.finite(se_theta), "se_nonfinite",
+      !is.finite(theta) | !is.finite(sd_hat) | !is.finite(se_theta) |
+        se_theta <= 0, "se_nonfinite",
       ifelse(se_blowup, "se_blowup",
       ifelse(near_zero_relative, "near_zero_relative", "ok"))
     )
   }
 
-  z <- stats::qnorm(0.5 + level / 2)
+  z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
   estimate <- if (identical(scale, "variance")) sd_hat^2 else sd_hat
+  invalid_estimate <- !is.finite(estimate) | estimate <= 0
+  estimate[invalid_estimate] <- NA_real_
+  if (pd_ok) status[invalid_estimate] <- "se_nonfinite"
 
   lower <- rep(NA_real_, n)
   upper <- rep(NA_real_, n)
@@ -117,6 +171,10 @@
       lower[ok_rows] <- exp(lo_log)
       upper[ok_rows] <- exp(hi_log)
     }
+    invalid_bounds <- ok_rows & (!is.finite(lower) | !is.finite(upper) |
+      lower <= 0 | upper <= 0 | lower > upper)
+    lower[invalid_bounds] <- upper[invalid_bounds] <- NA_real_
+    status[invalid_bounds] <- "se_nonfinite"
   }
 
   list(estimate = estimate, lower = lower, upper = upper, status = status)
@@ -134,7 +192,7 @@
   n_nonfinite <- sum(status == "se_nonfinite")
   if (n_nonfinite > 0L)
     cli::cli_warn(c(
-      "{.code se_theta} is non-finite for {n_nonfinite} of {n} slope(s).",
+      "{.code se_theta} is non-finite for {n_nonfinite} of {n} slope(s), or the estimate, standard error, or transformed bounds are unusable.",
       "i" = "Returning point estimates only for those rows; {.code lower} / {.code upper} are NA."
     ))
   n_blowup <- sum(status == "se_blowup")
@@ -162,36 +220,47 @@
 ## SD's delta-method SE comes directly from `sdreport()`.
 #' @noRd
 .slope_sd_ci_phylo_dep <- function(fit, level, scale, pd_ok) {
-  trait_names <- levels(fit$data[[fit$trait_col]])
+  trait_names <- .slope_ci_guard_traits(fit)
   n_traits <- length(trait_names)
   slope_cols <- fit$use$phylo_dep_slope_cols
   n_phy_slope <- length(slope_cols)
   if (n_phy_slope < 1L)
-    cli::cli_abort(
-      "Internal: {.code fit$use$phylo_dep_slope} is TRUE but {.code phylo_dep_slope_cols} is empty."
-    )
+    cli::cli_abort(c(
+      "Internal: {.code fit$use$phylo_dep_slope} is TRUE but {.code phylo_dep_slope_cols} is empty.",
+      ">" = "Refit with at least one named phylogenetic slope covariate."
+    ))
+  if (!is.character(slope_cols) || !is.null(dim(slope_cols)) ||
+      anyNA(slope_cols) || any(!nzchar(trimws(slope_cols))) || anyDuplicated(slope_cols))
+    cli::cli_abort(c(
+      "Invalid phylogenetic slope covariate names.",
+      ">" = "Refit with distinct, non-empty slope covariate names."
+    ))
   stride <- 1L + n_phy_slope
   C <- stride * n_traits
 
-  report_sd_b <- as.numeric(fit$report$sd_b)
-  if (length(report_sd_b) != C)
-    cli::cli_abort(
-      "Internal: {.code fit$report$sd_b} has length {length(report_sd_b)}; expected {C} (= (1 + n_slope) * n_traits) for the phylo_dep/indep slope route."
-    )
+  report_sd_b <- fit$report[["sd_b"]]
+  if (!is.numeric(report_sd_b) || length(report_sd_b) != C)
+    cli::cli_abort(c(
+      "Internal: {.code fit$report$sd_b} has length {length(report_sd_b)}; expected {C} (= (1 + n_slope) * n_traits) for the phylo_dep/indep slope route.",
+      ">" = "Refit to recover the numeric interleaved intercept and slope report."
+    ))
+  report_sd_b <- as.numeric(report_sd_b)
 
   adr <- .slope_ci_adreport_lookup(fit, "sd_b", C)
   if (!isTRUE(adr$ok))
     cli::cli_abort(c(
       "Internal: ADREPORTed {.code sd_b} is unavailable or has an unexpected length ({.code {adr$reason}}).",
-      "i" = "This should never happen for a fit whose {.code sd_report} is present with {.code fit$use$phylo_dep_slope} TRUE."
+      "i" = "This should never happen for a fit whose {.code sd_report} is present with {.code fit$use$phylo_dep_slope} TRUE.",
+      ">" = "Refit with the current package and standard errors enabled."
     ))
   ## Cross-check: the ADREPORT point estimate must equal the already-
   ## REPORT()ed report$sd_b (same forward computation) -- this is the test
   ## shape that would have caught the 2/5/8-vs-2/4/6 packing bug on day one.
   if (!isTRUE(all.equal(adr$estimate, report_sd_b, tolerance = 1e-6)))
-    cli::cli_abort(
-      "Internal: ADREPORTed {.code sd_b} does not match {.code fit$report$sd_b}; packing mismatch between ADREPORT and REPORT of the same quantity."
-    )
+    cli::cli_abort(c(
+      "Internal: ADREPORTed {.code sd_b} does not match {.code fit$report$sd_b}; packing mismatch between ADREPORT and REPORT of the same quantity.",
+      ">" = "Refit and verify the interleaved intercept and slope packing."
+    ))
 
   trait_idx <- rep(seq_len(n_traits), each = n_phy_slope)
   slope_j <- rep(seq_len(n_phy_slope), times = n_traits)
@@ -238,33 +307,39 @@
 ## SE needs the same ADREPORT delta method as the phylo route above.
 #' @noRd
 .slope_sd_ci_loadings_only <- function(fit, level, scale, pd_ok) {
-  trait_names <- levels(fit$data[[fit$trait_col]])
+  trait_names <- .slope_ci_guard_traits(fit)
   n_traits <- length(trait_names)
   n_lhs <- 2L * n_traits
 
-  report_val <- as.numeric(fit$report$sd_rr_B_slope)
-  if (length(report_val) != n_lhs)
-    cli::cli_abort(
-      "Internal: {.code fit$report$sd_rr_B_slope} has length {length(report_val)}; expected {n_lhs} (= 2 * n_traits) for the loadings-only augmented slope route."
-    )
+  report_val <- fit$report[["sd_rr_B_slope"]]
+  if (!is.numeric(report_val) || length(report_val) != n_lhs)
+    cli::cli_abort(c(
+      "Internal: {.code fit$report$sd_rr_B_slope} has length {length(report_val)}; expected {n_lhs} (= 2 * n_traits) for the loadings-only augmented slope route.",
+      ">" = "Refit to recover the numeric interleaved intercept and slope report."
+    ))
+  report_val <- as.numeric(report_val)
 
   adr <- .slope_ci_adreport_lookup(fit, "sd_rr_B_slope", n_lhs)
   if (!isTRUE(adr$ok))
     cli::cli_abort(c(
       "Internal: ADREPORTed {.code sd_rr_B_slope} is unavailable or has an unexpected length ({.code {adr$reason}}).",
-      "i" = "This should never happen for a fit whose {.code sd_report} is present with {.code fit$use$rr_B_slope} TRUE and no diagonal companion."
+      "i" = "This should never happen for a fit whose {.code sd_report} is present with {.code fit$use$rr_B_slope} TRUE and no diagonal companion.",
+      ">" = "Refit with the current package and standard errors enabled."
     ))
   if (!isTRUE(all.equal(adr$estimate, report_val, tolerance = 1e-6)))
-    cli::cli_abort(
-      "Internal: ADREPORTed {.code sd_rr_B_slope} does not match {.code fit$report$sd_rr_B_slope}; packing mismatch between ADREPORT and REPORT of the same quantity."
-    )
+    cli::cli_abort(c(
+      "Internal: ADREPORTed {.code sd_rr_B_slope} does not match {.code fit$report$sd_rr_B_slope}; packing mismatch between ADREPORT and REPORT of the same quantity.",
+      ">" = "Refit and verify the interleaved intercept and slope packing."
+    ))
 
   slope_pos <- seq(2L, n_lhs, by = 2L)
   slope_col <- fit$use$rr_B_slope_col %||% fit$use$diag_B_slope_col
-  if (is.null(slope_col))
-    cli::cli_abort(
-      "Could not determine the slope covariate name ({.code fit$use$rr_B_slope_col} / {.code diag_B_slope_col} are both missing)."
-    )
+  if (!is.character(slope_col) || !is.null(dim(slope_col)) ||
+      length(slope_col) != 1L || is.na(slope_col) || !nzchar(trimws(slope_col)))
+    cli::cli_abort(c(
+      "Could not determine the slope covariate name ({.code fit$use$rr_B_slope_col} / {.code diag_B_slope_col} are both missing).",
+      ">" = "Refit with one named slope covariate."
+    ))
 
   log_se <- .slope_ci_natural_to_log(adr$estimate[slope_pos], adr$se[slope_pos])
   rows <- .slope_ci_rows(log_se$theta, log_se$se_theta, pd_ok, level, scale)
@@ -414,7 +489,9 @@
 #' \itemize{
 #'   \item `fit$sd_report$pdHess` is `FALSE` (`status = "no_pd_hessian"`,
 #'     applies to every row);
-#'   \item the log-SD estimate or its standard error is non-finite
+#'   \item the log-SD estimate or its standard error is non-finite,
+#'     the standard error is non-positive, or the transformed estimate or
+#'     bounds cannot be represented as finite positive numbers
 #'     (`status = "se_nonfinite"`) -- for the ADREPORT-based routes this
 #'     also covers a non-positive natural-scale estimate, which cannot be
 #'     logged;
@@ -480,14 +557,16 @@
 slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
 
   if (!inherits(fit, "gllvmTMB_multi"))
-    cli::cli_abort("{.arg fit} must be a multi-trait {.fun gllvmTMB} fit.")
+    cli::cli_abort(c(
+      "{.arg fit} must be a multi-trait {.fun gllvmTMB} fit.",
+      ">" = "Supply a fitted multi-trait model with an augmented random slope."
+    ))
   .gllvmTMB_mspl_assert_inference(fit, "slope_sd_ci")
   .gllvmTMB_require_unweighted_inference(fit, "slope_sd_ci")
 
-  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
-      level <= 0 || level >= 1)
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
-  scale <- match.arg(scale)
+  .ci_guard_level(level)
+  scale <- if (missing(scale) || is.null(scale) ||
+               identical(scale, c("sd", "variance"))) "sd" else .slope_ci_guard_scale(scale)
 
   ## This route has a predictor-basis covariance but no interval contract yet;
   ## redirect before asking for an irrelevant sdreport payload.
@@ -502,7 +581,7 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
   if (is.null(fit$sd_report) || !inherits(fit$sd_report, "sdreport"))
     cli::cli_abort(c(
       "Fit does not carry a TMB {.code sdreport}.",
-      "i" = "Refit so {.code fit$sd_report} is populated (default {.code se = TRUE})."
+      ">" = "Refit so {.code fit$sd_report} is populated (default {.code se = TRUE})."
     ))
   pd_ok <- isTRUE(fit$sd_report$pdHess)
 
@@ -515,27 +594,31 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
       return(.slope_sd_ci_loadings_only(fit, level, scale, pd_ok))
     cli::cli_abort(c(
       "Fit has no augmented random-slope structure ({.code theta_diag_B_slope}, {.code theta_rr_B_slope}, or {.code theta_dep_chol}) to summarise.",
-      "i" = "Refit with a {.fn latent} term of the form {.code (0 + trait + (0 + trait):x | unit, d = K)}, or a {.fn phylo_dep} / {.fn phylo_indep} random-regression term."
+      ">" = "Refit with a {.fn latent} term of the form {.code (0 + trait + (0 + trait):x | unit, d = K)}, or a {.fn phylo_dep} / {.fn phylo_indep} random-regression term."
     ))
   }
 
-  ## ---- Ordinary augmented diagonal (Psi) route (slice 1, unchanged) ----
-  trait_names <- levels(fit$data[[fit$trait_col]])
+  ## ---- Ordinary augmented diagonal (Psi) route -------------------------
+  trait_names <- .slope_ci_guard_traits(fit)
   n_traits <- length(trait_names)
 
   par_names <- names(fit$opt$par)
   ix_diag <- which(par_names == "theta_diag_B_slope")
-  if (length(ix_diag) != 2L * n_traits)
+  if (!is.numeric(fit$opt$par) || !is.null(dim(fit$opt$par)) ||
+      length(ix_diag) != 2L * n_traits)
     cli::cli_abort(c(
       "Unexpected {.code theta_diag_B_slope} length.",
-      "x" = "Found {length(ix_diag)} entries; expected {2L * n_traits} (2 per trait: intercept, slope)."
+      "x" = "Found {length(ix_diag)} entries; expected {2L * n_traits} (2 per trait: intercept, slope).",
+      ">" = "Refit to recover the named, interleaved numeric fixed-parameter vector."
     ))
 
   slope_col <- fit$use$diag_B_slope_col %||% fit$use$rr_B_slope_col
-  if (is.null(slope_col))
-    cli::cli_abort(
-      "Could not determine the slope covariate name ({.code fit$use$diag_B_slope_col} / {.code rr_B_slope_col} are both missing)."
-    )
+  if (!is.character(slope_col) || !is.null(dim(slope_col)) ||
+      length(slope_col) != 1L || is.na(slope_col) || !nzchar(trimws(slope_col)))
+    cli::cli_abort(c(
+      "Could not determine the slope covariate name ({.code fit$use$diag_B_slope_col} / {.code rr_B_slope_col} are both missing).",
+      ">" = "Refit with one named slope covariate."
+    ))
 
   ## `theta_diag_B_slope` interleaves (intercept, slope) per trait
   ## (`R/fit-multi.R` ~4116-4121: `base = 2 * trait_id`, intercept at
@@ -549,17 +632,33 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
   ## vector) -- assert it rather than assume it, so a future engine change
   ## (e.g. a `map`/profile route with a different fixed-parameter order)
   ## fails loudly here instead of silently misindexing.
-  cov_names <- rownames(fit$sd_report$cov.fixed)
+  V <- fit$sd_report$cov.fixed
+  cov_names <- rownames(V)
   if (!is.null(cov_names) && !identical(cov_names, par_names))
-    cli::cli_abort(
-      "{.code fit$sd_report$cov.fixed} row names do not match {.code names(fit$opt$par)}; cannot align {.code theta_diag_B_slope} positions safely."
-    )
+    cli::cli_abort(c(
+      "{.code fit$sd_report$cov.fixed} row names do not match {.code names(fit$opt$par)}; cannot align {.code theta_diag_B_slope} positions safely.",
+      ">" = "Refit to restore the fixed-parameter covariance ordering."
+    ))
+  if (!is.null(colnames(V)) && !identical(colnames(V), par_names))
+    cli::cli_abort(c(
+      "{.code fit$sd_report$cov.fixed} column names do not match {.code names(fit$opt$par)}; cannot align slope positions safely.",
+      ">" = "Refit to restore the fixed-parameter covariance ordering."
+    ))
+  if (!is.null(V) && (!is.matrix(V) || !is.numeric(V) ||
+      nrow(V) != length(par_names) || ncol(V) != length(par_names) ||
+      !isTRUE(isSymmetric(unname(V), tol = sqrt(.Machine$double.eps)))))
+    cli::cli_abort(c(
+      "{.code fit$sd_report$cov.fixed} must be a symmetric numeric matrix matching the fixed parameters.",
+      ">" = "Refit with a correctly dimensioned and aligned covariance matrix."
+    ))
 
   theta <- as.numeric(fit$opt$par[ix_slope])
-  se_theta <- tryCatch(
-    suppressWarnings(as.numeric(sqrt(diag(fit$sd_report$cov.fixed))[ix_slope])),
-    error = function(e) rep(NA_real_, length(ix_slope))
-  )
+  se_theta <- rep(NA_real_, length(ix_slope))
+  if (!is.null(V)) {
+    variances <- diag(V)[ix_slope]
+    usable <- is.finite(variances) & variances > 0
+    se_theta[usable] <- sqrt(variances[usable])
+  }
 
   rows <- .slope_ci_rows(theta, se_theta, pd_ok, level, scale)
   .slope_ci_emit_guard_warnings(rows$status, pd_ok, n_traits)
@@ -569,6 +668,7 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
   ## supports it (sd_B_slope_total, additive over this slice). ----------
   rr_present <- isTRUE(fit$use$rr_B_slope)
   psi_sd <- exp(theta) # SD scale whatever `scale` is; `rows$estimate` follows it
+  psi_sd[!is.finite(psi_sd) | psi_sd <= 0] <- NA_real_
   total_sd <- psi_sd
   total_lower <- rows$lower
   total_upper <- rows$upper
@@ -576,7 +676,7 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
 
   if (rr_present) {
     n_lhs <- 2L * n_traits
-    report_tot <- fit$report$sd_B_slope_total
+    report_tot <- fit$report[["sd_B_slope_total"]]
     if (is.null(report_tot)) {
       ## Stale cached fit predating this slice's C++ change, or the
       ## legacy `fit$report$Sigma_B_slope`-only path. Fall back to the
@@ -589,18 +689,25 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
         ))
         shared_var_slope <- rep(0, n_traits)
       } else {
-        shared_var_slope <- as.numeric(diag(as.matrix(Sigma_B_slope)))[slope_pos]
+        if (!.ci_guard_covariance(Sigma_B_slope, n_lhs))
+          cli::cli_abort(c(
+            "Invalid {.code Sigma_B_slope} covariance for the augmented slope report.",
+            ">" = "Refit to obtain a finite symmetric covariance with two coordinates per trait."
+          ))
+        shared_var_slope <- as.numeric(diag(Sigma_B_slope))[slope_pos]
       }
       total_sd <- sqrt(shared_var_slope + psi_sd^2)
+      total_sd[!is.finite(total_sd)] <- NA_real_
       total_lower <- rep(NA_real_, n_traits)
       total_upper <- rep(NA_real_, n_traits)
       total_status <- rep("unavailable", n_traits)
     } else {
+      if (!is.numeric(report_tot) || length(report_tot) != n_lhs)
+        cli::cli_abort(c(
+          "Internal: {.code fit$report$sd_B_slope_total} has length {length(report_tot)}; expected {n_lhs} (= 2 * n_traits).",
+          ">" = "Refit to recover the numeric total-SD report with two coordinates per trait."
+        ))
       report_tot <- as.numeric(report_tot)
-      if (length(report_tot) != n_lhs)
-        cli::cli_abort(
-          "Internal: {.code fit$report$sd_B_slope_total} has length {length(report_tot)}; expected {n_lhs} (= 2 * n_traits)."
-        )
       adr_tot <- .slope_ci_adreport_lookup(fit, "sd_B_slope_total", n_lhs)
       if (!isTRUE(adr_tot$ok)) {
         total_sd <- report_tot[slope_pos]
@@ -609,9 +716,10 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
         total_status <- rep("unavailable", n_traits)
       } else {
         if (!isTRUE(all.equal(adr_tot$estimate, report_tot, tolerance = 1e-6)))
-          cli::cli_abort(
-            "Internal: ADREPORTed {.code sd_B_slope_total} does not match {.code fit$report$sd_B_slope_total}; packing mismatch between ADREPORT and REPORT of the same quantity."
-          )
+          cli::cli_abort(c(
+            "Internal: ADREPORTed {.code sd_B_slope_total} does not match {.code fit$report$sd_B_slope_total}; packing mismatch between ADREPORT and REPORT of the same quantity.",
+            ">" = "Refit and verify the interleaved total-SD packing."
+          ))
         log_se_tot <- .slope_ci_natural_to_log(
           adr_tot$estimate[slope_pos], adr_tot$se[slope_pos]
         )
@@ -624,6 +732,7 @@ slope_sd_ci <- function(fit, level = 0.95, scale = c("sd", "variance")) {
     }
   }
 
+  total_sd[!is.finite(total_sd) | total_sd < 0] <- NA_real_
   component <- if (rr_present) "unique_psi" else "total"
 
   if (rr_present)

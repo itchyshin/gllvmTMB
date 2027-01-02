@@ -46,7 +46,8 @@
 #' default instead of a two-keyword spelling.
 #'
 #' Set `latent(..., unique = FALSE)` only when you deliberately want the
-#' no-residual subset where communality reaches 1 by construction.
+#' subset with no trait-specific variances; see [extract_communality()] for
+#' what communality means there.
 #'
 #' ## When you do *not* need `unique()`
 #'

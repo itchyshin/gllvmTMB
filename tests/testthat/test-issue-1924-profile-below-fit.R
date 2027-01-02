@@ -85,7 +85,7 @@ test_that("the confint() warning gives the reason for each NA profile limit and 
   )
 })
 
-test_that("#1924 data: profile limits are NA with the reason, Wald limits stay finite", {
+test_that("#1924 data: profile limits are NA with the reason, and so are the Wald limits", {
   skip_on_cran()
   withr::local_options(gllvmTMB.quiet_grammar_notes = TRUE, lifecycle_verbosity = "quiet")
   vals <- c(
@@ -133,7 +133,13 @@ test_that("#1924 data: profile limits are NA with the reason, Wald limits stay f
     ))
     expect_true("below_fit" %in% insp$diagnostics, info = fam$family)
     expect_false("no_lower_crossing" %in% insp$diagnostics, info = fam$family)
-    wald <- confint(fit, method = "wald")
-    expect_true(all(is.finite(wald)), info = fam$family)
+    ## Changed with the maintainer's decision on #1924: the Wald limits used to
+    ## stay finite here. They are now NA on rows where the profile fell below
+    ## the fit, so the two methods do not disagree.
+    expect_warning(
+      wald <- confint(fit, method = "wald"),
+      class = "gllvmTMB_wald_profile_below_fit"
+    )
+    expect_true(all(is.na(wald)), info = fam$family)
   }
 })

@@ -26,8 +26,14 @@
 ## Archambeau (2009) and Hui et al. (2017) Step 3 for the probit special case.
 ## Only the optimisation architecture is this package's.
 ##
-## Conventions inherited from .va_r3_*: long-format data contract, bare
-## stop(..., call. = FALSE) guards, dot-prefixed internal names, no cli.
+## Check bounds before coercion so even very large inputs fail without warnings.
+.vgh_scalar <- function(x) {
+  is.numeric(x) && is.null(dim(x)) && length(x) == 1L && is.finite(x)
+}
+
+.vgh_integer <- function(x, upper = .Machine$integer.max) {
+  .vgh_scalar(x) && x >= 1 && x <= upper && x == trunc(x)
+}
 
 
 ## --- Quadrature ------------------------------------------------------------
@@ -36,15 +42,19 @@
 ## (sum(weights) == sqrt(pi)) and admits only H in {15, 25, 61}.  The two rules
 ## are the same rule -- z = sqrt(2) * x, w / sqrt(pi) -- and were verified
 ## node-for-node by agreeing on the *discretisation error itself* at H = 15,
-## where neither is converged (3.4e-12).  This engine admits any Q >= 1 because
+## where neither is converged (3.4e-12).  This engine admits Q in 1..201 because
 ## Q = 9 was measured sufficient for recovery, which the {15, 25, 61}
 ## restriction would forbid.
-.vgh_gh_rule <- function(Q) {
-  if (length(Q) != 1L || !is.numeric(Q) || !is.finite(Q) ||
-      Q != as.integer(Q) || Q < 1L || Q > 201L) {
-    stop("Q must be one integer in 1..201.", call. = FALSE)
+.vgh_order <- function(Q) {
+  if (!.vgh_integer(Q, 201L)) {
+    cli::cli_abort(c("Q must be one integer in 1..201.",
+                     ">" = "Use a quadrature order such as Q = 15."))
   }
-  Q <- as.integer(Q)
+  as.integer(Q)
+}
+
+.vgh_gh_rule <- function(Q) {
+  Q <- .vgh_order(Q)
   if (Q == 1L) return(list(z = 0, w = 1, order = 1L))
   k <- seq_len(Q - 1L)
   J <- diag(0, Q)
@@ -65,7 +75,14 @@
 ## Family codes match .va_r3_validate_data(): 0 gaussian_anchor, 1 binomial,
 ## 2 poisson.  nbinom2 (code 3) is deliberately NOT admitted here yet.
 .vgh_family <- function(family_name) {
-  switch(family_name,
+  if (!is.character(family_name) || !is.null(dim(family_name)) ||
+      length(family_name) != 1L || is.na(family_name)) {
+    cli::cli_abort(c("family_name must be one non-missing character string.",
+                     ">" = "Use gaussian_anchor, binomial or poisson."))
+  }
+  ## Match GLLVModels.jl's _bridge_family_key for the three admitted links.
+  switch(tolower(trimws(family_name)),
+    gaussian = , normal = ,
     gaussian_anchor = list(
       name = "gaussian_anchor", link = "identity", exact = TRUE,
       ## b(eta) = eta^2 / 2  =>  E[b] = (m^2 + s^2) / 2, exactly
@@ -80,14 +97,17 @@
         list(B = B, B1 = B, B2 = B)
       }
     ),
+    bernoulli = , bernoulli_logit = , binomial_logit = ,
     binomial = list(
       name = "binomial", link = "logit", exact = FALSE,
       b  = function(eta) ifelse(eta > 30, eta, log1p(exp(pmin(eta, 30)))),
       b1 = function(eta) stats::plogis(eta),
       b2 = function(eta) { p <- stats::plogis(eta); p * (1 - p) }
     ),
-    stop("VGH admits only the gaussian_anchor, binomial and poisson families.",
-         call. = FALSE)
+    cli::cli_abort(c(
+      "VGH admits only the gaussian_anchor, binomial and poisson families.",
+      ">" = "Choose gaussian_anchor with identity, binomial with logit or poisson with log."
+    ))
   )
 }
 
@@ -339,87 +359,124 @@
 ## Mirrors .va_r3_validate_data()'s long-format contract.  Following the EVA
 ## precedent (R/eva-proto.R), the validator's SHAPE is duplicated rather than
 ## reusing R3's wholesale -- each engine's admitted surface differs -- while the
-## small shared primitive .va_r3_normalise_index() is called directly.
+## shared index helper handles consistent zero-based and one-based indices.
+.vgh_index <- function(x, size, name) {
+  if (!is.numeric(x) || !is.null(dim(x)) || any(!is.finite(x)) ||
+      any(x != trunc(x)) || any(abs(x) > .Machine$integer.max)) {
+    cli::cli_abort(c("{name} must contain finite integer indices.",
+                     ">" = "Supply one integer index per observation."))
+  }
+  tryCatch(.va_r3_normalise_index(x, size, name), error = function(e) {
+    cli::cli_abort(c("{conditionMessage(e)}",
+                     ">" = "Renumber {name} consecutively starting at zero or one."))
+  })
+}
+
 .vgh_validate_data <- function(y, n_trials, X, unit_id, trait_id, q,
                                N = NULL, T = NULL,
                                family = "binomial", link = "logit",
                                unique = FALSE, psi = FALSE,
                                structured = FALSE, provider = NULL,
                                lv = FALSE, missing = FALSE,
-                               gaussian_sd = 1) {
-  if (length(q) != 1L || !is.numeric(q) || !is.finite(q) ||
-      q != as.integer(q) || q < 1L || q > 6L) {
-    stop("q must be one integer in 1..6.", call. = FALSE)
+                               gaussian_sd = 1, Q = 15L) {
+  .vgh_order(Q)
+  if (!.vgh_integer(q, 6L)) {
+    cli::cli_abort(c("q must be one integer in 1..6.",
+                     ">" = "Choose a latent dimension from 1 to 6."))
   }
   q <- as.integer(q)
+  if (!is.numeric(y) || !is.null(dim(y)) || !length(y) || any(!is.finite(y))) {
+    cli::cli_abort(c("y must be finite and numeric.",
+                     ">" = "Supply a non-empty vector with one response per cell."))
+  }
   if (!is.matrix(X) || !is.numeric(X) || nrow(X) != length(y) ||
       ncol(X) < 1L || any(!is.finite(X))) {
-    stop("X must be a finite numeric matrix with one row per response and at least one column.",
-         call. = FALSE)
-  }
-  if (qr(X)$rank != ncol(X)) {
-    stop("X must have full column rank.", call. = FALSE)
+    cli::cli_abort(c(
+      "X must be a finite numeric matrix with one row per response and at least one column.",
+      ">" = "Use matrix(1, length(y), 1) for an intercept-only model."
+    ))
   }
   if (length(unit_id) != length(y) || length(trait_id) != length(y) ||
       length(n_trials) != length(y)) {
-    stop("y, n_trials, unit_id, trait_id, and the rows of X must have equal length.",
-         call. = FALSE)
+    cli::cli_abort(c(
+      "y, n_trials, unit_id, trait_id, and the rows of X must have equal length.",
+      ">" = "Provide one trial count and both indices for each response."
+    ))
   }
   if (is.null(N)) N <- length(unique(unit_id))
   if (is.null(T)) T <- length(unique(trait_id))
-  N <- as.integer(N); T <- as.integer(T)
-  if (!is.finite(N) || !is.finite(T) || N < 1L || T < 1L) {
-    stop("N and T must be positive integers.", call. = FALSE)
+  if (!.vgh_integer(N) || !.vgh_integer(T)) {
+    cli::cli_abort(c("N and T must be positive integers.",
+                     ">" = "Omit N and T to infer them from the indices."))
   }
-  if (q > T) stop("q must not exceed T.", call. = FALSE)
+  N <- as.integer(N); T <- as.integer(T)
+  if (q > T) {
+    cli::cli_abort(c("q must not exceed T.",
+                     ">" = "Reduce q to at most the number of traits."))
+  }
 
-  ## One combined admission guard, matching .va_r3_validate_data():196-201.
   if (!identical(unique, FALSE) || !identical(psi, FALSE) ||
       !identical(structured, FALSE) || !is.null(provider) ||
       !identical(lv, FALSE) || !identical(missing, FALSE)) {
-    stop("VGH admits only ordinary latent(..., unique = FALSE) data with no Psi, structured/provider, lv, or missing-data marker.",
-         call. = FALSE)
+    cli::cli_abort(c(
+      "VGH admits only ordinary latent(..., unique = FALSE) data with no Psi, structured/provider, lv, or missing-data marker.",
+      ">" = "Use complete data and a single ordinary loading block."
+    ))
   }
 
-  unit_id <- .va_r3_normalise_index(unit_id, N, "unit_id")
-  trait_id <- .va_r3_normalise_index(trait_id, T, "trait_id")
-  cell <- unit_id * T + trait_id
-  if (length(y) != N * T || length(unique(cell)) != N * T ||
-      !identical(sort(cell), 0:(N * T - 1L))) {
-    stop("VGH requires exactly one complete observation for every unit-trait cell.",
-         call. = FALSE)
+  unit_id <- .vgh_index(unit_id, N, "unit_id")
+  trait_id <- .vgh_index(trait_id, T, "trait_id")
+  ## Bounded indices and N*T distinct observations imply a complete grid.
+  if (length(y) != as.double(N) * T ||
+      anyDuplicated(as.double(unit_id) * T + trait_id)) {
+    cli::cli_abort(c(
+      "VGH requires exactly one complete observation for every unit-trait cell.",
+      ">" = "Remove duplicate rows and supply all missing unit-trait pairs."
+    ))
+  }
+  first <- match(unit_id, unit_id)
+  if (max(abs(as.double(X) - X[first, , drop = FALSE])) > 1e-10) {
+    cli::cli_abort(c(
+      "VGH requires X to be constant within a unit; per-trait covariates are not admitted.",
+      ">" = "Repeat each unit's predictor values across all its traits."
+    ))
+  }
+  if (qr(X[!duplicated(unit_id), , drop = FALSE])$rank != ncol(X)) {
+    cli::cli_abort(c("X must have full column rank.",
+                     ">" = "Remove redundant predictor columns."))
   }
 
-  fam_code <- switch(family, gaussian_anchor = 0L, binomial = 1L, poisson = 2L,
-                     stop("VGH admits only the gaussian_anchor, binomial and poisson families.",
-                          call. = FALSE))
-  wanted <- switch(family, gaussian_anchor = "identity", binomial = "logit",
-                   poisson = "log")
-  if (!identical(link, wanted)) {
-    stop("VGH admits only the ", family, " ", wanted, " link.", call. = FALSE)
+  fam <- .vgh_family(family)
+  family <- fam$name
+  fam_code <- switch(family, gaussian_anchor = 0L, binomial = 1L, poisson = 2L)
+  if (!identical(link, fam$link)) {
+    cli::cli_abort(c("VGH admits only the {family} {fam$link} link.",
+                     ">" = "Set link to '{fam$link}'."))
   }
 
-  if (!is.numeric(y) || any(!is.finite(y))) {
-    stop("y must be finite and numeric.", call. = FALSE)
-  }
   if (identical(family, "binomial")) {
-    n_trials <- as.integer(n_trials)
-    if (any(!is.finite(n_trials)) || any(n_trials < 1L) ||
-        any(y < 0) || any(y > n_trials) || any(y != as.integer(y))) {
-      stop("binomial y must be integer counts in 0..n_trials with n_trials >= 1.",
-           call. = FALSE)
+    if (!is.numeric(n_trials) || !is.null(dim(n_trials)) ||
+        any(!is.finite(n_trials)) || any(n_trials < 1) ||
+        any(n_trials > .Machine$integer.max) || any(n_trials != trunc(n_trials)) ||
+        any(y < 0) || any(y > n_trials) || any(y != trunc(y))) {
+      cli::cli_abort(c(
+        "binomial y must be integer counts in 0..n_trials with n_trials >= 1.",
+        ">" = "Supply positive integer trial counts and successes no greater than those counts."
+      ))
     }
+    n_trials <- as.integer(n_trials)
   } else {
     n_trials <- rep.int(1L, length(y))
   }
   if (identical(family, "poisson") &&
-      (any(y < 0) || any(y != as.integer(y)))) {
-    stop("poisson y must be non-negative integer counts.", call. = FALSE)
+      (any(y < 0) || any(y > .Machine$integer.max) || any(y != trunc(y)))) {
+    cli::cli_abort(c("poisson y must be non-negative integer counts.",
+                     ">" = "Supply whole counts from 0 to {(.Machine$integer.max)}."))
   }
   if (identical(family, "gaussian_anchor") &&
-      (length(gaussian_sd) != 1L || !is.finite(gaussian_sd) ||
-       gaussian_sd <= 0)) {
-    stop("gaussian_sd must be one positive finite scalar.", call. = FALSE)
+      (!.vgh_scalar(gaussian_sd) || gaussian_sd <= 0)) {
+    cli::cli_abort(c("gaussian_sd must be one positive finite scalar.",
+                     ">" = "Supply the Gaussian residual standard deviation, e.g. 1."))
   }
 
   list(y = y, n_trials = n_trials, X = unname(X), unit_id = unit_id,
@@ -428,9 +485,7 @@
 }
 
 ## Long (one row per unit-trait cell) -> the wide N x T matrices the engine
-## works in.  X is assumed constant within a unit, which the complete-grid
-## requirement above makes checkable; the first row of each unit is taken and
-## the assumption is verified rather than trusted.
+## works in. Validation checks that X is constant within each unit.
 .vgh_long_to_wide <- function(v) {
   N <- v$N; T <- v$T
   ## R matrices are COLUMN-major: element (i, j) of an N x T matrix sits at
@@ -443,18 +498,11 @@
   Y <- matrix(NA_real_, N, T); Y[idx] <- v$y
   NT <- matrix(NA_real_, N, T); NT[idx] <- v$n_trials
   if (anyNA(Y) || anyNA(NT)) {
-    stop("VGH internal: the unit-trait grid is incomplete after reshaping.",
-         call. = FALSE)
+    cli::cli_abort(c("VGH internal: the unit-trait grid is incomplete after reshaping.",
+                     ">" = "Validate the long data before reshaping."))
   }
   first <- match(seq_len(N) - 1L, v$unit_id)
   Xw <- v$X[first, , drop = FALSE]
-  ord <- order(v$unit_id)
-  chk <- v$X[ord, , drop = FALSE]
-  expand <- Xw[rep(seq_len(N), each = T), , drop = FALSE]
-  if (max(abs(chk - expand)) > 1e-10) {
-    stop("VGH requires X to be constant within a unit; per-trait covariates are not admitted.",
-         call. = FALSE)
-  }
   list(Y = Y, NT = NT, X = Xw)
 }
 
@@ -499,7 +547,20 @@
                      n_inner = 2L, accelerate = TRUE, trace = FALSE) {
   v <- .vgh_validate_data(y, n_trials, X, unit_id, trait_id, q, N, T,
                           family, link, unique, psi, structured, provider,
-                          lv, missing, gaussian_sd)
+                          lv, missing, gaussian_sd, Q = Q)
+  if (!.vgh_integer(maxit)) {
+    cli::cli_abort(c("maxit must be one positive integer.",
+                     ">" = "Allow at least one outer iteration."))
+  }
+  if (!.vgh_scalar(tol) || tol < 0) {
+    cli::cli_abort(c("tol must be one finite non-negative number.",
+                     ">" = "Use tol = 0 to disable early stopping."))
+  }
+  if (!.vgh_scalar(n_inner) || n_inner < 0 || n_inner > .Machine$integer.max ||
+      n_inner != trunc(n_inner)) {
+    cli::cli_abort(c("n_inner must be one non-negative integer.",
+                     ">" = "Use n_inner = 2 for the default number of inner updates."))
+  }
   w <- .vgh_long_to_wide(v)
   fam <- .vgh_family(v$family_name)
   rule <- .vgh_gh_rule(Q)
@@ -597,8 +658,7 @@
   ## instead, the trailing `prev <- e` happens to make them agree, which is why
   ## this hid.) `e` is elbo_at() evaluated at exactly the returned tuple and is
   ## already computed, so reporting it is correct and costs nothing extra.
-  ## `e` is undefined only when maxit < 1 and no sweep ever ran.
-  elbo_out <- if (exists("e", inherits = FALSE)) e else prev
+  elbo_out <- e
 
   structure(list(
     Beta = Beta, Lambda = Lambda, phi = phi,

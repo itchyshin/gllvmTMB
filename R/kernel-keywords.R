@@ -167,15 +167,17 @@ kernel_scalar <- function(unit, K, name = "kernel") {
 ## collected here. Returns a zero-row data.frame when no bare kernel
 ## grouping is present.
 .gllvmTMB_lme4_bar_rhs <- function(expr) {
-  if (!is.call(expr) || !identical(expr[[1L]], as.symbol("|"))) {
+  if (!is.call(expr) || length(expr) != 3L ||
+      !identical(expr[[1L]], as.symbol("|")) ||
+      identical(expr[[2L]], quote(expr = )) ||
+      identical(expr[[3L]], quote(expr = ))) {
     return(NA_character_)
   }
   rhs <- expr[[3L]]
-  if (is.symbol(rhs)) {
-    return(as.character(rhs))
-  }
-  if (is.character(rhs) && length(rhs) == 1L && !is.na(rhs)) {
-    return(rhs)
+  if (is.symbol(rhs)) rhs <- as.character(rhs)
+  if (is.character(rhs) && is.null(dim(rhs)) && length(rhs) == 1L &&
+      !is.na(rhs) && nzchar(trimws(rhs))) {
+    return(unname(rhs))
   }
   NA_character_
 }
@@ -188,49 +190,40 @@ kernel_scalar <- function(unit, K, name = "kernel") {
   found <- list()
   walk <- function(e) {
     if (!is.call(e)) return(invisible(NULL))
-    fn <- as.character(e[[1L]])[1L]
+    fn <- if (is.symbol(e[[1L]])) as.character(e[[1L]]) else NA_character_
     if (!is.na(fn) && fn %in% keywords && length(e) >= 2L) {
-      matched <- tryCatch(match.call(get(fn), e), error = function(err) NULL)
+      matched <- tryCatch(match.call(get(fn, mode = "function"), e),
+                          error = function(err) NULL)
       group <- NA_character_
-      if (fn %in% bar_keywords) {
-        formula_expr <- if (!is.null(matched) && !is.null(matched$formula)) {
-          matched$formula
-        } else if (length(e) >= 2L) {
-          e[[2L]]
-        } else {
-          NULL
-        }
-        if (is.call(formula_expr)) {
-          group <- .gllvmTMB_lme4_bar_rhs(formula_expr)
-        }
+      fields <- if (fn %in% bar_keywords) "formula" else c("unit", "species", "id")
+      field <- intersect(fields, names(matched))
+      ## A successfully matched call without a grouping argument must not
+      ## turn K, A, tree, d or name into a grouping column.
+      arg <- if (length(field)) {
+        matched[[field[[1L]]]]
+      } else if (is.null(matched) &&
+                 (is.null(names(e)) || !nzchar(names(e)[2L])) &&
+                 !identical(e[[2L]], quote(expr = ))) {
+        e[[2L]]
       } else {
-        arg <- if (!is.null(matched) && !is.null(matched$unit)) {
-          matched$unit
-        } else if (!is.null(matched) && !is.null(matched$species)) {
-          matched$species
-        } else if (!is.null(matched) && !is.null(matched$id)) {
-          matched$id
-        } else if (length(e) >= 2L) {
-          e[[2L]]
-        } else {
-          NULL
-        }
-        group <- if (is.symbol(arg)) {
-          as.character(arg)
-        } else if (is.character(arg) && length(arg) == 1L && !is.na(arg)) {
-          arg
-        } else {
-          NA_character_
-        }
-        if (bar_fallback && is.na(group) && length(e) >= 2L && is.call(e[[2L]])) {
-          group <- .gllvmTMB_lme4_bar_rhs(e[[2L]])
-        }
+        NULL
       }
-      if (!is.na(group) && nzchar(group)) {
+      if (fn %in% bar_keywords) {
+        group <- .gllvmTMB_lme4_bar_rhs(arg)
+      } else if (is.symbol(arg)) {
+        group <- as.character(arg)
+      } else if (is.character(arg) && is.null(dim(arg)) && length(arg) == 1L) {
+        group <- unname(arg)
+      } else if (bar_fallback && is.call(arg)) {
+        group <- .gllvmTMB_lme4_bar_rhs(arg)
+      }
+      if (!is.na(group) && nzchar(trimws(group))) {
         found[[length(found) + 1L]] <<- list(fn = fn, group = group)
       }
     }
-    for (i in seq_along(e)[-1L]) walk(e[[i]])
+    for (i in seq_along(e)[-1L]) {
+      if (!identical(e[[i]], quote(expr = ))) walk(e[[i]])
+    }
     invisible(NULL)
   }
   if (is.call(formula)) walk(formula)
@@ -283,8 +276,32 @@ kernel_scalar <- function(unit, K, name = "kernel") {
     outer(c("phylo_", "animal_", "kernel_"), modes, paste0),
     "phylo", "gr", "propto"
   )
-  rhs <- formula[[length(formula)]]
-  setdiff(intersect(all.names(rhs, unique = TRUE), keywords), all.vars(rhs))
+  if (!is.call(formula) || length(formula) < 2L) return(character())
+  ## Inspect call heads, not the difference between all.names and all.vars:
+  ## a variable named phylo must not hide an actual phylo() call.
+  found <- character()
+  walk <- function(e) {
+    if (!is.call(e)) return(invisible(NULL))
+    head <- e[[1L]]
+    if (is.symbol(head)) {
+      fn <- as.character(head)
+      if (fn %in% keywords) found <<- c(found, fn)
+    } else if (is.call(head) && length(head) == 3L &&
+               (identical(head[[1L]], as.symbol("::")) ||
+                identical(head[[1L]], as.symbol(":::"))) &&
+               is.symbol(head[[3L]])) {
+      fn <- as.character(head[[3L]])
+      if (fn %in% keywords) found <<- c(found, fn)
+    }
+    for (i in seq_along(e)[-1L]) {
+      if (!identical(e[[i]], quote(expr = ))) walk(e[[i]])
+    }
+    invisible(NULL)
+  }
+  if (!identical(formula[[length(formula)]], quote(expr = ))) {
+    walk(formula[[length(formula)]])
+  }
+  unique(found)
 }
 
 ## Public keyword behind a harvested kernel mode. A folded

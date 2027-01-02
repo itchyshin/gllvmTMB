@@ -40,8 +40,9 @@ test_that("a zero-pinned diagonal does not leave its axis stuck at zero (#1585)"
 ## rotated axes come out in the opposite order to gllvmTMB()'s lower-
 ## triangular loadings, so trait_1 is pinned at 0 on f1 and left free on f2,
 ## where Lambda[1, 2] is a structural zero: trait_1 silently had no loading.
+## The helper now returns the columns in the order that keeps it.
 ## The svd restart was also skipped whenever theta_rr_B was mapped (#1585).
-test_that("a varimax constraint that drops a loading warns and names the fix (#1585)", {
+test_that("a varimax constraint that would drop a loading is reordered (#1585)", {
   skip_on_cran()
   set.seed(1)
   Lambda <- cbind(c(0.5, 0.8, 0.6, 0, 0, 0), c(0, 0, 0, 1.0, 0.9, 0.9))
@@ -53,25 +54,25 @@ test_that("a varimax constraint that drops a loading warns and names the fix (#1
   fit <- suppressMessages(suppressWarnings(
     gllvmTMB(form, data = sim$data, trait = "trait", unit = "unit")
   ))
-  ## One warning per varimax-frame convention compared (varimax_threshold
-  ## and wald_retention).
-  warns <- character()
-  rec <- withCallingHandlers(
-    suggest_lambda_constraints(fit)$recommended,
-    warning = function(w) {
-      warns <<- c(warns, conditionMessage(w))
-      invokeRestart("muffleWarning")
-    }
+  ## One message per varimax-frame convention compared (varimax_threshold
+  ## and wald_retention); no warning about a lost loading.
+  msgs <- character()
+  expect_no_warning(
+    rec <- withCallingHandlers(
+      suggest_lambda_constraints(fit)$recommended,
+      message = function(m) {
+        msgs <<- c(msgs, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    ),
+    message = "no estimated loading"
   )
-  expect_true(any(grepl("trait_1.*no estimated loading", warns)))
-  expect_true(any(grepl("constraint[, c(2, 1)]", warns, fixed = TRUE)))
-  M <- rec$constraint
-  expect_identical(gllvmTMB:::.lambda_unestimable_rows(M), 1L)
-  ## The order the warning names fits the engine frame and gives the same
+  expect_true(any(grepl("Reordered the columns", msgs)))
+  ## The returned matrix already fits the engine frame and gives the same
   ## pattern as the group hypothesis.
-  ord <- gllvmTMB:::.lambda_engine_frame_order(M)
-  expect_identical(ord, c(2L, 1L))
-  M_fix <- M[, ord, drop = FALSE]
+  M_fix <- rec$constraint
+  expect_identical(colnames(M_fix), c("f2", "f1"))
+  expect_length(gllvmTMB:::.lambda_unestimable_rows(M_fix), 0L)
   expect_false(anyNA(M_fix[upper.tri(M_fix)]))
   M0 <- confirmatory_lambda(levels(sim$data$trait), rep(c("A", "B"), each = 3),
                             d = 2, loads_on = list(A = 1, B = 2))

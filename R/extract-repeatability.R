@@ -158,14 +158,37 @@ extract_repeatability <- function(
     return(.repeatability_from_bootstrap(fit))
   }
   if (!inherits(fit, "gllvmTMB_multi")) {
-    cli::cli_abort(
-      "Provide a fit returned by {.fun gllvmTMB} or a {.cls bootstrap_Sigma} object."
-    )
+    cli::cli_abort(c(
+      "Invalid repeatability input.",
+      ">" = "Provide a fit returned by {.fun gllvmTMB} or a {.cls bootstrap_Sigma} object."
+    ))
+  }
+  if (!is.numeric(level) || length(level) != 1L || !is.null(dim(level)) ||
+      !is.finite(level) || level <= 0 || level >= 1) {
+    cli::cli_abort(c(
+      "Repeatability confidence {.arg level} must be strictly between 0 and 1.",
+      ">" = "Pass one finite numeric confidence level, for example {.code level = 0.95}."
+    ))
+  }
+  if (method == "bootstrap" &&
+      (!is.numeric(nsim) || length(nsim) != 1L || !is.null(dim(nsim)) ||
+       !is.finite(nsim) || nsim < 1 || nsim > .Machine$integer.max ||
+       nsim != trunc(nsim))) {
+    cli::cli_abort(c(
+      "Bootstrap {.arg nsim} must be a positive whole number within the integer range.",
+      ">" = "Pass a positive integer replicate count, for example {.code nsim = 500L}."
+    ))
   }
   .gllvmTMB_mspl_assert_inference(fit, "extract_repeatability")
   .gllvmTMB_require_unweighted_inference(fit, "extract_repeatability")
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)
+  if (!T || anyNA(trait_names) || anyDuplicated(trait_names)) {
+    cli::cli_abort(c(
+      "Repeatability requires identifiable trait levels.",
+      ">" = "Supply the original fit with its factor-valued trait column."
+    ))
+  }
 
   if (method == "wald") {
     ## Wald CI for FULL-Sigma R = vB[t] / (vB[t] + vW[t]), where
@@ -190,10 +213,10 @@ extract_repeatability <- function(
                               route = "bootstrap")
     cov_fix <- fit$sd_report$cov.fixed
     if (is.null(cov_fix)) {
-      cli::cli_abort(
+      cli::cli_abort(c(
         "Wald repeatability requires {.code sd_report$cov.fixed}, and this fit's {.field sd_report} has none.",
-        class = "gllvmTMB_repeatability_no_cov_fixed"
-      )
+        ">" = "Compute standard errors or request {.code method = \"bootstrap\"}."
+      ), class = "gllvmTMB_repeatability_no_cov_fixed")
     }
     ## A finite covariance from a non-PD Hessian is not a trustworthy
     ## curvature estimate either; say so rather than return a clean-looking CI.
@@ -214,6 +237,15 @@ extract_repeatability <- function(
       seq_along(par_full_at_mle)
     }
     par_fix_at_mle <- par_full_at_mle[fix_idx]
+    if (inherits(cov_fix, "Matrix")) cov_fix <- as.matrix(cov_fix)
+    if (!is.matrix(cov_fix) || !is.numeric(cov_fix) ||
+        any(dim(cov_fix) != length(fix_idx)) || any(!is.finite(cov_fix)) ||
+        !is.numeric(par_fix_at_mle) || any(!is.finite(par_fix_at_mle))) {
+      cli::cli_abort(c(
+        "Wald repeatability requires finite fixed parameters and a matching finite covariance matrix.",
+        ">" = "Recompute standard errors for this fit or request {.code method = \"bootstrap\"}."
+      ))
+    }
 
     ## M1.6 fix (2026-05-17): add the per-trait link-residual variance
     ## to vW so the latent-scale repeatability is correctly defined for
@@ -238,13 +270,30 @@ extract_repeatability <- function(
       Lambda_W <- if (is.null(rep$Lambda_W)) matrix(0, T, 0) else rep$Lambda_W
       sd_B <- if (is.null(rep$sd_B)) rep(0, T) else rep$sd_B
       sd_W <- if (is.null(rep$sd_W)) rep(0, T) else rep$sd_W
-      vB <- diag(Lambda_B %*% t(Lambda_B)) + sd_B^2
-      vW <- diag(Lambda_W %*% t(Lambda_W)) + sd_W^2 + sigma2_d +
-        unname(.icc_observation_residual(fit, sigma_eps = rep$sigma_eps))
-      if (any(vB <= 0) || any(vW <= 0)) {
-        cli::cli_abort(
-          "Wald repeatability needs vB > 0 and vW > 0; refit with ordinary {.fn latent} or standalone {.fn indep} at each tier."
-        )
+      obs <- unname(.icc_observation_residual(fit, sigma_eps = rep$sigma_eps))
+      if (inherits(Lambda_B, "Matrix")) Lambda_B <- as.matrix(Lambda_B)
+      if (inherits(Lambda_W, "Matrix")) Lambda_W <- as.matrix(Lambda_W)
+      if (!is.matrix(Lambda_B) || !is.numeric(Lambda_B) || nrow(Lambda_B) != T ||
+          !is.matrix(Lambda_W) || !is.numeric(Lambda_W) || nrow(Lambda_W) != T ||
+          !all(vapply(list(sd_B, sd_W, sigma2_d, obs), function(x) {
+            is.numeric(x) && length(x) == T &&
+              (is.null(dim(x)) || (is.matrix(x) && any(dim(x) == 1L))) &&
+              all(is.finite(x))
+          }, logical(1L)))) {
+        cli::cli_abort(c(
+          "Wald repeatability variance components do not match the fitted traits.",
+          ">" = "Supply an intact model with finite variance components for every trait."
+        ))
+      }
+      vB <- diag(Lambda_B %*% t(Lambda_B)) + as.numeric(sd_B)^2
+      vW <- diag(Lambda_W %*% t(Lambda_W)) + as.numeric(sd_W)^2 +
+        as.numeric(sigma2_d) + as.numeric(obs)
+      if (any(!is.finite(vB)) || any(!is.finite(vW)) ||
+          any(vB <= 0) || any(vW <= 0)) {
+        cli::cli_abort(c(
+          "Wald repeatability needs vB > 0 and vW > 0, both finite.",
+          ">" = "Refit with ordinary {.fn latent} or standalone {.fn indep} at each tier."
+        ))
       }
       log(vB) - log(vW)
     }
@@ -260,9 +309,15 @@ extract_repeatability <- function(
       J[, j] <- (log_v_function(tp) - log_v_at_mle) / eps
     }
     var_log_v <- diag(J %*% cov_fix %*% t(J))
+    if (any(!is.finite(var_log_v))) {
+      cli::cli_abort(c(
+        "The Wald repeatability delta-method variance is not finite.",
+        ">" = "Check the fitted covariance or request {.code method = \"bootstrap\"}."
+      ))
+    }
     se <- sqrt(pmax(var_log_v, 0))
 
-    z <- stats::qnorm(1 - (1 - level) / 2)
+    z <- stats::qnorm((1 - level) / 2, lower.tail = FALSE)
     R_hat <- stats::plogis(log_v_at_mle)
     lo <- stats::plogis(log_v_at_mle - z * se)
     hi <- stats::plogis(log_v_at_mle + z * se)
@@ -288,87 +343,123 @@ extract_repeatability <- function(
     seed = seed,
     progress = FALSE
   )))
-  pe <- boot$point_est$ICC_site
-  lo <- boot$ci_lower$ICC_site
-  hi <- boot$ci_upper$ICC_site
-  if (is.null(pe)) {
-    cli::cli_abort("ICC bootstrap failed; need both B and W tiers in the fit.")
+  if (!is.list(boot) || !is.list(boot[["point_est"]]) ||
+      is.null(boot[["point_est"]][["ICC_site"]])) {
+    cli::cli_abort(c(
+      "ICC bootstrap failed; need both B and W tiers in the fit.",
+      ">" = "Fit both unit and unit_obs components before requesting bootstrap repeatability."
+    ))
   }
-  data.frame(
-    trait = trait_names,
-    R = as.numeric(pe),
-    lower = as.numeric(lo),
-    upper = as.numeric(hi),
-    method = "bootstrap",
-    stringsAsFactors = FALSE
-  )
+  .repeatability_from_bootstrap(boot, fit_traits = trait_names)
 }
 
 .repeatability_bootstrap_bound <- function(x, trait_names, field) {
   if (is.null(x)) {
     return(rep(NA_real_, length(trait_names)))
   }
-  if (!is.numeric(x)) {
-    cli::cli_abort(
-      "Bootstrap repeatability {.field {field}} must be numeric.",
-      class = "gllvmTMB_invalid_bootstrap_Sigma"
-    )
+  if (is.matrix(x) && identical(dim(x), c(1L, 1L)) && is.numeric(x)) {
+    x <- as.numeric(x)
+  }
+  if (!is.numeric(x) || !is.null(dim(x)) || any(is.nan(x) | is.infinite(x))) {
+    cli::cli_abort(c(
+      "Bootstrap repeatability {.field {field}} must be numeric, with only finite values or NA.",
+      ">" = "Supply a numeric vector of percentile bounds, using NA for unavailable intervals."
+    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
+  }
+  if (length(x) != length(trait_names)) {
+    cli::cli_abort(c(
+      "Bootstrap repeatability {.field {field}} does not match the point-estimate length.",
+      ">" = "Supply exactly one bound per point-estimate trait."
+    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
   }
   out <- as.numeric(x)
   nm <- names(x)
   if (!is.null(nm)) {
     idx <- match(trait_names, nm)
-    if (anyNA(idx)) {
-      cli::cli_abort(
-        "Bootstrap repeatability {.field {field}} names do not cover every point-estimate trait.",
-        class = "gllvmTMB_invalid_bootstrap_Sigma"
-      )
+    if (anyNA(nm) || any(!nzchar(nm)) || anyDuplicated(nm) || anyNA(idx)) {
+      cli::cli_abort(c(
+        "Bootstrap repeatability {.field {field}} names do not cover every point-estimate trait uniquely.",
+        ">" = "Supply each point-estimate trait name exactly once."
+      ), class = "gllvmTMB_invalid_bootstrap_Sigma")
     }
     out <- out[idx]
-  }
-  if (length(out) != length(trait_names)) {
-    cli::cli_abort(
-      "Bootstrap repeatability {.field {field}} does not match the point-estimate length.",
-      class = "gllvmTMB_invalid_bootstrap_Sigma"
-    )
   }
   out
 }
 
-.repeatability_from_bootstrap <- function(boot) {
+.repeatability_from_bootstrap <- function(boot, fit_traits = NULL) {
   if (!is.list(boot)) {
     cli::cli_abort(c(
       "Malformed {.cls bootstrap_Sigma} object.",
-      "i" = "The object must be a list containing the stored bootstrap summaries."
+      ">" = "Supply the original list containing the stored bootstrap summaries."
     ), class = "gllvmTMB_invalid_bootstrap_Sigma")
   }
-  pe <- if (is.list(boot$point_est)) boot$point_est$ICC_site else NULL
+  point_est <- boot[["point_est"]]
+  pe <- if (is.list(point_est)) point_est[["ICC_site"]] else NULL
   if (is.null(pe)) {
     cli::cli_abort(c(
       "No repeatability / ICC bootstrap summary is available.",
-      "i" = "Call {.fun bootstrap_Sigma} with {.code what = \"ICC\"} and both {.code level = c(\"unit\", \"unit_obs\")}."
+      ">" = "Call {.fun bootstrap_Sigma} with {.code what = \"ICC\"} and both {.code level = c(\"unit\", \"unit_obs\")}."
     ), class = "gllvmTMB_invalid_bootstrap_Sigma")
   }
-  if (!is.numeric(pe) || length(pe) == 0L || any(!is.finite(pe))) {
+  if (is.matrix(pe) && identical(dim(pe), c(1L, 1L)) && is.numeric(pe)) {
+    pe <- as.numeric(pe)
+  }
+  if (!is.numeric(pe) || !is.null(dim(pe)) || length(pe) == 0L ||
+      any(!is.finite(pe)) || any(pe < 0 | pe > 1)) {
     cli::cli_abort(c(
       "Malformed {.cls bootstrap_Sigma} repeatability summary.",
-      "i" = "{.code point_est$ICC_site} must be a non-empty finite numeric vector."
+      ">" = "Supply {.code point_est$ICC_site} as a non-empty finite numeric vector of repeatabilities between 0 and 1."
     ), class = "gllvmTMB_invalid_bootstrap_Sigma")
   }
   trait_names <- names(pe)
   if (is.null(trait_names)) {
-    trait_names <- paste0("trait_", seq_along(pe))
+    trait_names <- fit_traits %||% paste0("trait_", seq_along(pe))
+  }
+  if (length(trait_names) != length(pe) || anyNA(trait_names) ||
+      any(!nzchar(trait_names)) || anyDuplicated(trait_names) ||
+      (!is.null(fit_traits) && !setequal(trait_names, fit_traits))) {
+    cli::cli_abort(c(
+      "Bootstrap repeatability point-estimate trait names are missing, duplicated, or inconsistent.",
+      ">" = "Supply one point estimate per trait with unique, non-empty names matching the fitted traits."
+    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
+  }
+  ci_lower <- boot[["ci_lower"]]
+  ci_upper <- boot[["ci_upper"]]
+  if ((!is.null(ci_lower) && !is.list(ci_lower)) ||
+      (!is.null(ci_upper) && !is.list(ci_upper))) {
+    cli::cli_abort(c(
+      "Malformed bootstrap repeatability confidence-bound containers.",
+      ">" = "Supply ci_lower and ci_upper as lists containing ICC_site bounds, or omit unavailable bounds."
+    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
   }
   lower <- .repeatability_bootstrap_bound(
-    boot$ci_lower$ICC_site,
+    ci_lower[["ICC_site"]],
     trait_names = trait_names,
     field = "ci_lower"
   )
   upper <- .repeatability_bootstrap_bound(
-    boot$ci_upper$ICC_site,
+    ci_upper[["ICC_site"]],
     trait_names = trait_names,
     field = "ci_upper"
   )
+  if (any(lower > upper, na.rm = TRUE)) {
+    cli::cli_abort(c(
+      "Bootstrap repeatability lower bounds exceed upper bounds.",
+      ">" = "Check the trait alignment and supply ordered confidence bounds."
+    ), class = "gllvmTMB_invalid_bootstrap_Sigma")
+  }
+  if (!is.null(fit_traits)) {
+    idx <- match(fit_traits, trait_names)
+    return(data.frame(
+      trait = fit_traits,
+      R = as.numeric(pe[idx]),
+      lower = lower[idx],
+      upper = upper[idx],
+      method = "bootstrap",
+      stringsAsFactors = FALSE
+    ))
+  }
   tbl <- data.frame(
     trait = trait_names,
     R = unname(as.numeric(pe)),

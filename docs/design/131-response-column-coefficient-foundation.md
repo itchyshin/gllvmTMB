@@ -89,8 +89,9 @@ slope(x || trait) == column_coef(0 + x || trait)
 Each structured extension must pass the corresponding
 `source_slope(...) == source_coef(..., rho = 1)` gate before admission. The
 released `*_slope()` grammar omits the explicit `0 +`; that spelling stays
-supported without a warning. The IID route reuses its engine without aliasing,
-deprecating, or rerouting the released helper.
+supported until at least 1.0, and since #1277 warns once per session where the
+`*_coef()` call fits the same model. The IID route reuses its engine without
+aliasing or rerouting the released helper.
 
 ## 3. Structured source mixture
 

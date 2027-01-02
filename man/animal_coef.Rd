@@ -37,7 +37,9 @@ This point-model route is covered for Gaussian multivariate data in long or
 non-Gaussian coefficient models are not available.
 
 New code should use this helper for one coefficient per response column.
-\code{\link[=animal_slope]{animal_slope()}} still works without a warning:
+\code{\link[=animal_slope]{animal_slope()}} is deprecated where this helper fits the same model, and
+warns once per session:
+
 \code{animal_slope(x | trait, A = A)} is the same model as
 \code{animal_coef(0 + x | trait, A = A, rho = 1)}.
 

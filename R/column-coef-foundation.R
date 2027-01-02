@@ -15,7 +15,9 @@
 #' supplies a labelled response-column mesh.
 #'
 #' New code should use this helper for one coefficient per response column.
-#' [slope()] still works without a warning: `slope(x | trait)` is the same model
+#' [slope()] is deprecated where this helper fits the same model, and
+#' warns once per session:
+#' `slope(x | trait)` is the same model
 #' as `column_coef(0 + x | trait)`.
 #'
 #' @param formula A coefficient-basis bar expression such as
@@ -51,7 +53,9 @@ column_coef <- function(formula) invisible(NULL)
 #' [spatial_coef()] cover their bounded public source regimes.
 #'
 #' New code should use this helper for one coefficient per response column.
-#' [phylo_slope()] still works without a warning: `phylo_slope(x | trait, tree =
+#' [phylo_slope()] is deprecated where this helper fits the same model, and
+#' warns once per session:
+#' `phylo_slope(x | trait, tree =
 #' tree)` is the same model as
 #' `phylo_coef(0 + x | trait, tree = tree, rho = 1)`.
 #'
@@ -103,7 +107,9 @@ phylo_coef <- function(formula, tree = NULL, vcv = NULL, rho = NULL) {
 #' non-Gaussian coefficient models are not available.
 #'
 #' New code should use this helper for one coefficient per response column.
-#' [animal_slope()] still works without a warning:
+#' [animal_slope()] is deprecated where this helper fits the same model, and
+#' warns once per session:
+#' 
 #' `animal_slope(x | trait, A = A)` is the same model as
 #' `animal_coef(0 + x | trait, A = A, rho = 1)`.
 #'
@@ -157,7 +163,9 @@ animal_coef <- function(formula, pedigree = NULL, A = NULL, Ainv = NULL,
 #' available.
 #'
 #' New code should use this helper for one coefficient per response column.
-#' [kernel_slope()] still works without a warning:
+#' [kernel_slope()] is deprecated where this helper fits the same model, and
+#' warns once per session:
+#' 
 #' `kernel_slope(x | trait, K = K)` is the same model as
 #' `kernel_coef(0 + x | trait, K = K, rho = 1)`.
 #'
@@ -202,7 +210,9 @@ kernel_coef <- function(formula, K, name = "kernel", rho = NULL) invisible(NULL)
 #' are not available.
 #'
 #' New code should use this helper for one coefficient per response column.
-#' [spatial_slope()] still works without a warning:
+#' [spatial_slope()] is deprecated where this helper fits the same model, and
+#' warns once per session:
+#' 
 #' `spatial_slope(x | trait, mesh = mesh)` is the same model as
 #' `spatial_coef(0 + x | trait, mesh = mesh)`.
 #'
@@ -654,6 +664,210 @@ spatial_coef <- function(formula, mesh, rho = 1) invisible(NULL)
       "i" = "In wide {.fn traits} data, {.code 1} and {.code x} give each response column its own fixed effect; {.code shared(1)} and {.code shared(x)} give one common effect."
     ), class = "gllvmTMB_column_coef_fixed_overlap")
   invisible(TRUE)
+}
+
+## #1277: a slope helper is deprecated only where a *_coef() call fits the same
+## model. The names stay until at least gllvmTMB 1.0.
+.slope_helper_replacement <- c(
+  slope = "column_coef", phylo_slope = "phylo_coef",
+  animal_slope = "animal_coef", kernel_slope = "kernel_coef",
+  spatial_slope = "spatial_coef"
+)
+
+.slope_helper_calls <- function(expr) {
+  if (!is.call(expr)) return(list())
+  fn <- if (is.symbol(expr[[1L]])) as.character(expr[[1L]]) else ""
+  if (fn %in% names(.slope_helper_replacement)) return(list(expr))
+  unlist(lapply(as.list(expr)[-1L], .slope_helper_calls), recursive = FALSE)
+}
+
+## TRUE when the formula is a shape known to work with a *_coef() term: one
+## slope helper, fixed effects, and ordinary latent(), unique(), indep(), dep()
+## or `(1 | g)` terms. Anything else gets no warning, because some other terms
+## make the *_coef() call fail, such as another phylogenetic or animal tier
+## next to a copied grouping column.
+.slope_helper_formula_known <- function(rhs) {
+  slopes <- 0L
+  known <- function(e) {
+    if (!is.call(e)) return(TRUE)
+    fn <- if (is.symbol(e[[1L]])) as.character(e[[1L]]) else ""
+    if (fn %in% c("+", "-")) {
+      return(all(vapply(as.list(e)[-1L], known, logical(1))))
+    }
+    bar <- if (length(e) >= 2L) e[[2L]]
+    is_bar <- is.call(bar) &&
+      (identical(bar[[1L]], as.name("|")) || identical(bar[[1L]], as.name("||")))
+    if (identical(fn, "(")) {
+      return(if (is_bar) identical(bar[[2L]], 1) else known(bar))
+    }
+    if (fn %in% names(.slope_helper_replacement)) {
+      slopes <<- slopes + 1L
+      return(TRUE)
+    }
+    if (fn %in% c("latent", "unique", "indep", "dep") && is_bar) return(TRUE)
+    ## What is left must be a fixed effect.
+    !any(all.names(e) %in% c("|", "||", "mi", .traits_covstruct_keywords))
+  }
+  known(rhs) && slopes == 1L
+}
+
+## The *_coef() term that replaces one slope-helper call as the user wrote it,
+## or NULL when there is none for these data.
+.slope_helper_new_term <- function(call, formula, data, trait_col,
+                                   phylo_tree = NULL, phylo_vcv = NULL) {
+  helper <- as.character(call[[1L]])
+  ## Refits pass back the engine's own marked form (`.column_slope_mode` etc.).
+  if (any(startsWith(names(call) %||% "", "."))) return(NULL)
+  if (!.slope_helper_formula_known(formula[[length(formula)]])) return(NULL)
+  call <- tryCatch(
+    match.call(get(helper, mode = "function"), call),
+    error = function(e) NULL
+  )
+  bar <- call$formula
+  if (!is.call(bar) || length(bar) != 3L || !is.name(bar[[3L]]) ||
+      !as.character(bar[[1L]]) %in% c("|", "||")) return(NULL)
+  predictors <- setdiff(all.vars(bar[[2L]]), trait_col)
+  if (!length(predictors)) return(NULL)
+  group <- as.character(bar[[3L]])
+  if (!identical(group, trait_col)) {
+    ## Only phylo_slope() and animal_slope() take another grouping column. It
+    ## has a replacement only when it copies the response-column labels.
+    if (!helper %in% c("phylo_slope", "animal_slope") ||
+        length(predictors) != 1L ||
+        !identical(as.character(data[[group]]),
+                   as.character(data[[trait_col]]))) return(NULL)
+  }
+  new <- .slope_helper_replacement[[helper]]
+  ## The *_coef() helpers refuse a fixed part that already has a separate slope
+  ## for each response column.
+  fits <- tryCatch(
+    .column_coef_assert_no_overlap(
+      formula, data, trait_col,
+      list(helper = new, intercept = FALSE, predictors = predictors)
+    ),
+    error = function(e) FALSE
+  )
+  if (!isTRUE(fits)) return(NULL)
+
+  ## animal_coef() takes no tree, so it cannot follow a top-level one.
+  if (identical(helper, "animal_slope") && !is.null(phylo_tree)) return(NULL)
+
+  ## A name with a space, or a reserved word, needs backticks in the advice.
+  ## deparse() leaves them off a lone name unless asked.
+  text <- function(x) {
+    paste(deparse(x, width.cutoff = 500L, backtick = TRUE), collapse = " ")
+  }
+  quoted <- function(x) vapply(x, function(n) text(as.name(n)), character(1))
+  source <- as.list(call)[-(1:2)]
+  if (identical(helper, "phylo_slope") && length(source)) {
+    ## phylo_coef() takes `tree` or `vcv`; a precision matrix goes in as a
+    ## sparse `vcv`.
+    if (identical(names(source), "A")) names(source) <- "vcv"
+    if (identical(names(source), "Ainv")) {
+      source <- list(vcv = call("::", as.name("Matrix"), as.name("Matrix")))
+      source$vcv <- as.call(list(source$vcv, call$Ainv, sparse = TRUE))
+    }
+  }
+  sourced <- helper %in% c("phylo_slope", "animal_slope")
+  if (sourced && !.slope_helper_source_runs(
+    call, source, formula, data, trait_col, new, phylo_tree, phylo_vcv
+  )) return(NULL)
+  ## A slope call can take its source from a top-level argument; the new term
+  ## cannot, so name what the user has to pass to it.
+  placeholder <- if (sourced && !length(source)) {
+    if (identical(helper, "animal_slope")) "A = <your matrix>"
+    else if (!is.null(phylo_tree)) "tree = <your tree>"
+    else "vcv = <your matrix>"
+  }
+  args <- c(
+    paste0("0 + ", paste(quoted(predictors), collapse = " + "), " ",
+           as.character(bar[[1L]]), " ", quoted(trait_col)),
+    if (length(source)) paste(names(source), "=", vapply(source, text, "")),
+    placeholder,
+    if (helper %in% c("phylo_slope", "animal_slope", "kernel_slope")) "rho = 1"
+  )
+  paste0(new, "(", paste(args, collapse = ", "), ")")
+}
+
+## cli wraps a long message at any space, including one inside a quoted name,
+## and the copied text would then name something else. It does not break at a
+## non-breaking space, and prints it as an ordinary one.
+.slope_helper_keep_names <- function(x) {
+  quoted <- gregexpr("`[^`]*`|\"[^\"]*\"", x)
+  regmatches(x, quoted) <- lapply(
+    regmatches(x, quoted), gsub, pattern = " ", replacement = "\u00a0"
+  )
+  x
+}
+
+## TRUE when the source passes the checks that phylo_coef()/animal_coef() run.
+## phylo_slope() subsets a dense matrix with extra labels; phylo_coef() refuses
+## it. A term with no source and no top-level one is FALSE. A term with its own
+## source next to a top-level `phylo_tree` or `phylo_vcv` is FALSE too, unless
+## the two are the same tree: the top-level one can replace the term's source
+## or clash with it.
+.slope_helper_source_runs <- function(call, source, formula, data, trait_col,
+                                      new, phylo_tree, phylo_vcv) {
+  animal <- identical(new, "animal_coef")
+  top <- !is.null(phylo_tree) || !is.null(phylo_vcv)
+  runs <- function(tree, vcv) {
+    .resolve_phylo_coef_precision(
+      phylo_tree = tree, phylo_vcv = vcv, data = data, group = trait_col,
+      rho = 1, allow_label_superset = animal, helper = new
+    )
+    TRUE
+  }
+  tryCatch({
+    envir <- environment(formula)
+    tree <- vcv <- NULL
+    if (length(source)) {
+      if (animal) {
+        vcv <- eval(.column_coef_animal_source_expr(call), envir)
+      } else {
+        tree <- eval(source$tree, envir)
+        vcv <- eval(source$vcv, envir)
+      }
+      if (top && !(is.null(phylo_vcv) && identical(tree, phylo_tree))) {
+        return(FALSE)
+      }
+      runs(tree, vcv)
+    } else if (top) {
+      runs(phylo_tree, phylo_vcv)
+    }
+    length(source) > 0L || top
+  }, error = function(e) FALSE)
+}
+
+.gllvmTMB_warn_slope_helpers_deprecated <- function(formula, data, trait_col,
+                                                    family, phylo_tree = NULL,
+                                                    phylo_vcv = NULL) {
+  if (isTRUE(getOption("gllvmTMB.quiet_grammar_notes", FALSE))) {
+    return(invisible(NULL))
+  }
+  for (call in .slope_helper_calls(formula[[length(formula)]])) {
+    helper <- as.character(call[[1L]])
+    key <- paste0("slope-helper-", helper)
+    if (isTRUE(.gllvmTMB_deprecation_seen[[key]])) next
+    ## The *_coef() helpers are Gaussian only.
+    gaussian_fit <- tryCatch(
+      .column_coef_assert_gaussian_family(family, helper),
+      error = function(e) FALSE
+    )
+    if (!isTRUE(gaussian_fit)) next
+    new_term <- .slope_helper_new_term(
+      call, formula, data, trait_col, phylo_tree, phylo_vcv
+    )
+    if (is.null(new_term)) next
+    new_term <- .gllvmTMB_cli_escape(.slope_helper_keep_names(new_term))
+    cli::cli_warn(c(
+      "!" = "{.fn {helper}} is deprecated for this model.",
+      "i" = "{.code {new_term}} fits the same model.",
+      "i" = "Then use {.code extract_Sigma(fit, level = \"column_coef\")}.",
+      ">" = "{.fn {helper}} still works and will not be removed before at least gllvmTMB 1.0."
+    ), class = "gllvmTMB_slope_helper_deprecated")
+    .gllvmTMB_deprecation_seen[[key]] <- TRUE
+  }
+  invisible(NULL)
 }
 
 .column_coef_engine_fence <- function(spec) {

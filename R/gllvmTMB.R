@@ -62,9 +62,12 @@
 #' mixtures, and interval inference remain unavailable.
 #'
 #' The older helpers [slope()], [phylo_slope()], [animal_slope()],
-#' [kernel_slope()], and [spatial_slope()] still work. With the response-column
-#' factor on the right side, as in `slope(x | trait)`, they fit slopes only, to
-#' Gaussian long-format data; there, new code uses the coefficient helpers.
+#' [kernel_slope()], and [spatial_slope()] still work, and will not be removed
+#' before at least gllvmTMB 1.0. With the response-column factor on the right
+#' side, as in `slope(x | trait)`, they fit slopes only, to Gaussian
+#' long-format data; there, new code uses the coefficient helpers, and the
+#' older spelling is deprecated: it warns once per session. Where no
+#' coefficient helper fits the same model, there is no warning.
 #' With another grouping column on the right side, [phylo_slope()] and
 #' [animal_slope()] also take non-Gaussian and `traits(...)` wide data.
 #'
@@ -2459,6 +2462,13 @@ gllvmTMB <- function(
     }
   }
   .fit$user_formula_text <- .gllvmTMB_formula_text(user_formula)
+  ## The *_coef() helpers have no variational engine, so there is no
+  ## replacement to point to there.
+  if (!inherits(.fit, "gllvmTMB_va")) {
+    .gllvmTMB_warn_slope_helpers_deprecated(
+      user_formula, data, trait, family, phylo_tree, phylo_vcv
+    )
+  }
   .fit
 }
 

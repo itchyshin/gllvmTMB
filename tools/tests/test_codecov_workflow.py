@@ -89,7 +89,7 @@ class CodecovWorkflowTest(unittest.TestCase):
         self.assertNotIn("pull_request_target", self.producer)
 
     def test_producer_partitions_one_os_four_shards(self) -> None:
-        self.assertIn("runs-on: ubuntu-latest", self.producer)
+        self.assertIn('runs-on: ubuntu-latest', self.producer)
         self.assertIn("shard: [1, 2, 3, 4]", self.producer)
         self.assertIn(
             "GLLVMTMB_TEST_SHARD: ${{ format('{0}/4', matrix.shard) }}",
@@ -154,7 +154,7 @@ class CodecovWorkflowTest(unittest.TestCase):
 
     def test_trusted_artifact_is_main_push_only(self) -> None:
         self.assertIn(
-            "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+            "if: success() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
             self.producer,
         )
         self.assertIn(
@@ -165,7 +165,7 @@ class CodecovWorkflowTest(unittest.TestCase):
         self.assertIn(UPLOAD_ARTIFACT, self.producer)
         self.assertIn("retention-days: 7", self.producer)
         self.assertIn(
-            "if: success() && github.event_name == 'pull_request'",
+            "if: success() && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v'))",
             self.producer,
         )
         self.assertIn(
@@ -184,7 +184,7 @@ class CodecovWorkflowTest(unittest.TestCase):
         self.assertIn("workflows: [test-coverage]", self.uploader)
         self.assertIn("branches: [main]", self.uploader)
         self.assertIn(
-            "github.event.workflow_run.event == 'push' &&",
+            "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') &&",
             self.uploader,
         )
         self.assertIn(

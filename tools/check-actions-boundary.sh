@@ -163,7 +163,7 @@ if ! grep -Eq 'use_oidc:[[:space:]]*true' <<<"$uploader_active"; then
   printf '%s\n' 'D-50 violation: codecov-upload.yaml must set use_oidc: true.' >&2
   exit 1
 fi
-if ! grep -Fq "github.event.workflow_run.event == 'push' &&" <<<"$uploader_active"; then
+if ! grep -Fq "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main' &&" <<<"$uploader_active"; then
   printf '%s\n' 'D-50 violation: codecov-upload.yaml must require a main push workflow_run.' >&2
   exit 1
 fi

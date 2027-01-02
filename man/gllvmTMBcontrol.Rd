@@ -46,6 +46,7 @@ gllvmTMBcontrol(
   julia_bridge = FALSE,
   gaussian_hessian = TRUE,
   newton_polish = FALSE,
+  second_term_starts = TRUE,
   ...,
   opt
 )
@@ -84,7 +85,32 @@ session random-number stream (\code{.Random.seed}).
 For some maximum-likelihood Gaussian fits to a response with an SD below
 1e-3 every restart is run a second time in units of that SD
 (\code{restart_history} adds \code{"(sd units)"} to its label), also with
-\code{n_init = 1L}.}
+\code{n_init = 1L}.
+When a Gaussian fit has ordinary unique variances and a second
+covariance term (phylogenetic, kernel, spatial, or species-level
+\code{indep()}), the default restart set also tries a split SVD start for
+the two loading blocks, plus at most five unique-SD starts. Each
+unique-SD start sets one trait's unique SD to \code{sd(y_k) * exp(-6)}.
+The five traits are those with the smallest uniqueness share at the
+best fit from the existing starts. Those extra starts are added once
+and do not change \code{n_init}. Agreement among the original default
+restarts is still not proof of the best optimum; compare
+\code{restart_history} and, if needed, raise \code{n_init}.
+An extra start replaces an ordinary one only when it lowers the
+objective by more than 1e-6 of its size; on a tie the ordinary fit,
+and its health status, are returned.
+Set \code{second_term_starts = FALSE} to skip the extra starts.
+
+These extra starts are for Gaussian fits only. For \code{nbinom2()} fits,
+agreement among restarts, also with \code{n_init = 20}, and a clean
+\code{fit$fit_health} do not rule out a higher optimum at which one trait's
+dispersion parameter is at the Poisson limit (very large \code{phi}). One
+simulated data set with a covariate and \code{latent(d = 2, unique = FALSE)}
+stopped 1.22 log-likelihood units below such a point (issue 2326). To
+check a fit, re-optimise \code{fit$tmb_obj} from \code{fit$opt$par} with one
+trait's \code{log_phi_nbinom2} entry set to 12, once per trait, and compare
+the objective values. Do this last, or on a refit, because it changes
+the state stored in \code{fit$tmb_obj}.}
 
 \item{optimizer}{Optimiser for the native Laplace and AGHQ routes. For the
 experimental VA route, omission keeps the family registry's automatic
@@ -582,6 +608,12 @@ convergence code is not changed; an accepted polish is noted in
 \code{fit$opt$message}. It adds run time when it fires. It is ignored for other
 model structures, for VA, AGHQ, MSPL, ridge-penalised and some internal
 fitting routes, and when \code{optArgs} supplies \code{lower} or \code{upper} bounds.}
+
+\item{second_term_starts}{Logical. If \code{TRUE} (default), a
+maximum-likelihood Gaussian fit with ordinary unique variances and a
+second covariance term also tries the split SVD start and at most five
+unique-SD starts described under \code{n_init}. \code{FALSE} keeps only the
+ordinary \code{initial}, \code{svd} and jittered starts.}
 
 \item{...}{Reserved for future use. Currently ignored with a warning,
 except that \code{REML = TRUE} is an error: pass \code{REML} to \code{\link[=gllvmTMB]{gllvmTMB()}}.}

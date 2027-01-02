@@ -635,3 +635,191 @@
   list(blocked = isTRUE(rel_new >= thresh) && !isTRUE(rel_old >= thresh),
        rel_new = rel_new, rel_old = rel_old)
 }
+
+## #2293: extra starts for a Gaussian model that has ordinary unit-tier
+## unique variances AND a second covariance term (phylogenetic, kernel, or
+## species-level indep). The default start, the ordinary SVD start, and the
+## jittered restarts all begin with equal unique SDs and with the second
+## term's loadings at the identity pattern 0.5. On the issue's examples those
+## starts land in the same inferior basin. Two extra kinds of start break
+## that similarity without changing `n_init`:
+##
+##   * `split_svd`: ordinary loadings from the unit-level SVD, second-term
+##     intercept loadings from an SVD of the species-level residual means;
+##   * `unique_k`: the default start with trait k's unique log-SD set to
+##     log(sd(y_k)) - 6, so the start scales with that trait's response.
+##
+## At most five `unique_k` starts are run, chosen from the traits with the
+## smallest uniqueness share at the best fit from the existing starts.
+## The returned fit still keeps the lowest objective, so these starts never
+## replace a better default restart.
+.gllvmTMB_unique_zero_start_offset <- -6
+.gllvmTMB_unique_start_cap <- 5L
+
+.gllvmTMB_apply_rank1_block <- function(par, par_name, loadings) {
+  idx <- which(names(par) == par_name)
+  n <- length(loadings)
+  if (!length(idx) || n < 1L) return(par)
+  if (length(idx) == n) {
+    par[idx] <- loadings
+    return(par)
+  }
+  if (length(idx) >= n) {
+    par[idx[seq_len(n)]] <- loadings
+  }
+  par
+}
+
+.gllvmTMB_apply_species_svd_loadings <- function(par, loadings) {
+  n <- length(loadings)
+  if (n < 1L || any(!is.finite(loadings))) return(par)
+  par <- .gllvmTMB_apply_rank1_block(par, "theta_rr_phy", loadings)
+  par <- .gllvmTMB_apply_rank1_block(par, "theta_rr_phy_slope", loadings)
+  idx <- which(names(par) == "theta_rr_kernel")
+  if (length(idx) && length(idx) %% n == 0L) {
+    n_block <- length(idx) / n
+    for (b in seq_len(n_block)) {
+      par[idx[(b - 1L) * n + seq_len(n)]] <- loadings
+    }
+  }
+  par
+}
+
+.gllvmTMB_second_term_start_labels <- function(unique_traits, split_svd = TRUE) {
+  unique_traits <- as.integer(unique_traits)
+  unique_traits <- unique_traits[is.finite(unique_traits) & unique_traits >= 1L]
+  c(if (isTRUE(split_svd)) "split_svd", paste0("unique", unique_traits))
+}
+
+.gllvmTMB_trait_response_sd <- function(y, trait_id, n_traits) {
+  vapply(seq_len(n_traits), function(k) {
+    stats::sd(y[trait_id == (k - 1L)], na.rm = TRUE)
+  }, numeric(1))
+}
+
+.gllvmTMB_unique_start_logsd <- function(trait_sd) {
+  log(pmax(trait_sd, .Machine$double.eps)) + .gllvmTMB_unique_zero_start_offset
+}
+
+.gllvmTMB_unpack_rr_lambda <- function(theta, n_traits, rank) {
+  rank <- as.integer(rank)[[1L]]
+  n_traits <- as.integer(n_traits)[[1L]]
+  Lambda <- matrix(0, nrow = n_traits, ncol = max(rank, 0L))
+  if (!is.finite(rank) || rank < 1L || n_traits < 1L || length(theta) < rank) {
+    return(Lambda)
+  }
+  diag_n <- min(rank, n_traits)
+  for (j in seq_len(diag_n)) {
+    Lambda[j, j] <- theta[[j]]
+  }
+  n_lower <- n_traits * rank - rank * (rank - 1L) / 2L - rank
+  if (n_lower > 0L && length(theta) >= rank + n_lower) {
+    Lambda[lower.tri(Lambda)] <- theta[rank + seq_len(n_lower)]
+  }
+  Lambda
+}
+
+.gllvmTMB_uniqueness_share_from_par <- function(par, n_traits, rank) {
+  diag_par <- unname(par[names(par) == "theta_diag_B"])
+  rr_par <- unname(par[names(par) == "theta_rr_B"])
+  eps_par <- unname(par[names(par) == "log_sigma_eps"])
+  share <- rep(Inf, n_traits)
+  if (length(diag_par) < n_traits) {
+    return(share)
+  }
+  psi <- exp(2 * diag_par[seq_len(n_traits)])
+  Lambda <- .gllvmTMB_unpack_rr_lambda(rr_par, n_traits, rank)
+  shared <- if (ncol(Lambda)) rowSums(Lambda^2) else rep(0, n_traits)
+  eps2 <- if (length(eps_par) && is.finite(eps_par[[1L]])) {
+    exp(2 * eps_par[[1L]])
+  } else {
+    0
+  }
+  tot <- shared + psi + eps2
+  ok <- is.finite(psi) & is.finite(tot) & tot > 0
+  share[ok] <- psi[ok] / tot[ok]
+  share
+}
+
+.gllvmTMB_select_unique_start_traits <- function(share, cap = .gllvmTMB_unique_start_cap) {
+  idx <- seq_along(share)
+  ok <- idx[is.finite(share)]
+  if (!length(ok)) {
+    return(integer(0))
+  }
+  ranked <- ok[order(share[ok], ok)]
+  ranked[seq_len(min(as.integer(cap), length(ranked)))]
+}
+
+.gllvmTMB_apply_second_term_start <- function(par, label, svd_latent_start,
+                                              theta_idx, species_svd,
+                                              unique_logsd) {
+  if (identical(label, "split_svd")) {
+    if (!is.null(svd_latent_start) && length(theta_idx) == length(svd_latent_start$theta)) {
+      par[theta_idx] <- svd_latent_start$theta
+    }
+    if (!is.null(species_svd)) {
+      par <- .gllvmTMB_apply_species_svd_loadings(par, species_svd$theta)
+    }
+    return(par)
+  }
+  if (grepl("^unique[0-9]+$", label)) {
+    k <- as.integer(sub("^unique", "", label))
+    idx <- which(names(par) == "theta_diag_B")
+    if (is.finite(k) && k >= 1L && k <= length(idx) &&
+        length(unique_logsd) >= k && is.finite(unique_logsd[[k]])) {
+      par[idx[k]] <- unique_logsd[[k]]
+    }
+  }
+  par
+}
+
+## When a unique_k start wins, its trait's unit uniqueness is reported through
+## the existing boundary / Heywood fields if it is non-finite or near zero, on
+## the same share scale and cut-off as `.gllvmTMB_heywood_uniqueness_tiers()`.
+## A Hessian that is not positive definite says nothing about which parameter
+## is flat, so it does not flag the uniqueness. No new status is introduced.
+.gllvmTMB_unique_start_boundary_check <- function(fit,
+                                                  uniqueness_thresh = 1e-3) {
+  hist <- fit$restart_history
+  if (is.null(hist) || !nrow(hist) || !"selected" %in% names(hist) ||
+      !any(hist$selected)) {
+    return(fit)
+  }
+  lab <- as.character(hist$start_label[which(hist$selected)[1L]])
+  if (!grepl("^unique[0-9]+$", lab)) {
+    return(fit)
+  }
+  k <- as.integer(sub("^unique", "", lab))
+  sd_B <- as.numeric(fit$report$sd_B %||% numeric(0))
+  psi_k <- if (is.finite(k) && k >= 1L && length(sd_B) >= k) {
+    sd_B[[k]]^2
+  } else {
+    NA_real_
+  }
+  Lambda <- fit$report$Lambda_B
+  shared_k <- if (!is.null(Lambda)) sum(as.matrix(Lambda)[k, ]^2) else 0
+  eps <- as.numeric(fit$report$sigma_eps %||% numeric(0))
+  eps2 <- if (length(eps) && is.finite(eps[[1L]])) eps[[1L]]^2 else 0
+  share <- psi_k / (shared_k + psi_k + eps2)
+  if (isTRUE(share >= uniqueness_thresh)) {
+    return(fit)
+  }
+  trait_names <- .gllvmTMB_trait_names(fit)
+  trait_lab <- .gllvmTMB_trait_label(trait_names, k)
+  extra <- data.frame(
+    name = paste0("uniqueness_unit_", trait_lab),
+    kind = "heywood_uniqueness",
+    stringsAsFactors = FALSE
+  )
+  bp <- fit$fit_health$boundary_params
+  if (is.null(bp) || !nrow(bp)) {
+    fit$fit_health$boundary_params <- extra
+  } else if (!extra$name %in% bp$name) {
+    fit$fit_health$boundary_params <- rbind(bp, extra)
+  }
+  fit$fit_health$convergence_status <- "boundary"
+  fit$fit_health$converged <- FALSE
+  fit$convergence_status <- "boundary"
+  fit
+}

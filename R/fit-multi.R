@@ -7407,6 +7407,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     )
   } else NULL
 
+  ## #2293: species-level SVD of the same residuals, used only as an extra
+  ## start when a second covariance term sits next to ordinary unique Psi.
+  species_svd_start <- if (n_species >= 2L && n_traits >= 1L) {
+    .gllvmTMB_svd_latent_start(
+      resid = resid_init, trait_id = trait_id, group_id = species_id,
+      n_traits = n_traits, n_groups = n_species, rank = 1L
+    )
+  } else NULL
+
   ## Phase 2a/2b missing-predictor PARAMETERS. beta_mi / log_sigma_mi are the
   ## Gaussian covariate-model coefficients + log residual SD; x_mis is the
   ## latent vector of missing UNIT-level x values (joins `random`). Phase 2b
@@ -9582,13 +9591,36 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                           z = as.vector(svd_latent_start$z))
     }
   }
+  ## Keep main's #2300 n_init rule: small simple Gaussian fits that use the
+  ## exact search try 10 starts unless the caller named n_init.
   n_init <- control$n_init
   if (!is.null(gaussian_curvature) && is.null(laplace_ridge_tau) &&
       !isTRUE(start_provenance$start_from) && is.null(start_method$method)) {
     n_init <- .gllvmTMB_small_data_starts(control, n_traits, gaussian_curvature$n)
   }
   n_jitter <- max(1L, n_init) - 1L
+  ## #2293: keep n_init, the default start, the svd start and the jittered
+  ## restarts unchanged. When ordinary unique Psi shares the fit with a
+  ## second covariance term, add diversified starts that those restarts miss.
+  ## The extra starts are added once, not once per n_init start.
+  second_term_starts <- !isFALSE(control$second_term_starts %||% TRUE) &&
+    identical(estimator, "ml") &&
+    !isTRUE(start_provenance$start_from) &&
+    is.null(start_method$method) &&
+    all(family_id_vec == 0L & link_id_vec == 0L) &&
+    isTRUE(use_rr_B) && isTRUE(use_diag_B) &&
+    (isTRUE(use_phylo_rr) || isTRUE(use_phylo_diag) ||
+       isTRUE(use_phylo_latent_slope) || isTRUE(use_diag_species) ||
+       isTRUE(has_kernel_term) || isTRUE(use_spde)) &&
+    "theta_diag_B" %in% names(obj$par)
+  ## Unique labels are chosen after the existing starts, from uniqueness
+  ## shares at that best fit. split_svd is queued with them so the extra
+  ## starts are added once, after the n_init set, not once per start.
+  extra_start_labels <- character(0)
+  trait_sd <- .gllvmTMB_trait_response_sd(y, trait_id, n_traits)
+  unique_start_logsd <- .gllvmTMB_unique_start_logsd(trait_sd)
   start_labels <- c("initial", if (!is.null(svd_restart)) "svd",
+                    extra_start_labels,
                     rep("jitter", n_jitter))
   n_restarts <- length(start_labels)
   restart_history <- vector("list", n_restarts)
@@ -9638,13 +9670,49 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     jitter_id <- rep(jitter_id, 2L)
     n_restarts <- length(start_labels)
     restart_history <- vector("list", n_restarts)
+    ## #2293 extra starts are defined in the response's own units. The
+    ## tiny-response path already reruns every ordinary restart in SD units.
+    if (length(extra_start_labels)) {
+      keep <- !(start_labels %in% extra_start_labels)
+      start_labels <- start_labels[keep]
+      jitter_id <- jitter_id[keep]
+      in_sd_units <- in_sd_units[keep]
+      n_restarts <- length(start_labels)
+      restart_history <- vector("list", n_restarts)
+    }
     first_env <- list(
       last.par = obj$env$last.par,
       last.par.best = obj$env$last.par.best,
       value.best = obj$env$value.best
     )
   }
-  for (i in seq_len(n_restarts)) {
+  original_n_restarts <- n_restarts
+  extras_queued <- FALSE
+  queue_second_term_starts <- function() {
+    if (extras_queued || i != original_n_restarts ||
+        !isTRUE(second_term_starts) || !is.null(sd_units)) {
+      return(invisible(NULL))
+    }
+    extras_queued <<- TRUE
+    share_par <- if (!is.null(best_opt)) best_opt$par else obj$par
+    unique_traits <- .gllvmTMB_select_unique_start_traits(
+      .gllvmTMB_uniqueness_share_from_par(share_par, n_traits, d_B)
+    )
+    extra_start_labels <<- .gllvmTMB_second_term_start_labels(
+      unique_traits,
+      split_svd = !is.null(svd_latent_start) || !is.null(species_svd_start)
+    )
+    if (length(extra_start_labels)) {
+      start_labels <<- c(start_labels, extra_start_labels)
+      jitter_id <<- c(jitter_id, integer(length(extra_start_labels)))
+      in_sd_units <<- c(in_sd_units, rep(FALSE, length(extra_start_labels)))
+      n_restarts <<- length(start_labels)
+      restart_history <<- c(restart_history, vector("list", length(extra_start_labels)))
+    }
+    invisible(NULL)
+  }
+  i <- 1L
+  while (i <= n_restarts) {
     ## Under a mapped theta_rr_B the svd start is an extra start: the later
     ## jittered starts see the inner-optimiser state the default start left,
     ## as they did before the svd start was admitted there (#1585).
@@ -9671,7 +9739,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         obj$env$value.best <- first_env$value.best
       }
     }
-    par0 <- switch(
+    par0 <- if (start_labels[i] %in% extra_start_labels) {
+      if (identical(start_labels[i], "split_svd") && !is.null(svd_restart)) {
+        lp <- obj$env$last.par.best
+        lp[svd_restart$z_idx] <- svd_restart$z
+        obj$env$last.par.best <- lp
+        obj$env$last.par <- lp
+        obj$env$value.best <- Inf
+      }
+      theta_B_idx <- which(names(par_default) == "theta_rr_B")
+      .gllvmTMB_apply_second_term_start(
+        par_default, start_labels[i], svd_latent_start, theta_B_idx,
+        species_svd_start, unique_start_logsd
+      )
+    } else switch(
       start_labels[i],
       initial = par_default,
       svd = {
@@ -9712,6 +9793,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         evaluations = NA_integer_,
         success = FALSE
       )
+      ## The restart loop is a while() so extra starts can be appended.
+      ## `next` would skip the index increment and retry this start forever.
+      queue_second_term_starts()
+      i <- i + 1L
       next
     }
     objective_i <- .gllvmTMB_restart_objective(opt_i)
@@ -9722,18 +9807,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ## at the returned point (seen with student()), the reported value
     ## depends on where TMB's inner Newton solve happened to start and need
     ## not be reproducible by `obj$fn(opt$par)`; selecting on it returned a
-    ## fit whose logLik was worse than restart 1. The TMB state the
-    ## re-evaluation started from is kept so the post-loop refresh at the
-    ## selected optimum repeats the same computation. Skipped for
-    ## n_init = 1 so the default single-start path is unchanged.
+    ## fit whose logLik was worse than restart 1. The TMB state after
+    ## re-evaluation (or after the lone successful pass when there is no
+    ## re-evaluation) is kept so the post-loop refresh at the selected optimum
+    ## starts from the winner's inner modes. #2293: the extra second-term
+    ## starts are queued after the initial pass while `n_restarts` is still 1,
+    ## so the initial fit must save its inner state then too.
     state_i <- NULL
     reeval_note <- ""
-    if (n_restarts > 1L && success_i) {
-      state_i <- list(
-        last.par = obj$env$last.par,
-        last.par.best = obj$env$last.par.best,
-        value.best = obj$env$value.best
-      )
+    if (success_i && n_restarts > 1L) {
       reevaluated_i <- .gllvmTMB_restart_reevaluate(
         obj, opt_i$par, laplace_ridge_tau
       )
@@ -9747,6 +9829,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       objective_i <- reevaluated_i
       opt_i$objective <- reevaluated_i
       success_i <- is.finite(objective_i)
+    }
+    if (success_i) {
+      state_i <- list(
+        last.par = obj$env$last.par,
+        last.par.best = obj$env$last.par.best,
+        value.best = obj$env$value.best
+      )
     }
     ## #2050: a restart that ran away can report an objective that no parameter
     ## values can give, and being the lowest it would be selected.
@@ -9779,11 +9868,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     ## #1331: no later restart (svd or jitter) displaces a converged fit
     ## with a non-converged one: on zero-inflated data (#1330) a
     ## non-converged stop can sit at a LOWER objective because it is a
-    ## Laplace artefact, not a better optimum. The svd start also replaces an
-    ## earlier restart only on a material improvement, so a tie (the same
-    ## optimum reached from both starts) keeps the default start's fit
-    ## exactly.
-    improve_tol <- if (identical(start_labels[i], "svd")) {
+    ## Laplace artefact, not a better optimum. The svd start and the #2293
+    ## extra starts also replace an earlier restart only on a material
+    ## improvement, so a tie (the same optimum reached from two starts) keeps
+    ## the earlier start's fit exactly. Without this an extra start could win
+    ## by 1e-8 further along a flat direction, where the Hessian is no longer
+    ## positive definite.
+    improve_tol <- if (start_labels[i] %in% c("svd", extra_start_labels)) {
       1e-6 * max(1, abs(best_obj[is.finite(best_obj)]))
     } else 0
     converged_blocked <- !is.null(best_opt) &&
@@ -9830,6 +9921,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       }
       best_i <- i
     }
+    queue_second_term_starts()
+    i <- i + 1L
   }
   ## Later passes over the selected fit work in the response's own units.
   response_units <- NULL
@@ -9853,6 +9946,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   start_provenance$selected_restart <- restart_history$restart[
     which(restart_history$selected)[1L]
   ]
+  if (isTRUE(getOption("gllvmTMB.test.restart_loop_snapshot", FALSE))) {
+    .gllvmTMB_state$restart_loop_snapshot <- list(
+      last.par = obj$env$last.par,
+      best_state = best_state,
+      best_i = best_i
+    )
+  }
   ## #1335: hand TMB back the state the selected restart was re-evaluated
   ## from, so every later `obj$fn(opt$par)` reproduces its objective rather
   ## than starting the inner solve from another restart's random effects.
@@ -11990,6 +12090,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     fit$spatial_scale_objective <- selected_objective
   }
   fit <- .gllvmTMB_record_fit_convergence(fit)
+  fit <- .gllvmTMB_unique_start_boundary_check(fit)
   if (any(family_id_vec %in% c(17L, 18L, 19L))) {
     fit$fit_health$min_random_curvature <-
       .gllvmTMB_min_random_curvature(fit$tmb_obj, fit$opt$par)

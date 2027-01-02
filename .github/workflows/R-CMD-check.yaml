@@ -280,10 +280,34 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  ci-admission:
+    name: CI admission (pilot)
+    if: ${{ vars.CI_ADMISSION_ENABLED == 'true' && (vars.CI_ADMISSION_PILOT_PR == '' || vars.CI_ADMISSION_PILOT_PR == format('{0}', github.event.pull_request.number)) && github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) && github.run_attempt == 1 && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' }}
+    runs-on: [ci-admission-gllvmTMB]
+    permissions: {}
+    timeout-minutes: 360
+    outputs:
+      pool: ${{ steps.choose.outputs.pool }}
+      status: ${{ steps.choose.outputs.status }}
+    steps:
+      - name: Request a runner allocation (no checkout)
+        id: choose
+        shell: bash
+        env:
+          ADMISSION_REPO: ${{ github.repository }}
+          ADMISSION_PR: ${{ github.event.pull_request.number }}
+          ADMISSION_HEAD: ${{ github.event.pull_request.head.sha }}
+          ADMISSION_BASE: ${{ github.event.pull_request.base.sha }}
+          ADMISSION_MERGE: ${{ github.sha }}
+          ADMISSION_RUN: ${{ github.run_id }}
+          ADMISSION_ATTEMPT: ${{ github.run_attempt }}
+        run: /ci-admission-client
+
   pr-tests:
     name: tests-pass
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
-    runs-on: ${{ vars.USE_TOTORO == 'true' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    needs: [ci-admission]
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
+    runs-on: ${{ (((vars.CI_ADMISSION_ENABLED == 'true' && (vars.CI_ADMISSION_PILOT_PR == '' || vars.CI_ADMISSION_PILOT_PR == format('{0}', github.event.pull_request.number)) && github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) && github.run_attempt == 1 && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main') && needs.ci-admission.result == 'success' && needs.ci-admission.outputs.status == 'allocated' && needs.ci-admission.outputs.pool == 'totoro') || (!(vars.CI_ADMISSION_ENABLED == 'true' && (vars.CI_ADMISSION_PILOT_PR == '' || vars.CI_ADMISSION_PILOT_PR == format('{0}', github.event.pull_request.number)) && github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) && github.run_attempt == 1 && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main') && vars.USE_TOTORO == 'true' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
     timeout-minutes: 360
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -298,7 +322,13 @@ jobs:
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ADMISSION_FORCE_FULL: ${{ (vars.CI_ADMISSION_ENABLED == 'true' && (vars.CI_ADMISSION_PILOT_PR == '' || vars.CI_ADMISSION_PILOT_PR == format('{0}', github.event.pull_request.number)) && github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) && github.run_attempt == 1 && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main') && (needs.ci-admission.result != 'success' || needs.ci-admission.outputs.status != 'allocated' || (needs.ci-admission.outputs.pool != 'github' && needs.ci-admission.outputs.pool != 'totoro')) }}
         run: |
+          if [[ "$ADMISSION_FORCE_FULL" == "true" ]]; then
+            echo "Admission unavailable; running the full hosted test suite."
+            { echo "mode=full"; echo "test_filter="; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git fetch --no-tags origin "$BASE_SHA" || true
           python3 .github/ci/select_tests.py R gllvmTMB
       - name: Documentation-only change

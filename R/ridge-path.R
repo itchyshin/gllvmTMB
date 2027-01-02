@@ -154,10 +154,41 @@ ridge_path <- function(
   control = gllvmTMBcontrol(),
   ...
 ) {
-  if (!is.numeric(tau) || length(tau) < 1L || anyNA(tau) || any(tau <= 0)) {
+  if (!is.numeric(tau) || length(tau) < 1L ||
+      anyNA(tau) || any(tau <= 0)) {
     cli::cli_abort(c(
       "{.arg tau} must be one or more positive numbers ({.code Inf} is allowed).",
       ">" = "Pass a numeric vector such as {.code tau = c(0.5, 2, 8, Inf)}."
+    ))
+  }
+  if (!(is.list(control) || is.null(control)) || is.data.frame(control) ||
+      !is.null(dim(control)) ||
+      (length(control) && (is.null(names(control)) || anyNA(names(control)) ||
+        any(!nzchar(trimws(names(control)))) || anyDuplicated(names(control))))) {
+    rlang::abort(c(
+      "control must be a named ridge-path control list.",
+      ">" = "Construct control with gllvmTMBcontrol(); ridge_path overrides its ridge scale."
+    ))
+  }
+  if (!inherits(formula, "formula") || !is.call(formula) ||
+      !identical(formula[[1L]], as.name("~")) || length(formula) != 3L) {
+    rlang::abort(c(
+      "formula must be a two-sided model formula.",
+      ">" = "Supply a response and model terms, for example value ~ 0 + trait."
+    ))
+  }
+  if (!is.data.frame(data) || !is.character(trait) || !is.null(dim(trait)) ||
+      length(trait) != 1L || is.na(trait) || !nzchar(trimws(trait))) {
+    rlang::abort(c(
+      "ridge_path requires a data frame and one nonempty trait column name.",
+      ">" = "Pass the model data frame and set trait to its trait identifier column name."
+    ))
+  }
+  if (!is.null(unit) && (!is.character(unit) || !is.null(dim(unit)) ||
+      length(unit) != 1L || is.na(unit) || !nzchar(trimws(unit)))) {
+    rlang::abort(c(
+      "unit must be a single nonempty column name.",
+      ">" = "Name the sampling-unit column or omit unit to use the staged default."
     ))
   }
   ## #1196 (2026-09-02 full-suite follow-up): resolve `unit` up front via
@@ -265,6 +296,58 @@ ridge_path <- function(
   out
 }
 
+.ridge_path_check_thresholds <- function(elasticity_thresh, boundary_rel_thresh) {
+  thresholds <- list(elasticity_thresh = elasticity_thresh,
+                     boundary_rel_thresh = boundary_rel_thresh)
+  for (nm in names(thresholds)) {
+    value <- thresholds[[nm]]
+    if (!is.numeric(value) || !is.null(dim(value)) || length(value) != 1L ||
+        is.na(value) || value < 0) {
+      rlang::abort(c(
+        sprintf("%s must be one non-negative number.", nm),
+        ">" = "Use a numeric threshold of zero or greater, for example 0.10."
+      ))
+    }
+  }
+}
+
+.ridge_path_check_vectors <- function(tau, max_loading, convergence) {
+  ## NA rows represent failed refits; all-NA logical columns are common
+  ## in hand-built data frames. NaN is not a missing-refit sentinel.
+  numeric_or_na <- function(x) {
+    is.null(dim(x)) && (is.numeric(x) || (is.logical(x) && all(is.na(x))))
+  }
+  if (!numeric_or_na(tau) || any(is.nan(tau)) || any(tau <= 0, na.rm = TRUE)) {
+    rlang::abort(c(
+      "tau must contain positive numeric scales, Inf or missing values.",
+      ">" = "Use a numeric vector with one ridge scale per loading."
+    ))
+  }
+  if (!numeric_or_na(max_loading) || length(max_loading) != length(tau) ||
+      any(max_loading < 0, na.rm = TRUE)) {
+    rlang::abort(c(
+      "max_loading must have one non-negative value or NA per tau.",
+      ">" = "Align the absolute loading maxima with tau and use NA for failed refits."
+    ))
+  }
+  if (!is.null(convergence)) {
+    if (length(convergence) != length(tau)) {
+      cli::cli_abort(c(
+        "{.arg convergence} must have one value per {.arg tau}.",
+        ">" = "Pass one convergence code for every tau, in the same order."
+      ))
+    }
+    if (!numeric_or_na(convergence) || any(is.nan(convergence)) ||
+        any(is.infinite(convergence)) ||
+        any(convergence != trunc(convergence), na.rm = TRUE)) {
+      rlang::abort(c(
+        "convergence must contain integer optimizer codes or NA.",
+        ">" = "Supply numeric whole-number codes, using zero for convergence and NA for failed refits."
+      ))
+    }
+  }
+}
+
 ## The per-trait interior/penalty-determined classifier, factored out of
 ## print.gllvmTMB_ridge_path() so it is directly unit-testable on synthetic
 ## (tau, max_loading) vectors without refitting a model. Two comparison
@@ -305,14 +388,10 @@ ridge_path <- function(
   elasticity_thresh = 0.10,
   boundary_rel_thresh = 0.10
 ) {
+  .ridge_path_check_thresholds(elasticity_thresh, boundary_rel_thresh)
+  .ridge_path_check_vectors(tau, max_loading, convergence)
   inf_unconverged <- FALSE
   if (!is.null(convergence)) {
-    if (length(convergence) != length(tau)) {
-      cli::cli_abort(c(
-        "{.arg convergence} must have one value per {.arg tau}.",
-        ">" = "Pass one convergence code for every tau, in the same order."
-      ))
-    }
     ## #1590: a tau = Inf row is the boundary comparison only when that
     ## refit converged (code 0). An unconverged Inf loading is not evidence.
     bad_inf <- is.infinite(tau) &
@@ -402,10 +481,11 @@ print.gllvmTMB_ridge_path <- function(
   elasticity_thresh = 0.10,
   boundary_rel_thresh = 0.10
 ) {
+  .ridge_path_check_thresholds(elasticity_thresh, boundary_rel_thresh)
   cat("gllvmTMB ridge-path sensitivity table\n")
   print.data.frame(as.data.frame(unclass(x)), ..., row.names = FALSE)
   cat("\nPer-trait classification (see ?ridge_path for the boundary/elasticity rule):\n")
-  for (tr in unique(x$trait)) {
+  for (tr in unique(as.character(x$trait))) {
     sub <- x[x$trait == tr, , drop = FALSE]
     conv <- if ("convergence" %in% names(sub)) sub$convergence else NULL
     v <- .ridge_path_verdict(

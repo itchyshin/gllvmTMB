@@ -1,6 +1,18 @@
 # gllvmTMB (development version)
 
+* COM-Poisson blocked rank selection now checks its internal inputs and fit objects, and its errors say what to do next. A unit column holding `NaN` now stops with an error; it used to become a group called "NaN".
+
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).
+* New `extract_fourthcorner()` shows how a measured species trait changes the
+  response to an environmental variable. It returns the interaction
+  coefficients, the slope each species gets from them and, with `level =`,
+  approximate Wald intervals. It reads an existing fit, so current results do
+  not change. Scope: numeric interactions in long-format fits from the TMB
+  engine; factor contrasts are not expanded, the slopes leave out main
+  effects, and the coverage of the Wald intervals has not been checked
+  (refs #1245).
+* **Changed results:** a fit with an intercept-only spatial field whose practical range (`sqrt(8) / kappa`) is below 2% of the coordinate-domain diameter (below 0.02 coordinate units if the mesh coordinates are missing), or whose kappa is not finite and positive, now has `convergence_status = "boundary"` and is no longer reported as converged, so `logLik()` and `AIC()` warn. `check_gllvmTMB()` adds a `spatial_range_collapse` row for every intercept-only spatial fit. Estimates are unchanged. Spatial terms with random slopes (`1 + x | coords`) are not screened (refs #1933). `anova()` no longer gives a chi-square p-value for released fixed-effect zeros when either fit is flagged this way (its `test` column reads `"refused"`).
+
 * **Changed results:** `VP()` and `extract_proportions()` now count intercept-only spatial fields (`spatial_rr` / `spatial_diag`, `shared_spatial` / `unique_spatial`) and temporal states (`temporal_rr` / `temporal_diag`, `shared_temporal` / `unique_temporal`), so the residual and other shares of such fits are smaller than before. A spatial field is left out, with the omitted-component warning, when its fitted range `sqrt(8) / kappa` is below 2% of the coordinate diameter or below the mesh spacing (median edge length), because the range-to-variance conversion does not hold there. `plot(type = "variance")` and the proportion confidence intervals include the new components. `extract_proportions(include_vp_components = TRUE)` also adds the `(1 | group)`, `propto` and multi-kernel columns (refs #1728).
 
 * **Changed simulations:** `simulate()` now draws new spatial fields for `spatial_unique()`, `spatial_indep()`, `spatial_dep()` and `spatial_latent()` terms with a random slope (`1 + x`), and for `spatial_slope()`. Before, it reused the fitted fields, with a warning, so simulated responses varied too little, and `bootstrap_Sigma()` intervals for other tiers of the same fit may have been too narrow; recompute those (refs #750).
@@ -50,6 +62,12 @@
   gllvm was not available while gllvmTMB was being installed. `R CMD check
   --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method
   in that case.
+
+* `meta_V(V = V)` in the model formula now supplies the sampling-covariance
+  matrix to the fit automatically. You no longer need to repeat the same matrix
+  as `known_V = V`. Before, a call without `known_V` stopped with an error. An
+  explicit `known_V` is still the matrix used; if the formula's `V` differs, a
+  warning now says so (refs #2157).
 
 * **Wrong results for some category labels, please recompute:** a `multinomial()` response with a colon inside a category label (for example "a:b") was split into the wrong traits when its other categories did not share the part before the last colon. `extract_Sigma()` and `extract_Omega()` with `link_residual = "auto"` then left out the pi^2/6 covariance between such contrasts, and so gave wrong correlations; `extract_cross_correlations()` and `bootstrap_Sigma(what = "cross_corr")` reported one trait as two; and the multinomial row of `check_gllvmTMB()` judged the parts separately. `predict()` and `fitted()` gave the right numbers with a cut label (trait `m:a`, category `b`) for every label with a colon. The model fit itself was right, so there is no need to refit. Data that were expanded by hand into contrast rows, with contrast names that lack the common `<trait>:` part (for example `alpha`, `beta`), were affected in the same way: `extract_Sigma()` gave a residual covariance of 0 between the contrasts and now gives pi^2/6, `extract_cross_correlations()` reported each contrast as a trait, and `check_gllvmTMB()` judged each one separately. All other labels give the same results as before.
 

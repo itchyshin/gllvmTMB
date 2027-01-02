@@ -61,6 +61,12 @@
   --as-cran` installs it that way. Before, `gllvm::ordiplot()` found no method
   in that case.
 
+* `meta_V(V = V)` in the model formula now supplies the sampling-covariance
+  matrix to the fit automatically. You no longer need to repeat the same matrix
+  as `known_V = V`. Before, a call without `known_V` stopped with an error. An
+  explicit `known_V` is still the matrix used; if the formula's `V` differs, a
+  warning now says so (refs #2157).
+
 * **Wrong results for some category labels, please recompute:** a `multinomial()` response with a colon inside a category label (for example "a:b") was split into the wrong traits when its other categories did not share the part before the last colon. `extract_Sigma()` and `extract_Omega()` with `link_residual = "auto"` then left out the pi^2/6 covariance between such contrasts, and so gave wrong correlations; `extract_cross_correlations()` and `bootstrap_Sigma(what = "cross_corr")` reported one trait as two; and the multinomial row of `check_gllvmTMB()` judged the parts separately. `predict()` and `fitted()` gave the right numbers with a cut label (trait `m:a`, category `b`) for every label with a colon. The model fit itself was right, so there is no need to refit. Data that were expanded by hand into contrast rows, with contrast names that lack the common `<trait>:` part (for example `alpha`, `beta`), were affected in the same way: `extract_Sigma()` gave a residual covariance of 0 between the contrasts and now gives pi^2/6, `extract_cross_correlations()` reported each contrast as a trait, and `check_gllvmTMB()` judged each one separately. All other labels give the same results as before.
 
 * `predict_missing()` now gives the right `original_row` for fits with a `multinomial()` trait. In wide `traits()` data with two or more multinomial columns it could be the row of another unit. In a long family list it could be wrong for the multinomial trait; in any family list, wide or long, it could be wrong for the other traits. The unit and trait columns and the predictions were right, so only results joined back to the data by `original_row` need to be redone. Long data in which `multinomial()` is the only family were not affected. A fit that was saved by an earlier version did not keep the rows: `original_row` is then `NA`, with a warning (class `gllvmTMB_multinomial_original_row_unknown`), and a refit gives it. For data that were expanded by hand, `original_row` is now the row of those expanded data for every trait; it used to be the observation number for the multinomial trait.

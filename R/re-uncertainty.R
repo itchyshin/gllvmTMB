@@ -385,7 +385,8 @@ getREsd <- function(
       skip_mask <- as.logical(skip_mask)
     }
   }
-  if (length(skip_mask) && any(skip_mask)) {
+  if (length(skip_mask) && any(skip_mask) &&
+      length(idx) != spec$nrow * spec$ncol) {
     if (length(idx) != sum(!skip_mask) * spec$ncol) {
       mismatch("The diagonal skip mask does not match the number of free random-effect coordinates.")
     }

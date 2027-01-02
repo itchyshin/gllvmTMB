@@ -258,3 +258,12 @@ test_that('reliability flags preserve closed endpoints, pinned rows and missing 
   loading_guard_error(flag_unreliable_loadings(loading_guard_table(), loading_scale = 'standardized'),
                       'does not match', 'standardized')
 })
+
+test_that('a profile entry computed in floating point is read as its index', {
+  fit <- loading_guard_fit()
+  near_one <- (0.1 + 0.2) * 10 - 2
+  expect_false(near_one == 1)
+  ## (1, 1) is pinned, so reaching that refusal shows the index was accepted.
+  loading_guard_error(loading_profile(fit, entries = cbind(near_one, 1)),
+                      'fixed loading', 'Drop those rows')
+})

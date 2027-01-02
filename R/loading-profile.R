@@ -162,6 +162,10 @@ loading_profile <- function(fit,
     free_idx <- as.matrix(entries[, 1:2, drop = FALSE])
     if (is.character(free_idx))
       suppressWarnings(storage.mode(free_idx) <- "double")
+    ## An index computed in floating point (3 + 4e-16) means the whole number.
+    if (is.numeric(free_idx) && all(is.finite(free_idx)) &&
+        all(abs(free_idx - round(free_idx)) < 1e-8))
+      free_idx[] <- round(free_idx)
     if (!is.numeric(free_idx) || any(!is.finite(free_idx)) ||
         any(free_idx != floor(free_idx)) || any(free_idx < 1) ||
         any(free_idx[, 1L] > n_traits) || any(free_idx[, 2L] > K))

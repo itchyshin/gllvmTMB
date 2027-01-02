@@ -88,10 +88,12 @@ A list with components:
 \item{\code{constraint}}{A \verb{T x K} matrix with \code{NA} in free entries and
 0 (or 1, for \code{"pin_top_one"}) in pinned entries. Has trait names
 as rownames and \verb{"f1", ..., "fK"} as colnames. For
-\code{"varimax_threshold"} and \code{"wald_retention"} the columns keep the
-varimax axis order. \code{\link[=gllvmTMB]{gllvmTMB()}} holds entries above the diagonal at
-0, so a warning names any trait left with no estimable loading and,
-when one exists, a column order that keeps every loading estimable.}
+\code{"varimax_threshold"} and \code{"wald_retention"} the columns are in the
+varimax axis order, unless that order would leave a trait with no
+estimated loading: \code{\link[=gllvmTMB]{gllvmTMB()}} holds entries above the diagonal at
+0. The columns are then reordered, keeping their labels, so that no
+trait is lost (a message says so). With more than seven factors no
+reordering is tried and a warning names the trait.}
 \item{\code{convention}}{The chosen convention.}
 \item{\code{d}}{The number of factors \code{K}.}
 \item{\code{n_pins}}{Number of pinned entries.}

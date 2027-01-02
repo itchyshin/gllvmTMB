@@ -79,6 +79,7 @@ verification pending), `r` reserved (planned for M1/M2),
 | `extract_residual_split(fit)` | c | cl | cl | cl | OLRE $\sigma^2_d / \sigma^2_e / \sigma^2_{\text{total}}$ |
 | `extract_ordination(fit, level)` | c | cl | cl | cl | factor scores (rotation-invariant up to orthogonal transform) |
 | `extract_latent_scores(x, level)` | c | cl | cl | cl | latent random-effect scores (`n × K` matrix); fitted modes or simulation truth |
+| `extract_fourthcorner(fit, environment, traits, level)` | c | cl | c | cl | Numeric interactions on the link scale. Tests cover Gaussian point estimates and Poisson estimates and Wald calculations. |
 | `extract_proportions(fit)` | r | r | r | r | delta-family conditional probability — reserved (post-CRAN; depends on delta-family support) |
 | `extract_cutpoints(fit)` | r | r | cl | r | ordinal-probit thresholds, including mixed-family fits with ordinal traits |
 | `extract_ICC_site(fit)` | c | cl | cl | cl | legacy ICC; superseded by `extract_repeatability()` |
@@ -581,6 +582,35 @@ term exists at the requested level.
 **Not included**: `se`, `cov`, rotation, or sign alignment — use
 `ordination_uncertainty()` / `getLV(se = TRUE)` and harness-side logic.
 
+#### `extract_fourthcorner(fit, environment, traits, level = NULL)`
+
+For #1245, read the interaction block of `coef(fit)` and, on request,
+`vcov(fit)` (EXT-37, CI-01). Each site measurement must be constant
+within unit and each species measurement constant within response.
+Only observed rows with positive likelihood weight contribute. Each pair
+must have one numeric product in the fitted design. Both `temp:mass` and
+`mass:temp` map to `C["temp", "mass"]`.
+
+For q environmental variables and r measured traits, `C` and `terms` are
+q by r matrices in the requested order. The latter records the original
+coefficient names. The species-by-environment `slopes` matrix is
+`TR %*% t(C)`, where `TR` holds measurements in fitted species order.
+It excludes main effects and any other interactions. Multiplication by
+`t(X)` for the site design X recovers the selected part of the linear
+predictor, including when the fit contains latent axes.
+
+With a confidence level, the result adds `level`, the covariance `vcov`
+of column-major `as.vector(C)`, and `se`, `lower`, `upper` matrices for C.
+The corresponding `slope_se`, `slope_lower` and `slope_upper` matrices use
+the full covariance of each row of C. For species trait vector t and
+environment k, take indices I = `k, k + q, ..., k + (r - 1) * q`. The slope
+variance is `t' V[I, I] t` for V = `vcov`. Measurements are fixed.
+The normal intervals are pointwise. Calibration remains untested.
+
+`test-w46-fourthcorner.R` compares a complete and a masked Poisson fit
+with GLLVModels.jl at `75a7a9e1`. A separate Poisson GLM checks the
+covariance and slope intervals without latent axes.
+
 #### `extract_lv_effects(fit, level = "unit", type = "axis_effect")`
 
 **Status**: C1 extractor for admitted ordinary unit-tier
@@ -927,6 +957,7 @@ contract:
 | `extract_Sigma`, `extract_Sigma_B`, `extract_Sigma_W`, `extract_Omega` | ✅ yes | uses $\Lambda\Lambda^\top$ |
 | `extract_correlations` | ✅ yes | derived from $\Sigma$ |
 | `extract_communality`, `extract_repeatability`, `extract_phylo_signal`, `extract_residual_split` | ✅ yes | partition of $\Sigma$ |
+| `extract_fourthcorner` | ✅ yes | Uses only the fixed interaction coefficients and their covariance. |
 | `bootstrap_Sigma` | ✅ yes | resamples $\Sigma$, not $\Lambda$ |
 | `getLoadings`, `rotate_loadings` | ❌ no | $\Lambda$ identity; warn |
 | `extract_ordination`, `getLV` | ❌ no | factor scores; warn |

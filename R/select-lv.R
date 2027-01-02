@@ -300,7 +300,9 @@
 #'   `"aicc"`, or `"bic_sites"`. The last option uses the number of units
 #'   with observed responses in the BIC penalty. The sweep minimizes the
 #'   criterion among converged fits with an available score and no
-#'   confirmed non-positive-definite Hessian.
+#'   confirmed non-positive-definite Hessian. A Hessian that is
+#'   indefinite only within numerical precision is not confirmed
+#'   non-positive-definite.
 #'   With `ranks`, explicitly choose `"aic"`, `"bic"` (observed response
 #'   cells), `"bic_sites"` (observed units or supplied site groups for crossed kernels), or `"blocked_cv"` (joint
 #'   held-out log score for Gaussian, one-part lognormal, Poisson,
@@ -392,9 +394,28 @@
 #' failed fits and retains their rows. Criteria appear as `NA` where the
 #' fit or likelihood is unavailable. A nonconverged fit or one with a
 #' confirmed non-positive-definite Hessian can retain computed scores
-#' but is ineligible. If standard errors were disabled, Hessian status
+#' but is ineligible. A Hessian whose smallest eigenvalue is negative
+#' only within numerical precision is not treated as confirmed
+#' non-positive-definite. If standard errors were disabled, Hessian status
 #' is `NA` and eligibility depends on the other checks. The sweep errors
 #' when no fit is eligible or all eligible scores are unavailable.
+#' The warning about excluded fits says when an excluded rank had a lower
+#' score than the selected rank.
+#'
+#' The Hessian flag can be unstable. When a trait-specific standard
+#' deviation is estimated close to zero, the likelihood is nearly flat in
+#' that direction, and rounding, the order of the rows or the computer can
+#' decide the flag. The tolerance above removes some of these changes, not
+#' necessarily all, so the chosen rank, or whether any rank is eligible,
+#' can still change. Check `table$pd_hessian` and `table$converged` before
+#' relying on the choice.
+#'
+#' `pd_hessian = TRUE` does not mean that the standard errors are usable. A
+#' rank shown as `TRUE`, including the selected one, can have TMB's
+#' `pdHess = FALSE` and non-finite standard errors, and `select_lv()` does not
+#' warn about this. Before reporting standard errors or intervals from
+#' `selected_fit`, check `selected_fit$sd_report$pdHess` and that
+#' `sqrt(diag(selected_fit$sd_report$cov.fixed))` is finite.
 #'
 #' With `ranks`, a common grouping column can be inferred from the formula.
 #' Supply `unit` through `...` when the formula does not determine one.
@@ -856,7 +877,10 @@
 #'   \item{table}{A `data.frame` with one row per attempted `d`: `d`,
 #'     `npar`, `logLik`, `aic`, `bic`, `aicc`, `converged` (optimizer
 #'     convergence flag), `pd_hessian`, `seconds`, and `error` (the error
-#'     message when a fit failed, else `NA`). The legacy rank sweep also reports
+#'     message when a fit failed, else `NA`). `pd_hessian` is `TRUE` when
+#'     the Hessian is positive-definite within numerical precision, even if
+#'     the fit's own `pdHess` flag is `FALSE` because a near-zero eigenvalue
+#'     changed sign. The legacy rank sweep also reports
 #'     `logLik_gain` (increase in `logLik` over the best smaller `d` that
 #'     fitted, `Inf` for the smallest `d` that fitted; a negative value means
 #'     the higher rank fitted worse) and `rank_saturated` (`TRUE` only when
@@ -1148,6 +1172,7 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
     ## non-PD Hessian (pdh identically FALSE), never on pdh being merely
     ## unknown; that distinction is also what `failed`'s message names.
     pdh <- if (!is.null(fit_k$sd_report)) isTRUE(fit_k$sd_report$pdHess) else NA
+    pdh <- .select_lv_pd_hessian(fit_k, pdh)
     if (!conv || isFALSE(pdh)) {
       failed <- c(failed, sprintf(
         "d = %d: %s", k,
@@ -1206,6 +1231,8 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   ## Eligible = fit succeeded, optimizer converged, and the Hessian is not
   ## CONFIRMED non-PD. pd_hessian == NA (se = FALSE, so sdreport() never
   ## ran) does not disqualify -- there is simply no evidence either way.
+  ## A TMB pdHess of FALSE is confirmed only when the smallest Hessian
+  ## eigenvalue is negative beyond numerical precision (refs #2187).
   confirmed_non_pd <- !is.na(table$pd_hessian) & !table$pd_hessian
   eligible <- is.na(table$error) & .select_lv_isTRUE_vec(table$converged) &
     !confirmed_non_pd
@@ -1215,15 +1242,20 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
       "i" = .gllvmTMB_cli_escape(paste(failed, collapse = "; "))
     ), class = "gllvmTMB_select_lv_no_eligible_fit")
   }
-  if (length(failed) > 0L) {
-    cli::cli_warn(c(
-      "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
-      stats::setNames(.gllvmTMB_cli_escape(failed), rep("i", length(failed)))
-    ), class = "gllvmTMB_select_lv_some_failed")
-  }
   engines <- vapply(fits, function(f) {
     if (is.null(f)) NA_character_ else .aghq_engine_label(f)
   }, character(1L))
+  if (length(failed) > 0L) {
+    better <- .select_lv_excluded_better(
+      table, eligible, engines, penalised, criterion,
+      if (use_bic_sites) n_sites
+    )
+    cli::cli_warn(c(
+      "{length(failed)} of {d_max} fit(s) were excluded from selection (still shown in the table, criteria NA where unavailable).",
+      if (!is.null(better)) c("!" = better),
+      stats::setNames(.gllvmTMB_cli_escape(failed), rep("i", length(failed)))
+    ), class = "gllvmTMB_select_lv_some_failed")
+  }
   compared <- eligible & (use_bic_sites | !is.na(table[[criterion]] %||% NA_real_))
   .select_lv_check_one_method(fits[compared], engines[compared], penalised[compared],
                               use_bic_sites)
@@ -1268,9 +1300,93 @@ select_lv <- function(formula, data, ..., d_max, criterion = c("bic", "aic", "ai
   )
 }
 
+## The sentence for the "excluded from selection" warning when an excluded rank
+## has a lower score than the rank the sweep selects, else NULL. Only scores
+## that are comparable with the selected one count: same integration method,
+## same penalty status and, for `bic_sites`, the same number of units.
+.select_lv_excluded_better <- function(table, eligible, engines, penalised,
+                                       criterion, n_sites = NULL) {
+  score <- if (is.null(n_sites)) {
+    table[[criterion]]
+  } else {
+    -2 * table$logLik + table$npar * log(n_sites)
+  }
+  scored <- which(eligible & !is.na(score))
+  if (length(scored) == 0L || length(unique(engines[as.character(table$d[scored])])) != 1L) {
+    return(NULL)
+  }
+  best <- scored[which.min(score[scored])]
+  rank_engine <- unname(engines[as.character(table$d)])
+  comparable <- rank_engine == rank_engine[best] & penalised == penalised[best]
+  if (!is.null(n_sites)) comparable <- comparable & n_sites == n_sites[best]
+  better <- which(!eligible & comparable & score < score[best])
+  if (length(better) == 0L) {
+    return(NULL)
+  }
+  label <- switch(criterion, aic = "AIC", bic = "BIC", aicc = "AICc",
+                  bic_sites = "BIC_sites", criterion)
+  sprintf(
+    "Excluded d = %s scored better (lower %s) than the selected d = %d.",
+    paste(table$d[better], collapse = ", "), label, table$d[best]
+  )
+}
+
 ## `x$converged`/`x$pd_hessian` may contain NA (fit errored before either was
 ## known); treat NA as "not eligible" rather than propagating NA through `&`.
 .select_lv_isTRUE_vec <- function(x) !is.na(x) & x
+
+## Fixed-parameter Hessian used by sdreport(): the loading-ridge curvature
+## when that penalty is active, otherwise TMB's finite-difference Hessian.
+.select_lv_fixed_hessian <- function(fit) {
+  obj <- fit$tmb_obj
+  par <- fit$opt$par
+  if (is.null(obj) || is.null(par) || is.null(obj$fn) || is.null(obj$gr)) {
+    return(NULL)
+  }
+  ridge_tau <- fit$aghq$ridge_tau %||% Inf
+  tryCatch({
+    H <- .gllvmTMB_loading_ridge_hessian(obj, par, ridge_tau)
+    if (is.null(H)) {
+      H <- if (length(obj$env$random) == 0L && is.function(obj$he)) {
+        obj$he(par)
+      } else {
+        stats::optimHess(par, obj$fn, obj$gr)
+      }
+    }
+    H <- as.matrix(H)
+    if (!is.matrix(H) || nrow(H) != ncol(H) || any(!is.finite(H))) {
+      return(NULL)
+    }
+    H
+  }, error = function(e) NULL)
+}
+
+## TMB sets pdHess from chol(Hessian). At a near-zero trait variance the
+## smallest eigenvalue can sit near 1e-11, so the sign -- and therefore
+## select_lv() eligibility -- can change with row order even when the
+## log-likelihood does not. Keep TMB's TRUE/NA. When TMB reports FALSE,
+## treat the Hessian as positive-definite for selection only when the
+## smallest eigenvalue of the symmetrised Hessian is negative by no more
+## than the same cutoff used for unpenalised curvature checks. If the
+## Hessian cannot be recomputed, keep TMB's FALSE.
+.select_lv_pd_hessian <- function(fit, pdh) {
+  if (!isFALSE(pdh)) {
+    return(pdh)
+  }
+  H <- .select_lv_fixed_hessian(fit)
+  if (is.null(H)) {
+    return(FALSE)
+  }
+  ev <- tryCatch(
+    eigen((H + t(H)) / 2, symmetric = TRUE, only.values = TRUE)$values,
+    error = function(e) NULL
+  )
+  if (is.null(ev) || any(!is.finite(ev))) {
+    return(FALSE)
+  }
+  cutoff <- sqrt(.Machine$double.eps) * max(1, max(abs(ev)))
+  isTRUE(min(ev) >= -cutoff)
+}
 
 ## For each converged row, compare logLik to the best logLik among strictly
 ## smaller d values. Ties within sqrt(eps) scaling, in either direction, flag

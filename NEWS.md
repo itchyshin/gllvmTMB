@@ -1,5 +1,7 @@
 # gllvmTMB (development version)
 
+* **Changed rank choice:** `select_lv()` no longer drops a rank when TMB reports `pdHess = FALSE` only because the smallest Hessian eigenvalue is negative within numerical precision. Before, the order of the rows alone could change the chosen rank or leave no eligible rank. The Hessian flag can still be unstable when a trait-specific standard deviation is close to zero, so check `table$pd_hessian` before relying on the choice. A rank shown with `pd_hessian = TRUE`, including the selected one, can still have non-finite standard errors, and `select_lv()` does not warn about this, so check `selected_fit$sd_report$pdHess` and the standard errors before reporting them. The warning about excluded fits now also says when an excluded rank scored better than the selected one (refs #2187).
+
 * **`engine = "julia"` now fits several Gamma traits without covariates.** These fits were refused. With GLLVModels.jl PR 2004 or later, each trait gets its own shape, as with `engine = "tmb"`. If you had set `options(gllvmTMB.julia_gamma_shared_shape = TRUE)`, these fits now also estimate one shape per trait, so estimates and log-likelihoods differ from before. Several Gamma traits with latent-score `X_lv` are still refused, because that route fits one shared shape, and so is a fit from an older GLLVModels.jl (refs #1477).
 * COM-Poisson blocked rank selection now checks its internal inputs and fit objects, and its errors say what to do next. A unit column holding `NaN` now stops with an error; it used to become a group called "NaN".
 

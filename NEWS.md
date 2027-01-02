@@ -1,6 +1,14 @@
 # gllvmTMB (development version)
 
 * **New option, off by default:** `gllvmTMBcontrol(newton_polish = TRUE)` polishes, with up to five Newton steps, a fit with both a between-unit and a within-unit term that stops clearly short of its optimum. It acts only when the scaled gradient is above 0.05 and the predicted gain is above 0.001 log-likelihood units, and holds collapsed standard deviations fixed. Without it, fits are unchanged. In the case that prompted it, a Gaussian fit with a response on a large scale stopped 0.01 log-likelihood units short while reporting convergence (refs #872).
+* New `extract_fourthcorner()` shows how a measured species trait changes the
+  response to an environmental variable. It returns the interaction
+  coefficients, the slope each species gets from them and, with `level =`,
+  approximate Wald intervals. It reads an existing fit, so current results do
+  not change. Scope: numeric interactions in long-format fits from the TMB
+  engine; factor contrasts are not expanded, the slopes leave out main
+  effects, and the coverage of the Wald intervals has not been checked
+  (refs #1245).
 * **Changed results:** a fit with an intercept-only spatial field whose practical range (`sqrt(8) / kappa`) is below 2% of the coordinate-domain diameter (below 0.02 coordinate units if the mesh coordinates are missing), or whose kappa is not finite and positive, now has `convergence_status = "boundary"` and is no longer reported as converged, so `logLik()` and `AIC()` warn. `check_gllvmTMB()` adds a `spatial_range_collapse` row for every intercept-only spatial fit. Estimates are unchanged. Spatial terms with random slopes (`1 + x | coords`) are not screened (refs #1933). `anova()` no longer gives a chi-square p-value for released fixed-effect zeros when either fit is flagged this way (its `test` column reads `"refused"`).
 
 * **Changed results:** `VP()` and `extract_proportions()` now count intercept-only spatial fields (`spatial_rr` / `spatial_diag`, `shared_spatial` / `unique_spatial`) and temporal states (`temporal_rr` / `temporal_diag`, `shared_temporal` / `unique_temporal`), so the residual and other shares of such fits are smaller than before. A spatial field is left out, with the omitted-component warning, when its fitted range `sqrt(8) / kappa` is below 2% of the coordinate diameter or below the mesh spacing (median edge length), because the range-to-variance conversion does not hold there. `plot(type = "variance")` and the proportion confidence intervals include the new components. `extract_proportions(include_vp_components = TRUE)` also adds the `(1 | group)`, `propto` and multi-kernel columns (refs #1728).

@@ -341,9 +341,13 @@
 #'   giving the same MLE as the sparse path but at `O(n^2)` memory and
 #'   `O(n^3)` Cholesky cost. Use only when you have a Cphy in hand and
 #'   no Newick tree (e.g. comparing against `nlme::corPagel`).
-#' @param known_V Optional list of block-diagonal sampling-error matrices
-#'   `V_t`. Used by the `equalto()` two-stage workflow when sampling-error
-#'   matrices are available from a prior stage of estimation. Not supported by
+#' @param known_V Optional square sampling-error covariance matrix, one row and
+#'   column per stacked observation. Usually omitted when `meta_V(V = V)` appears
+#'   in the formula (the matrix is taken from the formula environment). May be
+#'   passed explicitly; an explicit `known_V` is the matrix used, with a warning
+#'   if `V` in `meta_V()` evaluates to a different one. Used by the `equalto()`
+#'   engine path when sampling-error matrices are available from a prior stage.
+#'   Not supported by
 #'   `engine = "julia"`, which aborts (class `gllvmTMB_julia_unsupported_arg`).
 #' @param known_sigma_eps Optional known observation-error standard deviation.
 #'   Supply one finite nonnegative number when the same error standard deviation
@@ -1383,6 +1387,14 @@ gllvmTMB <- function(
         rewrite, family, family_long
       )
     }
+    ## Wide input only needs `V` early for the exact-copy check below; an
+    ## explicit `known_V` is passed on and checked in the long-format recursion.
+    if (is.null(known_V)) {
+      known_V <- .gllvmTMB_resolve_known_V(
+        rewrite$formula_long,
+        envir = environment(formula)
+      )
+    }
     rewrite$data_long <- .traits_ordinal_codes(rewrite, data, family)
     attr(
       rewrite$data_long,
@@ -1608,6 +1620,14 @@ gllvmTMB <- function(
     )
     return(fit)
   }
+
+  ## `meta_V(V = V)` supplies `known_V` when the caller did not. Resolved before
+  ## the exact-copy check so that both spellings are checked alike.
+  known_V <- .gllvmTMB_resolve_known_V(
+    formula,
+    known_V = known_V,
+    envir = environment(formula)
+  )
 
   ## Rows that are exact copies of another row are fitted, with one warning for
   ## the whole fit (in place of the refusals of #1907 and #1951).

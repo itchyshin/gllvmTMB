@@ -52,6 +52,8 @@ navbar:
         href: articles/current-limits.html
       - text: Function map and cheat sheet
         href: articles/function-map-cheatsheet.html
+      - text: R and Julia function map
+        href: articles/r-julia-api-map.html
     general_guides:
       text: General model guides
       menu:
@@ -158,6 +160,7 @@ articles:
     - gllvmTMB
     - articles/current-limits
     - articles/function-map-cheatsheet
+    - articles/r-julia-api-map
 
   - title: General model guides
     desc: >
@@ -446,6 +449,7 @@ reference:
     - gllvmTMB_check_consistency
     - compare_dep_vs_two_psi
     - compare_indep_vs_two_psi
+    - calibrated_confset
     - profile_targets
     - tmbprofile_wrapper
 

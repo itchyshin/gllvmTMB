@@ -507,7 +507,8 @@ extract_Sigma_table <- function(
 #'   bridge fit, or a data frame returned by [extract_Sigma_table()].
 #' @param truth Square numeric covariance or correlation matrix. Row and column
 #'   names should match the trait names in `x`; unnamed matrices are accepted
-#'   only when their dimension matches the traits in `x`.
+#'   only when their dimension matches the traits in `x` and the `i` and `j`
+#'   columns give a complete, consistent mapping from indices to trait names.
 #' @param level,part,measure,entries,link_residual Passed to
 #'   [extract_Sigma_table()] when `x` is a fitted model.
 #'
@@ -594,18 +595,34 @@ compare_Sigma_table <- function(
 
   truth_traits <- rownames(truth_mat)
   if (is.null(truth_traits) || is.null(colnames(truth_mat))) {
-    row_traits <- unique(c(
-      as.character(rows$trait_i),
-      as.character(rows$trait_j)
-    ))
-    if (length(row_traits) != nrow(truth_mat)) {
+    if (!is.numeric(rows[["i"]]) || !is.numeric(rows[["j"]])) {
+      cli::cli_abort(
+        "For unnamed {.arg truth}, {.arg x} must contain numeric index columns {.field i} and {.field j}."
+      )
+    }
+    indices <- c(rows$i, rows$j)
+    positions <- seq_len(nrow(truth_mat))
+    if (!setequal(indices, positions)) {
       cli::cli_abort(c(
         "{.arg truth} must have dimnames or the same number of traits as {.arg x}.",
-        "i" = "Rows in {.arg x} contain {length(row_traits)} trait names; {.arg truth} has {nrow(truth_mat)} rows."
+        "i" = "Together, {.field i} and {.field j} must cover exactly the indices 1 through {nrow(truth_mat)}."
       ))
     }
-    truth_traits <- row_traits
-    rownames(truth_mat) <- colnames(truth_mat) <- truth_traits
+
+    # A triangular table may contain a trait on only one side of a pair.
+    traits <- c(as.character(rows$trait_i), as.character(rows$trait_j))
+    truth_traits <- traits[match(positions, indices)]
+    if (
+      anyNA(traits) || any(!nzchar(traits)) ||
+        anyDuplicated(truth_traits) > 0L ||
+        any(traits != truth_traits[indices])
+    ) {
+      cli::cli_abort(
+        "For unnamed {.arg truth}, indices and non-empty trait names in {.arg x} must have a consistent one-to-one mapping."
+      )
+    }
+    rownames(truth_mat) <- rownames(truth_mat) %||% truth_traits
+    colnames(truth_mat) <- colnames(truth_mat) %||% truth_traits
   }
   if (!identical(rownames(truth_mat), colnames(truth_mat))) {
     cli::cli_abort("{.arg truth} row names and column names must match.")

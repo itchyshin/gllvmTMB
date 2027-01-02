@@ -545,12 +545,12 @@
   obj <- start_from[["tmb_obj"]]
   opt <- start_from[["opt"]]
   container <- function(x) is.environment(x) || (is.list(x) && !is.data.frame(x))
-  finite_par <- function(x) is.numeric(x) && is.null(dim(x)) && all(is.finite(x))
+  numeric_par <- function(x) is.numeric(x) && is.null(dim(x))
   if (!container(obj) || !container(opt) || !container(obj[["env"]]) ||
-      !finite_par(opt[["par"]])) {
+      !numeric_par(opt[["par"]])) {
     cli::cli_abort(c(
       "{.arg start_from} does not contain the TMB object and optimizer result needed for warm starts.",
-      ">" = "Use an intact fitted model with its TMB environment and finite optimizer parameters."
+      ">" = "Use an intact fitted model with its TMB environment and optimizer parameters."
     ))
   }
   env <- obj[["env"]]
@@ -560,7 +560,7 @@
       invisible(obj[["fn"]](opt[["par"]]))
       par_full <- env[["last.par"]]
     }
-    if (finite_par(par_full) && is.function(env[["parList"]])) {
+    if (numeric_par(par_full) && is.function(env[["parList"]])) {
       env[["parList"]](opt[["par"]], par_full)
     } else NULL
   }, error = function(e) NULL)

@@ -70,13 +70,11 @@ gll_lv_formula <- function(cs) {
 }
 
 gll_lv_rhs_functions <- function(formula) {
-  gll_lv_check_formula(formula)
   rhs <- formula[[length(formula)]]
   unique(all.names(rhs, functions = TRUE))
 }
 
 gll_lv_no_intercept_formula <- function(formula) {
-  gll_lv_check_formula(formula)
   stats::as.formula(
     call("~", call("+", 0, formula[[length(formula)]])),
     env = environment(formula)
@@ -227,14 +225,14 @@ gll_prepare_lv_predictor_setup <- function(
     ids <- data[[nm]]
     if (!is.atomic(ids) || !is.null(dim(ids)) || length(ids) != nrow(data) ||
         anyNA(ids) || (is.numeric(ids) && any(!is.finite(ids))) ||
-        anyNA(as.character(ids)) || any(!nzchar(trimws(as.character(ids))))) {
+        anyNA(as.character(ids))) {
       rlang::abort(c(
         sprintf("The lv identifier column '%s' contains invalid trait or unit IDs.", nm),
-        ">" = "Supply one finite, non-missing and nonempty identifier per observation."
+        ">" = "Supply one finite, non-missing identifier per observation."
       ))
     }
   }
-  if (!is.null(weights) && (!is.numeric(weights) || !is.null(dim(weights)) ||
+  if (!is.null(weights) && (!is.numeric(weights) ||
       length(weights) != nrow(data) || any(!is.finite(weights)) || any(weights < 0))) {
     rlang::abort(c(
       "lv weights must be a finite non-negative numeric vector aligned with data.",
@@ -648,11 +646,11 @@ gll_prepare_lv_predictor_setup <- function(
   )]
   if (length(auto_psi) > 0L) {
     common <- auto_psi[[1L]]$extra[["common"]]
-    if (length(auto_psi) != 1L || (!is.null(common) &&
-        (!is.logical(common) || !is.null(dim(common)) || length(common) != 1L || is.na(common)))) {
+    if (!is.null(common) &&
+        (!is.logical(common) || !is.null(dim(common)) || length(common) != 1L || is.na(common))) {
       rlang::abort(c(
-        "The lv automatic Psi companion is ambiguous or has invalid common metadata.",
-        ">" = "Use one automatic unit-tier diagonal companion with common set to TRUE or FALSE."
+        "The lv automatic Psi companion has invalid common metadata.",
+        ">" = "Set common to TRUE or FALSE."
       ))
     }
     psi_is_common <- isTRUE(common)

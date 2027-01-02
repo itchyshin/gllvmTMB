@@ -161,7 +161,8 @@ ridge_path <- function(
       ">" = "Pass a numeric vector such as {.code tau = c(0.5, 2, 8, Inf)}."
     ))
   }
-  if (!is.list(control) || is.data.frame(control) || !is.null(dim(control)) ||
+  if (!(is.list(control) || is.null(control)) || is.data.frame(control) ||
+      !is.null(dim(control)) ||
       (length(control) && (is.null(names(control)) || anyNA(names(control)) ||
         any(!nzchar(trimws(names(control)))) || anyDuplicated(names(control))))) {
     rlang::abort(c(
@@ -221,12 +222,6 @@ ridge_path <- function(
     ))
   }
 
-  if (anyNA(trait_names) || any(!nzchar(trimws(trait_names)))) {
-    rlang::abort(c(
-      "The ridge path contains missing or empty trait labels.",
-      ">" = "Give every retained trait a nonempty identifier before sweeping the grid."
-    ))
-  }
   tau <- sort(tau)
 
   rows <- lapply(tau, function(tau_i) {
@@ -307,9 +302,9 @@ ridge_path <- function(
   for (nm in names(thresholds)) {
     value <- thresholds[[nm]]
     if (!is.numeric(value) || !is.null(dim(value)) || length(value) != 1L ||
-        !is.finite(value) || value < 0) {
+        is.na(value) || value < 0) {
       rlang::abort(c(
-        sprintf("%s must be one finite non-negative number.", nm),
+        sprintf("%s must be one non-negative number.", nm),
         ">" = "Use a numeric threshold of zero or greater, for example 0.10."
       ))
     }

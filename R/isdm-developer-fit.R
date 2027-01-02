@@ -8,6 +8,23 @@
 ## -------------------------------------------------------------------------
 
 .isdm_formula <- function(x_names, b_names, d, spatial = FALSE) {
+  if (!.isdm_positive_integer(d)) {
+    .isdm_abort("d must be one positive integer ecological latent rank.",
+                "Choose a finite, positive integer rank within R's integer range.")
+  }
+  if (!.isdm_flag(spatial)) {
+    .isdm_abort("spatial must be one non-missing logical value.",
+                "Set spatial to TRUE or FALSE.")
+  }
+  valid_names <- function(x) {
+    is.character(x) && is.null(dim(x)) && length(x) > 0L && !anyNA(x) &&
+      all(nzchar(trimws(x))) && all(make.names(x) == x)
+  }
+  if (!valid_names(x_names) || !valid_names(b_names) ||
+      anyDuplicated(c(x_names, b_names, "trait", "cell_id", "isdm_gbif", "log_support", "value"))) {
+    .isdm_abort("iSDM formula columns must be distinct syntactic names.",
+                "Use the ecological and bias column names returned by .isdm_developer_data().")
+  }
   spatial_term <- if (isTRUE(spatial)) {
     sprintf("spatial_latent(1 + isdm_gbif | cell_id, d = %d)", d)
   } else {
@@ -41,26 +58,45 @@
 
 .isdm_spatial_eta <- function(eta_ecological, eta_gbif_field, isdm_gbif) {
   n <- length(eta_ecological)
-  if (length(eta_gbif_field) != n || length(isdm_gbif) != n ||
-      any(!is.finite(eta_ecological)) || any(!is.finite(eta_gbif_field)) ||
-      any(!isdm_gbif %in% c(0L, 1L))) {
+  if (!n || !.isdm_numeric_vector(eta_ecological, n) ||
+      !.isdm_numeric_vector(eta_gbif_field, n) || length(isdm_gbif) != n ||
+      !(is.numeric(isdm_gbif) || is.logical(isdm_gbif)) || !is.null(dim(isdm_gbif)) ||
+      anyNA(isdm_gbif) || any(!isdm_gbif %in% c(0L, 1L))) {
     .isdm_abort(
-      "spatial iSDM predictors must be finite and source-gated with binary isdm_gbif."
+      "spatial iSDM predictors must be finite and source-gated with binary isdm_gbif.",
+      "Supply aligned finite numeric vectors and a logical or numeric 0/1 GBIF gate."
     )
   }
-  as.numeric(eta_ecological) + as.numeric(isdm_gbif) * as.numeric(eta_gbif_field)
+  eta <- as.numeric(eta_ecological) + as.numeric(isdm_gbif) * as.numeric(eta_gbif_field)
+  if (any(!is.finite(eta))) {
+    .isdm_abort("The combined spatial iSDM predictor must be finite.",
+                "Rescale the ecological and GBIF fields to avoid overflow.")
+  }
+  eta
 }
 
 .isdm_validate_spatial_mesh <- function(mesh, n_obs) {
-  has_projection <- !is.null(mesh) && !is.null(mesh$A_st) &&
-    (is.matrix(mesh$A_st) || inherits(mesh$A_st, "Matrix"))
-  if (!has_projection) {
-    .isdm_abort("spatial = TRUE requires a gllvmTMB mesh with an A_st projection.")
+  if (!.isdm_positive_integer(n_obs)) {
+    .isdm_abort("n_obs must be one positive integer observation count.",
+                "Pass the number of rows in the prepared observation table.")
   }
-  if (nrow(mesh$A_st) != n_obs) {
+  projection <- if ((is.list(mesh) && !anyDuplicated(names(mesh))) || is.environment(mesh)) {
+    mesh[["A_st"]]
+  } else NULL
+  if (is.null(projection) || !(is.matrix(projection) || inherits(projection, "Matrix"))) {
+    .isdm_abort("spatial = TRUE requires a gllvmTMB mesh with an A_st projection.",
+                "Build a mesh containing an exact A_st matrix for the prepared observations.")
+  }
+  if (nrow(projection) != n_obs) {
     .isdm_abort(
-      "spatial iSDM mesh$A_st must have one projection row per prepared observation."
+      "spatial iSDM mesh$A_st must have one projection row per prepared observation.",
+      "Rebuild the projection using the prepared rows in their original order."
     )
+  }
+  if (!ncol(projection) || !(is.numeric(projection) || inherits(projection, "dMatrix")) ||
+      anyNA(projection) || any(is.infinite(projection))) {
+    .isdm_abort("spatial iSDM mesh$A_st must be a finite numeric projection with at least one column.",
+                "Supply a finite numeric dense or sparse observation-to-mesh projection.")
   }
   invisible(TRUE)
 }
@@ -97,26 +133,31 @@
 .gll_isdm_fit <- function(rows, X, B, d = 1L, control = gllvmTMBcontrol(),
                           silent = TRUE, mesh = NULL, spatial = FALSE,
                           .internal_continuation = TRUE) {
-  if (!is.numeric(d) || length(d) != 1L || !is.finite(d) || d < 1L ||
-      d != as.integer(d)) {
-    .isdm_abort("d must be one positive integer ecological latent rank.")
+  if (!.isdm_positive_integer(d)) {
+    .isdm_abort("d must be one positive integer ecological latent rank.",
+                "Choose a finite, positive integer rank within R's integer range.")
   }
-  if (!identical(control$aghq, FALSE)) {
+  if (!is.list(control) || anyDuplicated(names(control)) ||
+      !identical(control[["aghq"]], FALSE)) {
     .isdm_abort(
       "the private iSDM route currently uses the Laplace objective only; AGHQ is not admitted."
     )
   }
-  if (!is.logical(.internal_continuation) ||
-      length(.internal_continuation) != 1L ||
-      is.na(.internal_continuation)) {
-    .isdm_abort(".internal_continuation must be one non-missing logical value.")
+  if (!.isdm_flag(.internal_continuation)) {
+    .isdm_abort(".internal_continuation must be one non-missing logical value.",
+                "Set .internal_continuation to TRUE or FALSE.")
+  }
+  if (!.isdm_flag(silent)) {
+    .isdm_abort("silent must be one non-missing logical value.",
+                "Set silent to TRUE or FALSE.")
+  }
+  if (!.isdm_flag(spatial)) {
+    .isdm_abort("spatial must be one non-missing logical value.",
+                "Set spatial to TRUE or FALSE.")
   }
   control$.internal_continuation <- .internal_continuation
   prepared <- .isdm_developer_data(rows = rows, X = X, B = B)
   dat <- prepared$data
-  if (!is.logical(spatial) || length(spatial) != 1L || is.na(spatial)) {
-    .isdm_abort("spatial must be one non-missing logical value.")
-  }
   if (isTRUE(spatial)) .isdm_validate_spatial_mesh(mesh, nrow(dat))
   formula <- .isdm_formula(
     prepared$x_names, prepared$b_names, as.integer(d), spatial = spatial

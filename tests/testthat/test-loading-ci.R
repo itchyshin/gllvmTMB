@@ -267,7 +267,10 @@ test_that("varimax_threshold uses the all-axis total-variance denominator", {
     convention = "varimax_threshold",
     threshold = 0.3
   )
-  expected <- matrix(c(0, NA, NA, 0), nrow = 2L, byrow = TRUE)
+  ## The varimax order would leave trait 1 with no estimated loading, so the
+  ## columns come back as f2, f1 (#1585).
+  expect_identical(colnames(out$constraint), c("f2", "f1"))
+  expected <- matrix(c(NA, 0, 0, NA), nrow = 2L, byrow = TRUE)
   dimnames(expected) <- dimnames(out$constraint)
   expect_equal(out$constraint, expected)
   expect_equal(out$n_pins, 2L)
@@ -291,7 +294,10 @@ test_that("wald_retention applies the exact joint-delta salience mask", {
     threshold = 0.3,
     retention_prob = 0.9
   )
-  expected <- matrix(c(0, NA, NA, 0), nrow = 2L, byrow = TRUE)
+  ## The varimax order would leave trait 1 with no estimated loading, so the
+  ## columns come back as f2, f1 (#1585).
+  expect_identical(colnames(out$constraint), c("f2", "f1"))
+  expected <- matrix(c(NA, 0, 0, NA), nrow = 2L, byrow = TRUE)
   dimnames(expected) <- dimnames(out$constraint)
   expect_equal(out$constraint, expected)
   expect_equal(out$n_pins, 2L)

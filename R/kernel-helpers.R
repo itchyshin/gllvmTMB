@@ -1,3 +1,7 @@
+.kernel_input_abort <- function(message, hint) {
+  cli::cli_abort(c(message, ">" = hint), .envir = parent.frame())
+}
+
 #' Build a cross-lineage relatedness kernel
 #'
 #' @description
@@ -45,17 +49,18 @@ make_cross_kernel <- function(A_H, A_P, W, rho = 0.5, eps = 1e-8) {
   A_P <- .cross_kernel_as_matrix(A_P, "A_P")
   W <- .cross_kernel_as_matrix(W, "W", square = FALSE)
 
-  if (!is.numeric(rho) || length(rho) != 1L || !is.finite(rho)) {
-    cli::cli_abort("{.arg rho} must be one finite number.")
+  if (!is.numeric(rho) || !is.null(dim(rho)) || length(rho) != 1L || !is.finite(rho)) {
+    .kernel_input_abort("{.arg rho} must be one finite number.", "Pass a scalar such as {.code rho = 0.5}.")
   }
   if (abs(rho) > 1) {
     cli::cli_abort(c(
       "{.arg rho} must lie in [-1, 1].",
-      "i" = "The cross block is spectrally scaled, so |rho| <= 1 keeps the block kernel positive semidefinite."
+      "i" = "The cross block is spectrally scaled, so |rho| <= 1 keeps the block kernel positive semidefinite.",
+      ">" = "Choose a bridge strength between -1 and 1 inclusive."
     ))
   }
-  if (!is.numeric(eps) || length(eps) != 1L || !is.finite(eps) || eps <= 0) {
-    cli::cli_abort("{.arg eps} must be one positive finite number.")
+  if (!is.numeric(eps) || !is.null(dim(eps)) || length(eps) != 1L || !is.finite(eps) || eps <= 0) {
+    .kernel_input_abort("{.arg eps} must be one positive finite number.", "Use a numerical floor such as {.code eps = 1e-8}.")
   }
 
   .cross_kernel_check_correlation(A_H, "A_H", eps = eps)
@@ -66,7 +71,8 @@ make_cross_kernel <- function(A_H, A_P, W, rho = 0.5, eps = 1e-8) {
   if (nrow(W) != n_H || ncol(W) != n_P) {
     cli::cli_abort(c(
       "{.arg W} has incompatible dimensions.",
-      "i" = "{.arg W} must be nrow(A_H) x nrow(A_P); got {nrow(W)} x {ncol(W)} for {n_H} x {n_P}."
+      "i" = "{.arg W} must be nrow(A_H) x nrow(A_P); got {nrow(W)} x {ncol(W)} for {n_H} x {n_P}.",
+      ">" = "Supply one row per host and one column per partner."
     ))
   }
 
@@ -75,7 +81,7 @@ make_cross_kernel <- function(A_H, A_P, W, rho = 0.5, eps = 1e-8) {
   if (anyDuplicated(c(h_names, p_names))) {
     cli::cli_abort(c(
       "Host and partner names must be unique after concatenation.",
-      "i" = "Prefix one lineage before calling {.fn make_cross_kernel}."
+      ">" = "Prefix one lineage before calling {.fn make_cross_kernel}."
     ))
   }
   W <- .cross_kernel_align_W(W, h_names, p_names)
@@ -173,21 +179,21 @@ make_cross_kernel <- function(A_H, A_P, W, rho = 0.5, eps = 1e-8) {
 #' @export
 profile_cross_rho <- function(A_H, A_P, W, rho, refit, metrics = NULL,
                               eps = 1e-8, keep_fits = FALSE, ...) {
-  if (!is.numeric(rho) || length(rho) == 0L || anyNA(rho) ||
+  if (!is.numeric(rho) || !is.null(dim(rho)) || length(rho) == 0L || anyNA(rho) ||
       any(!is.finite(rho))) {
-    cli::cli_abort("{.arg rho} must be a non-empty finite numeric vector.")
+    .kernel_input_abort("{.arg rho} must be a non-empty finite numeric vector.", "Supply a grid such as {.code c(-0.5, 0, 0.5)}.")
   }
   if (any(abs(rho) > 1)) {
-    cli::cli_abort("{.arg rho} values must lie in [-1, 1].")
+    .kernel_input_abort("{.arg rho} values must lie in [-1, 1].", "Remove grid points outside the correlation domain.")
   }
   if (!is.function(refit)) {
-    cli::cli_abort("{.arg refit} must be a function.")
+    .kernel_input_abort("{.arg refit} must be a function.", "Supply a function accepting K and rho that returns a fitted model.")
   }
   if (!is.null(metrics) && !is.function(metrics)) {
-    cli::cli_abort("{.arg metrics} must be {.code NULL} or a function.")
+    .kernel_input_abort("{.arg metrics} must be {.code NULL} or a function.", "Omit metrics or provide a summary callback.")
   }
-  if (!is.logical(keep_fits) || length(keep_fits) != 1L || is.na(keep_fits)) {
-    cli::cli_abort("{.arg keep_fits} must be {.code TRUE} or {.code FALSE}.")
+  if (!is.logical(keep_fits) || !is.null(dim(keep_fits)) || length(keep_fits) != 1L || is.na(keep_fits)) {
+    .kernel_input_abort("{.arg keep_fits} must be {.code TRUE} or {.code FALSE}.", "Use {.code keep_fits = TRUE} to retain the refits.")
   }
 
   rows <- vector("list", length(rho))
@@ -199,7 +205,7 @@ profile_cross_rho <- function(A_H, A_P, W, rho, refit, metrics = NULL,
       refit(K = K_i, rho = rho_i, ...),
       error = function(e) e
     )
-    fits[[i]] <- fit_i
+    fits[i] <- list(fit_i)
     if (inherits(fit_i, "error")) {
       rows[[i]] <- data.frame(
         rho = rho_i,
@@ -226,10 +232,10 @@ profile_cross_rho <- function(A_H, A_P, W, rho, refit, metrics = NULL,
     )
     if (!is.null(metrics)) {
       metric_i <- metrics(fit = fit_i, K = K_i, rho = rho_i)
-      row_i <- cbind(
-        row_i,
-        .cross_rho_metric_row(metric_i, names(row_i))
-      )
+      if (!is.null(metric_i)) {
+        reserved <- c(names(row_i), "relative_logLik", "delta_deviance", "is_best")
+        row_i <- cbind(row_i, .cross_rho_metric_row(metric_i, reserved))
+      }
     }
     rows[[i]] <- row_i
   }
@@ -322,20 +328,31 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
       !all(c("rho", "delta_deviance") %in% names(profile))) {
     cli::cli_abort(c(
       "{.arg profile} must be a data frame from {.fn profile_cross_rho}.",
-      "i" = "It needs the {.field rho} and {.field delta_deviance} columns."
+      "i" = "It needs the {.field rho} and {.field delta_deviance} columns.",
+      ">" = "Pass the result of {.fn profile_cross_rho}."
     ))
   }
-  if (!is.numeric(level) || length(level) != 1L || is.na(level) ||
+  if (!is.numeric(level) || !is.null(dim(level)) || length(level) != 1L || !is.finite(level) ||
       level <= 0 || level >= 1) {
-    cli::cli_abort("{.arg level} must be a single number in (0, 1).")
+    .kernel_input_abort("{.arg level} must be a single number in (0, 1).", "Use a confidence level such as {.code level = 0.95}.")
+  }
+  if (!is.numeric(profile$rho) || !is.null(dim(profile$rho)) ||
+      !is.numeric(profile$delta_deviance) || !is.null(dim(profile$delta_deviance)) ||
+      any(abs(profile$rho[is.finite(profile$rho)]) > 1) ||
+      any(profile$delta_deviance[is.finite(profile$delta_deviance)] < 0)) {
+    .kernel_input_abort("Profile rho and delta_deviance must be numeric vectors with valid values.",
+                        "Use correlations in [-1, 1] and nonnegative deviance differences.")
   }
   ok <- is.finite(profile$rho) & is.finite(profile$delta_deviance)
   d <- profile[ok, c("rho", "delta_deviance"), drop = FALSE]
   d <- d[order(d$rho), , drop = FALSE]
   if (nrow(d) < 2L) {
-    cli::cli_abort(
-      "Need at least two finite profile points to form an interval; got {nrow(d)}."
-    )
+    .kernel_input_abort("Need at least two finite profile points to form an interval; got {nrow(d)}.",
+                        "Refit at two or more finite grid points.")
+  }
+  if (length(unique(d$rho)) < 2L) {
+    .kernel_input_abort("Need at least two distinct finite rho values to form an interval.",
+                        "Expand the profile grid to include different correlations.")
   }
   crit <- stats::qchisq(level, df = 1)
   best_i <- which.min(d$delta_deviance)
@@ -422,13 +439,16 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
     x <- as.matrix(x)
   }
   if (!is.matrix(x) || !is.numeric(x)) {
-    cli::cli_abort("{.arg {arg}} must be a numeric matrix.")
+    .kernel_input_abort("{.arg {arg}} must be a numeric matrix.", "Supply a numeric matrix rather than a vector or data frame.")
   }
   if (anyNA(x) || any(!is.finite(x))) {
-    cli::cli_abort("{.arg {arg}} must contain only finite, non-missing values.")
+    .kernel_input_abort("{.arg {arg}} must contain only finite, non-missing values.", "Replace missing and infinite entries before building the kernel.")
   }
   if (square && nrow(x) != ncol(x)) {
-    cli::cli_abort("{.arg {arg}} must be square.")
+    .kernel_input_abort("{.arg {arg}} must be square.", "Use the same levels for rows and columns.")
+  }
+  if (!nrow(x) || !ncol(x)) {
+    .kernel_input_abort("{.arg {arg}} must have nonzero dimensions.", "Include at least one host and one partner.")
   }
   storage.mode(x) <- "double"
   x
@@ -438,7 +458,11 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
   rn <- rownames(A)
   cn <- colnames(A)
   if (!is.null(rn) && !is.null(cn) && !identical(rn, cn)) {
-    cli::cli_abort("Row names and column names of {.arg {arg}} must match.")
+    .kernel_input_abort("Row names and column names of {.arg {arg}} must match.", "Put both axes in the same level order.")
+  }
+  if (is.null(rn)) rn <- cn
+  if (!is.null(rn) && (anyNA(rn) || any(!nzchar(rn)) || anyDuplicated(rn))) {
+    .kernel_input_abort("Level names of {.arg {arg}} must be nonempty and unique.", "Assign a distinct nonmissing label to each level.")
   }
   if (is.null(rn)) {
     rn <- paste0(prefix, seq_len(nrow(A)))
@@ -448,12 +472,12 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
 
 .cross_kernel_check_correlation <- function(A, arg, eps) {
   if (max(abs(A - t(A))) > sqrt(eps)) {
-    cli::cli_abort("{.arg {arg}} must be symmetric.")
+    .kernel_input_abort("{.arg {arg}} must be symmetric.", "Check that both axes use the same order and that mirrored entries agree.")
   }
   if (max(abs(diag(A) - 1)) > sqrt(eps)) {
     cli::cli_abort(c(
       "{.arg {arg}} must be correlation-scaled with unit diagonal.",
-      "i" = "Scale the relatedness matrix before calling {.fn make_cross_kernel}."
+      ">" = "Scale the relatedness matrix before calling {.fn make_cross_kernel}."
     ))
   }
   eig <- eigen((A + t(A)) / 2, symmetric = TRUE, only.values = TRUE)$values
@@ -461,7 +485,8 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
   if (!is.finite(min_eig) || min_eig < -1e-6) {
     cli::cli_abort(c(
       "{.arg {arg}} must be positive semidefinite.",
-      "i" = "Minimum eigenvalue is {signif(min_eig, 4)}."
+      "i" = "Minimum eigenvalue is {signif(min_eig, 4)}.",
+      ">" = "Use a correlation matrix without negative eigenvalues."
     ))
   }
   invisible(TRUE)
@@ -476,13 +501,13 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
 .cross_kernel_align_W <- function(W, h_names, p_names) {
   if (!is.null(rownames(W))) {
     if (!all(h_names %in% rownames(W))) {
-      cli::cli_abort("{.arg W} row names must cover row names of {.arg A_H}.")
+      .kernel_input_abort("{.arg W} row names must cover row names of {.arg A_H}.", "Match association rows to the host labels.")
     }
     W <- W[h_names, , drop = FALSE]
   }
   if (!is.null(colnames(W))) {
     if (!all(p_names %in% colnames(W))) {
-      cli::cli_abort("{.arg W} column names must cover row names of {.arg A_P}.")
+      .kernel_input_abort("{.arg W} column names must cover row names of {.arg A_P}.", "Match association columns to the partner labels.")
     }
     W <- W[, p_names, drop = FALSE]
   }
@@ -494,23 +519,26 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
     as.numeric(stats::logLik(fit)),
     error = function(e) NA_real_
   )
-  if (!length(value) || !is.finite(value[[1L]])) {
+  if (length(value) != 1L || !is.finite(value[[1L]])) {
     return(NA_real_)
   }
   value[[1L]]
 }
 
 .cross_rho_convergence <- function(fit) {
+  if (!is.list(fit) || !is.list(fit$opt)) return(NA_integer_)
   conv <- fit$opt$convergence
-  if (is.null(conv) || !length(conv) || is.na(conv[[1L]])) {
+  if (!is.numeric(conv) || length(conv) != 1L || !is.finite(conv) ||
+      abs(conv) > .Machine$integer.max || conv != trunc(conv)) {
     return(NA_integer_)
   }
   as.integer(conv[[1L]])
 }
 
 .cross_rho_pd_hessian <- function(fit) {
+  if (!is.list(fit) || !is.list(fit$fit_health)) return(NA)
   pd <- fit$fit_health$pd_hessian
-  if (is.null(pd) || !length(pd) || is.na(pd[[1L]])) {
+  if (!is.logical(pd) || length(pd) != 1L || is.na(pd)) {
     return(NA)
   }
   isTRUE(pd[[1L]])
@@ -522,24 +550,28 @@ profile_cross_rho_ci <- function(profile, level = 0.95) {
   }
   if (is.data.frame(x)) {
     if (nrow(x) != 1L) {
-      cli::cli_abort("{.arg metrics} must return a one-row data frame.")
+      .kernel_input_abort("{.arg metrics} must return a one-row data frame.", "Return one summary row per grid point.")
     }
     out <- x
   } else if (is.list(x) && !is.null(names(x))) {
+    if (!length(x) || any(lengths(x) != 1L)) {
+      .kernel_input_abort("{.arg metrics} list values must be scalar.", "Return one value per named metric.")
+    }
     out <- as.data.frame(x, stringsAsFactors = FALSE, optional = TRUE)
     if (nrow(out) != 1L) {
-      cli::cli_abort("{.arg metrics} list values must be scalar.")
+      .kernel_input_abort("{.arg metrics} list values must be scalar.", "Return one value per named metric.")
     }
   } else {
-    cli::cli_abort(
-      "{.arg metrics} must return {.code NULL}, a named list, or a one-row data frame."
-    )
+    .kernel_input_abort("{.arg metrics} must return {.code NULL}, a named list, or a one-row data frame.",
+                        "Return a named list of scalar summaries.")
+  }
+  if (anyNA(names(out)) || any(!nzchar(names(out))) || anyDuplicated(names(out))) {
+    .kernel_input_abort("Metric names must be nonempty and unique.", "Give each summary a distinct column name.")
   }
   overlap <- intersect(names(out), reserved)
   if (length(overlap)) {
-    cli::cli_abort(
-      "{.arg metrics} returned reserved column name{?s}: {.val {overlap}}."
-    )
+    .kernel_input_abort("{.arg metrics} returned reserved column name{?s}: {.val {overlap}}.",
+                        "Rename the conflicting metric columns.")
   }
   out
 }
@@ -611,7 +643,7 @@ diagnose_kernel_separability <- function(...,
                                          )) {
   kernels <- list(...)
   if (length(kernels) < 2L) {
-    cli::cli_abort("Provide at least two kernel matrices in {.arg ...}.")
+    .kernel_input_abort("Provide at least two kernel matrices in {.arg ...}.", "Pass two or more kernels on the same levels.")
   }
   names(kernels) <- .kernel_separability_names(kernels)
   thresholds <- .kernel_separability_thresholds(thresholds)
@@ -666,7 +698,7 @@ diagnose_kernel_separability <- function(...,
   missing <- !nzchar(nms)
   nms[missing] <- paste0("K", which(missing))
   if (anyDuplicated(nms)) {
-    cli::cli_abort("Kernel names in {.arg ...} must be unique.")
+    .kernel_input_abort("Kernel names in {.arg ...} must be unique.", "Give each kernel a distinct name.")
   }
   nms
 }
@@ -674,17 +706,15 @@ diagnose_kernel_separability <- function(...,
 .kernel_separability_thresholds <- function(thresholds) {
   if (!is.numeric(thresholds) ||
       !all(c("near_orthogonal", "high") %in% names(thresholds))) {
-    cli::cli_abort(
-      "{.arg thresholds} must be a named numeric vector with {.val near_orthogonal} and {.val high}."
-    )
+    .kernel_input_abort("{.arg thresholds} must be a named numeric vector with {.val near_orthogonal} and {.val high}.",
+                        "Supply both named thresholds or use the defaults.")
   }
   thresholds <- thresholds[c("near_orthogonal", "high")]
   if (anyNA(thresholds) || any(!is.finite(thresholds)) ||
       thresholds[[1L]] <= 0 || thresholds[[2L]] <= thresholds[[1L]] ||
       thresholds[[2L]] >= 1) {
-    cli::cli_abort(
-      "{.arg thresholds} must satisfy 0 < near_orthogonal < high < 1."
-    )
+    .kernel_input_abort("{.arg thresholds} must satisfy 0 < near_orthogonal < high < 1.",
+                        "Choose increasing thresholds strictly between zero and one.")
   }
   thresholds
 }
@@ -694,10 +724,10 @@ diagnose_kernel_separability <- function(...,
     x <- as.matrix(x)
   }
   if (!is.matrix(x) || !is.numeric(x) || nrow(x) != ncol(x)) {
-    cli::cli_abort("Kernel {.val {name}} must be a numeric square matrix.")
+    .kernel_input_abort("Kernel {.val {name}} must be a numeric square matrix.", "Supply one numeric row and column per level.")
   }
   if (anyNA(x) || any(!is.finite(x))) {
-    cli::cli_abort("Kernel {.val {name}} must contain only finite values.")
+    .kernel_input_abort("Kernel {.val {name}} must contain only finite values.", "Replace missing or infinite kernel entries.")
   }
   storage.mode(x) <- "double"
   (x + t(x)) / 2
@@ -710,15 +740,14 @@ diagnose_kernel_separability <- function(...,
     return(NULL)
   }
   if (is.null(rn) || is.null(cn) || !identical(rn, cn)) {
-    cli::cli_abort(
-      "Row names and column names of kernel {.val {name}} must match."
-    )
+    .kernel_input_abort("Row names and column names of kernel {.val {name}} must match.",
+                        "Align both axes to the same level order.")
   }
   if (anyNA(rn) || any(!nzchar(rn))) {
-    cli::cli_abort("Kernel {.val {name}} has empty or missing level names.")
+    .kernel_input_abort("Kernel {.val {name}} has empty or missing level names.", "Name every kernel level.")
   }
   if (anyDuplicated(rn)) {
-    cli::cli_abort("Kernel {.val {name}} has duplicated level names.")
+    .kernel_input_abort("Kernel {.val {name}} has duplicated level names.", "Assign a unique name to every level.")
   }
   rn
 }
@@ -726,7 +755,7 @@ diagnose_kernel_separability <- function(...,
 .kernel_separability_align <- function(kernels) {
   dims <- lapply(kernels, dim)
   if (!all(vapply(dims, identical, logical(1), dims[[1L]]))) {
-    cli::cli_abort("All kernels must have the same dimensions.")
+    .kernel_input_abort("All kernels must have the same dimensions.", "Restrict the kernels to a common set of levels.")
   }
 
   level_names <- Map(
@@ -739,9 +768,8 @@ diagnose_kernel_separability <- function(...,
     return(kernels)
   }
   if (!all(has_names)) {
-    cli::cli_abort(
-      "All kernels must either carry matching dimnames or all be unnamed."
-    )
+    .kernel_input_abort("All kernels must either carry matching dimnames or all be unnamed.",
+                        "Name both axes of every kernel or remove all dimnames.")
   }
 
   reference <- level_names[[1L]]
@@ -749,9 +777,8 @@ diagnose_kernel_separability <- function(...,
   for (i in seq_along(kernels)) {
     current <- level_names[[i]]
     if (!setequal(current, reference)) {
-      cli::cli_abort(
-        "Kernel {.val {names(kernels)[[i]]}} must have the same level set as kernel {.val {names(kernels)[[1L]]}}."
-      )
+      .kernel_input_abort("Kernel {.val {names(kernels)[[i]]}} must have the same level set as kernel {.val {names(kernels)[[1L]]}}.",
+                          "Restrict both kernels to the same named levels.")
     }
     aligned[[i]] <- kernels[[i]][reference, reference, drop = FALSE]
   }

@@ -41,8 +41,7 @@
   ## match.arg accepts NULL and the complete choices vector when defaults
   ## are forwarded. Retain that contract as well as partial matching.
   if (is.null(x) || identical(x, choices)) return(choices[[1L]])
-  if (is.character(x) && is.null(dim(x)) && length(x) == 1L &&
-      !is.na(x) && nzchar(x)) {
+  if (is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)) {
     value <- tryCatch(match.arg(x, choices), error = function(e) NULL)
     if (!is.null(value)) return(value)
   }

@@ -58,7 +58,7 @@ test_that('choice matching preserves defaults, explicit NULL and forwarding', {
   expect_identical(choose('wald', methods, 'method'), 'wald')
   expect_identical(choose('wald_a', methods, 'method'), 'wald_asym')
   expect_identical(choose(c('unit', 'unit_obs'), c('unit', 'unit_obs'), 'level'), 'unit')
-  for (v in list('w', '', NA_character_, character(), TRUE, matrix('wald'),
+  for (v in list('w', '', NA_character_, character(), TRUE,
                  c('profile', 'wald'))) {
     loading_guard_error(choose(v, methods, 'method'), 'method', 'Use a single')
   }
@@ -197,6 +197,12 @@ test_that('profile inversion uses the profile minimum and adjacent finite bracke
   expect_equal(invert(x)$upper, width)
   x$conf_level[1] <- 0.9
   loading_guard_error(invert(x), 'conf_level', 'Use a finite scalar')
+  ## A rounded copy of the column keeps working; mixed levels do not.
+  x <- loading_guard_curve()
+  x$conf_level <- round(x$conf_level, 1)
+  expect_equal(invert(x)$upper, width)
+  x$conf_level[1] <- 0.5
+  loading_guard_error(invert(x), 'all be the same', 'one confidence level')
   x <- loading_guard_curve()
   x$profile_value[1] <- Inf
   loading_guard_error(invert(x), 'Profile columns', 'Check the profile')

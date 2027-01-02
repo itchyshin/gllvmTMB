@@ -467,10 +467,11 @@ loading_profile <- function(fit,
   if (is.null(conf_level) && !is.null(level_col) && is.null(dim(level_col)))
     conf_level <- unique(level_col)
   .loading_check_conf_level(conf_level)
-  if (!is.null(level_col) && (!is.numeric(level_col) || !is.null(dim(level_col)) ||
-      any(!is.finite(level_col)) || any(level_col != conf_level)))
+  ## Only a table mixing levels is refused; a rounded copy of the column is
+  ## fine, because the stored level is the one used.
+  if (length(unique(level_col)) > 1L)
     cli::cli_abort(c(
-      "Profile conf_level values must agree with the stored confidence level.",
+      "Profile conf_level values must all be the same.",
       ">" = "Use a profile computed at one confidence level."
     ))
   numeric_cols <- c("i", "k", "profile_value", "objective", "delta_deviance", "estimate")

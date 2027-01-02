@@ -757,19 +757,46 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
 }
 
 .gllvm_julia_expected_capability_drifts <- function() {
-  ## No registered drifts remain: the cbind(successes, failures) binomial route
-  ## is now marshalled and parity-tested, so the R and engine capability
-  ## surfaces agree. Keep returning the canonical 0-row frame so the drift
-  ## matcher's `allowed$<col>[m]` lookups stay well-typed.
-  data.frame(
-    family = character(0),
-    capability = character(0),
-    direction = character(0),
-    gate_id = character(0),
-    issue = character(0),
-    validation_row = character(0),
-    reason = character(0),
-    stringsAsFactors = FALSE
+  ## What GLLVModels.jl offers and R still refuses by default (#488), so that a
+  ## new difference stands out as unregistered. A row records a gap; it does not
+  ## say that the route has been checked from R. Remove a row when R admits it.
+  gap <- function(family, capability, gate_id, reason) {
+    data.frame(
+      family = family,
+      capability = capability,
+      direction = "julia_broader_than_r",
+      gate_id = gate_id,
+      issue = "gllvmTMB#488",
+      validation_row = "Julia-bridge point-estimate route (partial evidence)",
+      reason = reason,
+      stringsAsFactors = FALSE
+    )
+  }
+  rbind(
+    gap(
+      c("lognormal", "betabinomial", "zip", "zinb", "zib", "truncated_poisson"),
+      "family",
+      "GJL-GATE-FAMILY",
+      "R has no labels, scale maps or parity tests for this family yet."
+    ),
+    gap(
+      c("nb1", .GLLVM_JULIA_PERTRAIT_ORDINAL_FAMILIES),
+      "fixed_effect_X",
+      "GJL-GATE-X-FAMILY",
+      "Point fits need gllvmTMBcontrol(julia_bridge = TRUE); refused by default."
+    ),
+    gap(
+      "nb1",
+      c("ci_x_wald", "ci_x_profile", "ci_x_bootstrap"),
+      "GJL-GATE-X-CI",
+      "Intervals with fixed-effect X have no parity tests from R yet."
+    ),
+    gap(
+      "gaussian",
+      "missing_response",
+      NA_character_,
+      "Refused on purpose: the engine fixes each intercept at the observed trait mean instead of estimating it jointly."
+    )
   )
 }
 
@@ -970,6 +997,9 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
     return(paste0(
       "single reduced-rank point route; default no-X Julia payload uses ",
       "per-trait grouped dispersion; ",
+      if (identical(family, "gamma")) {
+        "the X_lv route still fits one shared Gamma shape and is refused for several traits; "
+      },
       mask_clause,
       x_clause,
       xlv_clause,
@@ -1001,12 +1031,13 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
   )
 }
 
-# #1334 (historical): GLLVModels.jl previously hard-coded one shared Gamma
-# shape in the no-X bridge route, which differed from engine = "tmb".
-# GLLVModels.jl PR #2004 switched the no-X Gamma bridge route to per-trait
-# shapes, matching engine = "tmb", so .gllvm_julia_check_gamma_shape() is now
-# a no-op. .gllvm_julia_warn_gamma_shared_shape() is retained only for direct
-# legacy callers/tests and is no longer invoked by gllvm_julia_fit().
+# #1334: engine = "tmb" fits one Gamma shape per trait. Since GLLVModels.jl
+# PR #2004 the no-X Julia route does too, but the latent-score `X_lv` route
+# (`fit_gamma_gllvm`) still fits ONE shape shared by every Gamma trait. That is
+# a different model, so multi-trait `X_lv` Gamma is refused unless the caller
+# sets `options(gllvmTMB.julia_gamma_shared_shape = TRUE)`; the fit then warns.
+# An engine older than PR #2004 shares the shape on the no-X route as well;
+# .gllvm_julia_check_gamma_groups() reads that back from the result.
 .gllvm_julia_n_gamma <- function(fam, p) {
   if (length(fam) == 1L) {
     if (identical(fam, "gamma")) as.integer(p) else 0L
@@ -1068,11 +1099,40 @@ gllvm_julia_capabilities <- function(julia_bridge = FALSE) {
   invisible(FALSE)
 }
 
-.gllvm_julia_check_gamma_shape <- function(fam, p, has_x = FALSE) {
-  # GLLVModels.jl PR #2004 fits per-trait Gamma shapes on the no-X route,
-  # matching engine = "tmb", so the old [GJL-GATE-GAMMA-SHAPE] refusal and
-  # shared-shape warning are retired.
-  invisible(FALSE)
+.gllvm_julia_refuse_gamma_shape <- function(fam, p, why) {
+  if (!isTRUE(getOption("gllvmTMB.julia_gamma_shared_shape", FALSE))) {
+    n_gamma <- .gllvm_julia_n_gamma(fam, p)
+    cli::cli_abort(c(
+      "[GJL-GATE-GAMMA-SHAPE] engine = 'julia' cannot fit a per-trait Gamma shape for these {n_gamma} Gamma traits.",
+      "i" = why,
+      ">" = "Use {.code engine = \"tmb\"} for per-trait Gamma shapes.",
+      ">" = "To fit the shared-shape model on purpose, set {.code options(gllvmTMB.julia_gamma_shared_shape = TRUE)}."
+    ), class = c("gllvmTMB_julia_gamma_shape_refused", "gllvmTMB_julia_gate"))
+  }
+  .gllvm_julia_warn_gamma_shared_shape(fam, p)
+}
+
+.gllvm_julia_check_gamma_shape <- function(fam, p, has_x_lv = FALSE) {
+  if (.gllvm_julia_n_gamma(fam, p) <= 1L || !isTRUE(has_x_lv)) {
+    return(invisible(FALSE))
+  }
+  .gllvm_julia_refuse_gamma_shape(
+    fam, p,
+    "With latent-score {.arg X_lv}, the Julia bridge fits one shape shared by every Gamma trait, which is a different model from {.code engine = \"tmb\"}."
+  )
+}
+
+# The no-X Gamma route is per-trait only from GLLVModels.jl PR #2004 on.
+.gllvm_julia_check_gamma_groups <- function(fam, p, res, has_x, has_x_lv) {
+  if (length(fam) != 1L || .gllvm_julia_n_gamma(fam, p) <= 1L ||
+        isTRUE(has_x) || isTRUE(has_x_lv) ||
+        length(unique(res$dispersion_group_id)) == p) {
+    return(invisible(FALSE))
+  }
+  .gllvm_julia_refuse_gamma_shape(
+    fam, p,
+    "The installed GLLVModels.jl returned one shared shape. Update GLLVModels.jl to get one shape per trait."
+  )
 }
 
 # #488: bridge_fit() centres each trait at the mean of its observed cells and
@@ -3174,7 +3234,7 @@ gllvm_julia_fit <- function(
     .gllvm_julia_check_N_dimensions(N, nrow(y), ncol(y))
   }
   has_x <- .gllvm_julia_has_covariates(X)
-  .gllvm_julia_check_gamma_shape(fam, nrow(y), has_x = has_x)
+  .gllvm_julia_check_gamma_shape(fam, nrow(y), has_x_lv = !is.null(X_lv))
   if (!is.null(mask)) {
     mask <- as.matrix(mask)
     if (isTRUE(units_are_rows)) {
@@ -3378,6 +3438,7 @@ gllvm_julia_fit <- function(
   res <- do.call(JuliaCall::julia_call, args)
   res <- .gllvm_julia_normalise_result(res)
   .gllvm_julia_check_fit_finite(res)
+  .gllvm_julia_check_gamma_groups(fam, nrow(y), res, has_x, !is.null(X_lv))
   if (!is.null(X)) {
     x_names <- dimnames(X)[[3L]]
     if (!is.null(res$gamma) && length(res$gamma) == length(x_names)) {

@@ -37,9 +37,9 @@
   sqrt(sum((a - b)^2)) / sqrt(sum(a^2))
 }
 
-.issue_872_oracle_probe <- function(k = 5000) {
+.issue_872_oracle_probe <- function(k = 5000, newton_polish = FALSE) {
   fx <- .issue_872_two_tier_fixture()
-  ctl <- gllvmTMBcontrol(se = FALSE)
+  ctl <- gllvmTMBcontrol(se = FALSE, newton_polish = newton_polish)
   fit_k1 <- suppressMessages(suppressWarnings(
     gllvmTMB(fx$formula, data = fx$data, family = gaussian(),
              silent = TRUE, control = ctl)
@@ -59,6 +59,9 @@
     convergence_k1 = fit_k1$opt$convergence,
     convergence_k = fit_k$opt$convergence,
     nll_gap = obj_reached - obj_oracle,
+    objective_k = obj_reached,
+    par_k = fit_k$opt$par,
+    message_k = fit_k$opt$message,
     rel_par_dist = .issue_872_rel_par_dist(fit_k$opt$par, par_oracle),
     max_grad_oracle = grad_oracle,
     max_grad_reported = fit_k$fit_health$max_gradient

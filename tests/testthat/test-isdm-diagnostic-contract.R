@@ -8,9 +8,13 @@ if (!file.exists(diagnostic_contract_path)) {
     skip("dev/isdm-requalification/diagnostic-rescue is absent from build")
   })
 } else {
+# These scripts read `--file=` to find themselves, so a suite started with
+# `Rscript <runner>.R` would be mistaken for them. Hide it while sourcing.
+commandArgs <- function(...) character()
 source(diagnostic_contract_path, local = TRUE)
 source(file.path(dirname(diagnostic_contract_path), "verify-contract.R"),
        local = TRUE)
+rm(commandArgs)
 
 .diagnostic_test_index <- function() {
   ordinary <- do.call(rbind, lapply(c(150L, 810L), function(n_cells) {

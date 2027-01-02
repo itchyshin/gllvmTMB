@@ -295,7 +295,7 @@ test_that("#1334 multi-trait no-X Gamma is no longer refused by the retired shar
   expect_false(inherits(err_main, "gllvmTMB_julia_gamma_shape_refused"))
 })
 
-test_that("#1334 the retired Gamma shape gate is a no-op across inputs", {
+test_that("#1334 the Gamma shape gate is scoped to the shared-shape X_lv route", {
   gate <- function(...) {
     tryCatch(
       gllvmTMB:::.gllvm_julia_check_gamma_shape(...),
@@ -305,13 +305,47 @@ test_that("#1334 the retired Gamma shape gate is a no-op across inputs", {
   withr::local_options(gllvmTMB.julia_gamma_shared_shape = NULL)
   expect_false(gate("gamma", 3L))
   expect_false(gate(c("gamma", "poisson", "gamma"), 3L))
-  expect_false(gate("gamma", 1L))
-  expect_false(gate("poisson", 5L))
-  expect_false(gate("gamma", 3L, has_x = TRUE))
+  expect_identical(gate("gamma", 3L, has_x_lv = TRUE), "refused")
+  expect_false(gate("gamma", 1L, has_x_lv = TRUE))
+  expect_false(gate("poisson", 5L, has_x_lv = TRUE))
 
   withr::local_options(gllvmTMB.julia_gamma_shared_shape = TRUE)
-  expect_no_warning(res <- gate("gamma", 3L))
-  expect_false(res)
+  expect_warning(
+    res <- gate("gamma", 3L, has_x_lv = TRUE),
+    class = "gllvmTMB_julia_gamma_shared_shape"
+  )
+  expect_true(res)
+})
+
+test_that("#1334 multi-trait X_lv Gamma is refused before Julia is touched", {
+  withr::local_options(gllvmTMB.julia_gamma_shared_shape = NULL)
+  y <- matrix(stats::rgamma(3 * 20, shape = 2, rate = 1), 3, 20)
+  expect_error(
+    gllvm_julia_fit(
+      y,
+      family = Gamma(link = "log"), num.lv = 1L,
+      X_lv = matrix(stats::rnorm(20), ncol = 1, dimnames = list(NULL, "x"))
+    ),
+    class = "gllvmTMB_julia_gamma_shape_refused"
+  )
+})
+
+test_that("#1334 a no-X Gamma result with one shared shape (older engine) is refused", {
+  withr::local_options(gllvmTMB.julia_gamma_shared_shape = NULL)
+  check <- gllvmTMB:::.gllvm_julia_check_gamma_groups
+  old <- list(dispersion_group_id = c(1L, 1L, 1L))
+  new <- list(dispersion_group_id = 1:3)
+  expect_error(
+    check("gamma", 3L, old, FALSE, FALSE),
+    class = "gllvmTMB_julia_gamma_shape_refused"
+  )
+  expect_false(check("gamma", 3L, new, FALSE, FALSE))
+  expect_false(check("gamma", 3L, old, TRUE, FALSE))
+  withr::local_options(gllvmTMB.julia_gamma_shared_shape = TRUE)
+  expect_warning(
+    check("gamma", 3L, old, FALSE, FALSE),
+    class = "gllvmTMB_julia_gamma_shared_shape"
+  )
 })
 
 # --- live Julia (skips cleanly without JuliaCall + GLLVModels.jl) -----------

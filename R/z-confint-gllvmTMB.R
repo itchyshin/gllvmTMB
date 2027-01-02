@@ -31,7 +31,33 @@
 ##                                                   method = "bootstrap"
 ##                                                   aborts (#2073).
 
-.confint_warn_unbounded <- function(out) {
+## Why a profile limit is `NA`, one bullet per reason. `status` has one row per
+## interval and columns `lower` and `upper` holding the `.profile_bounds()`
+## status of each side; `missing_low` / `missing_high` mark the `NA` limits.
+.confint_profile_na_reasons <- function(terms, status, missing_low, missing_high) {
+  reason_of <- function(x) {
+    x[is.na(x) | !x %in% c("asymptotic", "below_fit", "truncated")] <- "failed"
+    x
+  }
+  reason <- c(reason_of(status$lower)[missing_low], reason_of(status$upper)[missing_high])
+  term <- c(terms[missing_low], terms[missing_high])
+  text <- c(
+    asymptotic = "the profile likelihood is flat on that side. The data do not bound the parameter in that direction, so there is no limit to report.",
+    below_fit = "the profile reached a lower objective than the fitted model, so the cutoff measured from the fit has no meaning. Usually the parameter is not identified separately from another one (the likelihood is flat along a ridge), or the fit stopped at a local optimum.",
+    truncated = "the search stopped while the profile was still below the cutoff.",
+    failed = "the profile could not be computed."
+  )
+  out <- character(0)
+  for (r in intersect(names(text), reason)) {
+    who <- unique(term[reason == r])
+    ## Braces in a term name must not be read as cli markup later on.
+    who <- gsub("}", "}}", gsub("{", "{{", who, fixed = TRUE), fixed = TRUE)
+    out <- c(out, paste0(paste0("\"", who, "\"", collapse = ", "), ": ", text[[r]]))
+  }
+  stats::setNames(out, rep("i", length(out)))
+}
+
+.confint_warn_unbounded <- function(out, profile_status = NULL) {
   if (is.null(out) || (!is.matrix(out) && !is.data.frame(out))) {
     return(out)
   }
@@ -53,6 +79,22 @@
     } else {
       seq_along(low)[unbounded]
     }
+    ## A profile interval knows why each limit is missing: say it, and say
+    ## what a Wald interval does and does not show (refs #1924).
+    if (is.data.frame(profile_status) && nrow(profile_status) == nrow(mat)) {
+      n_missing <- sum(is.na(low)) + sum(is.na(high))
+      reasons <- .confint_profile_na_reasons(
+        if (length(terms) == nrow(mat)) terms else as.character(seq_along(low)),
+        profile_status, is.na(low), is.na(high)
+      )
+      cli::cli_warn(c(
+        "{.fn confint} could not find {n_missing} profile limit{?s} for {cli::qty(length(bad))}term{?s} {.val {bad}}; {cli::qty(n_missing)}{?it is/they are} {.code NA}.",
+        reasons,
+        "!" = "{.code confint(fit, method = \"wald\")} gives limits from the curvature at the estimate only. They can stay finite on a flat or irregular likelihood, so a finite one does not show that the parameter is well determined. For ordinal fixed effects they are {.code NA} where the profile reached a lower objective than the fitted model.",
+        ">" = "Inspect {.fn check_gllvmTMB}. If the model can be simplified, refit and profile again."
+      ), class = "gllvmTMB_confint_unbounded")
+      return(mat)
+    }
     cli::cli_warn(c(
       "{.fn confint} returned unbounded or missing interval limits for {?term/ terms} {.val {bad}}.",
       "i" = "This often reflects an unidentified or boundary parameter, or a profile likelihood that did not bracket the cutoff within the search range.",
@@ -62,14 +104,14 @@
   mat
 }
 
-.confint_finalize_matrix <- function(out, level) {
+.confint_finalize_matrix <- function(out, level, profile_status = NULL) {
   mat <- as.matrix(out)
   rownames(mat) <- rownames(out)
   colnames(mat) <- c(
     sprintf("%.1f %%", 100 * (1 - level) / 2),
     sprintf("%.1f %%", 100 * (1 + level) / 2)
   )
-  .confint_warn_unbounded(mat)
+  .confint_warn_unbounded(mat, profile_status)
 }
 
 ## Internal helper: accepted sigma-type parm tokens.
@@ -1273,6 +1315,10 @@
     "unique_cluster2",
     "shared_phy",
     "unique_phy",
+    "shared_spatial",
+    "unique_spatial",
+    "shared_temporal",
+    "unique_temporal",
     "residual",
     "link_residual"
   )
@@ -1446,6 +1492,11 @@
   .profile_warn_nonpd_hessian(object)
   lower <- numeric(nrow(chosen))
   upper <- numeric(nrow(chosen))
+  status <- data.frame(
+    lower = rep(NA_character_, nrow(chosen)),
+    upper = rep(NA_character_, nrow(chosen)),
+    stringsAsFactors = FALSE
+  )
   for (i in seq_len(nrow(chosen))) {
     row <- chosen[i, ]
     tf <- row$transformation
@@ -1469,13 +1520,15 @@
     )
     extra <- list(...)
     args <- utils::modifyList(args, extra[!names(extra) %in% names(args)])
-    res <- do.call(tmbprofile_wrapper, args)
+    prof <- .profile_with_bound_status(do.call(tmbprofile_wrapper, args))
+    res <- prof$value
     lower[i] <- unname(res["lower"])
     upper[i] <- unname(res["upper"])
+    status[i, ] <- prof$status
   }
   out <- cbind(lower, upper)
   rownames(out) <- chosen$parm
-  .confint_finalize_matrix(out, level)
+  .confint_finalize_matrix(out, level, profile_status = status)
 }
 
 ## Internal helper (P1a 2026-05-15 follow-up; for coverage_study()
@@ -1534,6 +1587,23 @@
       link_est <- as.numeric(object$opt$par[idx])
       lower[i] <- transform_fun(link_est - z * se)
       upper[i] <- transform_fun(link_est + z * se)
+    }
+  }
+  ## Same withhold as the fixed-effect Wald path, for fixed effects named
+  ## as `b_fix[k]` (#1924). `k` counts free coefficients only, so map it to
+  ## the fixed-effect row the helper reports.
+  is_bfix <- chosen$tmb_parameter %in% "b_fix"
+  if (any(is_bfix)) {
+    below <- .gllvmTMB_fixef_profile_below_fit(object, level = level)
+    ## A lone coefficient is labelled `b_fix` and has no index.
+    k <- ifelse(is.na(chosen$index), 1L, chosen$index)
+    row_of_k <- match(k, .gllvmTMB_b_fix_profile_which(object))
+    hit <- is_bfix & below[row_of_k] %in% TRUE &
+      is.finite(lower) & is.finite(upper)
+    if (any(hit)) {
+      lower[hit] <- NA_real_
+      upper[hit] <- NA_real_
+      .gllvmTMB_warn_wald_below_fit(chosen$parm[hit])
     }
   }
   out <- cbind(lower, upper)
@@ -1636,12 +1706,28 @@
 #'     \code{"sigma_phy"} (legacy aliases \code{"Sigma_B"} and
 #'     \code{"Sigma_W"} still work),
 #'     returns a tidy \code{data.frame} with columns \code{parameter},
-#'     \code{estimate}, \code{lower}, \code{upper}, \code{method}. Profile is
-#'     computed element-wise via [TMB::tmbprofile()] for the diagonal entries;
-#'     structural-zero off-diagonal entries in pure-diagonal tiers are labelled
-#'     \code{"structural_zero"}; off-diagonals for reduced-rank tiers fall back
-#'     to bootstrap (full Sigma sampling) since they mix two parameters in a
-#'     non-linear way.
+#'     \code{estimate}, \code{lower}, \code{upper}, \code{method}. What each
+#'     \code{method} computes depends on the tier.
+#'     \itemize{
+#'       \item For a diagonal-only tier (no \code{latent()} or \code{dep()}
+#'         term at that level), \code{"profile"} profiles the diagonal
+#'         variances element-wise via [TMB::tmbprofile()] and \code{"wald"}
+#'         gives Wald intervals for them. Off-diagonal entries are fixed at
+#'         zero and labelled \code{"structural_zero"}.
+#'       \item For \code{"Sigma_unit"} or \code{"Sigma_unit_obs"} with a
+#'         \code{latent()} or \code{dep()} term, \code{"profile"} says so and
+#'         falls back to parametric bootstrap for every upper-triangle entry
+#'         (diagonal and off-diagonal), forwarding \code{nsim} and
+#'         \code{seed}; that bootstrap is not coverage-calibrated.
+#'         \code{"wald"} returns \code{NA} bounds for every entry.
+#'       \item \code{"bootstrap"} uses [bootstrap_Sigma()]. It stops with an
+#'         error for \code{"Sigma_cluster"} and \code{"Sigma_cluster2"}.
+#'       \item \code{"sigma_phy"} returns standard deviations, not variances.
+#'         \code{"profile"} and \code{"wald"} describe only the phylogenetic
+#'         unique (diagonal) part, and stop with an error when the fit has
+#'         none. \code{"bootstrap"} describes the square roots of the
+#'         diagonal of the total phylogenetic covariance.
+#'     }
 #'   \item \strong{Fixed effects / variance components} -- when \code{parm}
 #'     is missing, an integer index, or a character vector of fixed-effect
 #'     term names, returns a numeric matrix with rows = parameters and
@@ -1665,8 +1751,10 @@
 #'       \code{method = "wald"} on the exact paired-kernel Gaussian route.
 #'       A non-positive-definite fitted Hessian raises an error. Bounds are
 #'       withheld for a tier when any direct \code{Psi} variance in that tier
-#'       is at or below \code{1e-8}. The intervals are not coverage-calibrated;
-#'       bootstrap support is limited to direct Psi variances.
+#'       is at or below \code{1e-8}. The intervals are not coverage-calibrated.
+#'       Profile and parametric-bootstrap intervals are not available for this
+#'       token; they exist only for the direct Psi variances
+#'       (\code{"Psi_kernel"}).
 #'     \item \code{"Sigma_shared_kernel"} -- the upper-triangle entries of
 #'       each named tier's shared loading covariance \eqn{\Lambda\Lambda^T},
 #'       excluding direct Psi. It supports only \code{method = "wald"} on the
@@ -1674,12 +1762,18 @@
 #'       with any direct Psi at or below \code{1e-8}; diagonal lower bounds are
 #'       truncated at zero. These intervals are not coverage-calibrated.
 #'     \item \code{"Psi_kernel"} -- direct trait-specific Psi variance
-#'       parameters for both named kernels. \code{"Psi_sd_kernel"} -- their
-#'       standard deviations, obtained with the delta method. Both require
-#'       \code{method = "wald"}; rows at or below the \code{1e-8} boundary
-#'       retain their estimates and are flagged, with standard errors and
-#'       bounds set to \code{NA}. Interior lower bounds are truncated at zero.
-#'       These intervals are not coverage-calibrated.
+#'       parameters for both named kernels on the exact paired-kernel Gaussian
+#'       route. Omitting \code{method} selects Wald. \code{method = "profile"}
+#'       profiles one named variance (supply \code{kernel} and \code{trait}
+#'       through \code{...}). \code{method = "bootstrap"} returns percentile
+#'       intervals for all direct Psi variances on complete-data exact-zero
+#'       fits. \code{"Psi_sd_kernel"} -- square roots of those variances via
+#'       the delta method; Wald only. On the Wald route of either token, rows
+#'       at or below the \code{1e-8} boundary retain their estimates, are
+#'       flagged in \code{boundary}, and have \code{NA} standard errors and
+#'       bounds; interior lower bounds are truncated at zero. Profile and
+#'       bootstrap results have no \code{boundary} column. These intervals are
+#'       not coverage-calibrated.
 #'     \item \code{"Gamma_kernel"} -- selected cross-trait covariance entries
 #'       for each named kernel tier. Supply \code{row_traits} and
 #'       \code{col_traits} through \code{...}; the result keeps the supplied
@@ -1724,9 +1818,13 @@
 #'       -- same grammar as \code{"icc"}. Routes to
 #'       [profile_ci_phylo_signal()] for \code{"profile"} and the companion
 #'       Wald/bootstrap helpers for \code{"wald"} / \code{"bootstrap"}.
-#'       For multi-component fits, \code{"profile"} falls back to numerical
-#'       Wald bounds with an explicit method label until the full
-#'       fix-and-refit profile is implemented.
+#'       The interval is always for the phylogenetic signal that
+#'       [extract_phylo_signal()] reports. \code{"profile"} computes a
+#'       profile-likelihood interval when
+#'       \code{phylo_indep(0 + trait | species)} and
+#'       \code{indep(0 + trait | species)} are the only species-level terms.
+#'       For any other model it says so and returns the delta-method Wald
+#'       interval.
 #'     \item \code{"communality:<tier>"} (one tier, all traits) or
 #'       \code{"communality:<tier>:<trait>"} (one tier, one trait).
 #'       Tier is one of \code{"unit"} / \code{"unit_obs"} / \code{"phy"}
@@ -1755,7 +1853,9 @@
 #'       \code{"unique_unit"}, \code{"shared_unit_obs"},
 #'       \code{"unique_unit_obs"}, \code{"unique_cluster"},
 #'       \code{"unique_cluster2"}, \code{"shared_phy"},
-#'       \code{"unique_phy"}, \code{"residual"}, \code{"link_residual"}).
+#'       \code{"unique_phy"}, \code{"shared_spatial"},
+#'       \code{"unique_spatial"}, \code{"shared_temporal"},
+#'       \code{"unique_temporal"}, \code{"residual"}, \code{"link_residual"}).
 #'       Defaults to Wald;
 #'       bootstrap is available explicitly. The nonlinear profile prototype is
 #'       withheld.
@@ -2211,6 +2311,15 @@ confint.gllvmTMB_multi <- function(
     } else {
       td <- tidy(object, "fixed", conf.int = TRUE, conf.level = level)
     }
+    ## Same withhold as tidy(conf.int = TRUE): a finite Wald interval is
+    ## not reported when the profile fell below the fitted objective (#1924).
+    below <- .gllvmTMB_fixef_profile_below_fit(object, level = level)
+    if (length(below) == nrow(td) && any(below & is.finite(td$conf.low) & is.finite(td$conf.high))) {
+      hit <- below & is.finite(td$conf.low) & is.finite(td$conf.high)
+      td$conf.low[below] <- NA_real_
+      td$conf.high[below] <- NA_real_
+      .gllvmTMB_warn_wald_below_fit(td$term[hit])
+    }
   } else if (method == "profile") {
     ## Resolve `parm` first so only the requested rows are profiled.
     rows <- if (!missing(parm)) {
@@ -2231,7 +2340,14 @@ confint.gllvmTMB_multi <- function(
   }
   out <- as.matrix(td[, c("conf.low", "conf.high")])
   rownames(out) <- td$term
-  .confint_finalize_matrix(out, level)
+  profile_status <- if (!is.null(td$profile_lower_status)) {
+    data.frame(
+      lower = td$profile_lower_status,
+      upper = td$profile_upper_status,
+      stringsAsFactors = FALSE
+    )
+  }
+  .confint_finalize_matrix(out, level, profile_status = profile_status)
 }
 
 ## ---- Sigma path: dispatch on method ---------------------------------------
@@ -3469,15 +3585,21 @@ confint.gllvmTMB_multi <- function(
   .profile_warn_nonpd_hessian(object)
   td$conf.low <- NA_real_
   td$conf.high <- NA_real_
+  ## How each bound ended, for the warning `confint()` gives on `NA` limits.
+  td$profile_lower_status <- NA_character_
+  td$profile_upper_status <- NA_character_
   for (r in want) {
-    res <- tmbprofile_wrapper(
+    prof <- .profile_with_bound_status(tmbprofile_wrapper(
       object,
       name = "b_fix",
       which = k_of_row[[r]],
       level = level
-    )
+    ))
+    res <- prof$value
     td$conf.low[r] <- unname(res["lower"])
     td$conf.high[r] <- unname(res["upper"])
+    td$profile_lower_status[r] <- prof$status[["lower"]]
+    td$profile_upper_status[r] <- prof$status[["upper"]]
   }
   td
 }

@@ -27,8 +27,8 @@ names desugar identically in the formula parser.
 \details{
 Pass the sampling-covariance matrix as \code{V = V} in the formula. The
 matrix is taken from the formula environment and wired automatically as
-\code{\link[=gllvmTMB]{gllvmTMB()}}'s \code{known_V}. You may still pass \code{known_V = V} explicitly
-(it must match). For block-diagonal within-study correlation, build \code{V}
+\code{\link[=gllvmTMB]{gllvmTMB()}}'s \code{known_V}. You may still pass \code{known_V = V} explicitly;
+it is then the matrix used, with a warning if the formula's \code{V} differs. For block-diagonal within-study correlation, build \code{V}
 via \code{\link[=block_V]{block_V()}}.
 \code{type = "proportional"} is not implemented and is deliberately rejected
 rather than silently treated as exact.

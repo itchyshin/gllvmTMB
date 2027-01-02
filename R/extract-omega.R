@@ -371,7 +371,8 @@ extract_Omega <- function(
     ## so the full added residual is (pi^2/6)(I + J). Without this, Omega would
     ## silently disagree with extract_Sigma(level, part = "total").
     mn_off <- .multinomial_link_residual_offdiag(
-      trait_names, fit$tmb_data$multinom_K_per_trait
+      trait_names, fit$tmb_data$multinom_K_per_trait,
+      .multinomial_blocks(trait_names, fit$tmb_data)$block
     )
     if (any(mn_off != 0)) {
       Omega <- Omega + mn_off
@@ -415,7 +416,9 @@ extract_Omega <- function(
 #'     variation ("evolutionary conservatism"). When the model uses the folded
 #'     `phylo_latent(..., unique = TRUE)` decomposition, \eqn{\boldsymbol\Sigma_\text{phy}}
 #'     is the sum \eqn{\boldsymbol\Lambda_\text{phy} \boldsymbol\Lambda_\text{phy}^{\!\top} + \boldsymbol\Psi_\text{phy}}
-#'     and \eqn{H_t^2} reflects the *total* phylogenetic variance.}
+#'     and \eqn{H_t^2} reflects both parts. The variance of a
+#'     `phylo_scalar()`, `(1 | species)` or random-slope term is not included in
+#'     any of the three proportions, and a warning says so.}
 #'   \item{\eqn{C^2_{\text{non},t}}}{non-phylogenetic communality —
 #'     proportion of variance attributable to shared non-phylogenetic
 #'     axes ("coordinated tip-level lability" across traits).}
@@ -500,12 +503,14 @@ extract_Omega <- function(
 #'   compatibility.
 #' @param conf_level Confidence level when `ci = TRUE`. Default 0.95.
 #' @param method One of `"profile"` (default), `"wald"`, `"bootstrap"`.
-#'   Only used when `ci = TRUE`. For 2-component decompositions
-#'   (a phylo diagonal vs species-level diagonal component only) profile uses a linear
-#'   contrast; for 3-component decompositions (PGLLVM with
-#'   phylo_latent plus a species-level latent decomposition with Psi) the full
-#'   profile path is not yet implemented and falls back to numerical
-#'   delta-method Wald bounds labelled `"wald(numeric)"`.
+#'   Only used when `ci = TRUE`. Every method gives an interval for the
+#'   reported `H2`. A profile-likelihood interval is computed when
+#'   `phylo_indep(0 + trait | species)` and `indep(0 + trait | species)` are
+#'   the only species-level terms. For any other model, including
+#'   `phylo_latent(species, d, unique = TRUE)` with
+#'   `indep(0 + trait | species)`, `"profile"` says so and returns the
+#'   delta-method Wald interval; read the `H2_method` column, which is then
+#'   `"wald(numeric)"`.
 #' @param nsim Number of bootstrap replicates when
 #'   `method = "bootstrap"`. Default 500.
 #' @param seed Optional RNG seed for the bootstrap.
@@ -593,6 +598,10 @@ extract_phylo_signal <- function(
       ),
       class = "gllvmTMB_phylo_signal_no_phylo_tier"
     )
+  }
+  ## With `ci = TRUE` the interval route gives this warning.
+  if (!isTRUE(ci)) {
+    .phylo_signal_warn_omitted_terms(fit)
   }
   ## Liability-family advisory: for the fixed-latent-residual categorical
   ## families the conventional (Mizuno et al. 2025) H^2 denominator includes
@@ -775,20 +784,25 @@ extract_phylo_signal <- function(
 #' cluster / cluster2 components when present, the observation residual
 #' \eqn{\sigma^2_\varepsilon} of Gaussian and lognormal traits (`residual`),
 #' plus optionally the link's implicit residual of non-Gaussian traits.
+#' Intercept-only spatial fields and temporal states are included on the
+#' same linear-predictor scale as [VP()]. A spatial field whose range is
+#' collapsed or below the mesh spacing is left out, as described in [VP()].
 #'
-#' Some active components are not partitioned here: `(1 | group)` random
-#' intercepts, common-variance phylogenetic terms such as
-#' `phylo_indep(common = TRUE)`, terms of a fit with several named
-#' `kernel_*()` terms, spatial fields, random-slope terms (intercepts
-#' included), response-column slopes and coefficients, temporal states, and
-#' the known sampling variance of `meta_V()`. `extract_proportions()` leaves
+#' Some active components are not partitioned here by default:
+#' `(1 | group)` random intercepts, common-variance phylogenetic terms such
+#' as `phylo_indep(common = TRUE)`, terms of a fit with several named
+#' `kernel_*()` terms, random-slope terms (intercepts included),
+#' response-column slopes and coefficients, spatial slope fields, and the
+#' known sampling variance of `meta_V()`. `extract_proportions()` leaves
 #' each of them out, names them in a warning of class
 #' `gllvmTMB_proportions_component_omitted`, and records them in the
 #' `"omitted_components"` attribute of the result. The proportions are then
 #' shares of the included components only, and `total_variance` is their sum,
 #' not the trait's total variance. [VP()] does count the `(1 | group)`
 #' intercepts, the common-variance phylogenetic terms and the multi-kernel
-#' terms.
+#' terms. Pass `include_vp_components = TRUE` to add those same columns
+#' here. The default remains `FALSE`, so existing calls keep the previous
+#' component set.
 #'
 #' This is the most general proportion-decomposition function in the
 #' package. [extract_phylo_signal()] is the focused PGLLVM
@@ -815,10 +829,15 @@ extract_phylo_signal <- function(
 #' @param format `"long"` (default) returns a tibble-like data frame
 #'   with one row per (trait, component); `"wide"` returns one row per
 #'   trait with one column per component.
+#' @param include_vp_components Logical; default `FALSE`. When `TRUE`,
+#'   also add the `(1 | group)`, `propto` and multi-kernel columns that
+#'   [VP()] already counts. Spatial and temporal shares are included
+#'   under either value.
 #' @return Long format: data frame with columns `trait`, `component`
 #'   (e.g. `"shared_unit"`, `"unique_unit"`, `"shared_unit_obs"`,
 #'   `"unique_unit_obs"`, `"unique_phy"`, `"shared_phy"`, `"unique_cluster"`,
-#'   `"unique_cluster2"`, `"residual"`, `"link_residual"`),
+#'   `"unique_cluster2"`, `"shared_spatial"`, `"unique_spatial"`,
+#'   `"shared_temporal"`, `"unique_temporal"`, `"residual"`, `"link_residual"`),
 #'   `variance` (the absolute variance), `proportion` (the share of
 #'   the total). Wide format: data frame with one column per component
 #'   plus a `total_variance` column; the per-trait proportions sum to 1.
@@ -833,10 +852,11 @@ extract_phylo_signal <- function(
 #'   For a Gaussian or lognormal trait with such a per-row term (including the
 #'   default `latent()` Psi when each unit has one observation per trait), the
 #'   package does not estimate \eqn{\sigma_\varepsilon}: it fixes it at 1/1000
-#'   of the standard deviation of all responses pooled on the raw scale, or at
-#'   1e-6 when that is larger. That fixed value is still part of the fitted
-#'   variance and appears as `residual`. It is negligible when the traits share a scale, but not when
-#'   trait scales differ widely or when lognormal responses are large.
+#'   of the standard deviation of all responses pooled on the raw scale, and for
+#'   lognormal traits at no less than 1e-6. That fixed value is still part of
+#'   the fitted variance and appears as `residual`. It is negligible when the
+#'   traits share a scale, but not when trait scales differ widely or when
+#'   lognormal responses are large.
 #' @seealso [extract_phylo_signal()] — the PGLLVM-specific shortcut;
 #'   [extract_communality()]; [extract_ICC_site()];
 #'   [extract_residual_split()] — explicit \eqn{\sigma^2_d / \sigma^2_e}
@@ -881,7 +901,8 @@ extract_phylo_signal <- function(
 extract_proportions <- function(
   fit,
   link_residual = c("auto", "none"),
-  format = c("long", "wide")
+  format = c("long", "wide"),
+  include_vp_components = FALSE
 ) {
   .structured_rho_source_allocation_assert(fit, "extract_proportions")
   if (!inherits(fit, "gllvmTMB_multi")) {
@@ -889,6 +910,13 @@ extract_proportions <- function(
   }
   link_residual <- match.arg(link_residual)
   format <- match.arg(format)
+  if (!is.logical(include_vp_components) || length(include_vp_components) != 1L ||
+      is.na(include_vp_components)) {
+    cli::cli_abort(c(
+      "{.arg include_vp_components} must be TRUE or FALSE.",
+      ">" = "Supply a single TRUE or FALSE."
+    ))
+  }
   trait_names <- levels(fit$data[[fit$trait_col]])
   T <- length(trait_names)
 
@@ -960,6 +988,32 @@ extract_proportions <- function(
     ))
     if (!is.null(out)) add_comp("unique_cluster2", out$s)
   }
+  handled <- character(0)
+  spatial <- .variance_share_spatial_components(fit)
+  if (!is.null(spatial$shared)) {
+    add_comp("shared_spatial", spatial$shared)
+    handled <- c(handled, "spatial")
+  }
+  if (!is.null(spatial$unique)) {
+    add_comp("unique_spatial", spatial$unique)
+    handled <- c(handled, "spatial")
+  }
+  temporal <- .variance_share_temporal_components(fit)
+  if (!is.null(temporal$shared)) {
+    add_comp("shared_temporal", temporal$shared)
+    handled <- c(handled, "temporal")
+  }
+  if (!is.null(temporal$unique)) {
+    add_comp("unique_temporal", temporal$unique)
+    handled <- c(handled, "temporal")
+  }
+  if (isTRUE(include_vp_components)) {
+    extras <- .variance_share_vp_extra_components(fit)
+    for (nm in names(extras)) {
+      add_comp(nm, extras[[nm]])
+    }
+    handled <- c(handled, "re_int", "propto", "kernel")
+  }
   ## Observation residual sigma_eps^2 of Gaussian and lognormal traits
   ## (#1399). It is a model variance, not a link-implied constant, so it is
   ## counted under either `link_residual` value, and also when the engine
@@ -976,7 +1030,7 @@ extract_proportions <- function(
 
   omitted <- c(
     stats::setNames(omitted, rep("", length(omitted))),
-    .variance_share_active_tiers(fit)
+    .variance_share_active_tiers(fit, handled = unique(handled))
   )
   .variance_share_warn_omitted(
     omitted,

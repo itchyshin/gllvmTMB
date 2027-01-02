@@ -134,7 +134,8 @@ column does \strong{not} match a phylogenetic
 correlation, the slot still functions as a regular crossed/nested
 third grouping (e.g. \code{cluster = "population"} for 3-level
 personality data, \code{cluster = "study"} for multi-study
-meta-analysis). Default \code{NULL}, which resolves to \code{"species"}. For
+meta-analysis). An ordinary term on this grouping can only be
+\code{indep()}; \code{\link[=latent]{latent()}} and \code{\link[=dep]{dep()}} there stop with an error. Default \code{NULL}, which resolves to \code{"species"}. For
 datasets with no third grouping the column may be absent from \code{data}
 entirely (with or without passing \code{cluster}); the engine will
 synthesise a placeholder. When \code{cluster} is omitted and one
@@ -320,7 +321,8 @@ the recommended path} at any \code{n_species}; the speedup grows to ~24× at
 \item{known_V}{Optional square sampling-error covariance matrix, one row and
 column per stacked observation. Usually omitted when \code{meta_V(V = V)} appears
 in the formula (the matrix is taken from the formula environment). May be
-passed explicitly; it must match \code{V} in \code{meta_V()}. Used by the \code{equalto()}
+passed explicitly; an explicit \code{known_V} is the matrix used, with a warning
+if \code{V} in \code{meta_V()} evaluates to a different one. Used by the \code{equalto()}
 engine path when sampling-error matrices are available from a prior stage.
 Not supported by
 \code{engine = "julia"}, which aborts (class \code{gllvmTMB_julia_unsupported_arg}).}
@@ -576,13 +578,10 @@ variance, no cross-trait covariance.
 is free with \eqn{T(T+1)/2} parameters via a Cholesky factor.
 }
 
-The five Gaussian long-format response-column slope helpers are \code{\link[=slope]{slope()}},
-\code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}}, \code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}}.
-Their RHS is the resolved response-column factor, so they are not extra
-grid modes. Plus \code{\link[=meta_V]{meta_V()}} (known-V meta-analytic; \code{\link[=meta_known_V]{meta_known_V()}} is a
-deprecated alias), and the engine-internal \code{propto()} /
-\code{equalto()} covstructs (used by the canonical keywords above; not
-typically called directly). See the
+\code{\link[=meta_V]{meta_V()}} (known-V meta-analytic; \code{\link[=meta_known_V]{meta_known_V()}} is a deprecated alias)
+and the engine-internal \code{propto()} / \code{equalto()} covstructs (used by the
+canonical keywords above; not typically called directly) are not grid modes.
+See the
 \href{https://itchyshin.github.io/gllvmTMB/articles/api-keyword-grid.html}{formula keyword grid article}
 for a one-paragraph tour of each cell.
 
@@ -596,6 +595,13 @@ estimated strength; and \code{\link[=spatial_coef]{spatial_coef()}} uses one lab
 mesh with \code{rho = 1}. All five support Gaussian point models in long and
 \code{traits(...)} wide form. Non-Gaussian coefficient models, spatial IID
 mixtures, and interval inference remain unavailable.
+
+The older helpers \code{\link[=slope]{slope()}}, \code{\link[=phylo_slope]{phylo_slope()}}, \code{\link[=animal_slope]{animal_slope()}},
+\code{\link[=kernel_slope]{kernel_slope()}}, and \code{\link[=spatial_slope]{spatial_slope()}} still work. With the response-column
+factor on the right side, as in \code{slope(x | trait)}, they fit slopes only, to
+Gaussian long-format data; there, new code uses the coefficient helpers.
+With another grouping column on the right side, \code{\link[=phylo_slope]{phylo_slope()}} and
+\code{\link[=animal_slope]{animal_slope()}} also take non-Gaussian and \code{traits(...)} wide data.
 
 With a single ordinary \code{\link[=latent]{latent()}} term, \code{d = "auto"} calls \code{\link[=select_lv]{select_lv()}}
 to compare ranks from one to \code{min(5, p - 1)} for \code{p} traits. It uses

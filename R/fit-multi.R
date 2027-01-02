@@ -110,6 +110,9 @@
 .auto_psi_skip_message <- function(binomial_labs = character(),
                                    multinomial_labs = character(),
                                    ordinal_labs = character()) {
+  binomial_labs <- .gllvmTMB_cli_escape(binomial_labs)
+  multinomial_labs <- .gllvmTMB_cli_escape(multinomial_labs)
+  ordinal_labs <- .gllvmTMB_cli_escape(ordinal_labs)
   affected <- c(binomial_labs, multinomial_labs, ordinal_labs)
   n_affected <- length(affected)
   noun <- if (n_affected == 1L) "trait" else "traits"
@@ -569,7 +572,8 @@
   )
 }
 
-.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau, ...) {
+.gllvmTMB_sdreport_loading_ridge <- function(obj, par, ridge_tau,
+                                             exact_hessian = NULL, ...) {
   H <- .gllvmTMB_loading_ridge_hessian(obj, par, ridge_tau)
   has_fixed_prior <- !is.null(obj$fixed_effect_priors)
   has_kernel_psi_prior <- !is.null(obj$kernel_psi_sd_prior)
@@ -579,7 +583,10 @@
       obj$he(par)
     } else stats::optimHess(par, obj$fn, obj$gr)
   }
-  ans <- TMB::sdreport(obj, par.fixed = par, hessian.fixed = H, ...)
+  ## NULL lets TMB difference the gradient, which costs two gradients per
+  ## parameter.
+  ans <- TMB::sdreport(obj, par.fixed = par,
+                       hessian.fixed = H %||% exact_hessian, ...)
   if (is.matrix(ans$cov.fixed) && is.null(rownames(ans$cov.fixed)) &&
       nrow(ans$cov.fixed) == length(par) && !is.null(names(par))) {
     dimnames(ans$cov.fixed) <- list(names(par), names(par))
@@ -924,6 +931,10 @@
   observed <- unique(as.character(data[[species]]))
   unused_missing   <- intersect(missing_levs, setdiff(levs, observed))
   observed_missing <- intersect(missing_levs, observed)
+  ## From here on these are only pasted into the message. `what` is markup.
+  species <- .gllvmTMB_cli_escape(species)
+  unused_missing <- .gllvmTMB_cli_escape(unused_missing)
+  observed_missing <- .gllvmTMB_cli_escape(observed_missing)
   bullets <- c(sprintf("%s do not cover all %s levels.", what, level_word))
   if (length(unused_missing)) {
     bullets <- c(
@@ -959,7 +970,7 @@
         if (length(observed_missing) > 1L) "s" else "",
         species,
         paste(observed_missing, collapse = ", "),
-        mismatch_tail
+        .gllvmTMB_cli_escape(mismatch_tail)
       )
     }
     bullets <- c(bullets, "i" = observed_line)
@@ -973,8 +984,7 @@
     if (length(covered) > 3L) {
       shown <- paste0(shown, ", ...")
     }
-    ## cli reads braces as code; a label may contain them.
-    shown <- gsub("([{}])", "\\1\\1", shown)
+    shown <- .gllvmTMB_cli_escape(shown)
     bullets <- c(
       bullets,
       "i" = sprintf(
@@ -1227,7 +1237,7 @@
     }
     .gllvm_abort_uncovered_species_levels(
       levs, phylo_tree$tip.label, data, group,
-      "{.arg tree} tip labels for {.fn {helper}}"
+      sprintf("{.arg tree} tip labels for {.fn %s}", helper)
     )
     tree_precision <- .gllvm_phylo_tree_precision(
       phylo_tree, correlation = TRUE
@@ -2558,10 +2568,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ">" = "Use default {.code latent(1 + x | {site}, d = K)} for the individual-level reaction-norm slope."
     ))
   }
-  use_rr_W   <- any(kinds == "rr"   & groupings == ss_name & !rr_is_latent_augmented)
-  use_diag_W <- any(kinds == "diag" & groupings == ss_name & !diag_is_unique_augmented)
+  ## When `unit_obs == unit`, a term on that column belongs to the unit tier.
+  use_rr_W   <- any(kinds == "rr"   & groupings == ss_name & groupings != site &
+                      !rr_is_latent_augmented)
+  use_diag_W <- any(kinds == "diag" & groupings == ss_name & groupings != site &
+                      !diag_is_unique_augmented)
   diag_W_common <- isTRUE({
-    idx <- which(kinds == "diag" & groupings == ss_name & !diag_is_unique_augmented)
+    idx <- which(kinds == "diag" & groupings == ss_name & groupings != site &
+                   !diag_is_unique_augmented)
     length(idx) > 0L && isTRUE(parsed$covstructs[[idx[1L]]]$extra$common)
   })
   ## A `diag` covstruct on the unit grouping is already consumed by the unit
@@ -2575,20 +2589,22 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## exactly-flat directions so `pdHess` is FALSE and every Wald SE becomes NA,
   ## and `extract_Sigma()` / `extract_communality()` / `extract_repeatability()`
   ## / `extract_phylo_signal()` / `VP()` each report one arbitrary half.
-  ## Claim each covstruct for exactly one tier. Crossed `site x species`
-  ## designs (the `q_it` term, see the foot-gun note above) are unaffected:
-  ## there a cluster-grouped covstruct is never claimed by the unit tier.
-  diag_claimed_by_B <- kinds == "diag" & groupings == site &
+  ## The same happens whenever one column fills two of the unit, unit_obs,
+  ## cluster and cluster2 slots, so claim each covstruct for the first of
+  ## those that it matches. Crossed `site x species` designs (the `q_it` term,
+  ## see the foot-gun note above) are unaffected: there a cluster-grouped
+  ## covstruct is never claimed by the unit tier.
+  diag_claimed <- kinds == "diag" & groupings %in% c(site, ss_name) &
     !diag_is_unique_augmented
   use_diag_species <- any(kinds == "diag" & groupings == species &
-                            !diag_claimed_by_B)
+                            !diag_claimed)
   ## `indep(..., common = TRUE)` / `scalar()` on the cluster slot: one shared
   ## trait variance (Sigma = sigma^2 I_T). Same TMB `map` as `diag_B_common`.
-  ## A diagonal already claimed by the unit tier stays on `diag_B_common`.
+  ## A diagonal already claimed by the unit or unit_obs tier stays there.
   diag_species_common <- FALSE
   if (!is.null(species)) {
     idx_species_common <- which(
-      kinds == "diag" & groupings == species & !diag_claimed_by_B
+      kinds == "diag" & groupings == species & !diag_claimed
     )
     diag_species_common <- length(idx_species_common) > 0L &&
       isTRUE(parsed$covstructs[[idx_species_common[1L]]]$extra$common)
@@ -2601,14 +2617,19 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## contribution is added to eta before family dispatch (no per-family
   ## C++ branching), exactly like diag_species. See issue #342.
   cluster2_col <- if (is.null(cluster2)) NULL else as.character(cluster2)[1]
+  if (!is.null(species)) {
+    diag_claimed <- diag_claimed | (kinds == "diag" & groupings == species)
+  }
   use_diag_cluster2 <- !is.null(cluster2_col) &&
-    any(kinds == "diag" & groupings == cluster2_col)
+    any(kinds == "diag" & groupings == cluster2_col & !diag_claimed)
   ## Same shared-variance request on the cluster2 slot. The predicate matches
   ## `use_diag_cluster2`, so a term that does not activate this slot is not
   ## pooled here.
   diag_cluster2_common <- FALSE
   if (isTRUE(use_diag_cluster2)) {
-    idx_cluster2_common <- which(kinds == "diag" & groupings == cluster2_col)
+    idx_cluster2_common <- which(
+      kinds == "diag" & groupings == cluster2_col & !diag_claimed
+    )
     diag_cluster2_common <- length(idx_cluster2_common) > 0L &&
       isTRUE(parsed$covstructs[[idx_cluster2_common[1L]]]$extra$common)
   }
@@ -2896,6 +2917,16 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
   }
+  ## latent + latent on the same grouping: the engine reads the first `rr` term
+  ## on each grouping, so a second one was ignored without a message.
+  latent_groupings <- groupings[kinds == "rr" & !rr_is_dep]
+  for (gname in unique(latent_groupings[duplicated(latent_groupings)])) {
+    cli::cli_abort(c(
+      "Only one {.fn latent} term can be fitted on each grouping.",
+      "i" = "The formula has {sum(latent_groupings == gname)} {.fn latent} terms on {.val {gname}}.",
+      ">" = "Use one {.fn latent} term, {.code latent(0 + trait | {gname}, d = K)}, with {.arg d} set to the total number of latent variables you want."
+    ), class = "gllvmTMB_repeated_latent")
+  }
   ## indep + latent on the same grouping (over-parameterised). Skip if the
   ## rr term carries the .dep marker (the dep guards above handle that case
   ## with a more targeted message).
@@ -2921,6 +2952,30 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         "i" = "Both {.code indep(0 + trait | {gname})} and {.code unique(0 + trait | {gname})} appear in the formula.",
         ">" = "Remove the deprecated {.fn unique} term and keep {.fn indep}."
       ))
+    }
+  }
+  ## The same variance term twice on one grouping. The engine reads the first
+  ## `diag` or `dep()` term only, so `indep(common = TRUE) + indep()` was fitted
+  ## with one shared variance. A repeated `(1 | g)` was entered twice, and only
+  ## the sum of its two variances could be estimated. The `diag` companion that
+  ## `latent()` adds itself is exempt.
+  repeated_terms <- list(
+    indep = kinds == "diag" & !diag_is_auto_residual,
+    dep = rr_is_dep,
+    intercept = kinds == "re_int"
+  )
+  for (term in names(repeated_terms)) {
+    term_groupings <- groupings[repeated_terms[[term]]]
+    for (gname in unique(term_groupings[duplicated(term_groupings)])) {
+      keep <- switch(term,
+        indep = "{.code indep(0 + trait | {gname})} for separate trait variances, or {.code indep(0 + trait | {gname}, common = TRUE)} for one shared variance",
+        dep = "{.code dep(0 + trait | {gname})}",
+        intercept = "{.code (1 | {gname})}"
+      )
+      cli::cli_abort(c(
+        "The formula has the same kind of variance term more than once on {.val {gname}}.",
+        ">" = paste0("Keep one term: ", keep, ".")
+      ), class = "gllvmTMB_repeated_variance")
     }
   }
   ## ---- Phylogenetic keyword resolution ---------------------------------
@@ -3180,12 +3235,27 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ))
     }
   }
+  ## spatial_latent + spatial_latent: only the first is read by the engine.
+  if (sum(spde_is_latent_flag & !spde_is_dep_flag) > 1L) {
+    cli::cli_abort(c(
+      "Only one {.fn spatial_latent} term can be fitted per formula.",
+      ">" = "Use one {.fn spatial_latent} term with {.arg d} set to the total number of spatial latent variables you want."
+    ), class = "gllvmTMB_repeated_latent")
+  }
   if (is_spatial_marginal && is_spatial_latent && !is_spatial_dep) {
     cli::cli_abort(c(
       "A marginal spatial term and {.fn spatial_latent} are over-parameterised together.",
       "i" = "This includes {.code spatial_indep(..., common = TRUE)} plus {.code spatial_latent(0 + trait | coords, d = K)}.",
       ">" = "Use the marginal term alone for per-trait smoothing, or {.fn spatial_latent} for a shared spatial decomposition. They cannot coexist."
     ))
+  }
+  ## The same spatial variance term twice: only the first is read by the engine.
+  if (sum(spde_is_marginal_flag) > 1L || sum(spde_is_dep_flag) > 1L) {
+    fn <- if (sum(spde_is_dep_flag) > 1L) "spatial_dep" else "spatial_indep"
+    cli::cli_abort(c(
+      "The formula has more than one {.fn {fn}} term.",
+      ">" = "Keep one {.fn {fn}} term."
+    ), class = "gllvmTMB_repeated_variance")
   }
   if (is_spatial_marginal && !is_spatial_dep) {
     ## spatial_indep + spatial_unique: redundant (both produce per-trait
@@ -3774,6 +3844,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     if (species_diag && !identical(site, species)) {
       .inform_phylo_species_diag(site, species)
     }
+  }
+  ## Same gap without a phylogenetic term: neither slot above exists, so
+  ## `latent()` lost its loadings and `dep()` vanished without a message.
+  if (any(kinds == "rr" & groupings == species) &&
+      !(species %in% c(site, ss_name))) {
+    cli::cli_abort(c(
+      "{.fn latent} and {.fn dep} are not available on {.val {species}}, the {.arg cluster} grouping.",
+      "i" = "Only separate trait variances can be fitted there, with no covariance between traits.",
+      ">" = "For those variances, use {.code indep(0 + trait | {species})}.",
+      ">" = "For covariance between traits at this level, fit {.code latent(0 + trait | {species}, d = K)} with {.code unit = \"{species}\"}."
+    ), class = "gllvmTMB_cluster_covariance")
   }
   ## cluster2 foot-gun guard: the engine has no reduced-rank (rr / latent)
   ## slot at the cluster2 tier -- it is diagonal-only (a renamed copy of
@@ -4681,7 +4762,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
             "Offending design column",
             if (length(bad_cols) > 1L) "s" else "",
             ": ",
-            paste(shown, collapse = ", "),
+            .gllvmTMB_cli_escape(paste(shown, collapse = ", ")),
             ellipsis,
             "."
           ),
@@ -5039,6 +5120,15 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   n_ordinal_cuts_per_trait  <- integer(n_traits)
   ordinal_offset_per_trait  <- integer(n_traits)
   ordinal_K_per_trait       <- integer(n_traits)
+  ## Ordinal traits whose factor response has unused top levels (refs #1397).
+  ordinal_unused_top        <- NULL
+  ## Declared levels by trait, for a factor response that was turned into
+  ## integer codes before the fit; not for another response in the same data.
+  coded_trait_levels <- attr(data, ".gllvmTMB_trait_levels", exact = TRUE)
+  if (!identical(attr(coded_trait_levels, "response"),
+                 paste(deparse(parsed$fixed[[2L]], backtick = FALSE), collapse = " "))) {
+    coded_trait_levels <- NULL
+  }
   ordinal_init_log_incs     <- numeric(0)
 
   ## multinomial (fid 16) metadata. C1a wires the TMB data with safe defaults so
@@ -5047,12 +5137,17 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## is K_t - 1 for a multinomial (pseudo-)trait, 0 otherwise; multinom_group_id
   ## is the per-row observation-group index (-1 off-family). The `.multinom_group_`
   ## data column, when present, is produced by the expansion pre-pass.
+  .multinomial_check_contrast_rows(
+    data, y, is_y_observed, trait_id, family_id_vec, site_id, weights_i
+  )
   multinom_K_per_trait <- integer(n_traits)
   multinom_group_id    <- if (".multinom_group_" %in% names(data)) {
     as.integer(data[[".multinom_group_"]])
   } else {
     rep(-1L, n_obs)
   }
+  ## The template finds the first row of an observation by a change of id.
+  multinom_group_id[family_id_vec != 16L] <- -1L
   ## multinom_K_per_trait(t) = K-1 for each multinomial (pseudo-)trait, read
   ## from the `.multinom_L_` carrier the expansion writes on every fid-16 row.
   if (".multinom_L_" %in% names(data) && any(family_id_vec == 16L)) {
@@ -5139,6 +5234,32 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           "x" = "The cutpoint(s) around an empty category are not identified; the fit can report a boundary cutpoint (log-increment near -21, huge SE) even when the optimiser reports success.",
           ">" = "Merge the empty category into a neighbour and recode to consecutive integers, e.g. {.code as.integer(factor(y))}."
         ))
+      ## An unused TOP level is the same data problem, but it leaves no trace
+      ## in the fit: K is the largest observed code, so the model silently has
+      ## fewer categories than the response declares and every check passes.
+      ## A factor response carries its declared levels, so the case is
+      ## detectable there. Integer codes do not say how many categories were
+      ## intended, so it stays undetectable for them (refs #1397).
+      ## The declared levels are those of the response factor, or of the
+      ## trait's own column when the columns were coded separately.
+      trait_label_t <- levels(data[[trait]])[t]
+      declared <- if (is.factor(y_raw)) levels(y_raw) else
+        coded_trait_levels[[trait_label_t]]
+      if (length(declared) > Kt) {
+        top_levels <- declared[-seq_len(Kt)]
+        cli::cli_warn(c(
+          "{fam_label_t}: trait {t} ({trait_label_t}) has no observations in the top {cli::qty(length(top_levels))}level{?s} {.val {top_levels}} of the response factor.",
+          "x" = "The fit uses K = {Kt} categories for this trait. Nothing is estimated for the unused {cli::qty(length(top_levels))}level{?s}: no cutpoint, no probability and no prediction.",
+          "i" = "If several traits share one factor column and this trait has fewer categories by design, the fit is as intended.",
+          ">" = "In long data, {.fn droplevels} removes {cli::qty(length(top_levels))}{?it/them} only if no other trait uses the {cli::qty(length(top_levels))}level{?s}; otherwise supply integer codes 1 to K, or read this as information. In wide {.fn traits} data, use {.fn droplevels} on the trait's own column. Either way, report that the top {cli::qty(length(top_levels))}categor{?y was/ies were} not observed."
+        ), class = "gllvmTMB_ordinal_unused_top_level")
+        ordinal_unused_top <- rbind(ordinal_unused_top, data.frame(
+          trait = trait_label_t,
+          K = Kt,
+          unused = paste(top_levels, collapse = ", "),
+          stringsAsFactors = FALSE
+        ))
+      }
       ordinal_K_per_trait[t]      <- Kt
       n_ordinal_cuts_per_trait[t] <- Kt - 2L
       ordinal_offset_per_trait[t] <- cum_offset
@@ -7481,7 +7602,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       if (inherits(auto_start, "error")) {
         cli::cli_warn(c(
           "{.arg start_method = list(method = \"indep\")} failed while fitting the simpler independent model; continuing with the default starts.",
-          "i" = conditionMessage(auto_start)
+          "i" = .gllvmTMB_cli_escape(conditionMessage(auto_start))
         ))
       } else if (is.null(start_from_fit)) {
         start_from_fit <- auto_start
@@ -8243,6 +8364,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   per_row_diag_W <- use_diag_W && length(unique(cell_W)) == n_obs
   cell_B <- paste(trait_id, site_id, sep = "_")
   per_row_diag_B <- use_diag_B && length(unique(cell_B)) == n_obs
+  sigma_eps_autosuppressed <- FALSE
   if (!is.null(known_sigma_eps)) {
     tmb_params$log_sigma_eps[] <- if (exact_pair_marginal) 0 else log(known_sigma_eps)
     tmb_map$log_sigma_eps <- factor(rep(NA_integer_, length(tmb_params$log_sigma_eps)))
@@ -8263,12 +8385,20 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         !(temporal_active && identical(temporal$workflow, "unreplicated"))) {
       level_lab <- if (per_row_diag_W) ss_name else site
       data_sd  <- stats::sd(y)
-      small_eps <- max(1e-3 * data_sd, 1e-6)
+      small_eps <- .sigma_eps_autosuppress_pin(
+        data_sd,
+        lognormal = if (has_gaussian_rows && has_lognormal_rows) {
+          c(FALSE, TRUE)
+        } else {
+          has_lognormal_rows
+        }
+      )
       tmb_params$log_sigma_eps[] <- log(small_eps)
       tmb_map$log_sigma_eps <- factor(
         rep(NA_integer_, length(tmb_params$log_sigma_eps))
       )
       .inform_sigma_eps_autosuppress(level_lab, small_eps, data_sd)
+      sigma_eps_autosuppressed <- TRUE
     }
   }
 
@@ -8559,6 +8689,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## Gaussian convolution.  Retain the observation residual and leave B-tier
   ## integration to its normal eligibility rule.
   tmb_data$integrate_gaussian_diag_B <- as.integer(integrated_gaussian_diag_B)
+  ## Only getREsd() needs these standard errors; it asks for them itself.
+  tmb_data$report_cell_mean_se <- 0L
   if (integrated_gaussian_diag_B) {
     tmb_map$s_B <- factor(rep(NA_integer_, length(tmb_params$s_B)))
   }
@@ -8869,7 +9001,23 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ## The penalty is rotation-invariant: ||Lambda Q||_F = ||Lambda||_F for orthogonal Q,
   ## and sum(lambda^2) = tr(Lambda Lambda') = tr(Sigma), so it does not interact with
   ## the rotational non-identifiability of the loadings.
+  ## #2050: set below for the extra restarts of a tiny Gaussian response, whose
+  ## optimiser works in units of sd(y). NULL means the response's own units.
+  response_units <- NULL
+  ## Exact second derivatives for simple Gaussian fits (R/gaussian-curvature.R).
+  ## NULL, the ordinary search, for every other model and for the tiny
+  ## responses of #2050, whose restarts have their own rules.
+  gaussian_curvature <- if (is.null(.gllvmTMB_tiny_response_advice(stats::sd(y)))) {
+    ## An aid to the search only, so a failure here must not stop the fit.
+    tryCatch(.gllvmTMB_gaussian_curvature_setup(
+      obj, data = tmb_data, map = tmb_map, parameters = tmb_params,
+      random = random, REML = REML, estimator = estimator, control = control
+    ), error = function(e) NULL)
+  }
   run_one <- function(par_init, .obj = obj, .iter_cap = NULL, .ridge_tau = NULL) {
+    ## The curvature is that of the unpenalised fitted objective only.
+    use_curvature <- !is.null(gaussian_curvature) && missing(.obj) &&
+      is.null(.ridge_tau)
     obj <- .obj
     bound_exact_psi <- function(opt_args) {
       if (!exact_pair_marginal) return(opt_args)
@@ -8939,7 +9087,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         iter_cap = .iter_cap
       )
       nlminb_args <- bound_exact_psi(nlminb_args)
-      raw <- .gllvmTMB_run_nlminb(nlminb_args)
+      nlminb_args <- .gllvmTMB_to_response_units(nlminb_args, response_units)
+      raw <- if (use_curvature) {
+        .gllvmTMB_run_nlminb_curvature(nlminb_args, gaussian_curvature)
+      } else {
+        .gllvmTMB_run_nlminb(nlminb_args)
+      }
+      raw <- .gllvmTMB_from_response_units(raw, response_units)
       raw$optimizer_used <- raw$optimizer_used %||% "nlminb"
 
       ## MSPL is released as a finite point estimator, so a finite nlminb stop
@@ -9333,8 +9487,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }))
     current$pass_history <- pass_history
     current$passes_requested <- requested
-    current$passes_accepted <- sum(pass_history$accepted)
-    current$iterations <- sum(pass_history$iterations, na.rm = TRUE)
+    ## nlminb() gives a function and a gradient count, so each of its passes has
+    ## two rows here. Everything except `evaluations` repeats: count it once.
+    first_row <- !duplicated(pass_history$pass)
+    current$passes_accepted <- sum(pass_history$accepted[first_row])
+    current$iterations <- sum(pass_history$iterations[first_row], na.rm = TRUE)
     current$evaluations <- sum(pass_history$evaluations, na.rm = TRUE)
     if (requested > 1L) {
       current$message <- paste0(
@@ -9425,7 +9582,12 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
                           z = as.vector(svd_latent_start$z))
     }
   }
-  n_jitter <- max(1L, control$n_init) - 1L
+  n_init <- control$n_init
+  if (!is.null(gaussian_curvature) && is.null(laplace_ridge_tau) &&
+      !isTRUE(start_provenance$start_from) && is.null(start_method$method)) {
+    n_init <- .gllvmTMB_small_data_starts(control, n_traits, gaussian_curvature$n)
+  }
+  n_jitter <- max(1L, n_init) - 1L
   start_labels <- c("initial", if (!is.null(svd_restart)) "svd",
                     rep("jitter", n_jitter))
   n_restarts <- length(start_labels)
@@ -9435,13 +9597,53 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   jitter_offsets <- .gllvmTMB_jitter_offsets(
     n_jitter, length(obj$par), control$init_jitter
   )
-  jitter_i <- 0L
   pre_svd_env <- NULL
   check_spatial_start <- is_spatial_marginal && length(spde_idx) == 1L &&
     identical(random, "omega_spde") && identical(estimator, "ml") &&
     !weighted_objective && !use_mi_predictor && !isTRUE(isdm_internal) &&
     all(family_id_vec == 0L & link_id_vec == 0L)
   spatial_start <- NULL
+  objective_bound <- -Inf
+  sd_units <- NULL
+  if (sigma_eps_autosuppressed && identical(estimator, "ml") &&
+      !isTRUE(REML) && !use_mi_predictor &&
+      is.null(obj$fixed_effect_priors) && is.null(obj$kernel_psi_sd_prior) &&
+      all(family_id_vec == 0L & link_id_vec == 0L)) {
+    objective_bound <- .gllvmTMB_gaussian_objective_bound(
+      tmb_params$log_sigma_eps[1L], weights_i * is_y_observed
+    )
+    ## User bounds or scaling are in the user's units, so they are left alone.
+    if (identical(control$optimizer %||% "nlminb", "nlminb") &&
+        !any(c("lower", "upper", "scale") %in% names(control$optArgs))) {
+      sd_units <- .gllvmTMB_response_units(
+        names(obj$par), stats::sd(y), weights_i * is_y_observed,
+        stats::sd(resid_init) / lam_scale_init
+      )
+    }
+  }
+  ## #2050: for a tiny Gaussian response, every restart is run twice: first in
+  ## the response's own units, then in units of sd(y). Neither is always better:
+  ## the first can stop early or run away, but its starts, which are large next
+  ## to such a response, sometimes lead to a better optimum. The first set is
+  ## run exactly as for any other fit, so the fit kept is never worse than it.
+  in_sd_units <- rep(FALSE, n_restarts)
+  jitter_id <- cumsum(start_labels == "jitter")
+  par_sd_units <- obj$par
+  if (!is.null(sd_units)) {
+    if (!isTRUE(start_provenance$start_from) && is.null(start_method$method)) {
+      par_sd_units <- obj$par * sd_units$start_mult + sd_units$start_add
+    }
+    in_sd_units <- rep(c(FALSE, TRUE), each = n_restarts)
+    start_labels <- rep(start_labels, 2L)
+    jitter_id <- rep(jitter_id, 2L)
+    n_restarts <- length(start_labels)
+    restart_history <- vector("list", n_restarts)
+    first_env <- list(
+      last.par = obj$env$last.par,
+      last.par.best = obj$env$last.par.best,
+      value.best = obj$env$value.best
+    )
+  }
   for (i in seq_len(n_restarts)) {
     ## Under a mapped theta_rr_B the svd start is an extra start: the later
     ## jittered starts see the inner-optimiser state the default start left,
@@ -9459,9 +9661,19 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         value.best = obj$env$value.best
       )
     }
+    par_default <- obj$par
+    if (in_sd_units[i]) {
+      par_default <- par_sd_units
+      if (!in_sd_units[i - 1L]) {
+        response_units <- sd_units
+        obj$env$last.par <- first_env$last.par
+        obj$env$last.par.best <- first_env$last.par.best
+        obj$env$value.best <- first_env$value.best
+      }
+    }
     par0 <- switch(
       start_labels[i],
-      initial = obj$par,
+      initial = par_default,
       svd = {
         ## Seed TMB's inner (random-effect) start with the matching scores.
         lp <- obj$env$last.par.best
@@ -9471,11 +9683,14 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         ## Reset TMB's best-value tracker so restart 1's value cannot keep
         ## the inner start pinned away from these scores.
         obj$env$value.best <- Inf
-        svd_restart$par
+        par_svd <- par_default
+        par_svd[theta_idx] <- svd_restart$par[theta_idx]
+        par_svd
       },
       jitter = {
-        jitter_i <- jitter_i + 1L
-        .gllvmTMB_reclamp_start_par(obj$par + jitter_offsets[[jitter_i]])
+        offset_i <- jitter_offsets[[jitter_id[i]]]
+        if (in_sd_units[i]) offset_i <- offset_i * sd_units$mult
+        .gllvmTMB_reclamp_start_par(par_default + offset_i)
       }
     )
     elapsed_start <- proc.time()[["elapsed"]]
@@ -9533,6 +9748,10 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       opt_i$objective <- reevaluated_i
       success_i <- is.finite(objective_i)
     }
+    ## #2050: a restart that ran away can report an objective that no parameter
+    ## values can give, and being the lowest it would be selected.
+    impossible_i <- success_i && objective_i < objective_bound
+    if (impossible_i) success_i <- FALSE
     if (isTRUE(control$verbose))
       cat(sprintf("  restart %d: -logLik = %.3f, conv = %s\n",
                   i, objective_i,
@@ -9546,7 +9765,11 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       objective = objective_i,
       convergence = opt_i$convergence %||% NA_integer_,
       message = paste(c(if (nzchar(opt_i$message %||% "")) opt_i$message,
-                        if (nzchar(reeval_note)) reeval_note),
+                        if (nzchar(reeval_note)) reeval_note,
+                        if (impossible_i) sprintf(
+                          "rejected: the objective %.4g is impossible (it cannot be below %.4g)",
+                          objective_i, objective_bound
+                        )),
                       collapse = "; "),
       elapsed_s = elapsed_s,
       iterations = opt_i$iterations %||% NA_integer_,
@@ -9592,8 +9815,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
           collapse = "; ")
       }
     }
+    ## #2050: a tiny response with a non-converged fit is an error after the
+    ## loop, so there any converged restart is better than a non-converged one.
+    converged_first <- !is.null(sd_units) && !is.null(best_opt) &&
+      !identical(as.integer(best_opt$convergence %||% NA_integer_), 0L) &&
+      identical(as.integer(opt_i$convergence %||% NA_integer_), 0L)
     if (success_i && !converged_blocked && !runaway_blocked &&
-        objective_i < best_obj - improve_tol) {
+        (converged_first || objective_i < best_obj - improve_tol)) {
       best_obj <- objective_i
       best_opt <- opt_i
       best_state <- state_i
@@ -9603,10 +9831,23 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       best_i <- i
     }
   }
+  ## Later passes over the selected fit work in the response's own units.
+  response_units <- NULL
   restart_history <- do.call(rbind, restart_history)
+  if (!is.null(sd_units)) {
+    restart_history$start_label[in_sd_units] <- paste(
+      restart_history$start_label[in_sd_units], "(sd units)"
+    )
+  }
   if (is.null(best_opt))
-    .gllvmTMB_abort_all_restarts_failed(restart_history)
+    .gllvmTMB_abort_all_restarts_failed(
+      restart_history,
+      data_sd = if (has_gaussian_rows) stats::sd(y) else NA_real_
+    )
   opt <- best_opt
+  if (sigma_eps_autosuppressed && has_gaussian_rows) {
+    .gllvmTMB_check_tiny_response_fit(opt, stats::sd(y))
+  }
   restart_history <- .gllvmTMB_select_restart_history(restart_history)
   restart_history$selected <- restart_history$restart == best_i
   start_provenance$selected_restart <- restart_history$restart[
@@ -10836,6 +11077,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       ## variances suffice for getREsd(); avoid allocating their dense joint
       ## report covariance while retaining all fixed-parameter covariance.
       .gllvmTMB_sdreport_loading_ridge(obj, opt$par, aghq_info$ridge_tau,
+                    exact_hessian = if (identical(opt$gaussian_hessian, "used")) {
+                      .gllvmTMB_exact_hessian(opt$par, gaussian_curvature)
+                    },
                     getJointPrecision = FALSE,
                     getReportCovariance = !integrated_gaussian_diag_B),
       error = function(e) {
@@ -11323,6 +11567,9 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
         warm_sdreport_error <- NULL
         warm_sd_report <- tryCatch(
           .gllvmTMB_sdreport_loading_ridge(obj, warm_opt$par, aghq_info$ridge_tau,
+                        exact_hessian = if (identical(warm_opt$gaussian_hessian, "used")) {
+                          .gllvmTMB_exact_hessian(warm_opt$par, gaussian_curvature)
+                        },
                         getJointPrecision = FALSE,
                         getReportCovariance = !integrated_gaussian_diag_B),
           error = function(e) {
@@ -11595,6 +11842,67 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
     }
   }
 
+  ## Two-tier fits (a between-unit and a within-unit block) can sit on a
+  ## surface so flat that nlminb stops with a small relative change while the
+  ## gradient still buys a real drop in the objective (#872). Opt-in through
+  ## gllvmTMBcontrol(newton_polish = TRUE): polish with Newton steps on the
+  ## same objective, only when the fit is clearly short (see
+  ## .gllvmTMB_newton_polish); keep the result only when the objective is
+  ## strictly lower and the gradient is no larger. The optimiser's
+  ## convergence code is left as it was: collation alone can turn the same
+  ## stop into code 0 or code 1, so the code does not gate the polish.
+  two_tier <- (isTRUE(use_rr_B) || isTRUE(use_diag_B)) &&
+    (isTRUE(use_rr_W) || isTRUE(use_diag_W))
+  if (isTRUE(control$newton_polish) && two_tier && internal_continuation &&
+      !isTRUE(isdm_internal) &&
+      !identical(estimator, "mspl") && !isTRUE(aghq_info$used) &&
+      is.null(laplace_ridge_tau) && !exact_pair_marginal &&
+      is.null(spatial_start) && is.null(control$optArgs$lower) &&
+      is.null(control$optArgs$upper)) {
+    polish_checkpoint <- .gllvmTMB_warm_restart_checkpoint(fit, obj)
+    polished <- .gllvmTMB_newton_polish(obj, opt$par)
+    if (is.null(polished)) {
+      fit <- .gllvmTMB_restore_warm_restart_checkpoint(fit, obj, polish_checkpoint)
+    } else {
+      opt$par <- polished$par
+      opt$objective <- polished$objective
+      opt$message <- paste0(opt$message %||% "", "; Newton polish accepted")
+      obj$fn(opt$par)
+      obj$env$last.par.best <- obj$env$last.par
+      rep <- obj$report()
+      if (!isFALSE(control$se)) {
+        sdreport_error <- NULL
+        sd_rep <- tryCatch(
+          .gllvmTMB_sdreport_loading_ridge(obj, opt$par, aghq_info$ridge_tau,
+                        exact_hessian = if (identical(opt$gaussian_hessian, "used")) {
+                          .gllvmTMB_exact_hessian(opt$par, gaussian_curvature)
+                        },
+                        getJointPrecision = FALSE,
+                        getReportCovariance = !integrated_gaussian_diag_B),
+          error = function(e) {
+            sdreport_error <<- conditionMessage(e)
+            NULL
+          }
+        )
+      }
+      fit$opt <- opt
+      fit$report <- rep
+      fit$sd_report <- sd_rep
+      fit$loading_ridge_curvature <- attr(sd_rep, "loading_ridge_curvature")
+      fit$sdreport_error <- sdreport_error
+      fit$fit_health <- .gllvmTMB_build_fit_health(fit)
+      selected <- which(fit$restart_history$selected)
+      if (length(selected) == 1L) {
+        fit$restart_history$objective[selected] <- opt$objective
+        fit$restart_history$message[selected] <- paste(
+          fit$restart_history$message[selected],
+          "Newton polish accepted",
+          sep = "; "
+        )
+      }
+    }
+  }
+
   ## Store one prospective admission record after any named-boundary attempt.
   ## The raw state is retained in the private polish ledger even if a candidate
   ## was selected, so the classification cannot launder a repair into Case A.
@@ -11640,7 +11948,7 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
       cli::cli_warn(c(
         "The missing-predictor report could not be evaluated.",
         "i" = "Conditional probabilities / scores for the missing units are {.val NA}.",
-        "x" = conditionMessage(e)
+        "x" = .gllvmTMB_cli_escape(conditionMessage(e))
       ))
       NULL
     })
@@ -11714,6 +12022,8 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   }
   if (isTRUE(warn_tweedie_boundary)) .gllvmTMB_warn_tweedie_p_boundary(fit)
   fit <- .aghq_sync_report_training_eta(fit)
+  ## Read by check_gllvmTMB(): the fitted parameters cannot show this.
+  fit$ordinal_unused_top <- ordinal_unused_top
   fit
 }
 
@@ -11854,6 +12164,155 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
 
 .gllvmTMB_run_nlminb <- function(args) {
   do.call(stats::nlminb, args)
+}
+
+## #2050: for a Gaussian response with SD below 1e-3, the optimiser takes steps
+## of size 1 in coefficients and loadings of size sd(y), and can stop at a
+## different optimum from the same data in other units, depending on the BLAS.
+## So extra restarts are run in units of sd(y).
+## `theta = mult * phi` puts the parameters in units of sd(y). Returns NULL,
+## meaning no change, for other responses and for a parameter block whose units
+## are not listed here. `start_mult` and `start_add` move the package's default
+## start into the response's units: `b_fix` comes from least squares and is
+## there already; `theta_rr_B` and `theta_diag_B` start at the residual SD but
+## never below 1e-3, which `lam_ratio` undoes; the rest start at constants.
+.gllvmTMB_response_units <- function(par_names, data_sd, weights, lam_ratio) {
+  if (is.null(.gllvmTMB_tiny_response_advice(data_sd))) return(NULL)
+  linear <- c("b_fix", "theta_rr_B", "theta_rr_W", "theta_rr_B_slope",
+              "theta_rr_phy", "theta_rr_spde_lv", "theta_rr_spde_slope",
+              "theta_rr_phy_slope", "theta_rr_kernel")
+  log_sd <- c("theta_diag_B", "theta_diag_W", "theta_diag_B_slope",
+              "theta_diag_species", "theta_diag_cluster2", "log_sd_phy_diag",
+              "log_sigma_re_int", "log_sd_b", "log_sd_spde_b",
+              "log_sigma_slope", "log_sd_kernel_diag")
+  unitless <- c("log_kappa_spde", "atanh_cor_b", "atanh_cor_spde_b",
+                "eta_structured_rho", "eta_column_coef_rho")
+  if (!all(par_names %in% c(linear, log_sd, "log_tau_spde", unitless))) {
+    return(NULL)
+  }
+  if (!is.finite(lam_ratio) || lam_ratio <= 0) lam_ratio <- 1
+  n <- length(par_names)
+  mult <- start_mult <- rep(1, n)
+  add <- start_add <- rep(0, n)
+  mult[par_names %in% linear] <- data_sd
+  add[par_names %in% log_sd] <- log(data_sd)
+  add[par_names == "log_tau_spde"] <- -log(data_sd)
+  start_mult[par_names %in% linear] <- data_sd
+  start_add[] <- add
+  start_mult[par_names == "b_fix"] <- 1
+  start_mult[par_names == "theta_rr_B"] <- min(1, lam_ratio)
+  start_add[par_names == "theta_diag_B"] <- log(min(1, lam_ratio))
+  list(mult = mult, add = add, const = sum(weights) * log(data_sd),
+       start_mult = start_mult, start_add = start_add)
+}
+
+## Wrap one nlminb call so that it sees the response divided by its SD: the
+## parameters are `phi = (theta - add) / mult` and the objective loses the
+## constant that the change of units adds.
+.gllvmTMB_to_response_units <- function(args, units) {
+  if (is.null(units)) return(args)
+  fn <- args$objective
+  gr <- args$gradient
+  theta <- function(phi) units$add + units$mult * phi
+  args$start <- (args$start - units$add) / units$mult
+  args$objective <- function(phi) fn(theta(phi)) - units$const
+  args$gradient <- function(phi) as.vector(gr(theta(phi))) * units$mult
+  args
+}
+
+.gllvmTMB_from_response_units <- function(raw, units) {
+  if (is.null(units)) return(raw)
+  raw$par <- units$add + units$mult * raw$par
+  raw$objective <- raw$objective + units$const
+  raw
+}
+
+## Damped Newton iterations for a two-tier fit that stopped short (#872).
+## Two tests must both pass before the fit moves, so that ordinary fits are
+## returned exactly as the optimiser left them:
+## 1. the scaled gradient, max(|g| * max(1, |par|)), is above
+##    `scaled_gradient_tol`. A plain gradient limit does not work: on a
+##    large-scale response the coefficients are large and their gradients tiny.
+## 2. the gain predicted by the first Newton step, g' H^-1 g / 2, is above
+##    `gain_tol` log-likelihood units.
+## A collapsed standard deviation is never stepped. Returns NULL unless the
+## final point has a strictly lower objective and a gradient no larger than the
+## starting one.
+.gllvmTMB_newton_polish <- function(obj, par, scaled_gradient_tol = 0.05,
+                                    gain_tol = 1e-3, max_iter = 5L) {
+  objective_at <- function(p) {
+    tryCatch(suppressWarnings(as.numeric(obj$fn(p))[1L]),
+             error = function(e) NA_real_)
+  }
+  evaluate <- function(p) {
+    value <- objective_at(p)
+    gradient <- tryCatch(as.numeric(obj$gr(p)), error = function(e) NA_real_)
+    if (!is.finite(value) || !all(is.finite(gradient))) return(NULL)
+    list(par = p, objective = value, gradient = gradient)
+  }
+  start <- evaluate(par)
+  if (is.null(start) ||
+      max(abs(start$gradient) * pmax(1, abs(par))) <= scaled_gradient_tol) {
+    return(NULL)
+  }
+  log_sd <- grep("^(theta_diag|theta_temporal_diag|log_sd_|log_sigma)",
+                 names(par))
+  held <- logical(length(par))
+  current <- start
+  for (i in seq_len(max_iter)) {
+    ## A standard deviation is collapsed when making it e^2 times smaller
+    ## hardly changes the objective (or cannot be evaluated). Its log then
+    ## drifts under Newton steps and inflates its standard error, so it stays
+    ## where the optimiser left it. So does any coordinate with a numerically
+    ## zero gradient.
+    for (j in log_sd[!held[log_sd]]) {
+      lower <- current$par
+      lower[j] <- lower[j] - 2
+      change <- objective_at(lower) - current$objective
+      held[j] <- !is.finite(change) || abs(change) < 1e-3
+    }
+    free <- which(!held & abs(current$gradient) > 1e-8)
+    if (length(free) == 0L) break
+    move <- function(value) {
+      full <- current$par
+      full[free] <- value
+      full
+    }
+    ## chol() fails on a flat or indefinite Hessian, which stops the polish.
+    step <- tryCatch({
+      hessian <- stats::optimHess(
+        current$par[free],
+        fn = function(value) obj$fn(move(value)),
+        gr = function(value) as.numeric(obj$gr(move(value)))[free]
+      )
+      as.numeric(chol2inv(chol(hessian)) %*% current$gradient[free])
+    }, error = function(e) NULL)
+    if (is.null(step) || !all(is.finite(step))) break
+    gain <- sum(current$gradient[free] * step) / 2
+    if (i == 1L && gain <= gain_tol) break
+    ## A step can raise the largest gradient on the way, so keep going until
+    ## it is back below the starting one.
+    if (i > 1L && gain <= 1e-6 &&
+        max(abs(current$gradient)) <= max(abs(start$gradient))) {
+      break
+    }
+    accepted <- NULL
+    for (alpha in 0.5^(0:6)) {
+      candidate <- evaluate(move(current$par[free] - alpha * step))
+      if (!is.null(candidate) && candidate$objective < current$objective) {
+        accepted <- candidate
+        break
+      }
+    }
+    if (is.null(accepted)) break
+    current <- accepted
+  }
+  if (current$objective < start$objective &&
+      max(abs(current$gradient)) <= max(abs(start$gradient))) {
+    current[c("par", "objective")]
+  } else {
+    NULL
+  }
 }
 
 .gllvmTMB_warm_restart_checkpoint <- function(fit, obj) {
@@ -13242,10 +13701,44 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
   ), class = "gllvmTMB_rank_deficient_design")
 }
 
+## Advice for a Gaussian response in tiny units, or NULL. Some starting values
+## assume an SD near 1, so such a response can fail from every start (#2050).
+.gllvmTMB_tiny_response_advice <- function(data_sd) {
+  if (!is.finite(data_sd) || data_sd <= 0 || data_sd >= 1e-3) return(NULL)
+  c(">" = paste0(
+    "The response is very small (SD ", format(signif(data_sd, 2)),
+    "). Divide it by its standard deviation and refit."
+  ))
+}
+
+## Lowest objective that an all-Gaussian maximum-likelihood fit with a fixed
+## residual SD can have. Given the random effects each row's density is at most
+## 1 / (sqrt(2 * pi) * sd), and averaging over them cannot raise it. A weight
+## multiplies the row's log density; a masked row has weight 0. The margin is
+## for rounding.
+.gllvmTMB_gaussian_objective_bound <- function(log_sd, weights) {
+  bound <- sum(weights) * (0.5 * log(2 * pi) + log_sd)
+  bound - 1e-6 * max(1, abs(bound))
+}
+
+## With the residual SD fixed at 1/1000 of a tiny SD, an optimiser that does not
+## converge from starting values near 1 returns SDs that are thousands of times
+## too large. Stop instead of returning them (#2050).
+.gllvmTMB_check_tiny_response_fit <- function(opt, data_sd) {
+  advice <- .gllvmTMB_tiny_response_advice(data_sd)
+  code <- as.integer(opt$convergence %||% NA_integer_)
+  if (is.null(advice) || !isTRUE(code != 0L)) return(invisible())
+  cli::cli_abort(c(
+    "The fit did not converge, so its estimates cannot be used.",
+    "x" = "The optimiser stopped with convergence code {code}.",
+    advice
+  ), class = "gllvmTMB_tiny_response_not_converged")
+}
+
 ## #1333: say why each restart failed instead of only that they all did.
-.gllvmTMB_abort_all_restarts_failed <- function(restart_history) {
-  escape <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE),
-                             fixed = TRUE)
+## `data_sd` is the SD of a response with Gaussian rows.
+.gllvmTMB_abort_all_restarts_failed <- function(restart_history,
+                                                data_sd = NA_real_) {
   reasons <- vapply(seq_len(nrow(restart_history)), function(k) {
     row <- restart_history[k, , drop = FALSE]
     parts <- character()
@@ -13262,11 +13755,13 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
            paste(parts, collapse = "; "))
   }, character(1))
   n <- nrow(restart_history)
+  more <- .gllvmTMB_more_starts(restart_history)
   cli::cli_abort(c(
     "All {n} restart{?s} failed.",
-    stats::setNames(escape(reasons), rep("x", length(reasons))),
+    stats::setNames(.gllvmTMB_cli_escape(reasons), rep("x", length(reasons))),
     "i" = "A non-finite objective usually means the start sits where the likelihood cannot be evaluated (for example near-separation in binary data, or too many latent dimensions for the data).",
-    ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = 5)}), a different {.arg start_method}, or a smaller {.arg d}."
+    .gllvmTMB_tiny_response_advice(data_sd),
+    ">" = "Try more restarts ({.code gllvmTMBcontrol(n_init = {more})}), a different {.arg start_method}, or a smaller {.arg d}."
   ), class = "gllvmTMB_all_restarts_failed")
 }
 
@@ -13762,29 +14257,51 @@ gllvmTMB_multi_fit <- function(parsed, data, trait, site, species,
      .frequency_id = "gllvmTMB-phylo-q-decomposition-inform")
 }
 
+## Fixed value for Q7 sigma_eps auto-suppress: a tiny fraction of the response
+## sd, so the Gaussian density stays defined while diag(Psi) owns the residual.
+## For Gaussian rows there is no lower limit, so the value follows the units of
+## the response; sqrt(machine epsilon) is used only when sd(y) is zero or not
+## finite (#2050). For lognormal rows sigma_eps is on the log scale, which does
+## not shrink with the units of the response, so the value stays at 1e-6 or
+## more: without that, fits of a response in tiny units stopped converging.
+## `lognormal` has one element per `log_sigma_eps` slot.
+.sigma_eps_autosuppress_pin <- function(data_sd, lognormal = FALSE) {
+  pin <- if (is.finite(data_sd) && data_sd > 0) {
+    1e-3 * data_sd
+  } else {
+    sqrt(.Machine$double.eps)
+  }
+  ifelse(lognormal, max(pin, 1e-6), pin)
+}
+
 ## Auto-suppress note when a per-row diagonal already absorbs the
 ## Gaussian / lognormal observation residual. Do not name `indep()`:
 ## the same pin fires for the folded Psi of `latent(..., unique = TRUE)`
 ## and for a legacy `unique()` term (#1580).
 .inform_sigma_eps_autosuppress <- function(level_lab, small_eps,
                                            data_sd = NA_real_) {
-  ## The pin is max(1e-3 * sd(y), 1e-6). Say which side of the max applied, so
-  ## a tiny-scale response is not told "1/1000 of sd(y)" when the absolute
-  ## 1e-6 floor is what fixed sigma_eps (#2050).
-  pin_note <- if (is.finite(data_sd) && small_eps > 1e-3 * data_sd) {
-    paste0("the absolute floor 1e-6; 1/1000 of sd(y) would be ",
-           format(signif(1e-3 * data_sd, 3)))
-  } else if (is.finite(data_sd)) {
+  usable_sd <- is.finite(data_sd) && data_sd > 0
+  pin_note <- if (missing(data_sd) || usable_sd) {
     "1/1000 of sd(y)"
   } else {
-    "1/1000 of sd(y), floored at 1e-6"
+    "a tiny number, because sd(y) is zero or cannot be computed"
   }
+  small_eps <- unique(small_eps)
+  pin_note <- ifelse(
+    usable_sd & small_eps > 1e-3 * data_sd,
+    "the lower limit for lognormal traits, whose residual is on the log scale",
+    pin_note
+  )
+  fixed_at <- paste0(
+    vapply(signif(small_eps, 3), format, character(1)), " (", pin_note, ")",
+    collapse = " and "
+  )
   cli::cli_inform(c(
     "i" = paste0(
       "Auto-suppressing {.code sigma_eps}: ",
       "the per-row diagonal at {.val {level_lab}} already absorbs the observation residual."
     ),
-    "*" = "Fixed at {.val {signif(small_eps, 3)}} ({pin_note}) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
+    "*" = "Fixed at {fixed_at} to keep the Gaussian density well-defined; the row-level residual variance is fully captured by that diagonal (the folded Psi of {.code latent(..., unique = TRUE)}, or an explicit {.code indep()} / {.code unique()} at this grouping)."
   ))
 }
 

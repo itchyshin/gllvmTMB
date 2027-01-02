@@ -72,23 +72,67 @@ test_that("explicit known_V = V remains accepted with meta_V (#2157)", {
   expect_equal(fit$opt$convergence, 0L)
 })
 
-test_that("mismatched known_V and meta_V(V) aborts (#2157)", {
+test_that("an explicit known_V wins over a different V, with a warning (#2157)", {
+  set.seed(2160L)
   df <- expand.grid(
-    site = factor(seq_len(6L)),
-    trait = factor("t1")
+    site = factor(seq_len(15L)),
+    trait = factor(paste0("t", 1:2))
   )
   df$value <- rnorm(nrow(df))
-  V <- diag(0.04, nrow(df))
-  V_bad <- diag(0.05, nrow(df))
+  V_used <- diag(0.04, nrow(df))
+  V <- diag(0.5, nrow(df))
 
-  expect_error(
+  warned <- FALSE
+  fit <- withCallingHandlers(
     gllvmTMB(
       value ~ 0 + trait + meta_V(V = V),
-      data = df,
-      trait = "trait",
-      unit = "site",
-      known_V = V_bad
+      data = df, trait = "trait", unit = "site", known_V = V_used
     ),
-    "does not match"
+    warning = function(w) {
+      if (inherits(w, "gllvmTMB_known_V_mismatch")) warned <<- TRUE
+      invokeRestart("muffleWarning")
+    }
   )
+  expect_true(warned)
+
+  ref <- suppressWarnings(gllvmTMB(
+    value ~ 0 + trait + meta_V(V = V_used),
+    data = df, trait = "trait", unit = "site"
+  ))
+  expect_equal(as.numeric(logLik(fit)), as.numeric(logLik(ref)))
+})
+
+test_that("a placeholder V in the formula does not break an explicit known_V (#2157)", {
+  V_mat <- diag(3)
+  f <- y ~ 0 + trait + meta_V(V = no_such_object_2157)
+  expect_identical(
+    gllvmTMB:::.gllvmTMB_resolve_known_V(f, known_V = V_mat),
+    V_mat
+  )
+})
+
+test_that("formula scanning copes with empty index arguments (#2157)", {
+  M <- diag(2)
+  expect_null(gllvmTMB:::.gllvmTMB_resolve_known_V(y ~ M[, 1]))
+  expect_identical(
+    gllvmTMB:::.gllvmTMB_resolve_known_V(y ~ M[, 1] + meta_V(V = M)),
+    M
+  )
+})
+
+test_that("wide traits() input takes V from meta_V (#2157)", {
+  set.seed(2161L)
+  df <- data.frame(site = factor(seq_len(20L)), a = rnorm(20L), b = rnorm(20L))
+  V <- diag(0.04, 40L)
+
+  fit <- suppressWarnings(gllvmTMB(
+    traits(a, b) ~ 1 + meta_V(V = V),
+    data = df, unit = "site"
+  ))
+  ref <- suppressWarnings(gllvmTMB(
+    traits(a, b) ~ 1 + meta_V(V = V),
+    data = df, unit = "site", known_V = V
+  ))
+  expect_true(isTRUE(fit$use$equalto))
+  expect_equal(as.numeric(logLik(fit)), as.numeric(logLik(ref)))
 })

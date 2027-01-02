@@ -68,6 +68,8 @@ this does not prove a quadratic profile), \code{"asymmetric"} (skewed,
 Wald-vs-profile disagrees), \code{"flat_at_mle"},
 \code{"hits_lower_bound"}, \code{"hits_upper_bound"},
 \code{"no_lower_crossing"}, \code{"no_upper_crossing"},
+\code{"below_fit"} (the profile fell below the fitted objective, so that
+bound is \code{NA}, even if the curve crosses the threshold further out),
 \code{"profile_failed"}.}
 \item{\verb{$call}}{The \code{match.call()} of the invocation.}
 }
